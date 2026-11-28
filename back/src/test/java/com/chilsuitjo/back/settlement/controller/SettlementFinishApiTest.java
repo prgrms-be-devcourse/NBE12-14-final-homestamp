@@ -240,6 +240,50 @@ class SettlementFinishApiTest {
     alone(landlord, "alone").andExpect(jsonPath("$.settled").value(true));
   }
 
+  // ---- 연결 전 상대(03 1-4 "연결 전 상대" ③) ----
+
+  @Test
+  void 연결_전_상대면_요청_없이_바로_혼자_끝낸다() throws Exception {
+    inviteTenant();
+
+    detail(landlord)
+        .andExpect(jsonPath("$.availableActions", contains("transfers", "finish-alone")));
+    alone(landlord, "alone")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.settled").value(true));
+
+    assertThat(roomStatus()).isEqualTo("SETTLED");
+    Map<String, Object> action =
+        jdbc.queryForMap(
+            "SELECT * FROM record.action WHERE room_record_id = ? AND type = 'FINISH_ALONE'", room);
+    assertThat(action.get("payload").toString()).contains("NOT_CONNECTED");
+    assertThat(waits.latest(RequestKind.SETTLE_FINISH, target())).isEmpty();
+  }
+
+  @Test
+  void 연결_전_상대여도_거주_중이면_혼자_끝낼_수_없다() throws Exception {
+    inviteTenant();
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'LIVING', ended_at = NULL WHERE id = ?", room);
+
+    alone(landlord, "living")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    assertThat(roomStatus()).isEqualTo("LIVING");
+    assertThat(actions("FINISH_ALONE")).isZero();
+  }
+
+  @Test
+  void 연결_전_상대에게는_끝내기_요청이_생기지_않는다() throws Exception {
+    inviteTenant();
+
+    finish(landlord, "propose")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    assertThat(waits.latest(RequestKind.SETTLE_FINISH, target())).isEmpty();
+    assertThat(actions("PROPOSE_FINISH")).isZero();
+  }
+
   // ---- 공유 중단(CONS-3g) ----
 
   @Test
@@ -309,6 +353,14 @@ class SettlementFinishApiTest {
   }
 
   // ---- 도우미 ----
+
+  /** 세입자 자리를 연결 전(초대됨)으로 돌린다. 정산은 열린 뒤다. */
+  private void inviteTenant() {
+    jdbc.update(
+        "UPDATE state.party SET status = 'INVITED', member_id = NULL, connected_at = NULL"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+  }
 
   private RequestTarget target() {
     return RequestTarget.of(TargetKind.SETTLEMENT, settlement);
