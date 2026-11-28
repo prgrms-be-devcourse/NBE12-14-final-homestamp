@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.auth.dto.WithdrawRequest;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.room.service.RoomWithdrawalService;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -64,6 +65,7 @@ class WithdrawRaceTest {
   @Autowired private PasswordEncoder passwordEncoder;
   @Autowired private WithdrawService withdrawals;
   @Autowired private TransactionTemplate transaction;
+  @Autowired private PhoneHmacs hmacs;
   @MockitoSpyBean private RoomWithdrawalService rooms;
 
   private final List<UUID> created = new ArrayList<>();
@@ -190,13 +192,14 @@ class WithdrawRaceTest {
     UUID id = UUID.randomUUID();
     Timestamp now = Timestamp.from(Instant.now());
     jdbc.update(
-        "INSERT INTO state.member (id, email, password_hash, display_name, phone,"
+        "INSERT INTO state.member (id, email, password_hash, display_name, phone, phone_hmac,"
             + " phone_verified_at, status, created_at, version)"
-            + " VALUES (?, ?, ?, '정서윤', ?, ?, 'ACTIVE', ?, 0)",
+            + " VALUES (?, ?, ?, '정서윤', ?, ?, ?, 'ACTIVE', ?, 0)",
         id,
         "race-" + id + "@example.com",
         passwordEncoder.encode(PASSWORD),
         memberPhone,
+        hmacs.phoneHmac(memberPhone),
         now,
         now);
     created.add(id);

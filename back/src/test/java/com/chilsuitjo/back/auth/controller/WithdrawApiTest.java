@@ -83,11 +83,25 @@ class WithdrawApiTest {
     me = member(email, phone);
   }
 
-  /** 토큰 행은 다른 테스트({@code AuthTokenServiceTest})가 전체 행 수를 세므로 남기지 않는다. */
+  /**
+   * 토큰 행은 다른 테스트({@code AuthTokenServiceTest})가 전체 행 수를 세므로 남기지 않는다. 번호는 있는데 HMAC이 빈 회원 행도 남기지 않는다:
+   * 하나라도 남으면 {@code MemberPhoneHmacService.isVerifiedActive}를 쓰는 다른 테스트가 모두 예외를 낸다(테스트가 중간에 실패한
+   * 경우).
+   */
   @AfterEach
-  void removeTokens() {
+  void cleanUp() {
     for (UUID id : created) {
       jdbc.update("DELETE FROM state.refresh_token WHERE member_id = ?", id);
+      jdbc.queryForList(
+              "SELECT phone FROM state.member WHERE id = ? AND phone IS NOT NULL AND phone_hmac IS NULL",
+              String.class,
+              id)
+          .forEach(left ->
+              jdbc.update(
+                  "UPDATE state.member SET phone_hmac = ? WHERE id = ? AND phone = ?",
+                  hmacs.phoneHmac(left),
+                  id,
+                  left));
     }
   }
 
