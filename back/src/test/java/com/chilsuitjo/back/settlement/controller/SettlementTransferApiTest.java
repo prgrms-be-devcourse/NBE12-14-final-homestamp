@@ -451,7 +451,66 @@ class SettlementTransferApiTest {
         .andExpect(jsonPath("$.confirmedRefund").value(500));
   }
 
+  @Test
+  void 공유를_그만두기_전에_요청한_고친_내용을_상대가_그_뒤_확인해도_그만둔_사람에게는_고치기_전_금액이다() throws Exception {
+    UUID id = created(transfer(landlord, "r", "REFUND", 9_845_000, null));
+    respond(tenant, id, "ack", "ACK", null, 1).andExpect(status().isOk());
+    UUID correction = correctionId(correct(landlord, id, "fix", 9_800_000, "숫자를 잘못 적었어요"));
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        Timestamp.from(Instant.now()),
+        room);
+
+    mvc.perform(
+            post("/api/corrections/{id}/respond", correction)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "late-accept")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+
+    detail(landlord)
+        .andExpect(jsonPath("$.transfers[0].amount").value(9_845_000))
+        .andExpect(jsonPath("$.transfers[0].versionNo").value(1))
+        .andExpect(jsonPath("$.transfers[0].confirmedAmount").value(9_845_000))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].status").value("WAITING"))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].answer").value("PENDING"))
+        .andExpect(jsonPath("$.confirmedRefund").value(9_845_000));
+    detail(tenant)
+        .andExpect(jsonPath("$.transfers[0].amount").value(9_800_000))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].status").value("ACCEPTED"))
+        .andExpect(jsonPath("$.confirmedRefund").value(9_800_000));
+  }
+
+  @Test
+  void 공유를_그만둔_뒤_상대가_확인_전에_고친_금액은_그만둔_사람에게_보이지_않는다() throws Exception {
+    UUID id = created(transfer(landlord, "r", "REFUND", 100, null));
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(Instant.now()),
+        room);
+
+    correct(landlord, id, "fix", 200, null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result").value("APPLIED"));
+
+    detail(tenant)
+        .andExpect(jsonPath("$.transfers[0].amount").value(100))
+        .andExpect(jsonPath("$.transfers[0].versionNo").value(1));
+    // 고친 사람 자신에게는 고친 판이 보인다
+    detail(landlord)
+        .andExpect(jsonPath("$.transfers[0].amount").value(200))
+        .andExpect(jsonPath("$.transfers[0].versionNo").value(2));
+  }
+
   // ---- 도우미 ----
+
+  private static UUID correctionId(ResultActions result) throws Exception {
+    String body = result.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    return UUID.fromString(body.replaceAll(".*\"correctionIds\":\\[\"([^\"]+)\".*", "$1"));
+  }
 
   private Optional<RequestStatus> receipt(UUID transfer, PartySide requestedBy) {
     return waits.statusOf(
