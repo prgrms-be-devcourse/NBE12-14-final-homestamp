@@ -109,6 +109,25 @@
 - 상대 측 토큰(`counterpart_token`)으로 연결 전의 호실을 부르면 호실 상세·부위 모두 404 `NOT_FOUND`다(남의 호실과 같다)
 - 하자 등록(03 repair)의 `roomPartId`도 `partId`를 쓴다. **부위 목록**을 한 번 보내 두면 따로 넣지 않아도 된다
 
+## 지불·부담 합의 (05 payment · proposal · settlement)
+
+위 "상대 측으로 시험할 때"대로 두 번째 회원을 연결하고 **하자 등록**으로 `repairCaseId`를 채운 뒤, 순서대로 보낸다: **지불 기록**(나) → **지불 금액 맞아요**(상대) → **수리비 부담 제안 (금액 나누기)**(나) → **수리비 부담안 동의** 또는 **이견**(상대)
+
+| 요청 | 쓰는 변수 | 채우는 변수 |
+|---|---|---|
+| 지불 기록 | `repairCaseId` | 201이면 `paymentId` |
+| 지불 금액 맞아요·이견 | `paymentId`, `counterpart_token` | - |
+| 수리비 부담 제안 | `repairCaseId` | 201이면 `proposalId` |
+| 수리비 부담안 동의·이견 | `proposalId`, `counterpart_token` | - |
+
+- 금액이 있는 제안은 줄 금액의 합이 **확인된 지불 합계**(상대가 맞아요를 누른 지불의 금액 합, 받는 사람이 `COUNTERPART`인 지불은 뺌)와 같아야 한다. 다르면 422 `SUM_MISMATCH`다. 그래서 맞아요 전에 제안을 보내면 `SUM_MISMATCH`, 맞아요 뒤에 보내면 201이다. 예시 본문은 지불 82,000원 기준이다
+- 같은 수리 건에 방향·금액이 같은 지불을 다시 기록하면 409 `DUPLICATE_PAYMENT`이고 `duplicateOf`에 먼저 남은 기록 ID가 온다
+  - 내가 남긴 기록과 낸 날짜가 앞뒤 30일 안이면 `similar: true`다. 본문에 `"similarConfirmed": true`를 더하면 남는다(MONEY-1c)
+  - 상대가 남겼고 내가 아직 맞아요를 누르지 않은 기록이면 `similar: false`이고 `similarConfirmed`로도 넘길 수 없다(MONEY-1a)
+  - 다시 시험하려면 `amount`나 방향(`payer`·`payee`)을 바꾸거나 하자를 새로 등록한다
+- 지불 응답은 기록한 측의 상대만 한다. 같은 토큰으로 보내면 403 `NOT_COUNTERPART_SIDE`다. 맞아요는 되돌릴 수 없어서, 이견을 시험하려면 지불을 새로 기록한다
+- **수리 건 상세**의 `money.status`로 제안 뒤 `PENDING`, 동의 뒤 `AGREED`, 이견 뒤 `DISPUTE`를 볼 수 있다
+
 ## 사진 (06 photo)
 
 - **사진 업로드 표 발급**은 실제 S3 폼을 주므로 서버에 `PHOTO_S3_BUCKET`과 AWS 자격 증명이 있어야 한다
@@ -136,6 +155,8 @@
 | `partId` | 부위 ID | **부위 목록**·**부위 추가**를 보내면 자동 |
 | `togglePartId` | 켜고 끌 수 있는 부위(설비·가전) ID | **부위 목록**을 보내면 자동 |
 | `repairCaseId` | 수리 건 ID | **하자 등록**을 보내면 자동 |
+| `paymentId` | 지불 ID | **지불 기록**을 보내면 자동 |
+| `proposalId` | 제안 ID | **수리비 부담 제안**을 보내면 자동 |
 | `counterpart_token` | 상대 측 회원의 개발용 토큰 | 직접(위 "상대 측으로 시험할 때") |
 
 - **Initial value는 비워 둔다.** 파일로 내보내면 Initial value가 들어가서 저장소에 올라간다. 토큰과 각자 로컬 DB의 ID는 Current value에만 둔다(`baseUrl`만 예외).
