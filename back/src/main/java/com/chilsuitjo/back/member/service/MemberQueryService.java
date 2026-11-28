@@ -28,4 +28,10 @@ public interface MemberQueryService {
    * <p>번호는 로그·예외 문구·응답에 남기지 않는다(04 "개인정보 로그"). 비교나 조회 조건에만 쓴다.
    */
   Optional<String> verifiedPhone(UUID memberId);
+
+  /**
+   * 활동 중인 회원인지. 탈퇴했거나 없는 회원이면 거짓이다(남은 액세스 토큰으로 온 요청을 {@code LOGIN_REQUIRED}로 돌려보낼 때, 06 4-1). 잠그지
+   * 않고 읽는다.
+   */
+  boolean isActive(UUID memberId);
 }

@@ -66,6 +66,14 @@ public class JpaMemberQueryService implements MemberQueryService {
     return Optional.ofNullable(member.getPhone());
   }
 
+  @Override
+  public boolean isActive(UUID memberId) {
+    return members
+        .findById(memberId)
+        .map(member -> member.getStatus() == MemberStatus.ACTIVE)
+        .orElse(false);
+  }
+
   private Member find(UUID memberId) {
     return members.findById(memberId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
   }
