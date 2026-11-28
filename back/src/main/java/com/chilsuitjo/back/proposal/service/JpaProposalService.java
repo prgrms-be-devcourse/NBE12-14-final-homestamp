@@ -108,13 +108,13 @@ public class JpaProposalService implements ProposalService {
         Proposal proposal = byId.get(entry.target().id());
         long total = proposal.isNoCost() ? 0 : lines.sumAmount(proposal.getId());
         UUID replacesId = proposal.getReplacesId();
-        if (replacesId == null && waiting != null) {
-          // 기다리던 안이 행동 없이(금액이 바뀌어) 닫힌 뒤의 새 제안이다(statusAsSeen 한계, ProposalService)
-          head =
-              new AgendaState(
-                  roomRecordId, agenda, head.status(), null, head.agreedProposalId(), null);
-          waiting = null;
-        }
+        // 기다리던 안이 행동 없이(금액이 바뀌어) 닫혔으면 비운다(ProposalTransitions.beforeReplayedPropose)
+        ProposalState before =
+            rules.beforeReplayedPropose(new ProposalState(head, waiting), replacesId);
+        head = before.head();
+        waiting = before.waiting();
+        // 본 안(seenProposalId)은 그때 화면이 본 기다리는 안이다: 바꾸기면 바꾼 안(replaces_id), 새 제안이면 없음.
+        // 역제안이 제안 경로로 오면(PR ③) 본 안은 counter_of_id라 여기서 따로 채운다
         AgendaState next =
             rules
                 .apply(

@@ -585,6 +585,44 @@ class ProposalTransitionsTest {
     assertThatThrownBy(() -> rules.rebase(now)).isInstanceOf(IllegalStateException.class);
   }
 
+  // ---- 다시 쌓기의 보정(beforeReplayedPropose): rebase가 행동 없이 닫은 기다리던 안 ----
+
+  @Test
+  void 기다리는_안이_남은_채_새_제안을_다시_쌓으면_그_안을_비우고_미정으로_둔다() {
+    UUID closed = UUID.randomUUID();
+    ProposalState now = waitingFor(closed, PartySide.LANDLORD, 82_000, false, null, null);
+
+    ProposalState before = rules.beforeReplayedPropose(now, null);
+
+    assertThat(before.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, null));
+    assertThat(before.waiting()).isNull();
+  }
+
+  @Test
+  void 합의가_있으면_기다리던_안만_비우고_합의는_그대로_둔다() {
+    UUID agreed = UUID.randomUUID();
+    ProposalState now =
+        waitingFor(UUID.randomUUID(), PartySide.TENANT, 50_000, false, agreed, null);
+
+    ProposalState before = rules.beforeReplayedPropose(now, null);
+
+    assertThat(before.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.AGREED, null, agreed, null));
+    assertThat(before.waiting()).isNull();
+  }
+
+  @Test
+  void 바꾸기거나_기다리는_안이_없으면_그대로다() {
+    UUID mine = UUID.randomUUID();
+    ProposalState waiting = waitingFor(mine, PartySide.LANDLORD, 82_000, false, null, null);
+    ProposalState none =
+        new ProposalState(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, null), null);
+
+    assertThat(rules.beforeReplayedPropose(waiting, mine)).isSameAs(waiting);
+    assertThat(rules.beforeReplayedPropose(none, null)).isSameAs(none);
+  }
+
   /** 바탕 금액이 바뀐 안건. 합의한 안이 있으면 head와 요약에 함께 둔다({@code loadForRebase}와 같음). */
   private static ProposalState rebasing(
       AgendaStatus status,

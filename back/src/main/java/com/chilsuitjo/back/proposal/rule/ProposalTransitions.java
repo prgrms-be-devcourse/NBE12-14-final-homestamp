@@ -100,6 +100,28 @@ public class ProposalTransitions implements Transitions<ProposalState> {
   }
 
   /**
+   * 행동을 다시 쌓을 때({@code ProposalService.statusAsSeen}) 저장된 제안 하나를 적용하기 바로 앞의 상태. 바탕 금액이 바뀌어 안이 내려간 일
+   * ({@link #rebase})은 행동이 없어 다시 쌓기에 보이지 않는다. 그래서 새 제안({@code replaces_id} 없음)인데 기다리는 안이 남아 있으면, 그
+   * 안은 행동 없이 닫힌 것이다: 새 제안은 기다리는 안이 없을 때만 받기 때문이다({@link #propose}). 그 안을 비우고, 합의가 없으면 미정으로 둔다("합의
+   * 대기이면 기다리는 안이 있다").
+   *
+   * <p>금액이 바뀌어 풀린 합의는 이렇게 되살릴 수 없다(기다리는 안과 달리 뒤 행동에서 알 수 없음). 그래서 다시 쌓으면 새 합의가 생길 때까지 합의로 보인다(알려진
+   * 한계, decisions 2026-11-29).
+   *
+   * @param now 지금까지 쌓은 상태
+   * @param replacesId 적용할 제안 행의 {@code replaces_id}. 바꾸기면 바꾼 안, 새 제안이면 null
+   * @return 그 제안을 적용할 상태. 고칠 것이 없으면 {@code now} 그대로
+   */
+  public ProposalState beforeReplayedPropose(ProposalState now, UUID replacesId) {
+    if (replacesId != null || now.waiting() == null) {
+      return now;
+    }
+    AgendaState head = now.head();
+    AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
+    return new ProposalState(withoutWaiting(head, status), null);
+  }
+
+  /**
    * 제안을 낸다(03 E "부담 제안"·"바꾸자는 새 제안"·"바꾸기(내 안)", 06 MONEY-3·3f). 화면이 본 기다리는 안({@code
    * seenProposalId})과 함께 온다(decisions 2026-11-29).
    *
