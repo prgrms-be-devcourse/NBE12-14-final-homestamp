@@ -294,6 +294,17 @@ class SettlementTransferApiTest {
     assertThat(count("state.settlement_transfer")).isEqualTo(1);
   }
 
+  @Test
+  void 같은_송금에_받은_기록을_두_번_묶으면_INVALID_STATE() throws Exception {
+    UUID sent = created(transfer(landlord, "sent", "REFUND", 9_845_000, null));
+    created(transfer(tenant, "recv", "REFUND", 9_800_000, sent));
+
+    transfer(tenant, "recv-again", "REFUND", 9_700_000, sent)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    assertThat(count("state.settlement_transfer")).isEqualTo(2);
+  }
+
   // ---- 고치기(SET-4c·4d) ----
 
   @Test

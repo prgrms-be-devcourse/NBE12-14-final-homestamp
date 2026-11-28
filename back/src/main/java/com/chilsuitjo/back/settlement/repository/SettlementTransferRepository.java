@@ -14,6 +14,9 @@ public interface SettlementTransferRepository extends JpaRepository<SettlementTr
   /** 그 호실의 송금. 다른 호실의 ID면 비어 있다(ROOM-2a). */
   Optional<SettlementTransfer> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
 
+  /** 이 송금에 받은 기록이 이미 묶였나(같은 송금에는 받은 기록 하나만, 06 SET-4e). */
+  boolean existsBySameAsTransferId(UUID sameAsTransferId);
+
   /** 정산의 송금, 기록한 순서대로. */
   List<SettlementTransfer> findBySettlementIdOrderByCreatedAtAscIdAsc(UUID settlementId);
 
