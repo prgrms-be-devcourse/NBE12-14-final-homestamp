@@ -94,6 +94,7 @@ public class TransferStateStore {
         row.getRecordedBySide(),
         AckState.valueOf(row.getResponse().name()),
         version.getNo(),
+        null,
         null);
   }
 
@@ -110,7 +111,8 @@ public class TransferStateStore {
   private TransferState load(ActionCommand command) {
     ActionTarget target = command.target();
     if (target == null) {
-      return TransferState.beforeRecord(sameAsOk(command));
+      Boolean sameAsOk = sameAsOk(command);
+      return TransferState.beforeRecord(sameAsOk, sameAsTaken(command, sameAsOk));
     }
     if (target.kind() != TargetKind.SETTLEMENT_TRANSFER) {
       throw new IllegalArgumentException("송금이 아닌 대상이에요: " + target);
@@ -136,6 +138,18 @@ public class TransferStateStore {
         .filter(t -> t.getDirection() == direction)
         .filter(t -> t.getRecordedBySide() == TransferState.sender(direction))
         .isPresent();
+  }
+
+  /**
+   * 묶으려는 송금에 받은 기록이 이미 묶였나(같은 송금에는 받은 기록 하나만, #451 리뷰). pipeline이 호실을 잠근 뒤 읽으므로 같은 송금에 두 요청이 겹쳐도
+   * 하나만 묶인다. 묶지 않거나 묶을 수 없는 송금이면 따로 보지 않는다.
+   */
+  private Boolean sameAsTaken(ActionCommand command, Boolean sameAsOk) {
+    if (!Boolean.TRUE.equals(sameAsOk)) {
+      return sameAsOk == null ? null : false;
+    }
+    return transfers.existsBySameAsTransferId(
+        UUID.fromString(command.payload().get(SAME_AS).toString()));
   }
 
   private SettlementTransfer row(ActionCommand command) {

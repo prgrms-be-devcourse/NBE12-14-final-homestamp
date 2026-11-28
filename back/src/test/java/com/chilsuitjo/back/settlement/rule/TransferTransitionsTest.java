@@ -64,6 +64,22 @@ class TransferTransitionsTest {
   }
 
   @Test
+  void 받은_기록이_이미_묶인_송금에_또_묶으면_INVALID_STATE() {
+    assertCode(
+        () ->
+            rules.apply(
+                TransferState.beforeRecord(true, true),
+                record(PartySide.TENANT, "REFUND", UUID.randomUUID())),
+        ErrorCode.INVALID_STATE);
+    // 재계산(요청할 때만 아는 값이 null)에서는 처음 요청 때 확인했다고 본다
+    assertThat(
+            rules
+                .apply(rules.initial(), record(PartySide.TENANT, "REFUND", UUID.randomUUID()))
+                .recordedBy())
+        .isEqualTo(PartySide.TENANT);
+  }
+
+  @Test
   void 이미_있는_송금을_다시_기록하면_INVALID_STATE() {
     assertCode(
         () -> rules.apply(recorded(), record(PartySide.LANDLORD, "REFUND", null)),

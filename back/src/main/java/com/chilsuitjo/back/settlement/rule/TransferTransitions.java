@@ -51,7 +51,8 @@ public class TransferTransitions implements Transitions<TransferState> {
 
   /**
    * 송금 기록(03 J). 보내는 측이 남기면 보낸 기록, 받는 측이 남기면 [받았어요(혼자)]다. 같은 송금으로 묶기({@code sameAsTransferId})는 받는
-   * 측만, 같은 정산·같은 방향의 보낸 쪽 기록에만 된다(SET-4e). 아니면 {@code VALIDATION_FAILED}다.
+   * 측만, 같은 정산·같은 방향의 보낸 쪽 기록에만 된다(SET-4e). 아니면 {@code VALIDATION_FAILED}다. 한 송금에는 받은 기록 하나만 묶고, 이미
+   * 묶였으면 {@code INVALID_STATE}다(받은 금액을 바꾸려면 묶은 기록을 고친다, #451 리뷰).
    */
   private static TransferState record(TransferState now, ActionEntry action) {
     if (now.exists()) {
@@ -66,7 +67,10 @@ public class TransferTransitions implements Transitions<TransferState> {
     if (in.sameAsTransferId() != null && (bySender || Boolean.FALSE.equals(now.sameAsOk()))) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
-    return new TransferState(in.direction(), action.actorSide(), AckState.PENDING, 1, null);
+    if (in.sameAsTransferId() != null && Boolean.TRUE.equals(now.sameAsTaken())) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    return new TransferState(in.direction(), action.actorSide(), AckState.PENDING, 1, null, null);
   }
 
   /**
