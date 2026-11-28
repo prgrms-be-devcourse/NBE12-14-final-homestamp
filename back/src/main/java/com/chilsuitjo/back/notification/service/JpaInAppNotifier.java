@@ -13,8 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * DB({@code state.in_app_notification})에 남기는 {@link InAppNotifier}. 원인 업무의 트랜잭션 안에서만 저장하고({@code
- * MANDATORY}), 저장이 실패하면 예외가 그대로 올라가 원인 업무도 함께 되돌아간다(#106, 지금은 번호 인증 해제 한 주제). 만료는 만든 시각 + {@code
- * notification.ttl}(06 0-1, 30일)이다.
+ * MANDATORY}), 저장이 실패하면 예외가 그대로 올라가 원인 업무도 함께 되돌아간다(#106. 지금 부르는 곳은 수리 사진 추가 `REPAIR_PHOTO_ADDED`
+ * 하나). 만료는 만든 시각 + {@code notification.ttl}(06 0-1, 30일)이다.
  */
 @Service
 public class JpaInAppNotifier implements InAppNotifier {
