@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,8 +46,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 저장(PostgreSQL)까지 띄워 본다. 제안을 SQL로 넣지 않고 API로 만든 뒤 동의까지 이어 본다.
  *
  * <p>기대값: 06 4-0(만드는 행동은 201 + 만든 ID만, 같은 키면 처음과 같은 응답 + {@code Idempotent-Replayed}), 06 4-6
- * {@code proposals} 줄, 03 E 표 "부담 제안"·"바꾸자는 새 제안", 03 1-3, decisions 2026-11-26(기다리는 안이 있으면 {@code
- * INVALID_STATE}).
+ * {@code proposals} 줄(본 안 {@code seenProposalId}), 03 E 표 "부담 제안"·"바꾸자는 새 제안"·"바꾸기(내 안)", 03 1-3,
+ * 06 MONEY-3f, decisions 2026-11-29(본 안이 지금 기다리는 안과 다르면 {@code NOT_CURRENT_PROPOSAL}, 상대 안이 기다리면
+ * {@code INVALID_STATE}).
  *
  * <p>응답 요청은 가짜({@code FakeWaitService})라 상태만 확인하고, 기준 금액은 가짜 지불 창구({@code FakePaymentService})에 적어
  * 둔다. pipeline이 바깥 트랜잭션을 거절해서 {@code @Transactional}로 되돌리지 않는다. 테스트마다 새 호실을 만든다.
@@ -232,23 +234,243 @@ class RepairProposalApiTest {
   }
 
   @Test
-  void 기다리는_안이_있으면_내_안이든_상대_안이든_INVALID_STATE() throws Exception {
+  void 기다리는_안이_있는데_본_안_없이_제안하면_누구든_NOT_CURRENT_PROPOSAL() throws Exception {
+    // 06 4-6 proposals: 화면이 본 기다리는 안(seenProposalId)이 지금과 다르면 NOT_CURRENT_PROPOSAL(03 1-3)
     payments.seedConfirmedTotal(room, repair, 82_000);
     UUID waiting = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
 
     propose(tenant, "p2", split(82_000, 0))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
     propose(landlord, "p3", split(50_000, 32_000))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
 
     assertThat(countProposals()).isEqualTo(1);
     assertThat(caseRow()).containsEntry("current_proposal_id", waiting);
   }
 
   @Test
-  void 두_측이_동시에_첫_제안을_보내면_먼저_저장된_것만_남고_뒤_것은_INVALID_STATE() throws Exception {
+  void 상대_안이_기다리는_중이면_그_안을_보고_제안해도_아직_INVALID_STATE() throws Exception {
+    // 역제안을 제안 경로로 합칠지는 #224에서 정한다(06 4-6 proposals, decisions 2026-11-29)
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID waiting = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+
+    propose(tenant, "p2", seen(split(82_000, 0), waiting))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+    assertThat(countProposals()).isEqualTo(1);
+    assertThat(caseRow()).containsEntry("current_proposal_id", waiting);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.WAITING);
+  }
+
+  @Test
+  void 기다리는_안이_없는데_본_안을_보내면_NOT_CURRENT_PROPOSAL() throws Exception {
+    // 화면이 본 안이 그사이 동의·철회·금액 변경으로 끝났다
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID first = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+    agree(first, tenant, "a1").andExpect(status().isOk());
+
+    propose(landlord, "p2", seen(split(50_000, 32_000), first))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
+
+    assertThat(countProposals()).isEqualTo(1);
+    assertThat(caseRow()).containsEntry("money_status", "AGREED");
+    assertThat(caseRow().get("current_proposal_id")).isNull();
+  }
+
+  // ---- [바꾸기]: 기다리는 안이 내 안일 때 그 안을 본 채로 낸 제안(06 MONEY-3f) ----
+
+  @Test
+  void MONEY_3f_답하기_전에_내_안을_바꾸면_새_안이_기다리고_회차와_요청은_그대로다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+
+    UUID after =
+        idOf(
+            propose(landlord, "p2", seen(split(60_000, 22_000), before))
+                .andExpect(status().isCreated())
+                .andExpect(header().doesNotExist(RepairController.REPLAYED))
+                .andReturn());
+
+    assertThat(after).isNotEqualTo(before);
+    assertThat(caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", after);
+    assertThat(caseRow().get("agreed_proposal_id")).isNull();
+    assertThat(proposalRow(after))
+        .containsEntry("replaces_id", before)
+        .containsEntry("proposed_by_side", "LANDLORD")
+        .containsEntry("round", 1);
+    assertThat(proposalRow(after).get("counter_of_id")).isNull();
+    assertThat(lines(after))
+        .containsExactlyInAnyOrder(
+            Map.of("line_kind", "LANDLORD", "amount", 60_000L),
+            Map.of("line_kind", "TENANT", "amount", 22_000L));
+    // 이전 안은 B 행이라 그대로 남는다(05 proposal ②)
+    assertThat(lines(before)).containsExactly(Map.of("line_kind", "LANDLORD", "amount", 82_000L));
+    assertThat(countProposals()).isEqualTo(2);
+    assertThat(action(after, "PROPOSE")).containsEntry("actor_side", "LANDLORD");
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.WAITING);
+  }
+
+  @Test
+  void MONEY_3f_미확인이_된_내_안을_바꾸면_같은_요청이_다시_기다림이_된다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+    waits.markUnconfirmed(agendaRequest(), RequestKind.PROPOSAL);
+
+    UUID after =
+        idOf(
+            propose(landlord, "p2", seen(split(60_000, 22_000), before))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", after);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.WAITING);
+  }
+
+  @Test
+  void MONEY_3f_합의_뒤_바꾸자는_안을_바꿔도_합의는_그대로다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID agreed = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+    agree(agreed, tenant, "a1").andExpect(status().isOk());
+    UUID change = idOf(propose(tenant, "p2", split(50_000, 32_000)).andReturn());
+
+    UUID changedAgain =
+        idOf(
+            propose(tenant, "p3", seen(split(40_000, 42_000), change))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", agreed)
+        .containsEntry("current_proposal_id", changedAgain);
+    assertThat(proposalRow(changedAgain))
+        .containsEntry("replaces_id", change)
+        .containsEntry("round", 2);
+  }
+
+  @Test
+  void MONEY_3f_같은_내용으로_바꿔도_받는다() throws Exception {
+    // decisions 2026-11-29: 줄이 이전 안과 같아도 받는다
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID before = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+
+    UUID after =
+        idOf(
+            propose(landlord, "p2", seen(split(60_000, 22_000), before))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", after);
+    assertThat(proposalRow(after)).containsEntry("replaces_id", before);
+  }
+
+  @Test
+  void MONEY_3f_줄_안을_비용_없음으로_바꿀_수_있다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+
+    UUID after =
+        idOf(
+            propose(landlord, "p2", seen("{\"lines\":[],\"noCost\":true}", before))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(proposalRow(after))
+        .containsEntry("no_cost", true)
+        .containsEntry("replaces_id", before);
+    assertThat(lines(after)).isEmpty();
+    assertThat(caseRow()).containsEntry("money_status", "PENDING");
+  }
+
+  @Test
+  void MONEY_3f_이미_바꾼_지난_안을_보고_또_바꾸면_NOT_CURRENT_PROPOSAL() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID first = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+    UUID second = idOf(propose(landlord, "p2", seen(split(60_000, 22_000), first)).andReturn());
+
+    propose(landlord, "p3", seen(split(50_000, 32_000), first))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", second);
+    assertThat(countProposals()).isEqualTo(2);
+  }
+
+  @Test
+  void MONEY_3f_상대가_먼저_동의했으면_늦게_온_바꾸기는_NOT_CURRENT_PROPOSAL() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID first = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+    agree(first, tenant, "a1").andExpect(status().isOk());
+
+    propose(landlord, "p2", seen(split(60_000, 22_000), first))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
+
+    assertThat(caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", first);
+    assertThat(countProposals()).isEqualTo(1);
+  }
+
+  @Test
+  @Tag("invariant-02")
+  void MONEY_3f_바꾼_뒤_지난_안에_동의하면_NOT_CURRENT_PROPOSAL이고_새_안에_동의해야_합의된다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID first = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+    UUID second = idOf(propose(landlord, "p2", seen(split(60_000, 22_000), first)).andReturn());
+
+    agree(first, tenant, "a1")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
+    agree(second, tenant, "a2").andExpect(status().isOk());
+
+    assertThat(caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", second);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.ANSWERED);
+  }
+
+  @Test
+  void MONEY_3f_바꾸는_안도_합이_다르면_SUM_MISMATCH이고_기다리는_안은_그대로다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+
+    propose(landlord, "p2", seen(split(60_000, 20_000), before))
+        .andExpect(status().is(422))
+        .andExpect(jsonPath("$.code").value("SUM_MISMATCH"));
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", before);
+    assertThat(countProposals()).isEqualTo(1);
+  }
+
+  @Test
+  void MONEY_3f_같은_키로_바꾸기를_다시_보내면_처음_ID를_돌려주고_더_만들지_않는다() throws Exception {
+    payments.seedConfirmedTotal(room, repair, 82_000);
+    UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
+    UUID after = idOf(propose(landlord, "same", seen(split(60_000, 22_000), before)).andReturn());
+
+    propose(landlord, "same", seen(split(60_000, 22_000), before))
+        .andExpect(status().isCreated())
+        .andExpect(header().string(RepairController.REPLAYED, "true"))
+        .andExpect(jsonPath("$.id").value(after.toString()));
+
+    assertThat(countProposals()).isEqualTo(2);
+    assertThat(countActions("PROPOSE")).isEqualTo(2);
+    assertThat(caseRow()).containsEntry("current_proposal_id", after);
+  }
+
+  @Test
+  void 두_측이_동시에_첫_제안을_보내면_먼저_저장된_것만_남고_뒤_것은_409() throws Exception {
     payments.seedConfirmedTotal(room, repair, 82_000);
     CountDownLatch release = holdRoomLock();
 
@@ -432,6 +654,11 @@ class RepairProposalApiTest {
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"reason\":\"" + reason + "\"}"));
+  }
+
+  /** 본문에 화면이 본 기다리는 안({@code seenProposalId}, 06 4-6)을 더한다. */
+  private static String seen(String body, UUID seenProposalId) {
+    return body.substring(0, body.length() - 1) + ",\"seenProposalId\":\"" + seenProposalId + "\"}";
   }
 
   /** 집주인·세입자 줄로 나눈 안. 0원 줄은 넣지 않는다. */

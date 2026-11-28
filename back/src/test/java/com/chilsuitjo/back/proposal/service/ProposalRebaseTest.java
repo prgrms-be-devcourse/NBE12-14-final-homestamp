@@ -1,0 +1,293 @@
+package com.chilsuitjo.back.proposal.service;
+
+import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.noCost;
+import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.seen;
+import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.split;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.service.ActionRequestContext;
+import com.chilsuitjo.back.action.service.RequestContextTestSupport;
+import com.chilsuitjo.back.global.common.ClosedReason;
+import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
+import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestStatus;
+import com.chilsuitjo.back.notification.service.FakeWaitService;
+import com.chilsuitjo.back.payment.service.FakePaymentService;
+import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 바탕 금액이 같이 확인돼 바뀔 때의 {@code ProposalService.rebase}(06 MONEY-3b·3e). 부르는 리스너({@code
+ * PaymentAmountConfirmed}를 듣는 repair)는 #468 뒤라 여기서는 가짜 지불 창구에 새 확인된 합을 적고 바로 부른다(rebase는 금액을 받지 않고
+ * head 저장소가 읽은 합과 비교함). 원인 행동({@code RESPOND_AMOUNT} 등)의 트랜잭션·행동 시각 안에서만 불리므로 테스트도 트랜잭션과 행동 시각 창구를
+ * 열고 부른다.
+ *
+ * <p>기대값: 06 3장 MONEY-3b·3e, 03 1-2 "합의가 풀리는 유일한 경우"·"합의 대기", 03 E "(자동) 지불 합계 변경", 05 {@code
+ * proposal} ④, decisions 2026-11-17(행동으로 남기지 않음)·2026-11-24(금액이 그대로여도 불림)·2026-11-29.
+ *
+ * <p>앞 상태는 실제 API(제안·동의)로 만든다. 응답 요청은 가짜({@code FakeWaitService})다.
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class ProposalRebaseTest {
+
+  private static final Instant AT = Instant.parse("2026-11-29T00:00:00Z");
+
+  @Autowired private MockMvc mvc;
+  @Autowired private JdbcTemplate jdbc;
+  @Autowired private FakeWaitService waits;
+  @Autowired private FakePaymentService payments;
+  @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private ProposalService proposals;
+  @Autowired private ActionRequestContext requestContext;
+
+  private MoneyAgendaFixture f;
+
+  @BeforeEach
+  void setUp() {
+    f = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
+    payments.seedConfirmedTotal(f.room, f.repair, 82_000);
+  }
+
+  @Test
+  void MONEY_3b_합의한_금액과_다른_금액이_같이_확인되면_합의가_풀려_미정이_된다() throws Exception {
+    UUID agreed = agreedOn(split(82_000, 0));
+    long actionsBefore = f.countActions();
+
+    rebase(92_000);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    // 이전 합의는 제안 행과 AGREE 행동으로 참고로 남는다(05 ④)
+    assertThat(f.proposalRow(agreed)).containsEntry("id", agreed);
+    assertThat(f.actions(agreed, "AGREE")).hasSize(1);
+    // rebase는 행동으로 남기지 않는다(decisions 2026-11-17)
+    assertThat(f.countActions()).isEqualTo(actionsBefore);
+  }
+
+  @Test
+  void 합의한_금액과_같은_금액이면_아무것도_바꾸지_않는다() throws Exception {
+    // PaymentAmountConfirmed는 금액이 그대로여도 늘 나온다(decisions 2026-11-24)
+    UUID agreed = agreedOn(split(60_000, 22_000));
+
+    rebase(82_000);
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", agreed);
+  }
+
+  @Test
+  void MONEY_3b_비용_없음으로_합의한_안건은_금액이_바뀌어도_풀리지_않는다() throws Exception {
+    UUID agreed = agreedOn(noCost());
+
+    rebase(92_000);
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "NO_COST")
+        .containsEntry("agreed_proposal_id", agreed);
+  }
+
+  @Test
+  void MONEY_3e_합의_뒤_기다리던_바꾸자는_안은_금액이_바뀌어_닫히고_재통지가_멈춘다() throws Exception {
+    agreedOn(split(82_000, 0));
+    UUID change = f.proposed(f.tenant, "c1", split(50_000, 32_000));
+
+    rebase(92_000);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(f.proposalRow(change)).containsEntry("id", change);
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.AMOUNT_CHANGED);
+  }
+
+  @Test
+  void MONEY_3e_합의_전_기다리던_안도_합이_다르면_닫히고_미정이_된다() throws Exception {
+    // 합의 대기이면 기다리는 안이 있다(03 1-2): 합의도 기다리는 안도 없으면 미정
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+
+    rebase(92_000);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.AMOUNT_CHANGED);
+  }
+
+  @Test
+  void 미확인이_된_기다리던_안도_금액이_바뀌면_닫힌다() throws Exception {
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    waits.markUnconfirmed(f.agendaRequest(), RequestKind.PROPOSAL);
+
+    rebase(92_000);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.CLOSED);
+  }
+
+  @Test
+  void 합의_금액은_그대로이고_바꾸자는_안의_합만_다르면_그_안만_닫는다() throws Exception {
+    // 합의(82,000)는 새 합과 맞고 기다리는 바꾸자는 안(92,000)만 맞지 않는 경우(05 ④ "맞지 않는 안을 모두 내린다")
+    UUID agreed = agreedOn(split(82_000, 0));
+    UUID change = insertWaitingChange(agreed, 92_000);
+
+    rebase(82_000);
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", agreed);
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(f.proposalRow(change)).containsEntry("id", change);
+    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.AMOUNT_CHANGED);
+  }
+
+  @Test
+  void 합의가_풀려도_비용_없음을_기다리는_안은_남아_합의_대기다() throws Exception {
+    agreedOn(split(82_000, 0));
+    UUID change = f.proposed(f.tenant, "c1", noCost());
+
+    rebase(92_000);
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", change);
+    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.WAITING);
+  }
+
+  @Test
+  void 비용_없음_합의는_두고_합이_다른_바꾸자는_안만_닫는다() throws Exception {
+    UUID agreed = agreedOn(noCost());
+    f.proposed(f.tenant, "c1", split(82_000, 0));
+
+    rebase(92_000);
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "NO_COST")
+        .containsEntry("agreed_proposal_id", agreed);
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.CLOSED);
+  }
+
+  @Test
+  void 안이_없거나_이견이면_아무것도_바꾸지_않는다() throws Exception {
+    rebase(92_000);
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+
+    payments.seedConfirmedTotal(f.room, f.repair, 92_000);
+    UUID p = f.proposed(f.landlord, "p1", split(92_000, 0));
+    f.dispute(p, f.tenant, "d1", "달라요").andExpect(status().isOk());
+
+    rebase(100_000);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "DISPUTE");
+  }
+
+  @Test
+  void 금액이_바뀌어_풀린_뒤에는_새_금액으로_누구든_다시_제안한다() throws Exception {
+    agreedOn(split(82_000, 0));
+    rebase(92_000);
+
+    UUID next = f.proposed(f.tenant, "p2", split(46_000, 46_000));
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", next);
+    assertThat(f.proposalRow(next)).containsEntry("round", 2);
+  }
+
+  @Test
+  void 금액이_바뀌어_닫힌_안은_거두거나_바꿀_수_없다() throws Exception {
+    UUID waiting = f.proposed(f.landlord, "p1", split(82_000, 0));
+    rebase(92_000);
+
+    f.withdraw(waiting, f.landlord, "w1").andExpect(status().isConflict());
+    f.propose(f.landlord, "p2", seen(split(92_000, 0), waiting)).andExpect(status().isConflict());
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+  }
+
+  /** 집주인이 낸 안에 세입자가 동의한 상태. */
+  private UUID agreedOn(String body) throws Exception {
+    UUID proposal = f.proposed(f.landlord, "a-p", body);
+    f.agree(proposal, f.tenant, "a-a").andExpect(status().isOk());
+    return proposal;
+  }
+
+  /** 확인된 합을 바꾸고 rebase를 부른다(리스너가 하는 일). */
+  private void rebase(long newTotal) {
+    payments.seedConfirmedTotal(f.room, f.repair, newTotal);
+    RequestContextTestSupport.within(
+        requestContext,
+        AT,
+        () ->
+            new TransactionTemplate(transactionManager)
+                .execute(tx -> {
+                  proposals.rebase(f.room, f.agenda());
+                  return null;
+                }));
+  }
+
+  /**
+   * 합의가 있는 안건에 세입자가 낸 바꾸자는 안을 행으로 넣고 head와 응답 요청을 그 모양으로 둔다. API로는 "합의 금액과 다른 합의 기다리는 안"을 만들 수
+   * 없어서(제안할 때 합을 검사함) 이 경우만 행으로 만든다.
+   */
+  private UUID insertWaitingChange(UUID agreed, long amount) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO record.proposal
+          (id, room_record_id, repair_case_id, proposed_by_side, round, created_at)
+        VALUES (?, ?, ?, 'TENANT', 2, CURRENT_TIMESTAMP)
+        """,
+        id,
+        f.room,
+        f.repair);
+    jdbc.update(
+        """
+        INSERT INTO record.proposal_line
+          (id, room_record_id, proposal_id, line_kind, amount, created_at)
+        VALUES (?, ?, ?, 'LANDLORD', ?, CURRENT_TIMESTAMP)
+        """,
+        UUID.randomUUID(),
+        f.room,
+        id,
+        amount);
+    jdbc.update(
+        "UPDATE state.repair_case SET current_proposal_id = ? WHERE id = ? AND agreed_proposal_id = ?",
+        id,
+        f.repair,
+        agreed);
+    waits.open(
+        new OpenRequestCommand(f.room, RequestKind.PROPOSAL, f.agendaRequest(), PartySide.TENANT));
+    return id;
+  }
+}

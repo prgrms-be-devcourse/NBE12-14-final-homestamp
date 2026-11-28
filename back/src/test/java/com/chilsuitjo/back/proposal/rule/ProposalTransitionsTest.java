@@ -18,10 +18,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * 돈 안건 동의·이견 규칙(03 1-2·E, 06 MONEY-3). 순수 함수라 pipeline 없이 부른다(안내서 5-1).
+ * 돈 안건 제안·동의·이견·철회 규칙(03 1-2·E, 06 MONEY-3). 순수 함수라 pipeline 없이 부른다(안내서 5-1).
  *
- * <p>기대값: 06 3장 MONEY-3a·3c, 06 4-6 {@code /api/proposals/{id}/agree}·{@code /dispute} 오류 칸, 03 2장
- * E 상태 그림, 03 1-2 "합의 뒤 새 제안", 03 5장 불변식 2, decisions 2026-11-19(이견 사유 필수).
+ * <p>기대값: 06 3장 MONEY-3a·3c·3f·3g, 06 4-6 {@code proposals}·{@code
+ * /api/proposals/{id}/agree}·{@code /dispute}·{@code /withdraw} 오류 칸, 03 2장 E 상태 그림, 03 1-2 "합의 뒤 새
+ * 제안"·"철회"·"합의 대기", 03 5장 불변식 2, decisions 2026-11-19(이견 사유 필수)·2026-11-29(본 안, 철회, 합의 대기이면 기다리는 안이
+ * 있다).
  */
 class ProposalTransitionsTest {
 
@@ -249,8 +251,8 @@ class ProposalTransitionsTest {
 
   @Test
   void 금액이_바뀌어_합의가_풀린_뒤에는_새_제안을_받는다() {
-    // rebase는 기다리는 안·합의를 비우고 합의 대기로 둔다(05 2-4 ④)
-    ProposalState now = proposing(AgendaStatus.PENDING, null, 92_000L, 92_000, false);
+    // rebase는 맞지 않는 안을 내리고, 합의도 기다리는 안도 없으면 미정이다(05 2-4 ④, 03 1-2 "합의 대기")
+    ProposalState now = proposing(AgendaStatus.NONE, null, 92_000L, 92_000, false);
 
     ProposalState next = rules.apply(now, propose(PartySide.LANDLORD));
 
@@ -275,7 +277,8 @@ class ProposalTransitionsTest {
   }
 
   @Test
-  void 기다리는_안이_있으면_내_안이든_상대_안이든_INVALID_STATE() {
+  void 기다리는_안이_있는데_본_안_없이_제안하면_누구든_NOT_CURRENT_PROPOSAL() {
+    // Draft(합계, 비용 없음)는 본 안(seenProposalId)이 없는 제안이다(decisions 2026-11-29)
     UUID waiting = UUID.randomUUID();
     ProposalState now =
         new ProposalState(
@@ -283,13 +286,13 @@ class ProposalTransitionsTest {
             new ProposalState.Waiting(waiting, PartySide.LANDLORD, 82_000, false),
             new ProposalState.Draft(82_000, false));
 
-    // 내 안 바꾸기·역제안은 #224 다음 PR(decisions 2026-11-26)
-    assertError(() -> rules.apply(now, propose(PartySide.LANDLORD)), ErrorCode.INVALID_STATE);
-    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.INVALID_STATE);
+    assertError(
+        () -> rules.apply(now, propose(PartySide.LANDLORD)), ErrorCode.NOT_CURRENT_PROPOSAL);
+    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.NOT_CURRENT_PROPOSAL);
   }
 
   @Test
-  void 기다리는_안이_있으면_합계보다_먼저_INVALID_STATE() {
+  void 본_안이_지금과_다르면_합계보다_먼저_NOT_CURRENT_PROPOSAL() {
     UUID waiting = UUID.randomUUID();
     ProposalState now =
         new ProposalState(
@@ -297,7 +300,322 @@ class ProposalTransitionsTest {
             new ProposalState.Waiting(waiting, PartySide.LANDLORD, 82_000, false),
             new ProposalState.Draft(1, false));
 
+    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.NOT_CURRENT_PROPOSAL);
+  }
+
+  // ---- 철회(WITHDRAW): 03 1-2 "철회"·"합의 대기", 03 E "제안 철회", 06 MONEY-3g ----
+
+  @Test
+  void 합의_전_내_안을_거두면_미정이_되고_기다리는_안이_비워진다() {
+    UUID proposal = UUID.randomUUID();
+    ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 82_000, false, null, 82_000L);
+
+    ProposalState next = rules.apply(now, withdraw(PartySide.LANDLORD, proposal));
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 82_000L));
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void 합의_뒤_바꾸자는_안을_거두면_합의는_그대로다() {
+    UUID agreed = UUID.randomUUID();
+    UUID change = UUID.randomUUID();
+    ProposalState now = waitingFor(change, PartySide.TENANT, 82_000, false, agreed, 82_000L);
+
+    ProposalState next = rules.apply(now, withdraw(PartySide.TENANT, change));
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.AGREED, null, agreed, 82_000L));
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void 비용_없음으로_합의한_뒤_바꾸자는_안을_거두면_비용_없음_그대로다() {
+    UUID agreed = UUID.randomUUID();
+    UUID change = UUID.randomUUID();
+    ProposalState now =
+        new ProposalState(
+            new AgendaState(ROOM, AGENDA, AgendaStatus.NO_COST, change, agreed, 82_000L),
+            new ProposalState.Waiting(change, PartySide.LANDLORD, 82_000, false));
+
+    ProposalState next = rules.apply(now, withdraw(PartySide.LANDLORD, change));
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NO_COST, null, agreed, 82_000L));
+  }
+
+  @Test
+  void 상대_안은_거둘_수_없다() {
+    UUID proposal = UUID.randomUUID();
+    ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 82_000, false, null, 82_000L);
+
+    assertError(
+        () -> rules.apply(now, withdraw(PartySide.TENANT, proposal)),
+        ErrorCode.NOT_COUNTERPART_SIDE);
+  }
+
+  @Test
+  void 기다리는_안이_아닌_제안은_측보다_먼저_NOT_CURRENT_PROPOSAL() {
+    UUID waiting = UUID.randomUUID();
+    ProposalState now = waitingFor(waiting, PartySide.LANDLORD, 82_000, false, null, 82_000L);
+
+    assertError(
+        () -> rules.apply(now, withdraw(PartySide.TENANT, UUID.randomUUID())),
+        ErrorCode.NOT_CURRENT_PROPOSAL);
+    assertError(
+        () -> rules.apply(now, withdraw(PartySide.LANDLORD, UUID.randomUUID())),
+        ErrorCode.NOT_CURRENT_PROPOSAL);
+  }
+
+  @Test
+  void 기다리는_안이_없으면_거둘_안이_없다() {
+    for (AgendaStatus status :
+        new AgendaStatus[] {AgendaStatus.NONE, AgendaStatus.DISPUTE, AgendaStatus.AGREED}) {
+      UUID agreed = status == AgendaStatus.AGREED ? UUID.randomUUID() : null;
+      ProposalState now =
+          new ProposalState(new AgendaState(ROOM, AGENDA, status, null, agreed, 82_000L), null);
+
+      assertError(
+          () -> rules.apply(now, withdraw(PartySide.LANDLORD, UUID.randomUUID())),
+          ErrorCode.NOT_CURRENT_PROPOSAL);
+    }
+  }
+
+  // ---- [바꾸기]: 본 안이 지금 기다리는 내 안(06 MONEY-3f, decisions 2026-11-29) ----
+
+  @Test
+  void MONEY_3f_기다리는_내_안을_보고_제안하면_바꾸기이고_상태는_그대로다() {
+    UUID mine = UUID.randomUUID();
+    ProposalState now = replacing(mine, PartySide.LANDLORD, null, 82_000, mine);
+
+    ProposalState next = rules.apply(now, propose(PartySide.LANDLORD));
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.PENDING, null, null, 82_000L));
+    assertThat(next.draft().replacesId()).isEqualTo(mine);
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void MONEY_3f_합의_뒤_바꾸자는_안을_바꿔도_합의는_그대로다() {
+    UUID agreed = UUID.randomUUID();
+    UUID change = UUID.randomUUID();
+    ProposalState now = replacing(change, PartySide.TENANT, agreed, 82_000, change);
+
+    ProposalState next = rules.apply(now, propose(PartySide.TENANT));
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.AGREED, null, agreed, 82_000L));
+    assertThat(next.draft().replacesId()).isEqualTo(change);
+  }
+
+  @Test
+  void 새_제안은_바꾼_안이_없다() {
+    ProposalState now = proposing(AgendaStatus.NONE, null, 82_000L, 82_000, false);
+
+    ProposalState next = rules.apply(now, propose(PartySide.LANDLORD));
+
+    assertThat(next.draft().replacesId()).isNull();
+  }
+
+  @Test
+  void 상대_안을_보고_제안하면_아직_INVALID_STATE() {
+    UUID theirs = UUID.randomUUID();
+    ProposalState now = replacing(theirs, PartySide.LANDLORD, null, 82_000, theirs);
+
     assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.INVALID_STATE);
+  }
+
+  @Test
+  void 상대_안이면_합계보다_먼저_INVALID_STATE() {
+    UUID theirs = UUID.randomUUID();
+    ProposalState now = replacing(theirs, PartySide.LANDLORD, null, 1, theirs);
+
+    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.INVALID_STATE);
+  }
+
+  @Test
+  void 바꾸는_안도_합이_다르면_SUM_MISMATCH() {
+    UUID mine = UUID.randomUUID();
+    ProposalState now = replacing(mine, PartySide.LANDLORD, null, 80_000, mine);
+
+    assertError(() -> rules.apply(now, propose(PartySide.LANDLORD)), ErrorCode.SUM_MISMATCH);
+  }
+
+  @Test
+  void 기다리는_안이_없는데_본_안이_있으면_NOT_CURRENT_PROPOSAL() {
+    ProposalState now =
+        new ProposalState(
+            new AgendaState(ROOM, AGENDA, AgendaStatus.AGREED, null, UUID.randomUUID(), 82_000L),
+            null,
+            new ProposalState.Draft(82_000, false, UUID.randomUUID()));
+
+    assertError(
+        () -> rules.apply(now, propose(PartySide.LANDLORD)), ErrorCode.NOT_CURRENT_PROPOSAL);
+  }
+
+  // ---- 바탕 금액이 바뀜(rebase): 06 MONEY-3b·3e, 03 1-2 "합의가 풀리는 유일한 경우"·"합의 대기" ----
+
+  @Test
+  void MONEY_3b_합의한_안의_합이_새_금액과_다르면_합의가_풀려_미정이다() {
+    UUID agreed = UUID.randomUUID();
+    ProposalState now = rebasing(AgendaStatus.AGREED, 92_000L, agreedOf(agreed, 82_000), null);
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 92_000L));
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void 합이_그대로면_받은_head를_그대로_돌려준다() {
+    UUID agreed = UUID.randomUUID();
+    UUID change = UUID.randomUUID();
+    ProposalState.Waiting waiting =
+        new ProposalState.Waiting(change, PartySide.TENANT, 82_000, false);
+    ProposalState now = rebasing(AgendaStatus.AGREED, 82_000L, agreedOf(agreed, 82_000), waiting);
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head()).isEqualTo(now.head());
+    assertThat(next.waiting()).isEqualTo(waiting);
+  }
+
+  @Test
+  void MONEY_3e_합의_전_기다리던_안의_합이_다르면_닫히고_미정이다() {
+    UUID proposal = UUID.randomUUID();
+    ProposalState now =
+        rebasing(
+            AgendaStatus.PENDING,
+            92_000L,
+            null,
+            new ProposalState.Waiting(proposal, PartySide.LANDLORD, 82_000, false));
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 92_000L));
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void MONEY_3e_합의가_풀리면_합이_다른_바꾸자는_안도_닫힌다() {
+    UUID agreed = UUID.randomUUID();
+    ProposalState now =
+        rebasing(
+            AgendaStatus.AGREED,
+            92_000L,
+            agreedOf(agreed, 82_000),
+            new ProposalState.Waiting(UUID.randomUUID(), PartySide.TENANT, 82_000, false));
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 92_000L));
+  }
+
+  @Test
+  void 합의는_맞고_바꾸자는_안만_다르면_그_안만_닫는다() {
+    UUID agreed = UUID.randomUUID();
+    ProposalState now =
+        rebasing(
+            AgendaStatus.AGREED,
+            82_000L,
+            agreedOf(agreed, 82_000),
+            new ProposalState.Waiting(UUID.randomUUID(), PartySide.TENANT, 92_000, false));
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.AGREED, null, agreed, 82_000L));
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void 비용_없음_합의는_금액이_바뀌어도_풀리지_않는다() {
+    UUID agreed = UUID.randomUUID();
+    ProposalState now =
+        rebasing(AgendaStatus.NO_COST, 92_000L, new ProposalState.Agreed(agreed, 0, true), null);
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NO_COST, null, agreed, 92_000L));
+  }
+
+  @Test
+  void 합의가_풀려도_비용_없음을_기다리는_안은_남아_합의_대기다() {
+    UUID agreed = UUID.randomUUID();
+    UUID change = UUID.randomUUID();
+    ProposalState.Waiting waiting = new ProposalState.Waiting(change, PartySide.TENANT, 0, true);
+    ProposalState now = rebasing(AgendaStatus.AGREED, 92_000L, agreedOf(agreed, 82_000), waiting);
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.PENDING, change, null, 92_000L));
+    assertThat(next.waiting()).isEqualTo(waiting);
+  }
+
+  @Test
+  void 안이_없는_미정과_이견은_그대로다() {
+    for (AgendaStatus status : new AgendaStatus[] {AgendaStatus.NONE, AgendaStatus.DISPUTE}) {
+      ProposalState now = rebasing(status, 92_000L, null, null);
+
+      assertThat(rules.rebase(now).head()).isEqualTo(now.head());
+    }
+  }
+
+  @Test
+  void 합의가_있는데_그_요약_없이_부르면_코드_버그다() {
+    ProposalState now =
+        new ProposalState(
+            new AgendaState(ROOM, AGENDA, AgendaStatus.AGREED, null, UUID.randomUUID(), 92_000L),
+            null);
+
+    assertThatThrownBy(() -> rules.rebase(now)).isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void 기준_금액이_없는_안건은_rebase하지_않는다() {
+    ProposalState now = rebasing(AgendaStatus.NONE, null, null, null);
+
+    assertThatThrownBy(() -> rules.rebase(now)).isInstanceOf(IllegalStateException.class);
+  }
+
+  /** 바탕 금액이 바뀐 안건. 합의한 안이 있으면 head와 요약에 함께 둔다({@code loadForRebase}와 같음). */
+  private static ProposalState rebasing(
+      AgendaStatus status,
+      Long requiredTotal,
+      ProposalState.Agreed agreed,
+      ProposalState.Waiting waiting) {
+    return new ProposalState(
+        new AgendaState(
+            ROOM,
+            AGENDA,
+            status,
+            waiting == null ? null : waiting.id(),
+            agreed == null ? null : agreed.id(),
+            requiredTotal),
+        waiting,
+        null,
+        agreed);
+  }
+
+  private static ProposalState.Agreed agreedOf(UUID id, long total) {
+    return new ProposalState.Agreed(id, total, false);
+  }
+
+  /** 기준 금액 82,000인 안건에서 {@code waiting}이 기다리는 중에 그 안을 본 채로 이 합계로 제안하는 중. */
+  private static ProposalState replacing(
+      UUID waiting, PartySide proposedBy, UUID agreed, long total, UUID seen) {
+    AgendaStatus status = agreed == null ? AgendaStatus.PENDING : AgendaStatus.AGREED;
+    return new ProposalState(
+        new AgendaState(ROOM, AGENDA, status, waiting, agreed, 82_000L),
+        new ProposalState.Waiting(waiting, proposedBy, 82_000, false),
+        new ProposalState.Draft(total, false, seen));
   }
 
   /** 기다리는 안이 없는 안건에 이 내용으로 제안하는 중. */
@@ -344,6 +662,11 @@ class ProposalTransitionsTest {
 
   private static ActionEntry agree(PartySide side, UUID proposal) {
     return entry(ActionType.AGREE, side, proposal, null);
+  }
+
+  /** 낸 쪽이 답 전에 거둔다. 사유는 없다(06 4-6 {@code /withdraw} 본문 없음). */
+  private static ActionEntry withdraw(PartySide side, UUID proposal) {
+    return entry(ActionType.WITHDRAW, side, proposal, null);
   }
 
   /** 이견 사유는 행동 기록의 {@code reason}에 남는다(decisions 2026-11-19). */

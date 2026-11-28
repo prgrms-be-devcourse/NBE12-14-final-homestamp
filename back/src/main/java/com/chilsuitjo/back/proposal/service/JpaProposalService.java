@@ -14,7 +14,6 @@ import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
-import com.chilsuitjo.back.proposal.dto.AgendaResult;
 import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
@@ -39,13 +38,16 @@ import java.util.UUID;
 import java.util.function.BiPredicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 돈 안건 장치({@link ProposalService}). 행동은 {@link ActionPipeline}을 지나므로 여기에는 {@code @Transactional}을
- * 두지 않는다(09 3-1 트랜잭션 경계).
+ * 두지 않는다(09 3-1 트랜잭션 경계). 행동이 아닌 {@link #rebase}만 원인 행동의 트랜잭션을 요구한다({@code MANDATORY}, 새로 열지 않음).
  *
- * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, 수리비 부담만)·동의({@link #agree})·이견({@link #dispute})이
- * 있다. {@link #rebase}는 {@code null}을 돌려주고, 아직 부르는 곳이 없다.
+ * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, [바꾸기] 포함, 수리비 부담만)·동의({@link #agree})·이견({@link
+ * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이고, {@link #rebase}를
+ * 부르는 리스너는 #468 뒤에 붙인다.
  */
 @Service
 @RequiredArgsConstructor
@@ -65,16 +67,18 @@ public class JpaProposalService implements ProposalService {
   private final ActionReader actionReader;
   private final ProposalLineRepository lines;
 
-  /** 다시 쌓는 제안 행동. 다른 안·거둠·바꾸기는 그 기능을 만들 때 더한다({@link ProposalTransitions}와 같음). */
+  /** 다시 쌓는 제안 행동. 역제안은 그 기능을 만들 때 더한다({@link ProposalTransitions}와 같음). */
   private static final Set<ActionType> AGENDA_ACTIONS =
-      Set.of(ActionType.PROPOSE, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+      Set.of(
+          ActionType.PROPOSE, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL, ActionType.WITHDRAW);
 
   /**
    * {@inheritDoc}
    *
-   * <p>{@code ProposalStateStore}가 잠근 뒤 만드는 상태를 행동마다 똑같이 만든다: 제안이면 그 안의 합계·비용 없음을 {@code Draft}로
-   * 넘기고, 저장 때처럼 head의 기다리는 안을 그 안으로 채운다. 기준 금액은 null로 둬 합계 검사를 건너뛴다(그때 이미 통과한 행동이다). 부르는 쪽의 읽기 트랜잭션
-   * 안에서 돈다(클래스 설명대로 여기에는 두지 않음).
+   * <p>{@code ProposalStateStore}가 잠근 뒤 만드는 상태를 행동마다 똑같이 만든다: 제안이면 그 안의 합계·비용 없음과 본 안을 {@code
+   * Draft}로 넘기고, 저장 때처럼 head의 기다리는 안을 그 안으로 채운다. 본 안은 제안 행의 {@code replaces_id}다: 바꾸기면 바꾼 안, 새 제안이면
+   * 없다. 새 제안 앞에 기다리는 안이 남아 있으면 행동이 없는 일(금액이 바뀌어 닫힘)로 끝난 것이라 비우고 쌓는다. 기준 금액은 null로 둬 합계 검사를 건너뛴다(그때
+   * 이미 통과한 행동이다). 부르는 쪽의 읽기 트랜잭션 안에서 돈다(클래스 설명대로 여기에는 두지 않음).
    */
   @Override
   public AgendaStatus statusAsSeen(
@@ -103,11 +107,21 @@ public class JpaProposalService implements ProposalService {
       if (entry.type() == ActionType.PROPOSE) {
         Proposal proposal = byId.get(entry.target().id());
         long total = proposal.isNoCost() ? 0 : lines.sumAmount(proposal.getId());
+        UUID replacesId = proposal.getReplacesId();
+        if (replacesId == null && waiting != null) {
+          // 기다리던 안이 행동 없이(금액이 바뀌어) 닫힌 뒤의 새 제안이다(statusAsSeen 한계, ProposalService)
+          head =
+              new AgendaState(
+                  roomRecordId, agenda, head.status(), null, head.agreedProposalId(), null);
+          waiting = null;
+        }
         AgendaState next =
             rules
                 .apply(
                     new ProposalState(
-                        head, waiting, new ProposalState.Draft(total, proposal.isNoCost())),
+                        head,
+                        waiting,
+                        new ProposalState.Draft(total, proposal.isNoCost(), replacesId)),
                     entry)
                 .head();
         head =
@@ -122,7 +136,7 @@ public class JpaProposalService implements ProposalService {
             new ProposalState.Waiting(
                 proposal.getId(), proposal.getProposedBySide(), total, proposal.isNoCost());
       } else {
-        // 동의·이견은 기다림을 끝낸다(기다리는 안을 비움, ProposalTransitions 설명)
+        // 동의·이견·철회는 기다림을 끝낸다(기다리는 안을 비움, ProposalTransitions 설명)
         head = rules.apply(new ProposalState(head, waiting), entry).head();
         waiting = null;
       }
@@ -134,8 +148,8 @@ public class JpaProposalService implements ProposalService {
    * {@inheritDoc}
    *
    * <p>pipeline 전에 입력 모양을 본다({@link #checkShape}, 틀리면 {@code VALIDATION_FAILED}, 제3자 설명이 주민등록번호 형태면
-   * {@code RESIDENT_ID_BLOCKED}). 기다리는 안이 있는지·합계는 잠근 뒤 {@code ProposalTransitions}가 본다. 돌려주는 {@link
-   * ProposalResult#agenda()}는 {@code null}이다: 만드는 행동이라 응답은 만든 제안 ID만이다(06 4-0).
+   * {@code RESIDENT_ID_BLOCKED}). 본 안이 지금 안인지·바꾸기인지·합계는 잠근 뒤 {@code ProposalTransitions}가 본다. 돌려주는
+   * {@link ProposalResult#agenda()}는 {@code null}이다: 만드는 행동이라 응답은 만든 제안 ID만이다(06 4-0).
    */
   @Override
   public ProposalResult propose(
@@ -162,9 +176,21 @@ public class JpaProposalService implements ProposalService {
     return new ProposalResult(result.action().target().id(), null, result.action().replayed());
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>pipeline을 지나지 않으므로 잠금·트랜잭션은 원인 행동의 것을 쓴다. 트랜잭션이 없으면 {@code MANDATORY}가 거절한다(잠금 없이 head를 옮기지
+   * 않게). 읽기는 {@code ProposalStateStore.loadForRebase}, 판단은 {@code ProposalTransitions.rebase}, 쓰기는
+   * {@code ProposalStateStore.saveRebased}다.
+   */
   @Override
-  public AgendaResult rebase(UUID roomRecordId, AgendaRef agenda, long newRequiredTotal) {
-    return null;
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void rebase(UUID roomRecordId, AgendaRef agenda) {
+    if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
+      throw new IllegalStateException("아직 이 안건은 금액이 바뀌지 않아요: " + agenda.kind());
+    }
+    ProposalState now = stateStore.loadForRebase(roomRecordId, agenda);
+    stateStore.saveRebased(now, rules.rebase(now));
   }
 
   /**
@@ -175,7 +201,7 @@ public class JpaProposalService implements ProposalService {
    */
   @Override
   public ProposalResult agree(UUID proposalId, UUID memberId, String idempotencyKey) {
-    return answer(proposalId, memberId, idempotencyKey, ActionType.AGREE, null);
+    return onWaiting(proposalId, memberId, idempotencyKey, ActionType.AGREE, null);
   }
 
   /**
@@ -188,12 +214,24 @@ public class JpaProposalService implements ProposalService {
   public ProposalResult dispute(
       UUID proposalId, UUID memberId, String idempotencyKey, String reason) {
     ResidentIdGuard.check(reason);
-    return answer(
+    return onWaiting(
         proposalId, memberId, idempotencyKey, ActionType.DISPUTE_PROPOSAL, blankToNull(reason));
   }
 
-  /** 기다리는 안에 대한 상대의 답(동의·이견). 대상은 제안이고 새 기록을 만들지 않는다. */
-  private ProposalResult answer(
+  /**
+   * {@inheritDoc}
+   *
+   * <p>본문이 없다(06 4-6). 지금 안인지·낸 측인지는 잠근 뒤 {@code ProposalTransitions}가 본다. 나머지는 {@link #agree}와 같다.
+   */
+  @Override
+  public ProposalResult withdraw(UUID proposalId, UUID memberId, String idempotencyKey) {
+    return onWaiting(proposalId, memberId, idempotencyKey, ActionType.WITHDRAW, null);
+  }
+
+  /**
+   * 기다리는 안에 대한 행동(상대의 동의·이견, 낸 쪽의 철회). 대상은 제안이고 새 기록을 만들지 않는다. 누가 할 수 있는지는 행동마다 다르고 잠근 뒤 규칙이 본다.
+   */
+  private ProposalResult onWaiting(
       UUID proposalId, UUID memberId, String idempotencyKey, ActionType type, String reason) {
     UUID roomRecordId =
         proposalRepository
@@ -228,7 +266,7 @@ public class JpaProposalService implements ProposalService {
    *   <li>빼기·사유는 정산 항목에만 있다(05 {@code proposal.reason}). 빈 사유는 없는 것으로 본다
    * </ul>
    *
-   * @return 빈 사유를 비운 명령
+   * @return 빈 사유를 비운 명령(본 안은 그대로)
    */
   private static ProposalCommand checkShape(AgendaRef agenda, ProposalCommand cmd) {
     if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
@@ -269,7 +307,7 @@ public class JpaProposalService implements ProposalService {
     if (!cmd.noCost() && total == 0) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
-    return new ProposalCommand(lines, cmd.noCost(), false, null);
+    return new ProposalCommand(lines, cmd.noCost(), false, null, cmd.seenProposalId());
   }
 
   private static String blankToNull(String text) {

@@ -232,7 +232,12 @@ public class RepairService {
         memberId,
         idempotencyKey,
         new AgendaRef(AgendaKind.REPAIR_BURDEN, repairCaseId),
-        new ProposalCommand(request.lines(), request.isNoCost(), false, request.reason()));
+        new ProposalCommand(
+            request.lines(),
+            request.isNoCost(),
+            false,
+            request.reason(),
+            request.seenProposalId()));
   }
 
   /** 수리 시작(06 REP-4a). 시작 전이 아니면 {@code INVALID_STATE}. */
