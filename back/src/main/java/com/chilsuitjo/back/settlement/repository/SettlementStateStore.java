@@ -28,6 +28,7 @@ import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.notification.service.WaitService;
+import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.room.service.RoomSettlement;
 import com.chilsuitjo.back.settlement.entity.Settlement;
 import com.chilsuitjo.back.settlement.rule.SettlementState;
@@ -58,6 +59,7 @@ public class SettlementStateStore {
   private final ActionReader actions;
   private final RoomSettlement roomSettlement;
   private final CorrectionCloser corrections;
+  private final ProposalService proposals;
 
   /** 정산 열기(06 4-8, SET-1)의 저장 방법. 퇴거 점검 시작이 같은 요청에서 열 때도 이것을 쓴다(#320). */
   public StateStore<SettlementState> opening() {
@@ -159,13 +161,14 @@ public class SettlementStateStore {
   }
 
   /**
-   * 정산 완료(SET-5a·5d·5f). 호실을 정산 완료로 바꾸고(삭제 기한 저장), 남은 기다림을 모두 "정산 완료로 닫힘"으로 닫는다: 응답 요청 전부와 확인 전 고친
-   * 내용. 닫힌 요청에는 재통지가 나가지 않는다.
+   * 정산 완료(SET-5a·5d·5f). 호실을 정산 완료로 바꾸고(삭제 기한 저장), 남은 기다림을 모두 "정산 완료로 닫힘"으로 닫는다: 응답 요청 전부, 확인 전 고친
+   * 내용, 돈 안건의 기다리던 제안(head의 기다리는 안을 비움, 상태·합의는 그대로, 03 3장 G). 닫힌 요청에는 재통지가 나가지 않는다.
    */
   private void settle(UUID roomRecordId) {
     roomSettlement.settle(roomRecordId, requestContext.at());
     waits.closeAll(roomRecordId, ClosedReason.SETTLED, EnumSet.allOf(RequestKind.class));
     corrections.closeAllInRoom(roomRecordId, ClosedReason.SETTLED);
+    proposals.closeAllInRoom(roomRecordId);
   }
 
   private final class Opening implements StateStore<SettlementState> {

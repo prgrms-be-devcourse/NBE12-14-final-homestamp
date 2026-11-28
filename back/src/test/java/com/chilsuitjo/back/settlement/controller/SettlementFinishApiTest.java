@@ -240,6 +240,41 @@ class SettlementFinishApiTest {
     alone(landlord, "alone").andExpect(jsonPath("$.settled").value(true));
   }
 
+  @Test
+  void SET_5f_정산이_완료되면_기다리던_수리비_제안도_닫히고_합의는_그대로다() throws Exception {
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'LIVING', ended_at = NULL WHERE id = ?", room);
+    UUID part = part();
+    UUID agreedCase = register(part);
+    UUID agreed = propose(agreedCase, tenant);
+    agreeProposal(agreed, landlord).andExpect(status().isOk());
+    UUID waitingCase = register(part);
+    UUID waiting = propose(waitingCase, tenant);
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+
+    finish(tenant, "propose").andExpect(status().isOk());
+    confirm(landlord, "confirm", snapshotNo()).andExpect(jsonPath("$.settled").value(true));
+
+    // 기다리던 안은 비우고 상태는 그대로(미합의는 미합의로), 합의한 안건은 합의가 굳는다
+    assertThat(moneyHead(waitingCase))
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", null);
+    assertThat(moneyHead(agreedCase))
+        .containsEntry("money_status", "NO_COST")
+        .containsEntry("current_proposal_id", null)
+        .containsEntry("agreed_proposal_id", agreed);
+    RequestView proposalRequest =
+        waits
+            .latest(RequestKind.PROPOSAL, RequestTarget.of(TargetKind.REPAIR_CASE, waitingCase))
+            .orElseThrow();
+    assertThat(proposalRequest.status()).isEqualTo(RequestStatus.CLOSED);
+    assertThat(proposalRequest.closedReason()).isEqualTo(ClosedReason.SETTLED);
+    // 닫힌 제안에 답하면 SETTLED로 거절된다
+    agreeProposal(waiting, landlord).andExpect(jsonPath("$.code").value("SETTLED"));
+  }
+
   // ---- 연결 전 상대(03 1-4 "연결 전 상대" ③) ----
 
   @Test
@@ -353,6 +388,62 @@ class SettlementFinishApiTest {
   }
 
   // ---- 도우미 ----
+
+  /** 세입자가 수리 건을 등록한다(거주 중일 때). */
+  private UUID register(UUID part) throws Exception {
+    return created(
+        mvc.perform(
+            post("/api/rooms/{id}/repair-cases", room)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "reg-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"roomPartId\":\""
+                        + part
+                        + "\",\"title\":\"천장 누수\",\"description\":\"비 오면 물이 떨어져요\","
+                        + "\"uploadTickets\":[\""
+                        + UUID.randomUUID()
+                        + "\"]}")));
+  }
+
+  /** 수리비 부담 제안(비용 없음). */
+  private UUID propose(UUID repairCase, UUID member) throws Exception {
+    return created(
+        mvc.perform(
+            post("/api/repair-cases/{id}/proposals", repairCase)
+                .with(loginAs(member))
+                .header("Idempotency-Key", "pro-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lines\":[],\"noCost\":true}")));
+  }
+
+  private ResultActions agreeProposal(UUID proposal, UUID member) throws Exception {
+    return mvc.perform(
+        post("/api/proposals/{id}/agree", proposal)
+            .with(loginAs(member))
+            .header("Idempotency-Key", "agr-" + UUID.randomUUID()));
+  }
+
+  private Map<String, Object> moneyHead(UUID repairCase) {
+    return jdbc.queryForMap(
+        "SELECT money_status, current_proposal_id, agreed_proposal_id"
+            + " FROM state.repair_case WHERE id = ?",
+        repairCase);
+  }
+
+  private UUID part() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        SELECT ?, ?, t.id, t.zone, t.name, t.sort_order, CURRENT_TIMESTAMP, 0
+        FROM state.part_template t WHERE t.zone = '방' AND t.name = '천장'
+        """,
+        id,
+        room);
+    return id;
+  }
 
   /** 세입자 자리를 연결 전(초대됨)으로 돌린다. 정산은 열린 뒤다. */
   private void inviteTenant() {
