@@ -4,6 +4,7 @@ import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.noCost;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.seen;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.split;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
@@ -17,6 +18,8 @@ import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
 import com.chilsuitjo.back.payment.service.FakePaymentService;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
+import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +31,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -233,6 +237,35 @@ class ProposalRebaseTest {
     f.propose(f.landlord, "p2", seen(split(92_000, 0), waiting)).andExpect(status().isConflict());
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+  }
+
+  @Test
+  void 원인_행동의_트랜잭션_없이_부르면_거절하고_head를_옮기지_않는다() throws Exception {
+    // 행동이 아니라 pipeline 잠금을 지나지 않으므로 원인 행동의 트랜잭션 안에서만 받는다(MANDATORY)
+    agreedOn(split(82_000, 0));
+    payments.seedConfirmedTotal(f.room, f.repair, 92_000);
+
+    assertThatThrownBy(() -> proposals.rebase(f.room, f.agenda()))
+        .isInstanceOf(IllegalTransactionStateException.class);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "AGREED");
+  }
+
+  @Test
+  void 수리비_부담이_아닌_안건은_아직_받지_않는다() {
+    AgendaRef deposit = new AgendaRef(AgendaKind.DEPOSIT, UUID.randomUUID());
+
+    assertThatThrownBy(() ->
+            RequestContextTestSupport.within(
+                requestContext,
+                AT,
+                () ->
+                    new TransactionTemplate(transactionManager)
+                        .execute(tx -> {
+                          proposals.rebase(f.room, deposit);
+                          return null;
+                        })))
+        .isInstanceOf(IllegalStateException.class);
   }
 
   /** 집주인이 낸 안에 세입자가 동의한 상태. */

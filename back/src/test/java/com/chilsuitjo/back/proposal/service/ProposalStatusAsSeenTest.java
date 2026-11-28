@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.service.ActionRequestContext;
+import com.chilsuitjo.back.action.service.RequestContextTestSupport;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.FakePaymentService;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
@@ -47,6 +49,7 @@ class ProposalStatusAsSeenTest {
   @Autowired private FakePaymentService payments;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private ProposalService proposals;
+  @Autowired private ActionRequestContext requestContext;
 
   private MoneyAgendaFixture f;
 
@@ -122,6 +125,41 @@ class ProposalStatusAsSeenTest {
 
     assertThat(statusAsSeen((side, at) -> at.isBefore(withdrawnAt)))
         .isEqualTo(AgendaStatus.PENDING);
+  }
+
+  @Test
+  void 금액이_바뀌어_닫힌_안_뒤에_새로_낸_제안도_다시_계산할_수_있다() throws Exception {
+    // rebase는 행동이 없어 다시 쌓기에 보이지 않는다. 새 제안(replaces_id 없음)은 기다림이 없던 때에 나왔으니 그 앞에서 기다리는 안을 비운다
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    rebase(92_000);
+    f.proposed(f.tenant, "p2", split(46_000, 46_000));
+
+    assertThat(statusAsSeen()).isEqualTo(AgendaStatus.PENDING);
+    assertThat(f.caseRow()).containsEntry("money_status", "PENDING");
+  }
+
+  @Test
+  void 금액이_바뀌어_닫힌_안_뒤의_새_제안에_동의하면_다시_계산해도_합의됨이다() throws Exception {
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    rebase(92_000);
+    UUID next = f.proposed(f.tenant, "p2", split(46_000, 46_000));
+    f.agree(next, f.landlord, "a1").andExpect(status().isOk());
+
+    assertThat(statusAsSeen()).isEqualTo(AgendaStatus.AGREED);
+  }
+
+  /** 확인된 합을 바꾸고 원인 행동의 트랜잭션·행동 시각 안에서 rebase를 부른다(리스너가 하는 일, #468 뒤). */
+  private void rebase(long newTotal) {
+    payments.seedConfirmedTotal(f.room, f.repair, newTotal);
+    RequestContextTestSupport.within(
+        requestContext,
+        Instant.parse("2026-11-29T00:00:00Z"),
+        () ->
+            new TransactionTemplate(transactionManager)
+                .execute(tx -> {
+                  proposals.rebase(f.room, f.agenda());
+                  return null;
+                }));
   }
 
   private AgendaStatus statusAsSeen() {
