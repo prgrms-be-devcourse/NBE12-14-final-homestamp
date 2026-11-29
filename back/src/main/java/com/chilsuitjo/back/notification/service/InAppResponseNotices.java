@@ -64,7 +64,7 @@ public class InAppResponseNotices {
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<Instant> open(
       ResponseRequest request, UUID recipientPartyId, UUID memberId, Instant now) {
-    return notify(request, NoticeKind.REQUEST, recipientPartyId, memberId, now);
+    return notify(request, NoticeKind.REQUEST, recipientPartyId, memberId, now).map(n -> now);
   }
 
   /**
@@ -73,10 +73,10 @@ public class InAppResponseNotices {
    * #424). 요청 행이 DB에 먼저 들어가 있어야 한다(통지의 복합 외래 키).
    *
    * @param kind 요청 통지({@code REQUEST}) 또는 재통지({@code RENOTIFY})
-   * @return 만든 시각. 만들지 않았으면 빈 값
+   * @return 만든 통지({@code IN_APP}). 만들지 않았으면 빈 값
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public Optional<Instant> notify(
+  public Optional<Notice> notify(
       ResponseRequest request, NoticeKind kind, UUID recipientPartyId, UUID memberId, Instant now) {
     if (!recipients.holdActive(memberId)) {
       return Optional.empty();
@@ -103,7 +103,7 @@ public class InAppResponseNotices {
             target == null ? null : target.id(),
             now,
             now.plus(ttl)));
-    return Optional.of(now);
+    return Optional.of(notice);
   }
 
   /**
