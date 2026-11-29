@@ -27,8 +27,10 @@ const base = {
   createdAt: "2026-11-27T01:00:00Z",
   corrections: [],
 }
+type DetailBody = Parameters<typeof settlementFromDetail>[0]
 const serverOf = (
-  transfers: Parameters<typeof settlementFromDetail>[0]["transfers"],
+  transfers: DetailBody["transfers"],
+  over: Partial<DetailBody> = {},
 ) =>
   settlementFromDetail({
     id: "s1",
@@ -38,10 +40,12 @@ const serverOf = (
     snapshotNo: 7,
     createdAt: "2026-11-27T00:00:00Z",
     unansweredForMe: 0,
+    finishRequestedBy: null,
     availableActions: ["transfers"],
     transfers,
     confirmedRefund: 10_000_000,
     confirmedExtra: 0,
+    ...over,
   })
 function view(role: Role, server: ReturnType<typeof serverOf>) {
   const onAction = vi.fn<(r: RecordRequest, text: string) => void>()
@@ -93,6 +97,29 @@ test("합계는 서버가 센 확인된 송금이고, 상태는 기록한 측과
   // 보증금·정산 항목이 없는 서버 정산은 0원 기준 계산 금액·차액을 실제 값처럼 보이지 않아요(#453 리뷰)
   expect(screen.queryByText("차액")).toBeNull()
   expect(screen.getByText(/계산한 금액을 보여 드리지 않아요/)).toBeTruthy()
+})
+
+test("서버 정산에서 끝내기를 제안한 측에게는 상대 확인을 기다린다고 보여요(finishRequestedBy, #453 리뷰)", () => {
+  view(
+    "임대인",
+    serverOf([], {
+      finishRequestedBy: "LANDLORD",
+      availableActions: ["finish-alone"],
+    }),
+  )
+  expect(screen.getByText(/상대의 정산 끝내기 확인을 기다려요/)).toBeTruthy()
+  expect(screen.getByText(/혼자 끝낼 수 있어요/)).toBeTruthy()
+})
+
+test("서버 정산에서 끝내기 요청을 받은 측에게는 기다림 안내를 보이지 않아요", () => {
+  view(
+    "임차인",
+    serverOf([], {
+      finishRequestedBy: "LANDLORD",
+      availableActions: ["finish-confirm", "finish-not-yet"],
+    }),
+  )
+  expect(screen.queryByText(/상대의 정산 끝내기 확인을 기다려요/)).toBeNull()
 })
 
 test("서버 정산의 송금 기록 창은 금액을 미리 채우지 않고 방향은 반환으로 열어요", () => {

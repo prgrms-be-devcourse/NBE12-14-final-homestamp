@@ -1113,7 +1113,10 @@ export function RoomFinancials({
                   {finish.text ? ` · ${finish.text}` : ""}
                 </p>
               )}
-              {finish.kind === "waiting" && finish.by === role && (
+              {/* 서버 정산이면 끝내기 요청을 보낸 측은 서버 값(finishRequestedBy)으로 봐요 */}
+              {(server
+                ? server.finishRequestedBy === role
+                : finish.kind === "waiting" && finish.by === role) && (
                 <p className="text-sm text-sub">
                   상대의 정산 끝내기 확인을 기다려요
                   {has("finish-alone")

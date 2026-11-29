@@ -34,6 +34,7 @@ const settlement = (
   snapshotNo: 3,
   createdAt: "2026-11-27T00:00:00Z",
   unansweredForMe: 2,
+  finishRequestedBy: null,
   availableActions: [],
   transfers: [],
   confirmedRefund: 0,
@@ -152,11 +153,24 @@ test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 송금·�
     snapshotNo: 3,
     createdAt: "2026-11-27T00:00:00Z",
     unansweredForMe: 2,
+    finishRequestedBy: null,
     availableActions: ["transfers", "finish-confirm", "finish-not-yet"],
     transfers: [],
     confirmedRefund: 9_800_000,
     confirmedExtra: 30_000,
   })
+})
+
+test("서버 정산의 끝내기 요청을 보낸 측을 화면 역할로 바꾼다(없으면 null)", () => {
+  expect(
+    settlementFromDetail(settlement({ finishRequestedBy: "LANDLORD" }))
+      .finishRequestedBy,
+  ).toBe("임대인")
+  expect(
+    settlementFromDetail(settlement({ finishRequestedBy: "TENANT" }))
+      .finishRequestedBy,
+  ).toBe("임차인")
+  expect(settlementFromDetail(settlement()).finishRequestedBy).toBeNull()
 })
 
 test("서버 송금을 화면 모델로 바꾼다: 방향·기록한 측·받은 쪽 기록·묶인 송금·버튼(respond만)", () => {

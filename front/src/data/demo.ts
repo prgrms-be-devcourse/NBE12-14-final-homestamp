@@ -484,6 +484,8 @@ export interface SettlementServerState {
   createdAt: string
   // 내가 아직 답하지 않은 확인 요청 수(SET-5g)
   unansweredForMe: number
+  // 지금 열린(기다림·미확인) 정산 끝내기 요청을 보낸 측. 없으면 null(SET-5a)
+  finishRequestedBy: Role | null
   // 정산에 지금 누를 수 있는 행동(transfers·finish·finish-confirm·finish-not-yet·finish-alone)
   availableActions: string[]
   // 송금 기록(SET-4). 송금 합계는 서버가 센 값(상대가 확인한 것만, 같은 송금으로 묶인 건 한 번)

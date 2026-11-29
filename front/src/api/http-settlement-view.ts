@@ -36,6 +36,8 @@ export interface SettlementDetailBody {
   createdAt: string
   // 내가 아직 답하지 않은 확인 요청 수(SET-5g, 끝내기 확인 화면용)
   unansweredForMe: number
+  // 지금 열린(기다림·미확인) 정산 끝내기 요청을 보낸 측. 없으면 null
+  finishRequestedBy: ServerSide | null
   availableActions: string[]
   transfers: SettlementTransferBody[]
   // 상대가 확인한 반환·추가 송금 합계(같은 송금으로 묶인 건 한 번)
@@ -88,6 +90,7 @@ export const settlementFromDetail = (
   snapshotNo: b.snapshotNo,
   createdAt: b.createdAt,
   unansweredForMe: b.unansweredForMe,
+  finishRequestedBy: b.finishRequestedBy ? toRole(b.finishRequestedBy) : null,
   availableActions: only(SETTLEMENT_ACTIONS, b.availableActions),
   transfers: (b.transfers ?? []).map(transferFromBody),
   confirmedRefund: b.confirmedRefund ?? 0,
