@@ -58,11 +58,14 @@ export const cardFromHome = (
   roomId: b.roomRecordId,
   roomName: roomNames.get(b.roomRecordId),
   title: KIND_TITLE[b.kind] ?? "확인할 일",
-  // 미확인이어도 정산을 마치기 전까지는 늦게 답할 수 있어요(03 1-1). 탓하는 말 없이 사실만 보여요
+  // 미확인이어도 정산을 마치기 전까지는 늦게 답할 수 있어요(03 1-1). 탓하는 말 없이 사실만 보여요.
+  // 거주 종료 요청은 미확인 뒤 거주 종료가 적용될 수 있어(03 A "이사함 기록") 늦은 답을 약속하지 않아요
   detail:
-    b.status === "UNCONFIRMED"
-      ? "확인 기한이 지났어요. 지금도 답할 수 있어요"
-      : undefined,
+    b.status !== "UNCONFIRMED"
+      ? undefined
+      : b.kind === "END_REQUEST"
+        ? "확인 기한이 지났어요"
+        : "확인 기한이 지났어요. 지금도 답할 수 있어요",
   openedAt: b.openedAt,
   // "먼저 보면 좋아요"는 서버의 혼자 진행 판단이 필요해 1단계에서는 보이지 않아요
   first: false,
