@@ -239,7 +239,10 @@ public class OutboxWorker {
 
   /**
    * 밤 보류·하루 한도로 미룬다(06 0-1, NOTI-1b·9a~c). 줄은 {@code PENDING}으로 돌아가 그 시각에 다시 꺼내고, 통지는 {@code
-   * REQUESTED} 그대로 보낼 예정 시각만 적는다. 실패·무응답으로 적지 않는다.
+   * REQUESTED} 그대로다. 실패·무응답으로 적지 않는다.
+   *
+   * <p>통지의 보낼 예정 시각(포기 기준, {@link #giveUpBase})은 <b>업체에 아직 한 번도 시도하지 않은 줄</b>일 때만 옮긴다(#370 Q1). 업체에
+   * 닿지 못해 다시 시도하던 줄이 밤에 걸릴 때마다 옮기면 기준이 매일 아침 새로 잡혀 최종 실패("문자가 가지 않았어요"·[다시 보내기])가 끝내 오지 않는다.
    */
   private void hold(UUID outboxId, UUID noticeId, Instant until) {
     transaction.executeWithoutResult(status -> {
@@ -247,7 +250,10 @@ public class OutboxWorker {
       if (row == null || !row.holdUntil(until)) {
         return;
       }
-      notices.findForUpdate(noticeId).ifPresent(n -> n.deferTo(until));
+      // holdUntil이 이번 가져감을 되돌린 뒤의 횟수다. 0이면 업체를 부른 적이 없다
+      if (row.getAttempts() == 0) {
+        notices.findForUpdate(noticeId).ifPresent(n -> n.deferTo(until));
+      }
     });
   }
 
@@ -385,8 +391,9 @@ public class OutboxWorker {
   }
 
   /**
-   * 업체에 닿지 못한 문자를 포기하는 기준 시각. 넣은 시각이지만, 밤·한도로 미뤘으면 미룬 끝(통지 {@code scheduled_for})이다: 한도로 며칠 미룬 문자가
-   * 처음 보내는 날 한 번 닿지 못했다고 바로 최종 실패(→ 다시 보내기·혼자 진행, 03 1-1)가 되지 않게. 미룬 시간은 업체 장애가 아니다.
+   * 업체에 닿지 못한 문자를 포기하는 기준 시각. 넣은 시각이지만, 첫 업체 시도 전에 밤·한도로 미뤘으면 미룬 끝(통지 {@code scheduled_for})이다: 한도로
+   * 며칠 미룬 문자가 처음 보내는 날 한 번 닿지 못했다고 바로 최종 실패(→ 다시 보내기·혼자 진행, 03 1-1)가 되지 않게. 미룬 시간은 업체 장애가 아니다. 다시
+   * 시도하던 줄의 미루기는 기준을 옮기지 않는다({@link #hold}).
    */
   private Instant giveUpBase(Outbox row, Notice known) {
     // 미룬 적이 있을 때만 scheduled_for를 본다: 넣을 때 scheduled_for = 통지를 만든 시각이라, 그보다 뒤여야 미룬 끝이다

@@ -424,6 +424,31 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 업체에_닿지_못해_다시_시도하던_줄은_밤에_미뤄도_포기_기준이_옮겨지지_않아_3일_뒤_최종_실패다() {
+    // #370 Q1 조건(cheeerry0 7256069167): 첫 업체 시도 전에 미룬 것만 기준을 옮긴다
+    gateway.respondWith(SmsSendResult.Outcome.NOT_SENT);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0)).runOnce();
+    for (int d = 0; d < 3; d++) {
+      // 밤에 다시 꺼내면 아침으로 미룬다. 통지의 보낼 예정 시각(포기 기준)은 그대로다
+      worker(kst(22, 0).plus(Duration.ofDays(d))).runOnce();
+      assertThat(outbox(notice)).containsEntry("status", "PENDING");
+      assertThat(time(notice(notice), "scheduled_for")).isEqualTo(kst(9, 0));
+      worker(kst(8, 0).plus(Duration.ofDays(d + 1))).runOnce();
+    }
+    // 넣은 지 3일이 되기 전(08:00 시도의 다음 시각 08:01)까지는 다시 시도한다
+    assertThat(outbox(notice)).containsEntry("status", "PENDING");
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+
+    worker(kst(9, 1).plus(Duration.ofDays(3))).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(outbox(notice)).containsEntry("status", "FAILED");
+    assertThat(notice(notice)).containsEntry("status", "FAILED");
+  }
+
+  @Test
   void 작업자_둘이_마지막_한_통을_함께_세면_하나만_보내고_하나는_미룬다() throws Exception {
     String key = "sms:" + phoneHmacs.phoneHmac(phone);
     jdbc.update(
