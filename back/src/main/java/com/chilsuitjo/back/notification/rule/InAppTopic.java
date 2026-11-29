@@ -15,7 +15,13 @@ public enum InAppTopic {
    * 상대가 수리 건에 사진을 더했다(06 REP-7g, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그 수리 건이다. 사진 추가와 같은
    * 트랜잭션에 저장한다(#381).
    */
-  REPAIR_PHOTO_ADDED(InAppKind.INFO, true);
+  REPAIR_PHOTO_ADDED(InAppKind.INFO, true),
+
+  /**
+   * 내가 보낸 확인 요청에 상대가 답하지 않아 미확인이 됐다(03 1-1 "미확인", K-11). 호실 알림이고 대상은 그 요청의 대상이다. 미확인 처리({@code
+   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V18).
+   */
+  REQUEST_UNCONFIRMED(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;
