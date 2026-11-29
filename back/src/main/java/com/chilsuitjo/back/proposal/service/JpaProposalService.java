@@ -1,0 +1,322 @@
+package com.chilsuitjo.back.proposal.service;
+
+import com.chilsuitjo.back.action.dto.ActionCommand;
+import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.dto.PipelineResult;
+import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.service.ActionPipeline;
+import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.ResidentIdGuard;
+import com.chilsuitjo.back.global.common.TargetKind;
+import com.chilsuitjo.back.global.error.BusinessException;
+import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
+import com.chilsuitjo.back.proposal.dto.ProposalCommand;
+import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.entity.Proposal;
+import com.chilsuitjo.back.proposal.repository.ProposalLineRepository;
+import com.chilsuitjo.back.proposal.repository.ProposalRepository;
+import com.chilsuitjo.back.proposal.repository.ProposalStateStore;
+import com.chilsuitjo.back.proposal.rule.AgendaKind;
+import com.chilsuitjo.back.proposal.rule.AgendaState;
+import com.chilsuitjo.back.proposal.rule.AgendaStatus;
+import com.chilsuitjo.back.proposal.rule.LineKind;
+import com.chilsuitjo.back.proposal.rule.ProposalState;
+import com.chilsuitjo.back.proposal.rule.ProposalTransitions;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiPredicate;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 돈 안건 장치({@link ProposalService}). 행동은 {@link ActionPipeline}을 지나므로 여기에는 {@code @Transactional}을
+ * 두지 않는다(09 3-1 트랜잭션 경계). 행동이 아닌 {@link #rebase}만 원인 행동의 트랜잭션을 요구한다({@code MANDATORY}, 새로 열지 않음).
+ *
+ * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, [바꾸기] 포함, 수리비 부담만)·동의({@link #agree})·이견({@link
+ * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이고, {@link #rebase}를
+ * 부르는 리스너는 #468 뒤에 붙인다.
+ */
+@Service
+@RequiredArgsConstructor
+public class JpaProposalService implements ProposalService {
+
+  /** 수리비 부담 줄의 종류(05 2-4 {@code proposal_line}, {@link LineKind} 주석). */
+  private static final Set<LineKind> REPAIR_LINE_KINDS =
+      Set.of(LineKind.TENANT, LineKind.LANDLORD, LineKind.THIRD_PARTY);
+
+  /** 제3자 설명 길이(V1 {@code proposal_line.third_party_label varchar(30)}). */
+  static final int MAX_THIRD_PARTY_LABEL = 30;
+
+  private final ProposalRepository proposalRepository;
+  private final ActionPipeline pipeline;
+  private final ProposalStateStore stateStore;
+  private final ProposalTransitions rules;
+  private final ActionReader actionReader;
+  private final ProposalLineRepository lines;
+
+  /** 다시 쌓는 제안 행동. 역제안은 그 기능을 만들 때 더한다({@link ProposalTransitions}와 같음). */
+  private static final Set<ActionType> AGENDA_ACTIONS =
+      Set.of(
+          ActionType.PROPOSE, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL, ActionType.WITHDRAW);
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>{@code ProposalStateStore}가 잠근 뒤 만드는 상태를 행동마다 똑같이 만든다: 제안이면 그 안의 합계·비용 없음과 본 안을 {@code
+   * Draft}로 넘기고, 저장 때처럼 head의 기다리는 안을 그 안으로 채운다. 본 안은 제안 행의 {@code replaces_id}다: 바꾸기면 바꾼 안, 새 제안이면
+   * 없다. 새 제안 앞에 기다리는 안이 남아 있으면 행동이 없는 일(금액이 바뀌어 닫힘)로 끝난 것이라 비우고 쌓는다. 기준 금액은 null로 둬 합계 검사를 건너뛴다(그때
+   * 이미 통과한 행동이다). 부르는 쪽의 읽기 트랜잭션 안에서 돈다(클래스 설명대로 여기에는 두지 않음).
+   */
+  @Override
+  public AgendaStatus statusAsSeen(
+      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
+    if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
+      throw new IllegalStateException("아직 이 안건은 다시 계산하지 않아요: " + agenda.kind());
+    }
+    Map<UUID, Proposal> byId = new HashMap<>();
+    List<ActionEntry> history = new ArrayList<>();
+    for (Proposal proposal :
+        proposalRepository.findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
+            roomRecordId, agenda.targetId())) {
+      byId.put(proposal.getId(), proposal);
+      for (ActionEntry entry :
+          actionReader.findByTarget(ActionTarget.of(TargetKind.PROPOSAL, proposal.getId()))) {
+        if (AGENDA_ACTIONS.contains(entry.type())
+            && sees.test(entry.actorSide(), entry.createdAt())) {
+          history.add(entry);
+        }
+      }
+    }
+    history.sort(Comparator.comparingLong(ActionEntry::roomSeq));
+    AgendaState head = new AgendaState(roomRecordId, agenda, AgendaStatus.NONE, null, null, null);
+    ProposalState.Waiting waiting = null;
+    for (ActionEntry entry : history) {
+      if (entry.type() == ActionType.PROPOSE) {
+        Proposal proposal = byId.get(entry.target().id());
+        long total = proposal.isNoCost() ? 0 : lines.sumAmount(proposal.getId());
+        UUID replacesId = proposal.getReplacesId();
+        // 기다리던 안이 행동 없이(금액이 바뀌어) 닫혔으면 비운다(ProposalTransitions.beforeReplayedPropose)
+        ProposalState before =
+            rules.beforeReplayedPropose(new ProposalState(head, waiting), replacesId);
+        head = before.head();
+        waiting = before.waiting();
+        // 본 안(seenProposalId)은 그때 화면이 본 기다리는 안이다: 바꾸기면 바꾼 안(replaces_id), 새 제안이면 없음.
+        // 역제안이 제안 경로로 오면(PR ③) 본 안은 counter_of_id라 여기서 따로 채운다
+        AgendaState next =
+            rules
+                .apply(
+                    new ProposalState(
+                        head,
+                        waiting,
+                        new ProposalState.Draft(total, proposal.isNoCost(), replacesId)),
+                    entry)
+                .head();
+        head =
+            new AgendaState(
+                roomRecordId,
+                agenda,
+                next.status(),
+                proposal.getId(),
+                next.agreedProposalId(),
+                null);
+        waiting =
+            new ProposalState.Waiting(
+                proposal.getId(), proposal.getProposedBySide(), total, proposal.isNoCost());
+      } else {
+        // 동의·이견·철회는 기다림을 끝낸다(기다리는 안을 비움, ProposalTransitions 설명)
+        head = rules.apply(new ProposalState(head, waiting), entry).head();
+        waiting = null;
+      }
+    }
+    return head.status();
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>pipeline 전에 입력 모양을 본다({@link #checkShape}, 틀리면 {@code VALIDATION_FAILED}, 제3자 설명이 주민등록번호 형태면
+   * {@code RESIDENT_ID_BLOCKED}). 본 안이 지금 안인지·바꾸기인지·합계는 잠근 뒤 {@code ProposalTransitions}가 본다. 돌려주는
+   * {@link ProposalResult#agenda()}는 {@code null}이다: 만드는 행동이라 응답은 만든 제안 ID만이다(06 4-0).
+   */
+  @Override
+  public ProposalResult propose(
+      UUID roomRecordId,
+      UUID memberId,
+      String idempotencyKey,
+      AgendaRef agenda,
+      ProposalCommand cmd) {
+    ProposalCommand checked = checkShape(agenda, cmd);
+    PipelineResult<ProposalState> result =
+        pipeline.create(
+            new ActionCommand(
+                roomRecordId,
+                Actor.member(memberId),
+                ActionType.PROPOSE,
+                idempotencyKey,
+                null,
+                null,
+                null,
+                null,
+                Map.of()),
+            stateStore.proposing(agenda, checked),
+            rules);
+    return new ProposalResult(result.action().target().id(), null, result.action().replayed());
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>pipeline을 지나지 않으므로 잠금·트랜잭션은 원인 행동의 것을 쓴다. 트랜잭션이 없으면 {@code MANDATORY}가 거절한다(잠금 없이 head를 옮기지
+   * 않게). 읽기는 {@code ProposalStateStore.loadForRebase}, 판단은 {@code ProposalTransitions.rebase}, 쓰기는
+   * {@code ProposalStateStore.saveRebased}다.
+   */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void rebase(UUID roomRecordId, AgendaRef agenda) {
+    if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
+      throw new IllegalStateException("아직 이 안건은 금액이 바뀌지 않아요: " + agenda.kind());
+    }
+    ProposalState now = stateStore.loadForRebase(roomRecordId, agenda);
+    stateStore.saveRebased(now, rules.rebase(now));
+  }
+
+  /** {@inheritDoc} head는 {@code ProposalStateStore}가 안건 주인의 {@code AgendaHeadStore}로 쓴다. */
+  @Override
+  public void closeAllInRoom(UUID roomRecordId) {
+    stateStore.clearWaitingInRoom(roomRecordId);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>잠글 호실은 제안 행에서 찾는다. 제안은 덧붙이기만 하는 행이라 잠금 전에 읽어도 된다. 남의 호실 제안이면 pipeline 잠금의 당사자 확인에서 막힌다. 측·지금
+   * 안인지·합계는 잠근 뒤 {@code ProposalTransitions}가 본다.
+   */
+  @Override
+  public ProposalResult agree(UUID proposalId, UUID memberId, String idempotencyKey) {
+    return onWaiting(proposalId, memberId, idempotencyKey, ActionType.AGREE, null);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>사유는 pipeline 전에 주민등록번호 형태를 막고({@code RESIDENT_ID_BLOCKED}, 03 6-1), 공백뿐이면 없는 것으로 넘긴다. 사유가 없을
+   * 때의 {@code REASON_REQUIRED}는 잠근 뒤 {@code ProposalTransitions}가 본다. 나머지는 {@link #agree}와 같다.
+   */
+  @Override
+  public ProposalResult dispute(
+      UUID proposalId, UUID memberId, String idempotencyKey, String reason) {
+    ResidentIdGuard.check(reason);
+    return onWaiting(
+        proposalId, memberId, idempotencyKey, ActionType.DISPUTE_PROPOSAL, blankToNull(reason));
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>본문이 없다(06 4-6). 지금 안인지·낸 측인지는 잠근 뒤 {@code ProposalTransitions}가 본다. 나머지는 {@link #agree}와 같다.
+   */
+  @Override
+  public ProposalResult withdraw(UUID proposalId, UUID memberId, String idempotencyKey) {
+    return onWaiting(proposalId, memberId, idempotencyKey, ActionType.WITHDRAW, null);
+  }
+
+  /**
+   * 기다리는 안에 대한 행동(상대의 동의·이견, 낸 쪽의 철회). 대상은 제안이고 새 기록을 만들지 않는다. 누가 할 수 있는지는 행동마다 다르고 잠근 뒤 규칙이 본다.
+   */
+  private ProposalResult onWaiting(
+      UUID proposalId, UUID memberId, String idempotencyKey, ActionType type, String reason) {
+    UUID roomRecordId =
+        proposalRepository
+            .findById(proposalId)
+            .map(Proposal::getRoomRecordId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    PipelineResult<ProposalState> result =
+        pipeline.execute(
+            new ActionCommand(
+                roomRecordId,
+                Actor.member(memberId),
+                type,
+                idempotencyKey,
+                ActionTarget.of(TargetKind.PROPOSAL, proposalId),
+                null,
+                null,
+                reason,
+                Map.of()),
+            stateStore,
+            rules);
+    return new ProposalResult(proposalId, null, result.action().replayed());
+  }
+
+  /**
+   * 안건 종류에 맞는 제안 모양인지 본다(D-2a: 돈 안건 장치의 규칙이라 여기서 본다). 수리비 부담은:
+   *
+   * <ul>
+   *   <li>비용 없음이면 줄이 없고, 아니면 줄이 하나 이상(03 E "부담 안의 모양")
+   *   <li>줄 종류는 집주인·세입자·제3자, 금액은 0 이상, 합이 {@code long}을 넘지 않음. 한 줄이 0원인 것은 받지만 합계가 0원이면 거절한다(비용
+   *       없음으로 제안)
+   *   <li>제3자 줄에만 설명이 있고 꼭 있으며 30자 이하(03 E "제3자는 짧은 설명만", V1). 주민등록번호 형태는 막는다(03 6-1)
+   *   <li>빼기·사유는 정산 항목에만 있다(05 {@code proposal.reason}). 빈 사유는 없는 것으로 본다
+   * </ul>
+   *
+   * @return 빈 사유를 비운 명령(본 안은 그대로)
+   */
+  private static ProposalCommand checkShape(AgendaRef agenda, ProposalCommand cmd) {
+    if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
+      throw new IllegalStateException("아직 이 안건의 제안은 받지 않아요: " + agenda.kind());
+    }
+    if (cmd == null || cmd.exclude() || blankToNull(cmd.reason()) != null) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    List<MoneyLine> lines = cmd.lines() == null ? List.of() : cmd.lines();
+    if (cmd.noCost() == !lines.isEmpty()) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    long total = 0;
+    for (MoneyLine line : lines) {
+      // Set.of는 null을 물으면 예외라 종류가 없는지 먼저 본다
+      if (line == null
+          || line.kind() == null
+          || !REPAIR_LINE_KINDS.contains(line.kind())
+          || line.amount() < 0) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+      String label = line.thirdPartyLabel();
+      if (line.kind() == LineKind.THIRD_PARTY) {
+        if (label == null || label.isBlank() || label.length() > MAX_THIRD_PARTY_LABEL) {
+          throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+        }
+        ResidentIdGuard.check(label);
+      } else if (label != null) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+      try {
+        total = Math.addExact(total, line.amount());
+      } catch (ArithmeticException overflow) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+    }
+    // 돈이 들지 않는 건은 비용 없음으로만 남긴다: 0원 줄 안이 합의되면 NO_COST와 같은 뜻의 AGREED가 생김(decisions 2026-11-26)
+    if (!cmd.noCost() && total == 0) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    return new ProposalCommand(lines, cmd.noCost(), false, null, cmd.seenProposalId());
+  }
+
+  private static String blankToNull(String text) {
+    return text == null || text.isBlank() ? null : text;
+  }
+}

@@ -1,5 +1,7 @@
 plugins {
     id 'java'
+    id 'jacoco'
+    id 'com.diffplug.spotless' version '8.11.0'
     id 'org.springframework.boot' version '4.1.2'
     id 'io.spring.dependency-management' version '1.1.7'
 }
@@ -19,6 +21,8 @@ repositories {
 }
 
 dependencies {
+    implementation platform('software.amazon.awssdk:bom:2.57.0')
+    implementation 'software.amazon.awssdk:ssm'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
@@ -26,6 +30,15 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.flywaydb:flyway-database-postgresql'
+    // 액세스 JWT 발급·검증(Nimbus, HS256). 리소스 서버 자동 설정은 쓰지 않는다. 버전은 Spring Boot가 관리한다(04 고정 버전)
+    implementation 'org.springframework.security:spring-security-oauth2-jose'
+    // API 문서(Swagger UI): local·test 프로필에서만 켠다(docs/rules/04 API 문서, 버전은 04 고정 버전)
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'
+    // 롬복: 허용 목록과 금지는 lombok.config·docs/rules/09. 버전은 Spring Boot가 관리한다
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+    // 로컬 개발: bootRun이 compose.yml의 DB를 띄우고 연결 정보를 넣는다(운영 이미지·테스트에는 들어가지 않음)
+    developmentOnly 'org.springframework.boot:spring-boot-docker-compose'
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
     runtimeOnly 'org.postgresql:postgresql'
     testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
@@ -37,9 +50,121 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-testcontainers'
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testImplementation 'org.testcontainers:testcontainers-postgresql'
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.4.1'
+    testCompileOnly 'org.projectlombok:lombok'
+    testAnnotationProcessor 'org.projectlombok:lombok'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    implementation platform('software.amazon.awssdk:bom:2.58.0')
+    implementation 'software.amazon.awssdk:s3'
+    // 사진 위치 정보(GPS 태그) 검사(04 5-1 "위치 정보 제거", Apache 2.0)
+    implementation 'com.drewnoakes:metadata-extractor:2.19.0'
 }
+
+// 로컬 실행(bootRun)은 기본으로 local 프로필로 띄운다. Swagger UI가 local·test에서만 켜지기 때문(docs/rules/04 API 문서). 운영 jar에는 영향 없음
+// SPRING_PROFILES_ACTIVE 환경 변수가 있으면 그 값을 쓴다(docs/setup.md 7장)
+tasks.named('bootRun') {
+    systemProperty 'spring.profiles.active', System.getenv('SPRING_PROFILES_ACTIVE') ?: 'local'
+}
+
+// 로컬 개발용 액세스 토큰: ./gradlew localAccessToken --args=<회원 UUID> (docs/setup.md 7장)
+// test 소스에 있어 운영 jar에 들어가지 않고, local·test 고정 키로 서명해 운영 서버는 받지 않는다
+tasks.register('localAccessToken', JavaExec) {
+    group = 'application'
+    description = 'local 서버에서 쓸 액세스 토큰을 만든다(--args=<회원 UUID>)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.chilsuitjo.back.global.security.LocalAccessToken'
+}
+
 
 tasks.named('test') {
     useJUnitPlatform()
+    // 테스트 클래스를 나눠 돌릴 JVM 수(#335). 기본 1개, -PtestForks=N으로 바꾼다. JVM마다 테스트 DB 컨테이너가 따로라 섞이지 않는다
+    maxParallelForks = (project.findProperty('testForks') ?: '1') as int
+    // 테스트 JVM 최대 힙(#476). Gradle 기본 512MB에서는 캐시된 Spring 컨텍스트(로컬에서 접속 풀 30개)로 Full GC 뒤에도 힙이 한도에 닿아 CI가 Java heap space로
+    // 죽었다. 운영 JVM·Gradle Daemon과는 상관없다. -PtestForks=N이면 JVM마다 이만큼이다
+    maxHeapSize = '1g'
+    // 메모리가 부족하면 테스트 JVM을 바로 끝낸다(종료 코드 3 → test 실패). 이것이 없으면 OOM 뒤에도 JVM이 남아 job이 끝나지 않을 수 있다(2026-11-28 정상 3~5분인 job이 끝나지 않음, 원인 로그는 미확인).
+    // 그때는 그 실행의 커버리지 파일이 비지만, 테스트가 이미 실패라 커버리지 검사는 돌지 않는다. 보통 테스트 실패에는 영향 없음
+    jvmArgs '-XX:+ExitOnOutOfMemoryError'
+    // 이 테스트를 뺀다(쉼표로 여러 개, 클래스 이름 패턴). CI는 오래 걸리는 Migration 통합 테스트를 다른 job에서 동시에 돌리려고 쓴다(#350)
+    if (project.hasProperty('excludeTests')) {
+        filter {
+            project.property('excludeTests').toString().split(',').each { excludeTestsMatching it.trim() }
+        }
+    }
+    // MigrationRunnerIntegrationTest가 운영 bootJar를 UID 10002 컨테이너에서 --migrate로 실행한다
+    dependsOn tasks.named('bootJar')
+    doFirst {
+        systemProperty 'migration.test.production-boot-jar', tasks.named('bootJar').get().archiveFile.get().asFile.absolutePath
+    }
+    finalizedBy 'jacocoTestReport'
+
+    // 오래 걸린 테스트 클래스를 끝에 찍는다(CI 로그에서 어디에 시간을 쓰는지 보려고). 클래스 시간에는 그 클래스가 처음 띄운 Spring 컨텍스트·컨테이너
+    // 시간도 들어 있다. 실패해도 찍는다(맨 위 묶음이 끝날 때). -q로 돌리면 보이지 않는다
+    def classTimes = Collections.synchronizedList([])
+    def log = logger
+    addTestListener(new org.gradle.api.tasks.testing.TestListener() {
+        void beforeSuite(org.gradle.api.tasks.testing.TestDescriptor suite) {}
+
+        void afterSuite(org.gradle.api.tasks.testing.TestDescriptor desc, org.gradle.api.tasks.testing.TestResult result) {
+            if (desc.className != null) {
+                classTimes << [name: desc.className, ms: result.endTime - result.startTime, tests: result.testCount]
+            } else if (desc.parent == null) {
+                def top = classTimes.sort(false) { -it.ms }.take(20)
+                def total = classTimes.sum(0) { it.ms }
+                log.lifecycle("오래 걸린 테스트 클래스 상위 ${top.size()}개 (클래스 시간 합 ${(long) (total / 1000)}초, 클래스 ${classTimes.size()}개)")
+                top.each {
+                    log.lifecycle(String.format('%6.1f초 %4d개  %s', it.ms / 1000.0d, it.tests, it.name))
+                }
+            }
+        }
+
+        void beforeTest(org.gradle.api.tasks.testing.TestDescriptor test) {}
+
+        void afterTest(org.gradle.api.tasks.testing.TestDescriptor test, org.gradle.api.tasks.testing.TestResult result) {}
+    })
+}
+
+// 서식: google-java-format 버전은 팀 IntelliJ 플러그인(2.0.0.1)과 같게 고정한다(docs/rules/04 17장)
+spotless {
+    java {
+        target 'src/*/java/**/*.java'
+        googleJavaFormat('2.0.0')
+    }
+}
+
+// 커버리지: 도메인 입구(*Service)와 상태 전이(*Transitions)만 줄 80%·분기 70%(docs/rules/04 9-1)
+jacoco {
+    toolVersion = '0.8.16'
+}
+
+tasks.named('jacocoTestReport') {
+    dependsOn 'test'
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn 'test'
+    violationRules {
+        rule {
+            element = 'CLASS'
+            includes = ['*Service', '*Transitions']
+            limit {
+                counter = 'LINE'
+                minimum = 0.80
+            }
+            limit {
+                counter = 'BRANCH'
+                minimum = 0.70
+            }
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'jacocoTestCoverageVerification'
 }
