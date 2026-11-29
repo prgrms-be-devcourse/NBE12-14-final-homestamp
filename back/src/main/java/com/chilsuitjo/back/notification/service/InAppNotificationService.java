@@ -63,7 +63,8 @@ public class InAppNotificationService {
         seen.getKind() == InAppKind.RESPONSE
             && !seen.isRead()
             && seen.getRoomRecordId() != null
-            && seen.getResponseRequestId() != null;
+            && seen.getResponseRequestId() != null
+            && seen.getNoticeId() != null;
     if (response) {
       rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
     }
@@ -74,7 +75,7 @@ public class InAppNotificationService {
       return;
     }
     if (response) {
-      responses.read(seen.getResponseRequestId(), now);
+      responses.read(seen.getNoticeId(), seen.getResponseRequestId(), now);
     }
   }
 

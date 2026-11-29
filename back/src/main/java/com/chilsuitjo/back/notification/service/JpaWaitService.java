@@ -128,8 +128,9 @@ public class JpaWaitService implements WaitService, WaitQuery {
    *   <li>서비스 안 "응답 필요" 알림과 그 통지 줄({@link InAppResponseNotices})은 문자 설정과 상관없이 만든다
    *   <li>문자를 켰고 수신 거부가 아니면 요청 통지 {@code REQUEST} 문자를 더한다. 문자는 아웃박스 작업자가 보내고(운영 {@code disabled}면
    *       보내지 않음), 닿거나 열리거나 알림을 읽으면 {@link NoticeWaitStart}가 기다림을 시작한다
-   *   <li>문자를 껐거나 수신 거부(03 K "그만 받기 = 설정 끔")면 알림을 만든 시각부터 기다린다. 전달로 적지 않고 {@code
-   *       first_notified_at}에만 남는다
+   *   <li>문자를 껐으면(03 K "그만 받기"도 설정 끔이 됨) 알림을 만든 시각부터 기다린다. 전달로 적지 않고 {@code first_notified_at}에만
+   *       남는다
+   *   <li>문자를 켰는데 번호가 수신 거부 목록에 있으면(예외 상태) 문자 없이 알림을 읽을 때부터 기다린다
    * </ul>
    *
    * <p>넣지 않는 경우:
@@ -172,9 +173,13 @@ public class JpaWaitService implements WaitService, WaitQuery {
               null));
       return;
     }
-    // 문자를 끈 회원(그만 받기도 설정 끔과 같다, 03 K "회원의 문자 설정")은 알림을 만든 시각부터 센다(03 1-1 "타이머 시작점", 06 NOTI-3d).
-    // 전달로 적지 않고 요청의 first_notified_at에만 남는다
-    request.startWaiting(shown.get(), renotifyAfter);
+    if (!recipient.smsEnabled()) {
+      // 문자를 끈 회원(그만 받기도 설정 끔이 된다, 03 K "회원의 문자 설정")은 알림을 만든 시각부터 센다(03 1-1 "타이머 시작점", 06
+      // NOTI-3d). 전달로 적지 않고 요청의 first_notified_at에만 남는다
+      request.startWaiting(shown.get(), renotifyAfter);
+    }
+    // 문자를 켰는데 번호가 수신 거부 목록에 있는 것은 본인이 알림을 고른 것이 아닌 예외 상태다(번호 인증이 수신 거부를 지움, decisions
+    // 2026-11-16·2026-11-28). 문자는 보내지 않고, 알림을 읽을 때부터 센다(A #492 계약)
   }
 
   @Override

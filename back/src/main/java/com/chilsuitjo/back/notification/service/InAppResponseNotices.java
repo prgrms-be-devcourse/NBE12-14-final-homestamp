@@ -9,10 +9,8 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
-import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,8 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class InAppResponseNotices {
-
-  private static final List<NoticeKind> REQUEST = List.of(NoticeKind.REQUEST);
 
   private final InAppNotificationRepository notifications;
   private final NoticeRepository notices;
@@ -60,8 +56,7 @@ public class InAppResponseNotices {
   }
 
   /**
-   * 새 응답 요청의 응답 필요 알림과 통지 줄을 만든다. 받는 회원이 탈퇴했거나 탈퇴 중이면 아무것도 만들지 않는다({@link ActiveRecipients}, #424).
-   * 요청 행이 DB에 먼저 들어가 있어야 한다(통지의 복합 외래 키).
+   * 새 응답 요청의 응답 필요 알림과 통지 줄을 만든다({@link #notify}의 요청 통지). 받는 회원이 탈퇴했거나 탈퇴 중이면 아무것도 만들지 않는다.
    *
    * @param now 요청을 연 행동의 기록 시각. 알림·통지를 만든 시각이자 문자를 끈 회원의 기다림 시작점이라 요청 생성 시각과 같다
    * @return 만든 시각. 만들지 않았으면 빈 값
@@ -69,58 +64,66 @@ public class InAppResponseNotices {
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<Instant> open(
       ResponseRequest request, UUID recipientPartyId, UUID memberId, Instant now) {
+    return notify(request, NoticeKind.REQUEST, recipientPartyId, memberId, now);
+  }
+
+  /**
+   * 응답 필요 알림과 그 통지 줄 한 쌍을 만든다. 통지를 먼저 저장하고 알림이 그 통지를 가리킨다({@code notice_id}, V17): 같은 요청에 첫 통지와
+   * 재통지가 함께 있어도 읽음은 그 알림의 통지 하나만 바꾼다. 받는 회원이 탈퇴했거나 탈퇴 중이면 아무것도 만들지 않는다({@link ActiveRecipients},
+   * #424). 요청 행이 DB에 먼저 들어가 있어야 한다(통지의 복합 외래 키).
+   *
+   * @param kind 요청 통지({@code REQUEST}) 또는 재통지({@code RENOTIFY})
+   * @return 만든 시각. 만들지 않았으면 빈 값
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<Instant> notify(
+      ResponseRequest request, NoticeKind kind, UUID recipientPartyId, UUID memberId, Instant now) {
     if (!recipients.holdActive(memberId)) {
       return Optional.empty();
     }
+    Notice notice =
+        notices.saveAndFlush(
+            new Notice(
+                request.getRoomRecordId(),
+                request.getId(),
+                null,
+                recipientPartyId,
+                kind,
+                NoticeChannel.IN_APP,
+                null,
+                now));
     RequestTarget target = request.target();
     notifications.save(
         InAppNotification.ofResponse(
             memberId,
             request.getRoomRecordId(),
             request.getId(),
+            notice.getId(),
             target == null ? null : target.kind(),
             target == null ? null : target.id(),
             now,
             now.plus(ttl)));
-    notices.save(
-        new Notice(
-            request.getRoomRecordId(),
-            request.getId(),
-            null,
-            recipientPartyId,
-            NoticeKind.REQUEST,
-            NoticeChannel.IN_APP,
-            null,
-            now));
     return Optional.of(now);
   }
 
   /**
    * 응답 필요 알림을 처음 읽었다. 부르는 쪽이 호실 행을 잠갔고 그 뒤 이 알림의 읽음을 이번에 남겼어야 한다({@code
-   * InAppNotificationService.read}). 요청이 아직 열려 있으면 그 요청의 아직 열지 않은 서비스 안 알림 통지를 열람으로 바꾸고 기다림을 시작하거나
-   * 더 이른 시각으로 당긴다({@link NoticeWaitStart#reached}). 답했거나 거뒀거나 닫힌 요청(옛 기회의 알림 포함)은 읽음만 남고 통지와 요청은
-   * 그대로다. 읽음은 응답이 아니다.
+   * InAppNotificationService.read}). 요청이 아직 열려 있으면(기다림·미확인) 그 알림의 통지 하나를 잠가 열람으로 바꾸고 {@link
+   * NoticeWaitStart#reached}에 넘긴다: 요청 통지면 기다림을 시작하거나 더 이른 시각으로 당기고(이미 정한 재통지 기한은 그대로), 재통지면 미확인 기한을
+   * 적는다. 답했거나 거뒀거나 닫힌 요청은 읽음만 남고 통지와 요청은 그대로다. 읽음은 응답이 아니다.
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public void read(UUID responseRequestId, Instant at) {
+  public void read(UUID noticeId, UUID responseRequestId, Instant at) {
     boolean open = requests.findById(responseRequestId).map(ResponseRequest::isOpen).orElse(false);
     if (!open) {
       return;
     }
-    List<UUID> unread =
+    Notice notice =
         notices
-            .findByRequest(
-                responseRequestId, REQUEST, NoticeChannel.IN_APP, List.of(NoticeStatus.REQUESTED))
-            .stream()
-            .map(Notice::getId)
-            .toList();
-    if (unread.isEmpty()) {
-      return;
-    }
-    for (Notice notice : notices.lockAllInIdOrder(unread)) {
-      if (notice.markInAppViewed(at)) {
-        waitStart.reached(notice, at);
-      }
+            .findForUpdate(noticeId)
+            .orElseThrow(() -> new IllegalStateException("알림이 가리키는 통지가 없어요"));
+    if (notice.markInAppViewed(at)) {
+      waitStart.reached(notice, at);
     }
   }
 }

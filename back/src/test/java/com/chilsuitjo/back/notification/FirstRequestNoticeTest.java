@@ -15,7 +15,10 @@ import com.chilsuitjo.back.notification.dto.RequestHandle;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.entity.Notice;
 import com.chilsuitjo.back.notification.repository.NoticeRepository;
+import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
+import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.InAppResponseNotices;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import com.chilsuitjo.back.notification.service.WaitService;
 import java.time.Instant;
@@ -59,6 +62,8 @@ class FirstRequestNoticeTest {
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private WaitService waitService;
   @Autowired private ActionRequestContext requestContext;
+  @Autowired private InAppResponseNotices inAppResponses;
+  @Autowired private ResponseRequestRepository requests;
 
   private UUID room;
   private UUID tenant;
@@ -518,6 +523,52 @@ class FirstRequestNoticeTest {
         caseId);
   }
 
+  @Test
+  void 알림은_자기_통지_하나를_가리키고_첫_알림을_읽어도_같은_요청의_재통지_통지는_그대로다() throws Exception {
+    UUID caseId = idOf(register("link-1").andReturn().getResponse().getContentAsString());
+    UUID requestId = (UUID) request(caseId, "DEFECT_CONFIRM").get("id");
+    assertThat(inbox(landlord).getFirst())
+        .containsEntry("notice_id", inAppNotices().getFirst().get("id"));
+
+    // 같은 요청의 재통지 알림(SV-25가 만들 것을 테스트가 대신 만든다)
+    Instant later = Instant.now().plusSeconds(1).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status ->
+            inAppResponses.notify(
+                requests.findById(requestId).orElseThrow(),
+                NoticeKind.RENOTIFY,
+                landlordParty,
+                landlord,
+                later));
+    List<Map<String, Object>> inApp = inAppNotices();
+    assertThat(inApp).extracting(row -> row.get("kind")).containsExactly("REQUEST", "RENOTIFY");
+    assertThat(inbox(landlord).getLast()).containsEntry("notice_id", inApp.getLast().get("id"));
+
+    read(landlord, (UUID) inbox(landlord).getFirst().get("id")).andExpect(status().isNoContent());
+    assertThat(inAppNotices())
+        .extracting(row -> row.get("status"))
+        .containsExactly("VIEWED", "REQUESTED");
+    assertThat(dues(caseId)).containsEntry("unconfirmed_due_at", null);
+
+    // 재통지 알림을 읽으면 그 통지만 열람이 되고 미확인 기한이 생긴다(재통지가 닿음)
+    read(landlord, (UUID) inbox(landlord).getLast().get("id")).andExpect(status().isNoContent());
+    assertThat(inAppNotices())
+        .extracting(row -> row.get("status"))
+        .containsExactly("VIEWED", "VIEWED");
+    assertThat(dues(caseId).get("unconfirmed_due_at")).isNotNull();
+  }
+
+  @Test
+  void 응답_필요_알림은_통지를_가리켜야_하고_다른_종류는_가리킬_수_없다() throws Exception {
+    register("ck-1").andExpect(status().isCreated());
+    UUID notification = (UUID) inbox(landlord).getFirst().get("id");
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            jdbc.update(
+                "UPDATE state.in_app_notification SET notice_id = NULL WHERE id = ?", notification))
+        .hasMessageContaining("ck_in_app_notice_kind");
+  }
+
   private ResultActions read(UUID memberId, UUID notificationId) throws Exception {
     return mvc.perform(
         post("/api/me/notifications/{id}/read", notificationId).with(loginAs(memberId)));
@@ -648,8 +699,8 @@ class FirstRequestNoticeTest {
 
   private List<Map<String, Object>> inbox(UUID memberId) {
     return jdbc.queryForList(
-        "SELECT id, kind, topic, room_record_id, response_request_id, target_kind, target_id,"
-            + " read_at, created_at FROM state.in_app_notification WHERE member_id = ?"
+        "SELECT id, kind, topic, room_record_id, response_request_id, notice_id, target_kind,"
+            + " target_id, read_at, created_at FROM state.in_app_notification WHERE member_id = ?"
             + " ORDER BY created_at",
         memberId);
   }
