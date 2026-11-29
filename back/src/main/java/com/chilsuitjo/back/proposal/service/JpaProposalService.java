@@ -46,8 +46,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 두지 않는다(09 3-1 트랜잭션 경계). 행동이 아닌 {@link #rebase}만 원인 행동의 트랜잭션을 요구한다({@code MANDATORY}, 새로 열지 않음).
  *
  * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, [바꾸기] 포함, 수리비 부담만)·동의({@link #agree})·이견({@link
- * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이고, {@link #rebase}를
- * 부르는 리스너는 #468 뒤에 붙인다.
+ * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이다. {@link #rebase}는
+ * repair의 {@code PaymentAmountConfirmedListener}가 부른다.
  */
 @Service
 @RequiredArgsConstructor
