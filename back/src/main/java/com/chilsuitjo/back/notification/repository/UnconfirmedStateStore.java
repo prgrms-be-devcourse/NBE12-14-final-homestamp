@@ -141,7 +141,7 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
     return new UnconfirmedPlan(roomRecordId, requestId, dueAt, reason, parties.mine().memberId());
   }
 
-  /** 작업자의 접근 검증과 같은 잠금·트랜잭션 안이라 그 사이 요청이 바뀌지 않는다. 지금 기한으로 다시 본다(같은 기회는 키가 지킨다). */
+  /** 작업자의 접근 검증과 같은 잠금·트랜잭션 안이라 그 사이 요청이 바뀌지 않는다. 지금 기한으로 다시 본다(같은 기회인지는 접근 검증이 후보의 기한으로 이미 봤다). */
   @Override
   public UnconfirmedPlan load(ActionCommand command) {
     UUID requestId = Objects.requireNonNull(command.target(), "target").id();
