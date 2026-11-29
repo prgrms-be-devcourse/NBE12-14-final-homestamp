@@ -127,6 +127,27 @@ public class FakeProposalService implements ProposalService {
     return next;
   }
 
+  /** 진짜와 같이 상태·합의는 그대로 두고 기다리는 안만 비운다(그 안은 정산 완료로 닫힘). */
+  @Override
+  public void closeAllInRoom(UUID roomRecordId) {
+    agendas.replaceAll((key, now) -> {
+      if (!key.roomRecordId().equals(roomRecordId) || now.waiting() == null) {
+        return now;
+      }
+      return new AgendaResult(
+          now.agenda(),
+          now.status(),
+          now.agreed(),
+          null,
+          now.previousAgreed(),
+          now.baseChanged(),
+          now.round(),
+          replace(
+              now.history(),
+              withOutcome(now.waiting(), ProposalOutcome.CLOSED, ClosedReason.SETTLED)));
+    });
+  }
+
   /** 이 호실의 이 측 회원으로 적어 둔다. 적지 않은 회원의 제안은 {@code NOT_FOUND}(진짜는 pipeline이 거절). */
   public void seedParty(UUID roomRecordId, UUID memberId, PartySide side) {
     sides.put(new Party(roomRecordId, memberId), side);

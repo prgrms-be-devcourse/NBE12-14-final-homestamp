@@ -683,27 +683,88 @@ export function duplicateCheck(
   })
   return { waiting, recent }
 }
-// 고쳤지만 돈이 남은 건(상태와 규칙 D): 돈 상태가 미정·이견(합의 대기 포함)이거나, 합의됐는데 부담과 순지출(낸 돈 − 상대에게서 받은 돈)이 다른 건.
-// 한쪽이 상대 몫까지 냈으면(차이가 정확히 반대) 그 금액을 '돌려줬다면 기록하기'로 안내합니다.
+// 두 당사자 사이에 오갈 금액(상태와 규칙 I "후보 계산", decisions 2026-11-29). 서버 RepairCandidates와 같은 식이에요:
+// 측마다 남은 몫 = 정한 몫 − 순지출이고, 한쪽은 덜 냈고 다른 쪽은 더 냈을 때만 두 크기 중 작은 쪽이 오가요. 나머지는 제3자와의 돈이라 정산 밖이에요.
+export function partyTransfer(
+  b: { tenant: number; landlord: number },
+  paid: { tenant: number; landlord: number },
+) {
+  const leftT = b.tenant - paid.tenant,
+    leftL = b.landlord - paid.landlord
+  if (leftL > 0 && leftT < 0)
+    return {
+      from: "임대인" as Role,
+      owedTo: "임차인" as Role,
+      amount: Math.min(leftL, -leftT),
+    }
+  if (leftT > 0 && leftL < 0)
+    return {
+      from: "임차인" as Role,
+      owedTo: "임대인" as Role,
+      amount: Math.min(leftT, -leftL),
+    }
+  return undefined
+}
+function moneyParts(r: Repair) {
+  const p = r.proposal!
+  const b =
+    p.status === "비용 없음" ? { tenant: 0, landlord: 0, third: 0 } : burden(p)
+  const payments = r.payments || []
+  const paid = {
+    tenant: net(payments, "임차인"),
+    landlord: net(payments, "임대인"),
+  }
+  const thirdPaid = payments
+    .filter((x) => (x.payer ?? x.by) === "제3자")
+    .reduce((s, x) => s + x.amount, 0)
+  return { p, b, paid, thirdLeft: b.third - thirdPaid }
+}
+// 고쳤지만 돈이 남은 건(상태와 규칙 D·E): 돈 상태가 미정·이견(합의 대기 포함)이거나, 합의됐는데 부담과 순지출(낸 돈 − 상대에게서 받은 돈)이 다른 건.
+// 제3자 몫은 빼고 봐요(E "완전히 끝남", decisions 2026-11-29): 당사자 사이에 오갈 금액이 없고 남은 차이가 모두 제3자 몫이면 끝난 건이에요.
+// 당사자 사이에 오갈 금액이 있으면 '돌려줬다면 기록하기'로 안내합니다.
 export function moneyLeftDetail(r: Repair) {
   const p = r.proposal
   if (!p || !["합의됨", "비용 없음"].includes(p.status))
     return { kind: "status" as const, status: p?.status || "미정" }
-  const b = p.status === "비용 없음" ? { tenant: 0, landlord: 0 } : burden(p)
-  const paid = {
-    tenant: net(r.payments || [], "임차인"),
-    landlord: net(r.payments || [], "임대인"),
-  }
-  const diffT = paid.tenant - b.tenant,
-    diffL = paid.landlord - b.landlord
-  if (!diffT && !diffL) return undefined
-  const transfer =
-    diffT !== 0 && diffT === -diffL
-      ? diffT > 0
-        ? { from: "임대인" as Role, owedTo: "임차인" as Role, amount: diffT }
-        : { from: "임차인" as Role, owedTo: "임대인" as Role, amount: -diffT }
-      : undefined
+  const { b, paid, thirdLeft } = moneyParts(r)
+  const transfer = partyTransfer(b, paid)
+  const leftT = b.tenant - paid.tenant,
+    leftL = b.landlord - paid.landlord
+  // 남은 몫의 합이 0이 아니면 아직 아무도 내지 않은 돈이 있어요(제3자 몫으로 설명되지 않음)
+  if (!transfer && leftT + leftL + thirdLeft === 0) return undefined
   return { kind: "gap" as const, burden: b, paid, transfer }
+}
+// 당사자가 대신 낸 제3자 몫(decisions 2026-11-29). 정산에는 들어가지 않아 수리 건 카드에 한 줄로만 알려요.
+// 당사자 사이에 오갈 금액을 먼저 맞춘 뒤에도 더 낸 측이 있으면 그 금액이 제3자 몫이에요.
+export function thirdPartyShare(r: Repair) {
+  const p = r.proposal
+  if (!p || p.status !== "합의됨") return undefined
+  const { b, paid, thirdLeft } = moneyParts(r)
+  if (thirdLeft <= 0) return undefined
+  const transfer = partyTransfer(b, paid)
+  const moved = transfer?.amount ?? 0
+  const left = {
+    tenant:
+      b.tenant -
+      paid.tenant +
+      (transfer?.owedTo === "임차인" ? moved : transfer ? -moved : 0),
+    landlord:
+      b.landlord -
+      paid.landlord +
+      (transfer?.owedTo === "임대인" ? moved : transfer ? -moved : 0),
+  }
+  const side: Role | undefined =
+    left.tenant < 0 ? "임차인" : left.landlord < 0 ? "임대인" : undefined
+  if (!side) return undefined
+  const amount = Math.min(
+    thirdLeft,
+    -(side === "임차인" ? left.tenant : left.landlord),
+  )
+  const labels = (p.lines || [])
+    .filter((l) => l.side === "제3자")
+    .map((l) => l.label?.trim())
+    .filter(Boolean)
+  return { label: labels.length ? labels.join("·") : "제3자", side, amount }
 }
 export function moneyGap(r: Repair) {
   const d = moneyLeftDetail(r)

@@ -167,6 +167,12 @@ public class JpaProposalService implements ProposalService {
     return null;
   }
 
+  /** {@inheritDoc} head는 {@code ProposalStateStore}가 안건 주인의 {@code AgendaHeadStore}로 쓴다. */
+  @Override
+  public void closeAllInRoom(UUID roomRecordId) {
+    stateStore.clearWaitingInRoom(roomRecordId);
+  }
+
   /**
    * {@inheritDoc}
    *
