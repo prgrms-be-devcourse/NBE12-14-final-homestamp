@@ -140,10 +140,17 @@ public class SmsSendGate {
       return null;
     }
     RoomParties parties = counterparts.read(notice.getRoomRecordId(), PartySide.TENANT);
-    PartyFacts other =
-        notice.getRecipientPartyId().equals(parties.mine().partyId())
-            ? parties.counterpart()
-            : parties.mine();
+    UUID recipient = notice.getRecipientPartyId();
+    PartyFacts other;
+    if (parties.mine() != null && recipient.equals(parties.mine().partyId())) {
+      other = parties.counterpart();
+    } else if (parties.counterpart() != null && recipient.equals(parties.counterpart().partyId())) {
+      other = parties.mine();
+    } else {
+      // 받는 자리가 이 호실의 두 자리 어디에도 없다(자리가 바뀐 뒤 등). 엉뚱한 계정에 세지 않고 받는 번호·전체 한도만 센다
+      log.warn("문자 받는 자리를 호실에서 찾지 못해 계정 한도는 세지 않음: notice={}", notice.getId());
+      return null;
+    }
     return other == null ? null : other.memberId();
   }
 
