@@ -3,3 +3,6 @@
 0e2debcf68dc805cb519adfd6363695a6ad187e7:back/src/test/java/com/chilsuitjo/back/global/config/ssm/ProdStartupIntegrationTest.java:private-key:206
 # #173 MigrationRunnerIntegrationTest: 위와 같다. PEM 머리글 문자열 뒤에 테스트 실행 때 keytool로 만든 키스토어의 키를 인코딩해 붙이는 Java 식이고, 키는 저장소에 없다.
 461c6fe5c3f33af7574083665cd69379c3eaf6a9:back/src/test/java/com/chilsuitjo/back/MigrationRunnerIntegrationTest.java:private-key:1172
+# 위 두 지문은 PR 브랜치의 커밋이라 스쿼시 병합 뒤 dev에는 없다. dev → main 릴리스 PR(#482)이 dev 이력을 검사할 때 같은 두 오탐이 병합 커밋으로 다시 걸려, 그 커밋의 지문을 더한다(내용은 위와 같은 Java 식).
+9e470117d8b44de0e549a1fd130bc7a1f3d5e12b:back/src/test/java/com/chilsuitjo/back/global/config/ssm/ProdStartupIntegrationTest.java:private-key:206
+076b5ad6d95bb69e74a71e1acefe322cc2dfbcb6:back/src/test/java/com/chilsuitjo/back/MigrationRunnerIntegrationTest.java:private-key:1191
