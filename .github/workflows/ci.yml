@@ -94,13 +94,17 @@ jobs:
               print("::error::PR 본문에 AI 도구 서명이 있어요. 지워 주세요")
               found = True
           # 스쿼시 병합 때 커밋 메시지가 본문으로 합쳐지므로 커밋도 본다
+          # 예외: 이 검사(#22)보다 먼저 dev에 들어간 #1 커밋 하나. 이력은 다시 쓰지 않으므로 그 커밋만 건너뛴다(첫 릴리스 #482)
+          exempt = {"1b2f99307eda1f4a01e30aec7222246619074aae"}
           log = subprocess.run(
-              ["git", "log", "--format=%B", f"{os.environ['BASE_SHA']}..{os.environ['HEAD_SHA']}"],
+              ["git", "log", "--format=%H%x00%B%x1e", f"{os.environ['BASE_SHA']}..{os.environ['HEAD_SHA']}"],
               capture_output=True, text=True, check=True,
           ).stdout
-          if signature.search(log):
-              print("::error::커밋 메시지에 AI 도구 서명이 있어요. 커밋을 고쳐 주세요")
-              found = True
+          for entry in log.split("\x1e"):
+              sha, _, body = entry.strip("\n").partition("\x00")
+              if sha and sha not in exempt and signature.search(body):
+                  print(f"::error::커밋 메시지에 AI 도구 서명이 있어요. 커밋을 고쳐 주세요 ({sha[:8]})")
+                  found = True
           sys.exit(1 if found else 0)
           PY
 

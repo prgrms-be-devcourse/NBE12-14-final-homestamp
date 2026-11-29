@@ -3,3 +3,6 @@
 0e2debcf68dc805cb519adfd6363695a6ad187e7:back/src/test/java/com/chilsuitjo/back/global/config/ssm/ProdStartupIntegrationTest.java:private-key:206
 # #173 MigrationRunnerIntegrationTest: 위와 같다. PEM 머리글 문자열 뒤에 테스트 실행 때 keytool로 만든 키스토어의 키를 인코딩해 붙이는 Java 식이고, 키는 저장소에 없다.
 461c6fe5c3f33af7574083665cd69379c3eaf6a9:back/src/test/java/com/chilsuitjo/back/MigrationRunnerIntegrationTest.java:private-key:1172
+# 위 두 건이 dev에 스쿼시 병합되며 생긴 커밋(#165 9e470117, #173 076b5ad6). 내용은 위와 같은 테스트 코드이고, 첫 릴리스(#482)가 dev 전체 이력을 검사하며 드러났다
+9e470117d8b44de0e549a1fd130bc7a1f3d5e12b:back/src/test/java/com/chilsuitjo/back/global/config/ssm/ProdStartupIntegrationTest.java:private-key:206
+076b5ad6d95bb69e74a71e1acefe322cc2dfbcb6:back/src/test/java/com/chilsuitjo/back/MigrationRunnerIntegrationTest.java:private-key:1191
