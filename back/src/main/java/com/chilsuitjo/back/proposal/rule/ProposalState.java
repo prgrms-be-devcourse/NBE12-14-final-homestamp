@@ -44,7 +44,7 @@ public record ProposalState(AgendaState head, Waiting waiting, Draft draft, Agre
    *
    * @param id 제안 ID({@code head.agreedProposalId()}와 같다)
    * @param total 줄 금액의 합
-   * @param noCost 비용 없음 안인지. 비용 없음 합의는 금액이 바뀌어도 풀지 않는다(decisions 2026-11-29)
+   * @param noCost 비용 없음 안인지. 비용 없음 합의는 확인된 합이 0이 아니면 풀린다(decisions 2026-11-29)
    */
   public record Agreed(UUID id, long total, boolean noCost) {}
 

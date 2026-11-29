@@ -534,7 +534,8 @@ class ProposalTransitionsTest {
   }
 
   @Test
-  void 비용_없음_합의는_금액이_바뀌어도_풀리지_않는다() {
+  void 비용_없음_합의는_확인된_합이_0이_아니게_되면_풀려_미정이다() {
+    // 비용 없음은 돈이 들지 않았다는 합의라 확인된 지불이 생기면 전제가 깨진다(02 1-I, #484 리뷰)
     UUID agreed = UUID.randomUUID();
     ProposalState now =
         rebasing(AgendaStatus.NO_COST, 92_000L, new ProposalState.Agreed(agreed, 0, true), null);
@@ -542,11 +543,24 @@ class ProposalTransitionsTest {
     ProposalState next = rules.rebase(now);
 
     assertThat(next.head())
-        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NO_COST, null, agreed, 92_000L));
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 92_000L));
+    assertThat(next.waiting()).isNull();
   }
 
   @Test
-  void 합의가_풀려도_비용_없음을_기다리는_안은_남아_합의_대기다() {
+  void 비용_없음_합의는_확인된_합이_0이면_그대로다() {
+    UUID agreed = UUID.randomUUID();
+    ProposalState now =
+        rebasing(AgendaStatus.NO_COST, 0L, new ProposalState.Agreed(agreed, 0, true), null);
+
+    ProposalState next = rules.rebase(now);
+
+    assertThat(next.head())
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NO_COST, null, agreed, 0L));
+  }
+
+  @Test
+  void 합의가_풀리면_비용_없음을_기다리는_안도_닫혀_미정이다() {
     UUID agreed = UUID.randomUUID();
     UUID change = UUID.randomUUID();
     ProposalState.Waiting waiting = new ProposalState.Waiting(change, PartySide.TENANT, 0, true);
@@ -555,8 +569,8 @@ class ProposalTransitionsTest {
     ProposalState next = rules.rebase(now);
 
     assertThat(next.head())
-        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.PENDING, change, null, 92_000L));
-    assertThat(next.waiting()).isEqualTo(waiting);
+        .isEqualTo(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 92_000L));
+    assertThat(next.waiting()).isNull();
   }
 
   @Test

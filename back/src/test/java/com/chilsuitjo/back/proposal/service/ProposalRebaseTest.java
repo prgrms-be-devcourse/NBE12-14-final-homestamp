@@ -101,14 +101,21 @@ class ProposalRebaseTest {
   }
 
   @Test
-  void MONEY_3b_비용_없음으로_합의한_안건은_금액이_바뀌어도_풀리지_않는다() throws Exception {
-    UUID agreed = agreedOn(noCost());
+  void MONEY_3b_수리_전에_비용_없음으로_합의한_뒤_지불이_같이_확인되면_합의가_풀려_미정이_된다() throws Exception {
+    // 02 1-C: 확인된 지불이 없을 때는 비용 없음만 낼 수 있어 수리 전에 먼저 합의한다(#484 리뷰). setUp의 호실은 이미 82,000이 확인돼 있어 새
+    // 호실을 쓴다
+    MoneyAgendaFixture early = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
+    UUID agreed = early.proposed(early.landlord, "p1", noCost());
+    early.agree(agreed, early.tenant, "a1").andExpect(status().isOk());
+    assertThat(early.caseRow()).containsEntry("money_status", "NO_COST");
 
-    rebase(92_000);
+    payments.confirmed(early.room, early.repair, early.tenant, early.landlord, 50_000);
+    rebaseNow(early);
 
-    assertThat(f.caseRow())
-        .containsEntry("money_status", "NO_COST")
-        .containsEntry("agreed_proposal_id", agreed);
+    assertThat(early.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(early.caseRow().get("agreed_proposal_id")).isNull();
+    // 이전 합의는 참고로 남는다(05 ④)
+    assertThat(early.actions(agreed, "AGREE")).hasSize(1);
   }
 
   @Test
@@ -173,33 +180,32 @@ class ProposalRebaseTest {
   }
 
   @Test
-  void 합의가_풀려도_비용_없음을_기다리는_안은_남아_합의_대기다() throws Exception {
+  void 합의가_풀리면_비용_없음을_기다리는_안도_닫혀_미정이다() throws Exception {
     agreedOn(split(82_000, 0));
     UUID change = f.proposed(f.tenant, "c1", noCost());
 
     rebase(92_000);
 
-    assertThat(f.caseRow())
-        .containsEntry("money_status", "PENDING")
-        .containsEntry("current_proposal_id", change);
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
-    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
-        .contains(RequestStatus.WAITING);
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(f.proposalRow(change)).containsEntry("id", change);
+    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.AMOUNT_CHANGED);
   }
 
   @Test
-  void 비용_없음_합의는_두고_합이_다른_바꾸자는_안만_닫는다() throws Exception {
+  void 확인된_합이_있을_때_낸_비용_없음_합의는_다음_확인_때_금액이_그대로여도_풀린다() throws Exception {
+    // 알려진 한계(decisions 2026-11-29): 제안·동의는 비용 없음을 확인된 합과 견주지 않는데(requireSum), rebase는 비용 없음을 확인된
+    // 합이 0일 때만 맞다고 본다(fits). setUp에서 82,000이 이미 확인돼 있다
     UUID agreed = agreedOn(noCost());
-    f.proposed(f.tenant, "c1", split(82_000, 0));
+    assertThat(f.caseRow()).containsEntry("money_status", "NO_COST");
 
-    rebase(92_000);
+    rebase(82_000); // PaymentAmountConfirmed는 금액이 그대로여도 나온다(decisions 2026-11-24)
 
-    assertThat(f.caseRow())
-        .containsEntry("money_status", "NO_COST")
-        .containsEntry("agreed_proposal_id", agreed);
-    assertThat(f.caseRow().get("current_proposal_id")).isNull();
-    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
-        .contains(RequestStatus.CLOSED);
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
+    assertThat(f.actions(agreed, "AGREE")).hasSize(1);
   }
 
   @Test
@@ -284,13 +290,17 @@ class ProposalRebaseTest {
 
   /** 원인 행동의 트랜잭션·행동 시각 안에서 rebase만 부른다. */
   private void rebaseNow() {
+    rebaseNow(f);
+  }
+
+  private void rebaseNow(MoneyAgendaFixture on) {
     RequestContextTestSupport.within(
         requestContext,
         AT,
         () ->
             new TransactionTemplate(transactionManager)
                 .execute(tx -> {
-                  proposals.rebase(f.room, f.agenda());
+                  proposals.rebase(on.room, on.agenda());
                   return null;
                 }));
   }

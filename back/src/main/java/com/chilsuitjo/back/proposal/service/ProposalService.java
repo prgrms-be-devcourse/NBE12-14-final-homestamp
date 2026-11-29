@@ -59,8 +59,8 @@ public interface ProposalService {
    * <p>부르는 곳: repair가 {@code PaymentAmountConfirmed}를 듣고 부른다(decisions 2026-11-16, #468 뒤). 비교할 금액은
    * 받지 않는다: head 저장소가 payment에서 읽은 확인된 합({@code AgendaState.requiredTotal})과 비교한다(decisions
    * 2026-11-24 "값의 출처를 하나로"). 합의한 안의 합이 다르면 합의를 풀고(이전 합의는 참고로 남음), 기다리는 안의 합이 다르면 합의 전후와 상관없이 닫아 그
-   * 응답 요청을 {@code CLOSED}({@code AMOUNT_CHANGED})로 닫는다(05 2-4 ④). 비용 없음 안은 그대로다. 합의도 기다리는 안도 남지 않으면
-   * 미정이다(decisions 2026-11-29). 맞지 않는 안이 없으면 아무것도 바꾸지 않는다.
+   * 응답 요청을 {@code CLOSED}({@code AMOUNT_CHANGED})로 닫는다(05 2-4 ④). 비용 없음 안은 확인된 합이 0일 때만 맞는다. 합의도
+   * 기다리는 안도 남지 않으면 미정이다(decisions 2026-11-29). 맞지 않는 안이 없으면 아무것도 바꾸지 않는다.
    *
    * <p>지금은 수리비 부담({@code REPAIR_BURDEN})만 받는다.
    *

@@ -50,7 +50,8 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * <ul>
    *   <li>합의한 안의 합이 다르면 합의를 푼다. 이전 합의는 제안 행과 동의 행동으로 참고로 남는다(05 {@code proposal} ④)
    *   <li>기다리는 안의 합이 다르면 합의 전후와 상관없이 닫는다. 저장하는 쪽이 그 응답 요청을 {@code AMOUNT_CHANGED}로 닫는다
-   *   <li>비용 없음 안(합의든 기다리는 안이든)은 금액을 나누지 않으므로 그대로 둔다
+   *   <li>비용 없음 안(합의든 기다리는 안이든)은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 맞는다. 확인된 지불이 생기면 다른 안처럼 풀거나 닫는다(#484
+   *       리뷰)
    * </ul>
    *
    * <p>상태는 "합의 대기이면 기다리는 안이 있다"를 따른다: 합의가 남으면 그 상태, 기다리는 안만 남으면 합의 대기, 처음부터 둘 다 없었으면(미정·이견) 그대로, 그
@@ -225,9 +226,13 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     return new ProposalState(withoutWaiting(head, status), null);
   }
 
-  /** 합이 기준 금액과 맞는 안인지. 비용 없음 안은 금액을 나누지 않아 늘 맞는다. */
+  /**
+   * 합이 기준 금액과 맞는 안인지. 비용 없음 안은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 맞는다(02 1-I "돈이 들지 않음", #484 리뷰).
+   * 제안·동의({@link #requireSum})는 비용 없음을 확인된 합과 견주지 않으므로, 확인된 합이 있을 때 낸 비용 없음 합의는 다음 rebase에서 금액이
+   * 그대로여도 풀린다(알려진 한계, decisions 2026-11-29).
+   */
   private static boolean fits(boolean noCost, long total, long required) {
-    return noCost || total == required;
+    return noCost ? required == 0 : total == required;
   }
 
   /** 나눈 금액의 합이 기준 금액과 같은지(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. */
