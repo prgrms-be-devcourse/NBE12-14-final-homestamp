@@ -40,7 +40,8 @@ import org.springframework.stereotype.Service;
  *   <li>{@code UNCHANGED}: 목록만(회원 번호면 그것도 없음). 행동은 남기지 않는다(번호가 다른 옛 링크로 지금 자리 사람이 거부한 것처럼 보이지 않게)
  * </ul>
  *
- * <p>아직 없는 것(#83): {@code CLEARED}의 초대한 쪽 알림("상대가 문자를 그만 받기로 했어요")과 혼자 진행 이유 {@code OPTED_OUT} 열기.
+ * <p>{@code CLEARED}면 링크를 발급한 회원에게 서비스 안 알림({@code COUNTERPART_OPTED_OUT})을 남긴다({@code
+ * LinkStopStateStore#save}). 아직 없는 것(#83): 혼자 진행 이유 {@code OPTED_OUT} 열기.
  */
 @Service
 public class LinkStopService {

@@ -6,7 +6,10 @@ import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.link.entity.Link;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.InvitePhoneClearResult;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.InvitePhoneOptOuts;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.VerifiedPhoneOwners;
@@ -44,6 +47,7 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
   private final VerifiedPhoneOwners verifiedOwners;
   private final SmsOptOuts optOuts;
   private final InvitePhoneOptOuts invitePhones;
+  private final InAppNotifier notifier;
   private final Clock clock;
 
   public LinkStopStateStore(
@@ -52,12 +56,14 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
       VerifiedPhoneOwners verifiedOwners,
       SmsOptOuts optOuts,
       InvitePhoneOptOuts invitePhones,
+      InAppNotifier notifier,
       Clock clock) {
     this.links = links;
     this.actions = actions;
     this.verifiedOwners = verifiedOwners;
     this.optOuts = optOuts;
     this.invitePhones = invitePhones;
+    this.notifier = notifier;
     this.clock = clock;
   }
 
@@ -78,9 +84,22 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
         link.getRoomRecordId(), link.getPartyId(), phoneHmac);
   }
 
-  /** 쓸 것이 없다({@link #load}가 했다). 초대한 쪽 알림·혼자 진행 이유는 아직 없다(#83 남은 일). */
+  /**
+   * 목록·자리는 {@link #load}가 했다. 번호를 비웠으면({@code CLEARED}) 그 링크를 발급한 회원에게 "상대가 문자를 그만 받기로 했어요" 알림을 같은
+   * 트랜잭션에 남긴다(03 K, #83 7236500165). {@code CLEARED_QUIET}은 알릴 상대가 없어(거절됨, 초대한 측 탈퇴) 남기지 않는다. 같은
+   * 링크를 다시 누르면 pipeline이 재생해 이 메서드가 다시 불리지 않고, 다른 링크로 눌러도 번호가 이미 비어 {@code UNCHANGED}라 알림은 한 번이다.
+   * 혼자 진행 이유 {@code OPTED_OUT}은 아직 없다(#83 7257487012).
+   */
   @Override
   public SavedState save(ActionCommand command, InvitePhoneClearResult next) {
+    if (next == InvitePhoneClearResult.CLEARED) {
+      Link link = links.findById(command.target().id()).orElseThrow();
+      notifier.notify(
+          InfoCommand.room(
+              link.getIssuedByMemberId(),
+              command.roomRecordId(),
+              InAppTopic.COUNTERPART_OPTED_OUT));
+    }
     return SavedState.unchanged();
   }
 }

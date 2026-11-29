@@ -30,6 +30,11 @@ public record InfoCommand(
     }
   }
 
+  /** 대상 기록 없는 호실 알림. */
+  public static InfoCommand room(UUID recipientMemberId, UUID roomRecordId, InAppTopic topic) {
+    return new InfoCommand(recipientMemberId, roomRecordId, topic, null);
+  }
+
   /** 계정 알림(호실·대상 없음). */
   public static InfoCommand account(UUID recipientMemberId, InAppTopic topic) {
     return new InfoCommand(recipientMemberId, null, topic, null);

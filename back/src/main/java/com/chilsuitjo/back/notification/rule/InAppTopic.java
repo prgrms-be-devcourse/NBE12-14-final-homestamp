@@ -21,7 +21,14 @@ public enum InAppTopic {
    * 상대가 자기가 올린 사진에 "잘못 올린 사진" 표시를 붙였다(03 1-3 PHO-9, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그
    * 사진이다. 표시를 떼면 보내지 않는다. 표시 행동과 같은 트랜잭션에 저장한다(#485).
    */
-  PHOTO_MARKED_WRONG(InAppKind.INFO, true);
+  PHOTO_MARKED_WRONG(InAppKind.INFO, true),
+
+  /**
+   * 초대받은 사람이 링크에서 문자 그만 받기를 눌러 초대 번호가 비었다(06 NOTI-8a, 03 K "상대가 문자를 그만 받기로 했어요", #83). 그 링크를 발급한
+   * 회원에게 가는 호실 알림이고 대상 기록은 없다. 번호를 비운 그만 받기({@code CLEARED})와 같은 트랜잭션에 저장한다. 거절된 자리·초대한 측 탈퇴({@code
+   * CLEARED_QUIET})와 번호를 비우지 않은 경우에는 만들지 않는다(V22).
+   */
+  COUNTERPART_OPTED_OUT(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;

@@ -118,6 +118,15 @@ class PublicLinkStopTest {
         .containsEntry("type", "OPT_OUT")
         .containsEntry("actor_key", "link:" + linkId(token));
     assertThat(String.valueOf(actions.getFirst().get("payload"))).doesNotContain(phone);
+    // 초대한 쪽 알림은 두 번 눌러도 한 건(03 K)
+    assertThat(notices())
+        .singleElement()
+        .satisfies(row -> {
+          assertThat(row.get("member_id")).isEqualTo(inviter);
+          assertThat(row.get("topic")).isEqualTo("COUNTERPART_OPTED_OUT");
+          assertThat(row.get("kind")).isEqualTo("INFO");
+          assertThat(row.get("target_kind")).isNull();
+        });
   }
 
   @Test
@@ -191,6 +200,8 @@ class PublicLinkStopTest {
     assertThat(optedOut(phone)).isTrue();
     assertThat(invitePhone(seat)).isNull();
     assertThat(actions()).extracting(row -> row.get("type")).containsExactly("OPT_OUT");
+    // 거절된 자리는 알릴 상대가 없다(CLEARED_QUIET)
+    assertThat(notices()).isEmpty();
   }
 
   @Test
@@ -212,6 +223,19 @@ class PublicLinkStopTest {
   }
 
   @Test
+  void 번호를_비우지_않았거나_회원_번호면_알림이_없다() throws Exception {
+    String oldPhone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", newPhone());
+    stop(link(seat, phoneHmacs.phoneHmac(oldPhone), "REINVITED")).andExpect(status().isNoContent());
+    String memberPhone = newPhone();
+    member(memberPhone);
+    memberHmacFill.fillAll();
+    stop(link(seat, phoneHmacs.phoneHmac(memberPhone), null)).andExpect(status().isNoContent());
+
+    assertThat(notices()).isEmpty();
+  }
+
+  @Test
   void 같은_링크를_동시에_두_번_눌러도_행동은_한_줄이고_둘_다_204다() throws Exception {
     String phone = newPhone();
     UUID seat = seat("LANDLORD", null, "INVITED", phone);
@@ -226,6 +250,7 @@ class PublicLinkStopTest {
             () -> stop(token).andReturn().getResponse().getStatus());
 
     assertThat(statuses).containsExactly(204, 204);
+    assertThat(notices()).hasSize(1);
     assertThat(optedOut(phone)).isTrue();
     assertThat(invitePhone(seat)).isNull();
     assertThat(actions()).extracting(row -> row.get("type")).containsExactly("OPT_OUT");
@@ -424,6 +449,12 @@ class PublicLinkStopTest {
   private List<Map<String, Object>> actions() {
     return jdbc.queryForList(
         "SELECT * FROM record.action WHERE room_record_id = ? ORDER BY created_at", room);
+  }
+
+  private List<Map<String, Object>> notices() {
+    return jdbc.queryForList(
+        "SELECT * FROM state.in_app_notification WHERE room_record_id = ? ORDER BY created_at",
+        room);
   }
 
   private UUID linkId(String token) {
