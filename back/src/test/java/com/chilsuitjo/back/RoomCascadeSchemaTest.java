@@ -115,7 +115,7 @@ class RoomCascadeSchemaTest extends SchemaTestSupport {
   }
 
   /**
-   * 응답 필요 알림과 그 통지(V17 {@code notice_id}, ON DELETE 없음). 보관 삭제는 호실 한 문장에서 두 행을 각자 호실 CASCADE로 지우므로
+   * 응답 필요 알림과 그 통지(V18 {@code notice_id}, ON DELETE 없음). 보관 삭제는 호실 한 문장에서 두 행을 각자 호실 CASCADE로 지우므로
    * 통지 외래 키가 막지 않아야 한다.
    */
   private UUID responseNotification(UUID room, UUID request) {

@@ -52,7 +52,7 @@ public class InAppNotification {
   @Column(name = "response_request_id", updatable = false)
   private UUID responseRequestId;
 
-  /** 응답 필요 알림이 증거가 되는 통지({@code notice}, {@code IN_APP}). 응답 필요면 늘 있고 그 밖에는 없다(V17). */
+  /** 응답 필요 알림이 증거가 되는 통지({@code notice}, {@code IN_APP}). 응답 필요면 늘 있고 그 밖에는 없다(V18). */
   @Column(name = "notice_id", updatable = false)
   private UUID noticeId;
 
@@ -126,7 +126,7 @@ public class InAppNotification {
   /**
    * 응답 필요 알림(03 K "응답 필요", NOTI-1). 주제 없이 응답 요청이 무슨 알림인지 정한다(V16 {@code ck_in_app_topic_kind}). 이동할
    * 대상은 그 요청의 대상이다(호실 기록 자체가 대상이면 그 호실 기록). 알림을 읽으면 {@code noticeId}의 통지 하나만 열람이 된다(같은 요청의 첫
-   * 통지·재통지를 섞지 않음, V17).
+   * 통지·재통지를 섞지 않음, V18).
    */
   public static InAppNotification ofResponse(
       UUID memberId,
