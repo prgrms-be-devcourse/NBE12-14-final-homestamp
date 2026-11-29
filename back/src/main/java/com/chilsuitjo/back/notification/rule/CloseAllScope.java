@@ -19,8 +19,8 @@ import java.util.Set;
  *   <li>정산 완료({@code SETTLED}, 06 SET-5f): 그 호실의 열린 요청(기다림·미확인) 모두, 양방향. 종류는 전부여야 한다
  *   <li>초대 거절({@code INVITE_REJECTED}, #392): 초대한 측이 요청한 열린 요청(기다림·미확인), 모든 종류. <b>한 방향</b>이라
  *       {@code WaitService.closeRequestedBy}로만 닫는다({@link #oneWay}). 거절한 측이 요청한 것·이미 답한 요청은 그대로다
- *   <li>공유 중단 등 그 밖의 이유: #113에서 정하기 전이라 {@code UnsupportedOperationException}. 초대 거절을 방향 없는
- *       {@code closeAll}로 넘기면 {@code IllegalArgumentException}이다
+ *   <li>공유 중단 등 그 밖의 이유: #113에서 정하기 전이라 {@code UnsupportedOperationException}. 초대 거절을 방향 없는 {@code
+ *       closeAll}로 넘기면 {@code IllegalArgumentException}이다
  * </ul>
  *
  * <p>닫힌 요청은 다시 열리지 않는다. 거주 종료 뒤에도 정산 완료 전까지 기록 화면에서 늦게 답할 수 있지만(03 1-4 "72시간 뒤"), 그 답은 그 기록의 행동이고
