@@ -18,6 +18,7 @@ import {
   type Room,
   type PartPhoto,
   type RecordTarget,
+  type Notice as InAppNotice,
 } from "@/data/demo"
 import { useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
@@ -523,9 +524,12 @@ function HomeStampApp({
       )
     : []
   const notices = db.notices.filter((n) => {
+    // 계정 알림(호실 없음, 번호 인증 해제 등)은 서버가 내 것만 줘요
+    if (!n.roomId) return true
     const r = db.rooms.find((x) => x.id === n.roomId)
     const s = sideOf(r, accountId)
-    return Boolean(r && s && s === n.to && canAccessRoom(r, s))
+    // 서버 알림은 받는 측(to)이 없어요: 서버가 이미 내 알림만 줘요. 목업은 받는 측으로 걸러요
+    return Boolean(r && s && (!n.to || s === n.to) && canAccessRoom(r, s))
   })
   const unread = notices.filter((n) => !n.read).length
   const settlements = hasRoomAccess
@@ -623,6 +627,16 @@ function HomeStampApp({
     window.scrollTo({ top: 0 })
   }
   // 입력 창 열기. 창마다 칸 상태를 따로 가져서, 열 때마다 처음 값으로 시작해요.
+  // 알림에서 그 기록으로 가요. 계정 알림은 내 계정, 수리 건이면 상세, 그 밖은 호실 경과에서 찾아요
+  function openNotice(n: InAppNotice) {
+    if (!n.roomId) {
+      open("account")
+      return
+    }
+    setRoomId(n.roomId)
+    if (n.repairId) detail(n.repairId)
+    else go("timeline")
+  }
   function open(m: Modal) {
     if (m === "repair") setRepairPrefill(undefined)
     setModal(m)
@@ -1286,6 +1300,10 @@ function HomeStampApp({
                           <HomeConfirmCard
                             accountId={accountId}
                             readOnly={readOnly}
+                            responseNotices={notices.filter(
+                              (n) => n.kind === "RESPONSE",
+                            )}
+                            onOpenNotice={openNotice}
                             onOpenRecord={(c) => {
                               setRoomId(c.roomId)
                               if (
@@ -1316,11 +1334,7 @@ function HomeStampApp({
                       }}
                       onNewRepair={() => open("repair")}
                       onNewRoom={() => open("room")}
-                      onOpenNotice={(n) => {
-                        setRoomId(n.roomId)
-                        if (n.repairId) detail(n.repairId)
-                        else go("timeline")
-                      }}
+                      onOpenNotice={openNotice}
                       thumb={(r) => (
                         <PhotoGallery
                           title={r.title}
@@ -1446,11 +1460,7 @@ function HomeStampApp({
                       accountId={accountId ?? ""}
                       rooms={db.rooms}
                       version={db.notices}
-                      onOpen={(n) => {
-                        setRoomId(n.roomId)
-                        if (n.repairId) detail(n.repairId)
-                        else go("timeline")
-                      }}
+                      onOpen={openNotice}
                     />
                   )}
                   <footer className="main-footer">

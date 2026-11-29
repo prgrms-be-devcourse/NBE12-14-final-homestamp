@@ -1,3 +1,4 @@
+import type { Notice } from "@/data/demo"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -43,6 +44,9 @@ interface Props {
   // 점검·여러 칸 고친 기록은 그 기록 화면을 열어 골라요
   onOpenRecord: (card: AnswerCard) => void
   readOnly?: boolean
+  // 확인 카드 서버 연결 전(connected 거짓)에 대신 보여 줄 응답 필요 알림(#507). 보여 주는 것은 읽음이 아니에요
+  responseNotices?: readonly Notice[]
+  onOpenNotice?: (n: Notice) => void
 }
 
 type Step = "cards" | "summary" | "result"
@@ -52,10 +56,14 @@ export function HomeConfirmCard({
   accountId,
   readOnly,
   onOpenRecord,
+  responseNotices,
+  onOpenNotice,
 }: {
   accountId: string
   readOnly?: boolean
   onOpenRecord: (card: AnswerCard) => void
+  responseNotices?: readonly Notice[]
+  onOpenNotice?: (n: Notice) => void
 }) {
   const api = useApi()
   const [state, setState] = useState<{
@@ -85,6 +93,8 @@ export function HomeConfirmCard({
         connected={state.connected}
         readOnly={readOnly}
         onOpenRecord={onOpenRecord}
+        responseNotices={responseNotices}
+        onOpenNotice={onOpenNotice}
         onSend={async (choices) => {
           const results = await api.answers.send(session, state.cards, choices)
           // 보낸 결과를 기록 화면에도 보이게 다시 받아요(목업은 이미 바뀜)
@@ -109,6 +119,8 @@ export function ConfirmCard({
   onSend,
   onOpenRecord,
   readOnly = false,
+  responseNotices = [],
+  onOpenNotice,
 }: Props) {
   const ordered = useMemo(() => cardOrder(cards), [cards])
   const { first, later } = useMemo(() => splitColumns(cards), [cards])
@@ -232,13 +244,33 @@ export function ConfirmCard({
     setStep("result")
   }
 
+  // 확인 카드 서버 연결 전: 숫자를 세지 않고(0이 "답할 일 없음"으로 읽히지 않게) 응답 필요 알림을 대신 보여요(#507).
+  // 여기서 보여 주거나 눌러도 알림 읽음이 아니에요. 읽음(기다림 시작)은 알림 목록에서 알림을 열 때만이에요
   if (!connected)
     return (
-      <Shell count={0}>
+      <Shell>
         <p className="m-0 text-sm text-sub">
           확인 카드는 아직 서버에 연결되지 않았어요. 각 기록 화면에서 답할 수
           있어요.
         </p>
+        {responseNotices.length > 0 && (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {responseNotices.map((n) => (
+              <li key={n.id} className="flex items-center gap-2">
+                <span className="flex-1 text-sm">{n.title}</span>
+                {onOpenNotice && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onOpenNotice(n)}
+                  >
+                    기록 보기
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </Shell>
     )
 
@@ -384,21 +416,24 @@ export function ConfirmCard({
   )
 }
 
-function Shell({ count, children }: { count: number; children: ReactNode }) {
+// count가 없으면(서버 연결 전) 숫자를 보이지 않아요
+function Shell({ count, children }: { count?: number; children: ReactNode }) {
   return (
     <section
       aria-labelledby="home-answer"
       className="flex min-w-0 flex-col gap-3 rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1.5px_var(--color-turn)]"
     >
       <div className="flex items-center gap-2.5">
-        <span
-          className={
-            "inline-grid h-[34px] min-w-[34px] place-items-center rounded-full px-2 text-[17px] font-extrabold tabular-nums " +
-            (count ? "bg-turn text-white" : "bg-tag text-sub")
-          }
-        >
-          {count}
-        </span>
+        {count !== undefined && (
+          <span
+            className={
+              "inline-grid h-[34px] min-w-[34px] place-items-center rounded-full px-2 text-[17px] font-extrabold tabular-nums " +
+              (count ? "bg-turn text-white" : "bg-tag text-sub")
+            }
+          >
+            {count}
+          </span>
+        )}
         <h2 id="home-answer" className="m-0 text-lg font-extrabold text-ink">
           확인할 일
         </h2>

@@ -81,8 +81,10 @@ export function NotificationsPage({
             <div>
               <strong>{n.title}</strong>
               <small>
-                {rooms.find((r) => r.id === n.roomId)?.name} ·{" "}
-                {n.read ? "읽음" : "새 알림"}
+                {n.roomId
+                  ? rooms.find((r) => r.id === n.roomId)?.name
+                  : "내 계정"}{" "}
+                · {n.read ? "읽음" : "새 알림"}
               </small>
             </div>
             <Button variant="outline" onClick={() => openNotice(n)}>
