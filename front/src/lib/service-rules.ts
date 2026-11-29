@@ -1,5 +1,5 @@
 import type { Payment, Repair, Role, Settlement } from "../data/demo"
-import { burdenText } from "./workflows"
+import { moneyLeftDetail } from "./repair-rules"
 
 export function settlementTotal(deposit: number, items: Settlement[]) {
   return (
@@ -13,18 +13,9 @@ export function settlementTotal(deposit: number, items: Settlement[]) {
       )
   )
 }
+// 돈이 남은 건(상태와 규칙 E). 판단은 수리 건 카드의 안내와 같은 함수(moneyLeftDetail)로 해서 제3자 몫을 빼고 봐요(decisions 2026-11-29).
 export function hasUnsettledMoney(repair: Repair) {
-  const proposal = repair.proposal
-  if (!proposal || !["합의됨", "비용 없음"].includes(proposal.status))
-    return true
-  const b =
-    proposal.status === "비용 없음"
-      ? { tenant: 0, landlord: 0 }
-      : burdenText(proposal)
-  return (
-    netExpenditure(repair.payments || [], "임차인") !== b.tenant ||
-    netExpenditure(repair.payments || [], "임대인") !== b.landlord
-  )
+  return moneyLeftDetail(repair) !== undefined
 }
 // by는 기록한 쪽, payer/payee는 실제 돈이 이동한 방향입니다.
 // 이전 목업의 payer/payee 없는 기록은 by 쪽 → 업체 지불로 해석합니다.

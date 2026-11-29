@@ -783,6 +783,34 @@ export function lockedWithNoDefects(session?: InspectionSession) {
   return Boolean(session?.noDefects)
 }
 
+// [혼자 잠그기]로 잠긴 점검(단독 기록, 06 INSP-1g). 서버 점검이면 lockReason SOLO, 목업은 혼자 마친 점검(soloLocked)이에요.
+// 상대가 답해 잠긴 점검과 같아 보이지 않게 따로 보여요(08 9장 "언제 잠기나", #465 리뷰)
+export function lockedAlone(session?: InspectionSession) {
+  if (session?.server) return session.server.lockReason === "SOLO"
+  return Boolean(session?.soloLocked)
+}
+
+// 잠긴 점검의 머리 꼬리표. 혼자 잠근 점검은 단독 기록(08 9장), 항목 없이 확인으로 잠긴 점검은 "하자 기록 없음".
+// 혼자 잠근 쪽이 누구인지는 상세 응답에 없어요(누른 측 = 요청한 측, 06 4-7). 나중에 연결된 상대가 보면 보는 사람의 상대가
+// 잠근 사람이라, 머리에는 이름 없이 "상대 확인 없음"으로 쓰고 누가 답하지 않았는지는 항목마다 보여요(lockedAloneAwaiting)
+export function lockedText(session: InspectionSession | undefined) {
+  if (lockedAlone(session))
+    return "점검 완료 · 잠김 · 단독 기록(상대 확인 없음)"
+  return lockedWithNoDefects(session)
+    ? "점검 완료 · 잠김 · 하자 기록 없음"
+    : "점검 완료 · 잠김"
+}
+
+// 혼자 잠근 점검에서 답이 없던 항목(확인 대기)은 기다림이 아니라 "(답할 쪽) 확인 없음"으로 보여요(08 8장 예시
+// "남은 항목은 확인 없음으로 남아요"). 답할 쪽은 그 항목을 쓰지 않은 쪽이라 보는 사람과 상관없어요. 서버는 항목 상태를 그대로 두고 잠가요(#392).
+// 보류·이견은 이미 답이 붙은 것이라 그대로 보여요(06 INSP-1g는 남은 확인 기다림 항목만 말함)
+export function lockedAloneAwaiting(
+  session: InspectionSession | undefined,
+  item: Inspection,
+) {
+  return lockedAlone(session) && item.ack === "확인 대기"
+}
+
 // 기준 측 항목 없이 확인 요청한 점검에서 상대가 더한 항목 중 아직 답이 없는(확인 대기) 것이 있나.
 // 있으면 잠금에 두 가지가 모두 필요해요: 기준 측이 아닌 쪽의 "하자 기록 없음" 확인과 그 항목들에 대한 기준 측의 답(03 H "잠기는 조건", #409)
 export function counterpartItemsAwaitingAnswer(
