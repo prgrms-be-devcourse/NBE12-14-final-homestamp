@@ -35,6 +35,19 @@ public class SmsQuotaRepository {
         > 0;
   }
 
+  /** {@link #tryCount}로 센 하나를 되돌린다(0 밑으로는 내리지 않음). 요청이 업체로 나가지 않은 것이 확실할 때만 부른다. */
+  public void giveBack(String counterKey, LocalDate day) {
+    entityManager
+        .createNativeQuery(
+            """
+            UPDATE state.rate_counter SET count = count - 1
+            WHERE counter_key = :counterKey AND window_date = :day AND count > 0
+            """)
+        .setParameter("counterKey", counterKey)
+        .setParameter("day", day)
+        .executeUpdate();
+  }
+
   /**
    * 문자 한도 줄 중 {@code before}보다 앞 날짜를 지운다(05 {@code rate_counter} "이틀 지나면 지움"). 문자 키({@code
    * sms:}·{@code sms-member:}·{@code sms-total})만 지운다: 같은 표의 다른 키(사진 업로드 표, 초대 다시 보내기 8일 등)는 그 주인이

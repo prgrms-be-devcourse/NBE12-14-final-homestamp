@@ -199,8 +199,13 @@ public class OutboxWorker {
     // 밤 보류·하루 한도는 수신 거부·번호 확인 뒤, 업체를 부르기 직전에 본다: 보내지 않을 문자로 한도를 쓰지 않게. 밤이면 아무것도 세지 않는다
     Instant now = clock.instant();
     Optional<Instant> holdUntil;
+    SmsSendGate.Quota taken = SmsSendGate.Quota.NONE;
     try {
-      holdUntil = gate.quietUntil(now).or(() -> gate.takeQuota(notice.get(), phone.get(), now));
+      holdUntil = gate.quietUntil(now);
+      if (holdUntil.isEmpty()) {
+        taken = gate.takeQuota(notice.get(), phone.get(), now);
+        holdUntil = taken.hold();
+      }
     } catch (RuntimeException e) {
       log.warn("문자 한도 확인 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
       finish(outboxId, null, SmsSendResult.retry());
@@ -217,7 +222,19 @@ public class OutboxWorker {
       return;
     }
     SmsSendResult result = send(notice.get(), phone.get());
+    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
+      giveBack(outboxId, taken);
+    }
     finish(outboxId, notice.get().getId(), result);
+  }
+
+  /** 요청이 나가지 않은 것이 확실한 시도의 한도를 되돌린다. 실패해도 이 줄의 다시 시도는 막지 않는다(더 센 쪽으로 남음). */
+  private void giveBack(UUID outboxId, SmsSendGate.Quota taken) {
+    try {
+      gate.giveBack(taken);
+    } catch (RuntimeException e) {
+      log.warn("나가지 않은 문자의 한도 되돌리기 실패: outbox={}, error={}", outboxId, e.getClass().getName());
+    }
   }
 
   /**
@@ -342,7 +359,7 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         }
-        case RETRY -> {
+        case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
           if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
             if (noticeId == null) {

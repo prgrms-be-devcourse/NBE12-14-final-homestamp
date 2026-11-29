@@ -1,6 +1,7 @@
 package com.chilsuitjo.back;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.notification.dto.Recipient;
 import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
@@ -281,19 +282,57 @@ class SmsSendGateTest {
   }
 
   @Test
-  void 서비스_전체_한도에_닿으면_미루고_받는_번호_횟수도_쓰지_않는다() {
+  void 일반_문자는_인증_몫을_뺀_전체_한도_30통에_닿으면_미루고_받는_번호_횟수도_쓰지_않는다() {
     jdbc.update(
-        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 40)",
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 30)",
         day);
     UUID notice = enqueueDueAt(kst(12, 0));
 
     worker(kst(12, 0)).runOnce();
 
     assertThat(gateway.sentBatchIds()).doesNotContain(notice);
-    assertThat(count("sms-total", day)).isEqualTo(40);
+    assertThat(count("sms-total", day)).isEqualTo(30);
     assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
     assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
     assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+  }
+
+  @Test
+  void 일반_문자는_29통까지는_보내_전체_한도_30을_채운다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 29)",
+        day);
+    UUID notice = enqueueDueAt(kst(12, 0));
+
+    worker(kst(12, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(notice);
+    assertThat(count("sms-total", day)).isEqualTo(30);
+  }
+
+  @Test
+  void 요청이_업체로_나가지_않은_것이_확실하면_센_세_키를_모두_되돌리고_다시_시도한다() {
+    String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
+    gateway.respondWith(SmsSendResult.Outcome.NOT_SENT);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(count(recipientKey, day)).isZero();
+    assertThat(count("sms-member:" + sender, day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+    assertThat(outbox(notice)).containsEntry("status", "PENDING");
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+
+    // 다시 시도해 실제로 나가면 그때 한 번만 센다
+    gateway.respondWith(SmsSendResult.Outcome.SENT);
+    worker(kst(9, 5)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(notice);
+    assertThat(count(recipientKey, day)).isEqualTo(1);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(1);
+    assertThat(count("sms-total", day)).isEqualTo(1);
   }
 
   @Test
@@ -305,7 +344,12 @@ class SmsSendGateTest {
     enqueueDueAt(kst(9, 0));
     worker(kst(9, 1)).runOnce();
 
-    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(2);
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    enqueueDueAt(kst(9, 0));
+    worker(kst(9, 2)).runOnce();
+
+    // 업체가 받지 않겠다고 답한 다시 시도(RETRY)도 요청은 나갔으므로 되돌리지 않는다
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(3);
   }
 
   @Test
@@ -436,6 +480,31 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 서버가_보내는_안내도_보낸_사람_계정_한도에_세지_않는다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID info = enqueueDueAt(kst(10, 0), NoticeKind.INFO);
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(info);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(20);
+  }
+
+  @Test
+  void 인증_문자_몫이_0보다_작거나_전체_한도_이상이면_시작하지_않는다() {
+    for (int reserve : new int[] {-1, 40, 41}) {
+      assertThatThrownBy(() -> gateWithReserve(reserve))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("sms.daily.verify-reserve");
+    }
+    gateWithReserve(0);
+    gateWithReserve(39);
+  }
+
+  @Test
   void 정리는_어제보다_앞의_문자_한도_줄만_지우고_다른_키와_오늘_어제는_남긴다() {
     LocalDate today = LocalDate.now(SEOUL);
     String key = "sms:" + phoneHmacs.phoneHmac(phone);
@@ -517,6 +586,23 @@ class SmsSendGateTest {
         Timestamp.from(at),
         notice);
     return notice;
+  }
+
+  private SmsSendGate gateWithReserve(int reserve) {
+    return new SmsSendGate(
+        null,
+        null,
+        null,
+        transactionManager,
+        SEOUL,
+        java.time.LocalTime.of(21, 0),
+        java.time.LocalTime.of(8, 0),
+        5,
+        20,
+        40,
+        reserve,
+        true,
+        new org.springframework.mock.env.MockEnvironment());
   }
 
   private OutboxWorker worker(Instant now) {

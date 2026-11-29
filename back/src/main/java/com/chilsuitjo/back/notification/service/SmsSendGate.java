@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -29,12 +30,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ol>
  *   <li>밤 보류({@code notice.quiet-hours}): 보내지 않고 끝나는 시각으로 미룬다
  *   <li>하루 한도: 받는 번호({@code sms.daily.recipient}), 보낸 사람 계정({@code sms.daily.member}), 서비스
- *       전체({@code sms.daily.total})를 한 트랜잭션에서 함께 센다. 하나라도 닿으면 모두 되돌리고 다음 날 보류가 끝나는 시각으로 미룬다
- *   <li>보낸 사람은 받는 자리의 맞은편 자리 회원이다(초대·요청은 사람이 한 행동). 재통지는 서버만 보내므로(03 K "한도") 계정 한도에 세지 않는다
+ *       전체({@code sms.daily.total}에서 인증 문자 몫 {@code sms.daily.verify-reserve}를 뺀 데까지)를 한 트랜잭션에서 함께
+ *       센다. 하나라도 닿으면 모두 되돌리고 다음 날 보류가 끝나는 시각으로 미룬다. 인증 문자는 아웃박스를 거치지 않고 {@code total}까지
+ *       쓴다(decisions 2026-11-29)
+ *   <li>보낸 사람은 받는 자리의 맞은편 자리 회원이다(초대·요청은 사람이 한 행동). 서버가 보내는 재통지·안내({@code INFO})는 계정 한도에 세지 않는다(03
+ *       K "한도")
  * </ol>
  *
- * <p>세는 단위는 업체를 부르는 한 번이다(모으기 전이라 아웃박스 한 줄 = 문자 한 통, NOTI-9d). 센 뒤 업체가 실패로 답하거나 결과를 몰라도 되돌리지 않는다(인증
- * 문자와 같은 원칙, decisions 2026-11-18). 그래서 업체에 닿지 못해 다시 시도하면 다시 센다.
+ * <p>세는 단위는 업체를 부르는 한 번이다(모으기 전이라 아웃박스 한 줄 = 문자 한 통, NOTI-9d). 센 뒤 업체가 실패로 답하거나 결과를 몰라도 되돌리지 않는다.
+ * 요청이 업체로 나가지 않은 것이 확실할 때({@code NOT_SENT})만 이 시도에 센 세 키를 함께 되돌린다({@link #giveBack}, decisions
+ * 2026-11-29가 2026-11-18을 바꿈). 그래서 업체 장애 동안의 다시 시도가 받는 번호의 하루 몫을 쓰지 않는다.
  *
  * <p>아직 없는 것: 계정 한도에 닿았을 때 보낸 사람에게 가는 서비스 안 알림(알림 주제를 더하는 V 파일이 K-11·#486과 번호를 맞춰야 함), 전체 한도의 Slack
  * 알림(지금은 숫자만 로그). 받는 번호 한도에 닿은 사실은 보낸 쪽에 이유를 말하지 않는다(decisions 2026-11-13).
@@ -56,6 +61,7 @@ public class SmsSendGate {
   private final int recipientLimit;
   private final int memberLimit;
   private final int totalLimit;
+  private final int verifyReserve;
   private final boolean enabled;
 
   public SmsSendGate(
@@ -69,10 +75,15 @@ public class SmsSendGate {
       @Value("${sms.daily.recipient}") int recipientLimit,
       @Value("${sms.daily.member}") int memberLimit,
       @Value("${sms.daily.total}") int totalLimit,
+      @Value("${sms.daily.verify-reserve}") int verifyReserve,
       @Value("${app.sms.send-gate.enabled:true}") boolean enabled,
       Environment environment) {
     if (!enabled && environment.acceptsProfiles(Profiles.of("prod"))) {
       throw new IllegalStateException("prod에서는 밤 보류·하루 문자 한도(app.sms.send-gate.enabled)를 끌 수 없어요");
+    }
+    if (verifyReserve < 0 || verifyReserve >= totalLimit) {
+      throw new IllegalStateException(
+          "인증 문자 몫(sms.daily.verify-reserve)은 0 이상, 전체 한도(sms.daily.total) 미만이어야 해요");
     }
     this.quota = quota;
     this.phoneHmacs = phoneHmacs;
@@ -83,6 +94,7 @@ public class SmsSendGate {
     this.recipientLimit = recipientLimit;
     this.memberLimit = memberLimit;
     this.totalLimit = totalLimit;
+    this.verifyReserve = verifyReserve;
     this.enabled = enabled;
   }
 
@@ -95,12 +107,13 @@ public class SmsSendGate {
   }
 
   /**
-   * 이 문자 한 통을 오늘 한도에 센다. 셌으면 빈 값이고 바로 보내면 된다. 한도에 닿았으면 아무것도 세지 않고 보낼 시각을 돌려준다. 번호는 HMAC으로만 키에 쓴다.
-   * 보낸 사람은 잠그지 않고 업체 호출 전에 짧게 읽는다. DB·HMAC·자리 조회 오류는 예외로 올린다(보내지 않고 다시 시도).
+   * 이 문자 한 통을 오늘 한도에 센다. 셌으면 센 키를 담고({@link Quota#counted}) 바로 보내면 된다. 한도에 닿았으면 아무것도 세지 않고 보낼 시각을
+   * 돌려준다. 번호는 HMAC으로만 키에 쓴다. 보낸 사람은 잠그지 않고 업체 호출 전에 짧게 읽는다. DB·HMAC·자리 조회 오류는 예외로 올린다(보내지 않고 다시
+   * 시도).
    */
-  Optional<Instant> takeQuota(Notice notice, String phone, Instant now) {
+  Quota takeQuota(Notice notice, String phone, Instant now) {
     if (!enabled) {
-      return Optional.empty();
+      return Quota.NONE;
     }
     LocalDate day = LocalDate.ofInstant(now, zone);
     String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
@@ -115,28 +128,55 @@ public class SmsSendGate {
             status.setRollbackOnly();
             return Limit.MEMBER;
           }
-          if (!quota.tryCount("sms-total", day, totalLimit)) {
+          if (!quota.tryCount("sms-total", day, totalLimit - verifyReserve)) {
             status.setRollbackOnly();
             return Limit.TOTAL;
           }
           return null;
         });
     if (hit == null) {
-      return Optional.empty();
+      List<String> keys =
+          sender == null
+              ? List.of(recipientKey, "sms-total")
+              : List.of(recipientKey, "sms-member:" + sender, "sms-total");
+      return new Quota(null, day, keys);
     }
     if (hit == Limit.TOTAL) {
       // 06 NOTI-9c: 숫자만 알린다(번호·회원·호실 없이). Slack 연결 전에는 로그로 둔다
-      log.warn("서비스 전체 하루 문자 한도에 닿아 미룸: limit={}", totalLimit);
+      log.warn("서비스 전체 하루 문자 한도에 닿아 미룸: limit={}, verifyReserve={}", totalLimit, verifyReserve);
     }
-    return Optional.of(quietHours.nextDayStart(now));
+    return new Quota(quietHours.nextDayStart(now), null, List.of());
   }
 
   /**
-   * 계정 한도에 셀 회원. 재통지는 서버가 보내 빈 값이다(03 K "한도"). 그 밖의 문자는 받는 자리의 맞은편 자리 회원이 보낸 것이다: 초대는 초대한 측, 요청은
-   * 요청한 측이고 한 호실의 자리는 두 측뿐이다. 맞은편 자리에 회원이 없으면 계정 한도에 세지 않는다.
+   * 요청이 업체로 나가지 않은 것이 확실한 시도({@code NOT_SENT})에 센 한도를 모두 되돌린다. 한 트랜잭션이고, 실패하면 예외를 올린다(부르는 쪽은 로그만
+   * 남기고 넘어간다: 더 센 쪽으로 남아 업체 한도를 넘지 않는다).
+   */
+  void giveBack(Quota taken) {
+    if (taken.day() == null || taken.keys().isEmpty()) {
+      return;
+    }
+    transaction.executeWithoutResult(
+        status -> taken.keys().forEach(k -> quota.giveBack(k, taken.day())));
+  }
+
+  /**
+   * 한도 확인 결과. {@code holdUntil}이 있으면 미룬다. 없으면 보내고, {@code day}·{@code keys}는 이번에 센 키다(문이 꺼졌으면 비었음).
+   */
+  record Quota(Instant holdUntil, LocalDate day, List<String> keys) {
+    static final Quota NONE = new Quota(null, null, List.of());
+
+    Optional<Instant> hold() {
+      return Optional.ofNullable(holdUntil);
+    }
+  }
+
+  /**
+   * 계정 한도에 셀 회원. 재통지와 안내({@code INFO})는 서버가 보내 빈 값이다(03 K "한도", 사람이 한 행동이 만든 문자만 센다). 그 밖의 문자는 받는
+   * 자리의 맞은편 자리 회원이 보낸 것이다: 초대는 초대한 측, 요청은 요청한 측이고 한 호실의 자리는 두 측뿐이다. 맞은편 자리에 회원이 없으면 계정 한도에 세지 않는다.
    */
   private UUID senderOf(Notice notice) {
-    if (notice.getKind() == NoticeKind.RENOTIFY) {
+    if (notice.getKind() == NoticeKind.RENOTIFY || notice.getKind() == NoticeKind.INFO) {
       return null;
     }
     RoomParties parties = counterparts.read(notice.getRoomRecordId(), PartySide.TENANT);
