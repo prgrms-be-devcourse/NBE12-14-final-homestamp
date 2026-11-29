@@ -125,10 +125,12 @@ export function answerRequest(
   }
 }
 
-// 요청 하나를 보내는 함수(HTTP는 정해 둔 멱등 키를 붙여 POST, 목업은 저장소를 바로 바꿔요)
+// 요청 하나를 보내는 함수(HTTP는 정해 둔 멱등 키를 붙여 POST, 목업은 카드 종류를 보고 저장소를 바로 바꿔요)
 export type PostAnswer = (
   req: AnswerRequest,
   idempotencyKey: string,
+  card: AnswerCard,
+  choice: AnswerChoice,
 ) => Promise<unknown>
 
 // 한 번에 보내는 수. 같은 호실 요청은 서버가 호실 잠금으로 차례로 처리해 동시에 보내도 결과가 꼬이지 않아요
@@ -176,7 +178,12 @@ export async function sendAnswers(
         continue
       }
       try {
-        await post(answerRequest(card, choice), choice.idempotencyKey)
+        await post(
+          answerRequest(card, choice),
+          choice.idempotencyKey,
+          card,
+          choice,
+        )
         results[i] = { requestId: choice.requestId, ok: true }
       } catch (e) {
         results[i] = failure(choice.requestId, e)
