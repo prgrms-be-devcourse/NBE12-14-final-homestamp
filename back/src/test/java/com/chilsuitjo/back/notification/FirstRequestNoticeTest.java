@@ -160,6 +160,31 @@ class FirstRequestNoticeTest {
   }
 
   @Test
+  void 같이_확인한_뒤_고치면_고친_내용_확인_요청에도_첫_통지가_하나_가고_다시_고쳐_묶이면_더하지_않는다() throws Exception {
+    UUID caseId = idOf(register("reg-c").andReturn().getResponse().getContentAsString());
+    respondDefect(caseId).andExpect(status().isOk());
+    int before = roomNotices().size(); // 하자 확인 통지
+
+    correct(caseId, "c1", "물이 새요").andExpect(status().isOk());
+
+    Map<String, Object> request = request(caseId, "CORRECTION_CONFIRM");
+    assertThat(roomNotices())
+        .hasSize(before + 1)
+        .last()
+        .satisfies(row ->
+            assertThat(row)
+                .containsEntry("kind", "REQUEST")
+                .containsEntry("recipient_party_id", landlordParty)
+                .containsEntry("response_request_id", request.get("id")));
+
+    // 같은 기록을 또 고치면 같은 요청에 묶인다(기한만 다시 셈, 03 1-4)
+    correct(caseId, "c2", "물이 많이 새요").andExpect(status().isOk());
+
+    assertThat(request(caseId, "CORRECTION_CONFIRM").get("id")).isEqualTo(request.get("id"));
+    assertThat(roomNotices()).hasSize(before + 1);
+  }
+
+  @Test
   void 문자를_끈_집주인에게는_문자_통지를_넣지_않고_요청만_연다() throws Exception {
     jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
 
@@ -243,6 +268,29 @@ class FirstRequestNoticeTest {
                     + "\"uploadTickets\":[\""
                     + UUID.randomUUID()
                     + "\"]}"));
+  }
+
+  private ResultActions respondDefect(UUID caseId) throws Exception {
+    return mvc.perform(
+        post("/api/repair-cases/{id}/respond", caseId)
+            .with(loginAs(landlord))
+            .header("Idempotency-Key", "ack-" + UUID.randomUUID())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"));
+  }
+
+  private ResultActions correct(UUID caseId, String key, String description) throws Exception {
+    return mvc.perform(
+        post("/api/corrections")
+            .with(loginAs(tenant))
+            .header("Idempotency-Key", key + "-" + caseId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                "{\"targetKind\":\"REPAIR_CASE\",\"targetId\":\""
+                    + caseId
+                    + "\",\"changes\":[{\"field\":\"description\",\"newValue\":\""
+                    + description
+                    + "\"}],\"reason\":\"오타\"}"));
   }
 
   private ResultActions act(UUID caseId, UUID memberId, String action) throws Exception {

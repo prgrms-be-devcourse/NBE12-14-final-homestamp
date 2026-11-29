@@ -132,13 +132,12 @@ public class JpaWaitService implements WaitService, WaitQuery {
    *   <li>상대 공유 중단이 살아 있음(03 B "그만둔 사람에게는 새 확인 요청을 만들지 않는다"). 그만둔 사람도 답하는 거주 종료 요청만 보낸다
    *   <li>상대가 문자를 껐거나 수신 거부. 서비스 안 알림으로 통지하는 것(03 1-1 "문자를 끈 회원")은 #473 뒤에 더한다. 그 전까지는 지금처럼 기다림이
    *       시작되지 않는다
-   *   <li>고친 내용 확인. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4)을 아직 보지 않아 이번에는 넣지 않는다
    * </ul>
+   *
+   * <p>고친 내용 확인도 새 요청이면 첫 통지가 간다. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4 "미확인 뒤 다시 고침")은 미확인이 된 같은 요청을 다시
+   * 기다림으로 돌릴 때({@link #restart}의 {@code rewait}, {@code created=false})의 규칙이라 이 길에 오지 않는다.
    */
   private void notifyConnectedCounterpart(OpenRequestCommand command, UUID requestId) {
-    if (command.kind() == RequestKind.CORRECTION_CONFIRM) {
-      return;
-    }
     RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
     PartyFacts recipient = parties.counterpart();
     if (recipient.presence() != PartyPresence.CONNECTED || recipient.partyId() == null) {
