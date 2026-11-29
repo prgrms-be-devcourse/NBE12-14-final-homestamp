@@ -150,6 +150,8 @@ terms:
     terms: v1
     privacy-notice: v1
     share-consent: v1
+    # 처리방침(CONS-4c). 확인 대상이 아니라 다시 확인을 받지 않고, 판이 바뀌면 로그인·재발급 뒤 서비스 안 알림으로 알리기만 한다(member.privacy_policy_notified_version)
+    privacy-policy: v1
 
 sms:
   daily:

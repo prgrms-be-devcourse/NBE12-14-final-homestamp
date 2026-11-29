@@ -59,6 +59,28 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
   @Query("SELECT m FROM Member m WHERE m.id = :id")
   Optional<Member> lockById(@Param("id") UUID id);
 
+  /**
+   * 활동 중인 회원의 알린 처리방침 판이 {@code version}과 다를 때만 그 판으로 바꾼다(CONS-4c, #332). 1줄이면 이 트랜잭션이 알릴 차례다. 같은
+   * 회원의 요청이 동시에 와도 뒤의 요청은 행 잠금을 기다린 뒤 조건에서 걸려 0줄이다. 이 칸은 엔티티에 두지 않아 다른 업무의 UPDATE가 되돌리지 않는다({@code
+   * version}도 올리지 않음).
+   */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value =
+          """
+          UPDATE state.member SET privacy_policy_notified_version = :version
+          WHERE id = :id AND status = 'ACTIVE' AND privacy_policy_notified_version IS DISTINCT FROM :version
+          """,
+      nativeQuery = true)
+  int markPrivacyPolicyNotified(@Param("id") UUID id, @Param("version") String version);
+
+  /** 가입한 회원의 알린 처리방침 판을 지금 판으로 적는다. 가입 화면이 지금 처리방침을 보여 주므로 따로 알리지 않는다(CONS-4c). */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value = "UPDATE state.member SET privacy_policy_notified_version = :version WHERE id = :id",
+      nativeQuery = true)
+  int recordPrivacyPolicySeenAtSignup(@Param("id") UUID id, @Param("version") String version);
+
   /** 이 번호를 인증한 회원({@code ux_member_phone}이라 많아야 하나). */
   Optional<Member> findByPhone(String phone);
 

@@ -3,6 +3,7 @@ package com.chilsuitjo.back.auth.controller;
 import com.chilsuitjo.back.auth.dto.AccessTokenResponse;
 import com.chilsuitjo.back.auth.dto.IssuedTokens;
 import com.chilsuitjo.back.auth.service.AuthTokenService;
+import com.chilsuitjo.back.auth.service.TokenRefreshService;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.security.AccessTokens;
@@ -40,12 +41,17 @@ public class AuthTokenController {
   private static final String BEARER = "Bearer ";
 
   private final AuthTokenService service;
+  private final TokenRefreshService refreshes;
   private final AccessTokens accessTokens;
   private final String origin;
 
   AuthTokenController(
-      AuthTokenService service, AccessTokens accessTokens, @Value("${app.origin:}") String origin) {
+      AuthTokenService service,
+      TokenRefreshService refreshes,
+      AccessTokens accessTokens,
+      @Value("${app.origin:}") String origin) {
     this.service = service;
+    this.refreshes = refreshes;
     this.accessTokens = accessTokens;
     this.origin = requireOrigin(origin);
   }
@@ -97,7 +103,7 @@ public class AuthTokenController {
     if (!origin.equals(requestOrigin)) {
       throw new BusinessException(ErrorCode.LOGIN_REQUIRED);
     }
-    IssuedTokens issued = service.refresh(refreshToken);
+    IssuedTokens issued = refreshes.refresh(refreshToken);
     return ResponseEntity.ok()
         .header(
             HttpHeaders.SET_COOKIE,
