@@ -104,7 +104,11 @@ public final class InspectionLinkRecord {
       return LinkRecordResponse.Photo.erased(photo.id(), photo.erased());
     }
     return LinkRecordResponse.Photo.shown(
-        photo.id(), photo.thumbUrl(), photo.originalUrl(), photo.expiresAt());
+        photo.id(),
+        photo.thumbUrl(),
+        photo.originalUrl(),
+        photo.expiresAt(),
+        photo.markedWrongAt());
   }
 
   /**
