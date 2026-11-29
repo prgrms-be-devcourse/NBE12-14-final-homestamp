@@ -189,15 +189,24 @@ class RoomEndDetailApiTest {
   }
 
   @Test
-  void 세입자_자리가_거절_탈퇴이면_집주인에게_이사함이_없다() throws Exception {
+  void 세입자_자리가_거절이면_집주인에게_이사함이_없다() throws Exception {
     // 실제 요청이 INVALID_STATE인 동안(#415, #421 댓글 3번)은 버튼도 없다. 판단이 바뀌면 같은 함수라 함께 바뀐다
-    for (String seatStatus : new String[] {"REJECTED", "WITHDRAWN"}) {
+    for (String seatStatus : new String[] {"REJECTED"}) {
       UUID room = room(jdbc, "LIVING");
       seat(jdbc, room, "TENANT", null, seatStatus);
       seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
       detail(mvc, room, landlord)
           .andExpect(jsonPath("$.availableActions", not(hasItem("move-out"))));
     }
+  }
+
+  @Test
+  void 세입자가_탈퇴했으면_집주인에게_이사함이_있다() throws Exception {
+    // 03 6-4 남은 사람의 혼자 진행(③ 상대 탈퇴, #432 (가)). 실제 요청과 같은 판단이다
+    UUID room = room(jdbc, "LIVING");
+    seat(jdbc, room, "TENANT", null, "WITHDRAWN");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    detail(mvc, room, landlord).andExpect(jsonPath("$.availableActions", hasItem("move-out")));
   }
 
   @Test
