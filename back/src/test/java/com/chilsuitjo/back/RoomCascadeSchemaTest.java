@@ -38,6 +38,21 @@ class RoomCascadeSchemaTest extends SchemaTestSupport {
   }
 
   @Test
+  void noticeEvidenceCannotBeDeletedWhileItsNotificationRemainsButNotificationCan() {
+    UUID room = room();
+    UUID request = request(room, "END_REQUEST", null, "WAITING", "TENANT");
+    UUID notice = responseNotification(room, request);
+    jdbc.execute("SAVEPOINT before_notice_delete");
+    assertThrows(
+        DataAccessException.class, () -> jdbc.update("DELETE FROM notice WHERE id = ?", notice));
+    jdbc.execute("ROLLBACK TO SAVEPOINT before_notice_delete");
+    // 알림함 정리·탈퇴는 알림만 지운다. 통지는 받는 자리별 증거로 남는다
+    assertEquals(1, jdbc.update("DELETE FROM in_app_notification WHERE notice_id = ?", notice));
+    assertEquals(
+        1L, jdbc.queryForObject("SELECT count(*) FROM notice WHERE id = ?", Long.class, notice));
+  }
+
+  @Test
   void ordinaryDeleteStillCannotEraseAppendOnlyChildren() {
     UUID room = graph();
     assertThrows(
@@ -95,6 +110,50 @@ class RoomCascadeSchemaTest extends SchemaTestSupport {
         new byte[32],
         room.toString(),
         request);
+    responseNotification(room, request);
     return room;
+  }
+
+  /**
+   * 응답 필요 알림과 그 통지(V17 {@code notice_id}, ON DELETE 없음). 보관 삭제는 호실 한 문장에서 두 행을 각자 호실 CASCADE로 지우므로
+   * 통지 외래 키가 막지 않아야 한다.
+   */
+  private UUID responseNotification(UUID room, UUID request) {
+    UUID member = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO member (id, status, created_at, version) VALUES (?, 'ACTIVE', CURRENT_TIMESTAMP, 0)",
+        member);
+    UUID party = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO party (id, room_record_id, side, member_id, status, connected_at, created_at, version)
+        VALUES (?, ?, 'LANDLORD', ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        party,
+        room,
+        member);
+    UUID notice = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO notice (id, room_record_id, response_request_id, recipient_party_id, kind,
+          channel, status, created_at, version)
+        VALUES (?, ?, ?, ?, 'REQUEST', 'IN_APP', 'REQUESTED', CURRENT_TIMESTAMP, 0)
+        """,
+        notice,
+        room,
+        request,
+        party);
+    jdbc.update(
+        """
+        INSERT INTO in_app_notification (id, member_id, room_record_id, kind, response_request_id,
+          notice_id, created_at, expires_at, version)
+        VALUES (?, ?, ?, 'RESPONSE', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '30 days', 0)
+        """,
+        UUID.randomUUID(),
+        member,
+        room,
+        request,
+        notice);
+    return notice;
   }
 }
