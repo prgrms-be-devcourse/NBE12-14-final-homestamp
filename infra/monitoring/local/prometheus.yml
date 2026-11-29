@@ -1,0 +1,13 @@
+# 로컬 모니터링 수집 설정(#488). 운영(모니터링 EC2가 앱 EC2 사설 IP의 9091·9092를 수집, 04 11장)은 따로 만든다
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: homestamp-app
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # 내 PC에서 local,monitoring 프로필로 띄운 앱의 관리 포트
+      - targets: ["host.docker.internal:9091"]
+        labels:
+          env: local
