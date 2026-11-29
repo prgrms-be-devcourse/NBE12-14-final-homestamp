@@ -2,7 +2,7 @@ import { Wallet } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Status } from "@/components/common/blocks"
 import { won, type Repair, type Role } from "@/data/demo"
-import { moneyLeftDetail } from "@/lib/repair-rules"
+import { moneyLeftDetail, thirdPartyShare } from "@/lib/repair-rules"
 import { statusText } from "@/lib/plain-words"
 import { sideName, withSubject } from "@/lib/words"
 
@@ -20,7 +20,21 @@ export function MoneyLeftNotice({
   onRecord?: (from: Role, to: Role, amount: number) => void
 }) {
   const d = r.status === "처리 완료" ? moneyLeftDetail(r) : undefined
-  if (!d) return null
+  // 당사자가 대신 낸 제3자 몫은 정산에 들어가지 않아 한 줄로만 알려요(decisions 2026-11-29)
+  const third = thirdPartyShare(r)
+  const thirdLine = third && (
+    <p>
+      {third.label} 몫 {won(third.amount)}은 {withSubject(sideName(third.side))}{" "}
+      냈어요 · 정산에는 들어가지 않아요
+    </p>
+  )
+  if (!d)
+    return thirdLine ? (
+      <div className="info-box">
+        <Wallet size={20} />
+        <div className="space-y-1">{thirdLine}</div>
+      </div>
+    ) : null
   return (
     <div className="info-box">
       <Wallet size={20} />
@@ -98,6 +112,7 @@ export function MoneyLeftNotice({
             )}
           </>
         )}
+        {thirdLine}
       </div>
     </div>
   )

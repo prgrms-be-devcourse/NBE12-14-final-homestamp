@@ -25,6 +25,9 @@ public interface ProposalRepository extends JpaRepository<Proposal, UUID> {
   int maxRoundOfRepairCase(
       @Param("roomRecordId") UUID roomRecordId, @Param("repairCaseId") UUID repairCaseId);
 
+  /** 그 호실의 제안 모두. 정산 완료 때 기다리는 안을 비울 안건을 찾는다. */
+  List<Proposal> findByRoomRecordId(UUID roomRecordId);
+
   /** 이 수리 건 부담 안건의 제안 모두(만든 순서). 다른 호실의 수리 건이면 비어 있다. */
   List<Proposal> findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
       UUID roomRecordId, UUID repairCaseId);
