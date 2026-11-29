@@ -221,12 +221,13 @@ class ProposalStateStoreTest {
     UUID repair = repair(room);
     UUID proposal = proposal(room, repair, PartySide.LANDLORD, false);
     head(repair, "PENDING", proposal, null);
-    ActionCommand withdraw = command(room, proposal, PartySide.LANDLORD, ActionType.WITHDRAW);
-    AgendaState now = store.load(withdraw).head();
+    // 역제안은 PR ③(#224)에서 더한다
+    ActionCommand counter = command(room, proposal, PartySide.TENANT, ActionType.COUNTER);
+    AgendaState now = store.load(counter).head();
     AgendaState next =
         new AgendaState(room, now.agenda(), AgendaStatus.NONE, null, null, now.requiredTotal());
 
-    assertThatThrownBy(() -> store.save(withdraw, new ProposalState(next, null)))
+    assertThatThrownBy(() -> store.save(counter, new ProposalState(next, null)))
         .isInstanceOf(IllegalStateException.class);
     entityManager.flush();
     assertThat(

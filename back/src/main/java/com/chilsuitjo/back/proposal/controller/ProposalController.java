@@ -40,6 +40,16 @@ public class ProposalController {
     return reply(result);
   }
 
+  /** 낸 쪽이 답 전에 거둔다(06 MONEY-3g). 본문은 없고, 상대 측이면 {@code NOT_COUNTERPART_SIDE}다. */
+  @PostMapping("/{id}/withdraw")
+  public ResponseEntity<ProposalResult> withdraw(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey) {
+    ProposalResult result = proposalService.withdraw(id, memberId, idempotencyKey);
+    return reply(result);
+  }
+
   /** 처음 성공과 다시 온 요청 모두 200이다. 다시 온 요청이면 {@code Idempotent-Replayed: true}를 붙인다(06 4-0). */
   private static ResponseEntity<ProposalResult> reply(ProposalResult result) {
     ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.OK);
