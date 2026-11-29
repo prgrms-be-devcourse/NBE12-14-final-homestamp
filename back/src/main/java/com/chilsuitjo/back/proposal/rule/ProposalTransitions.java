@@ -6,6 +6,7 @@ import com.chilsuitjo.back.action.rule.Transitions;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -13,11 +14,13 @@ import org.springframework.stereotype.Component;
  * 돈 안건 규칙(03 1-2·E, 03 G-1 "돈 안건 장치 하나"). 수리비 부담·정산 항목·보증금이 같이 쓴다. 순수 함수다: Repository·Clock·다른 서비스를
  * 부르지 않는다(04 4-0).
  *
- * <p>지금은 제안({@code PROPOSE})·동의({@code AGREE})·이견({@code DISPUTE_PROPOSAL})이 있다. 다른 안·거둠·내 안 바꾸기는 그
- * 기능을 만들 때 더한다.
+ * <p>사람 행동은 제안({@code PROPOSE}, 내 안 [바꾸기] 포함)·동의({@code AGREE})·이견({@code
+ * DISPUTE_PROPOSAL})·철회({@code WITHDRAW})이고 {@link #apply}로 받는다. 바탕 금액이 바뀌는 것은 행동이 아니라 원인 행동에 딸린 서버
+ * 일이라 {@link #rebase}로 따로 받는다 (decisions 2026-11-17). 역제안({@code COUNTER})은 PR ③에서 더한다.
  *
- * <p>기다림이 끝나는 행동은 늘 head의 기다리는 안({@code currentProposalId})을 비운다. {@code ProposalStateStore}가 기다리는
- * 안을 이 칸만으로 정하기 때문이다.
+ * <p>기다림이 끝나는 일(동의·이견·철회·금액이 바뀌어 닫힘)은 늘 head의 기다리는 안({@code currentProposalId})을 비운다. {@code
+ * ProposalStateStore}가 기다리는 안을 이 칸만으로 정하기 때문이다. 그리고 <b>합의 대기({@code PENDING})이면 기다리는 안이 있다</b>
+ * (decisions 2026-11-29): 기다리는 안이 없어지면 합의가 있으면 합의 상태, 없으면 미정이고 이견으로 끝났으면 이견이다.
  */
 @Component
 public class ProposalTransitions implements Transitions<ProposalState> {
@@ -31,47 +34,133 @@ public class ProposalTransitions implements Transitions<ProposalState> {
   @Override
   public ProposalState apply(ProposalState now, ActionEntry action) {
     return switch (action.type()) {
-      case PROPOSE -> propose(now);
+      case PROPOSE -> propose(now, action);
       case AGREE -> agree(now, action);
       case DISPUTE_PROPOSAL -> dispute(now, action);
+      case WITHDRAW -> withdraw(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
   }
 
   /**
-   * 제안을 낸다(03 E "부담 제안"·"바꾸자는 새 제안"). 기다리는 안이 없을 때만 받는다(decisions 2026-11-26).
+   * 바탕 금액이 같이 확인돼 바뀌었을 때(03 E "(자동) 지불 합계 변경", 06 MONEY-3b·3e). 비교하는 금액은 {@code
+   * head.requiredTotal()}이다 (head 저장소가 payment에서 읽은 확인된 합, decisions 2026-11-24 "값의 출처를 하나로"). 합이 이
+   * 금액과 맞지 않는 안을 모두 내린다 (decisions 2026-11-29):
    *
-   * <ol>
-   *   <li>기다리는 안이 있으면 내 안이든 상대 안이든 {@code INVALID_STATE}. 내 안 바꾸기({@code replaces_id})·역제안은 다음
-   *       작업이다. 두 측이 동시에 첫 제안을 내면 뒤 요청이 여기서 거절된다(03 1-3)
-   *   <li>줄 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 기준은 {@link #agree}와 같다
-   * </ol>
+   * <ul>
+   *   <li>합의한 안의 합이 다르면 합의를 푼다. 이전 합의는 제안 행과 동의 행동으로 참고로 남는다(05 {@code proposal} ④)
+   *   <li>기다리는 안의 합이 다르면 합의 전후와 상관없이 닫는다. 저장하는 쪽이 그 응답 요청을 {@code AMOUNT_CHANGED}로 닫는다
+   *   <li>비용 없음 안(합의든 기다리는 안이든)은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 맞는다. 확인된 지불이 생기면 다른 안처럼 풀거나 닫는다(#484
+   *       리뷰)
+   * </ul>
    *
-   * <p>합의가 있으면(합의됨·비용 없음) 상태와 합의는 그대로이고 새 안은 바꾸자는 안이다(MONEY-3d). 합의가 없으면(미정·이견·금액이 바뀌어 풀림) 합의 대기다.
-   * 새 안의 ID는 저장할 때 생겨서 head의 기다리는 안은 비워 두고 {@code ProposalStateStore}가 채운다.
+   * <p>상태는 "합의 대기이면 기다리는 안이 있다"를 따른다: 합의가 남으면 그 상태, 기다리는 안만 남으면 합의 대기, 처음부터 둘 다 없었으면(미정·이견) 그대로, 그
+   * 밖에는 미정이다. 맞지 않는 안이 없으면 받은 head를 그대로 돌려준다({@code PaymentAmountConfirmed}는 금액이 그대로여도 나옴).
+   *
+   * @param now {@code ProposalStateStore.loadForRebase}가 읽은 상태({@link ProposalState#agreed()}를 채움)
+   * @return 다음 상태. {@code draft}·{@code agreed}는 비운다
+   * @throws IllegalStateException 기준 금액이 없는 안건이거나 합의가 있는데 그 요약이 없으면(부르는 쪽의 버그)
    */
-  private static ProposalState propose(ProposalState now) {
-    ProposalState.Draft draft = now.draft();
-    if (draft == null) {
-      throw new IllegalStateException(
-          "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
-    }
-    if (now.waiting() != null) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
-    }
+  public ProposalState rebase(ProposalState now) {
     AgendaState head = now.head();
-    requireSum(draft.noCost(), draft.total(), head.requiredTotal());
-    AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.PENDING;
+    Long required = head.requiredTotal();
+    if (required == null) {
+      throw new IllegalStateException("기준 금액이 없는 안건은 금액이 바뀌지 않아요: " + head.agenda());
+    }
+    ProposalState.Agreed agreed = now.agreed();
+    if (head.agreedProposalId() != null
+        && (agreed == null || !agreed.id().equals(head.agreedProposalId()))) {
+      throw new IllegalStateException(
+          "합의한 안의 요약 없이 rebase를 불렀어요. ProposalStateStore.loadForRebase로 읽어 주세요");
+    }
+    boolean keepsAgreed = agreed != null && fits(agreed.noCost(), agreed.total(), required);
+    ProposalState.Waiting waiting = now.waiting();
+    boolean keepsWaiting = waiting != null && fits(waiting.noCost(), waiting.total(), required);
+    if ((agreed == null || keepsAgreed) && (waiting == null || keepsWaiting)) {
+      return new ProposalState(head, waiting);
+    }
+    UUID agreedId = keepsAgreed ? agreed.id() : null;
+    ProposalState.Waiting nextWaiting = keepsWaiting ? waiting : null;
+    AgendaStatus status;
+    if (agreedId != null) {
+      status = head.status();
+    } else if (nextWaiting != null) {
+      status = AgendaStatus.PENDING;
+    } else {
+      status = AgendaStatus.NONE;
+    }
     return new ProposalState(
         new AgendaState(
             head.roomRecordId(),
             head.agenda(),
             status,
-            null,
-            head.agreedProposalId(),
-            head.requiredTotal()),
-        null,
-        draft);
+            nextWaiting == null ? null : nextWaiting.id(),
+            agreedId,
+            required),
+        nextWaiting);
+  }
+
+  /**
+   * 행동을 다시 쌓을 때({@code ProposalService.statusAsSeen}) 저장된 제안 하나를 적용하기 바로 앞의 상태. 바탕 금액이 바뀌어 안이 내려간 일
+   * ({@link #rebase})은 행동이 없어 다시 쌓기에 보이지 않는다. 그래서 새 제안({@code replaces_id} 없음)인데 기다리는 안이 남아 있으면, 그
+   * 안은 행동 없이 닫힌 것이다: 새 제안은 기다리는 안이 없을 때만 받기 때문이다({@link #propose}). 그 안을 비우고, 합의가 없으면 미정으로 둔다("합의
+   * 대기이면 기다리는 안이 있다").
+   *
+   * <p>금액이 바뀌어 풀린 합의는 이렇게 되살릴 수 없다(기다리는 안과 달리 뒤 행동에서 알 수 없음). 그래서 다시 쌓으면 새 합의가 생길 때까지 합의로 보인다(알려진
+   * 한계, decisions 2026-11-29). 닫힌 기다리던 안도 뒤에 새 제안이 없으면 닫혔다는 단서가 없어, 합의가 없던 건은 미정이 아니라 합의 대기로
+   * 보인다(알려진 한계, #484 리뷰).
+   *
+   * @param now 지금까지 쌓은 상태
+   * @param replacesId 적용할 제안 행의 {@code replaces_id}. 바꾸기면 바꾼 안, 새 제안이면 null
+   * @return 그 제안을 적용할 상태. 고칠 것이 없으면 {@code now} 그대로
+   */
+  public ProposalState beforeReplayedPropose(ProposalState now, UUID replacesId) {
+    if (replacesId != null || now.waiting() == null) {
+      return now;
+    }
+    AgendaState head = now.head();
+    AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
+    return new ProposalState(withoutWaiting(head, status), null);
+  }
+
+  /**
+   * 제안을 낸다(03 E "부담 제안"·"바꾸자는 새 제안"·"바꾸기(내 안)", 06 MONEY-3·3f). 화면이 본 기다리는 안({@code
+   * seenProposalId})과 함께 온다(decisions 2026-11-29).
+   *
+   * <ol>
+   *   <li>본 안이 지금 기다리는 안과 다르면(한쪽만 비었을 때 포함) {@code NOT_CURRENT_PROPOSAL}. 늦게 온 바꾸기와 두 측의 동시 첫 제안은
+   *       여기서 거절된다(03 1-3)
+   *   <li>기다리는 안이 상대 안이면 {@code INVALID_STATE}(역제안은 PR ③에서 정함)
+   *   <li>줄 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 기준은 {@link #agree}와 같다
+   * </ol>
+   *
+   * <p>기다리는 안이 없으면 새 제안이다: 합의가 있으면(합의됨·비용 없음) 상태와 합의는 그대로이고 새 안은 바꾸자는 안(MONEY-3d), 없으면 합의 대기다. 기다리는
+   * 안이 내 안이면 [바꾸기]다: 상태와 합의는 그대로이고 돌려주는 {@code draft}에 바꾼 안({@link
+   * ProposalState.Draft#replacesId()})을 채운다. 줄이 이전 안과 같아도 받는다. 새 안의 ID는 저장할 때 생겨서 head의 기다리는 안은 비워
+   * 두고 {@code ProposalStateStore}가 채운다.
+   */
+  private static ProposalState propose(ProposalState now, ActionEntry action) {
+    ProposalState.Draft draft = now.draft();
+    if (draft == null) {
+      throw new IllegalStateException(
+          "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
+    }
+    ProposalState.Waiting waiting = now.waiting();
+    UUID currentId = waiting == null ? null : waiting.id();
+    if (!Objects.equals(draft.seenProposalId(), currentId)) {
+      throw new BusinessException(ErrorCode.NOT_CURRENT_PROPOSAL);
+    }
+    if (waiting != null && waiting.proposedBy() != action.actorSide()) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    AgendaState head = now.head();
+    requireSum(draft.noCost(), draft.total(), head.requiredTotal());
+    if (waiting != null) {
+      return new ProposalState(
+          withoutWaiting(head, head.status()), null, draft.replacing(currentId));
+    }
+    AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.PENDING;
+    return new ProposalState(withoutWaiting(head, status), null, draft);
   }
 
   /**
@@ -113,15 +202,37 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     }
     AgendaState head = now.head();
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.DISPUTE;
-    return new ProposalState(
-        new AgendaState(
-            head.roomRecordId(),
-            head.agenda(),
-            status,
-            null,
-            head.agreedProposalId(),
-            head.requiredTotal()),
-        null);
+    return new ProposalState(withoutWaiting(head, status), null);
+  }
+
+  /**
+   * 낸 쪽이 상대가 답하기 전에 기다리는 안을 거둔다(03 1-2 "철회", 03 E "제안 철회", 06 MONEY-3g). 안건 상태와 상관없이 받는다(합의 대기, 합의
+   * 뒤 바꾸자는 안, 미확인 포함).
+   *
+   * <ol>
+   *   <li>거둘 안이 지금 기다리는 안이 아니면(기다리는 안이 없을 때, 이미 동의·바꾸기로 밀려났을 때 포함) {@code NOT_CURRENT_PROPOSAL}
+   *   <li>낸 측이 아니면 {@code NOT_COUNTERPART_SIDE}(고친 내용 거두기 {@code CorrectionTransitions}와 같은 코드)
+   * </ol>
+   *
+   * <p>기다리는 안은 비운다. 합의가 있으면 합의와 그 상태를 그대로 두고, 없으면 미정이다(이견 뒤 낸 안을 거둬도 미정, 이견은 이력에 남음).
+   */
+  private static ProposalState withdraw(ProposalState now, ActionEntry action) {
+    ProposalState.Waiting waiting = currentWaiting(now, action);
+    if (waiting.proposedBy() != action.actorSide()) {
+      throw new BusinessException(ErrorCode.NOT_COUNTERPART_SIDE);
+    }
+    AgendaState head = now.head();
+    AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
+    return new ProposalState(withoutWaiting(head, status), null);
+  }
+
+  /**
+   * 합이 기준 금액과 맞는 안인지. 비용 없음 안은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 맞는다(02 1-I "돈이 들지 않음", #484 리뷰).
+   * 제안·동의({@link #requireSum})는 비용 없음을 확인된 합과 견주지 않으므로, 확인된 합이 있을 때 낸 비용 없음 합의는 다음 rebase에서 금액이
+   * 그대로여도 풀린다(알려진 한계, decisions 2026-11-29).
+   */
+  private static boolean fits(boolean noCost, long total, long required) {
+    return noCost ? required == 0 : total == required;
   }
 
   /** 나눈 금액의 합이 기준 금액과 같은지(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. */
@@ -131,17 +242,34 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     }
   }
 
+  /** 기다리는 안을 비우고 상태를 바꾼 head. 합의·기준 금액은 그대로다. */
+  private static AgendaState withoutWaiting(AgendaState head, AgendaStatus status) {
+    return new AgendaState(
+        head.roomRecordId(),
+        head.agenda(),
+        status,
+        null,
+        head.agreedProposalId(),
+        head.requiredTotal());
+  }
+
   /**
-   * 상대가 답할 수 있는 기다리는 안. 답하는 안이 지금 기다리는 안이 아니면(기다리는 안이 없는 미정·이견 포함) {@code NOT_CURRENT_PROPOSAL}, 내가
-   * 낸 안이면 {@code OWN_PROPOSAL}(06 MONEY-3c).
+   * 상대가 답할 수 있는 기다리는 안. 지금 기다리는 안이 아니면 {@code NOT_CURRENT_PROPOSAL}({@link #currentWaiting}), 내가 낸
+   * 안이면 {@code OWN_PROPOSAL}(06 MONEY-3c).
    */
   private static ProposalState.Waiting counterpartsWaiting(ProposalState now, ActionEntry action) {
+    ProposalState.Waiting waiting = currentWaiting(now, action);
+    if (waiting.proposedBy() == action.actorSide()) {
+      throw new BusinessException(ErrorCode.OWN_PROPOSAL);
+    }
+    return waiting;
+  }
+
+  /** 행동의 대상 제안이 지금 기다리는 안이면 그 요약. 아니면(기다리는 안이 없는 미정·이견 포함) {@code NOT_CURRENT_PROPOSAL}. */
+  private static ProposalState.Waiting currentWaiting(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = now.waiting();
     if (waiting == null || !waiting.id().equals(proposalId(action))) {
       throw new BusinessException(ErrorCode.NOT_CURRENT_PROPOSAL);
-    }
-    if (waiting.proposedBy() == action.actorSide()) {
-      throw new BusinessException(ErrorCode.OWN_PROPOSAL);
     }
     return waiting;
   }
