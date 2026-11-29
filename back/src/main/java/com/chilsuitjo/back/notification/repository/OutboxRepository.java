@@ -80,9 +80,10 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
           ON CONFLICT (dedupe_key) DO UPDATE
             SET payload = EXCLUDED.payload, status = 'PENDING', attempts = 0,
                 next_attempt_at = EXCLUDED.next_attempt_at, version = o.version + 1
+            WHERE o.status <> 'SENDING'
           """,
       nativeQuery = true)
-  void upsertOrphanCheck(
+  int upsertOrphanCheck(
       @Param("id") UUID id,
       @Param("dedupeKey") String dedupeKey,
       @Param("payload") String payload,
@@ -98,13 +99,18 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       value =
           """
           SELECT * FROM state.outbox
-          WHERE status = 'PENDING' AND kind = 'ORPHAN_CHECK' AND next_attempt_at <= :now
+          WHERE kind = 'ORPHAN_CHECK'
+            AND ((status = 'PENDING' AND next_attempt_at <= :now)
+              OR (status = 'SENDING' AND next_attempt_at <= :staleBefore))
           ORDER BY next_attempt_at, id
           LIMIT :limit
           FOR UPDATE SKIP LOCKED
           """,
       nativeQuery = true)
-  List<Outbox> lockDueOrphanChecks(@Param("now") Instant now, @Param("limit") int limit);
+  List<Outbox> lockDueOrphanChecks(
+      @Param("now") Instant now,
+      @Param("staleBefore") Instant staleBefore,
+      @Param("limit") int limit);
 
   /** 고아 파일 확인 줄의 키와 상태. */
   interface OrphanCheckState {

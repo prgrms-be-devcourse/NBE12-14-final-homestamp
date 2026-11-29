@@ -224,6 +224,63 @@ class OrphanCheckOutboxTest {
   }
 
   @Test
+  void 지우는_중인_줄은_같은_사진의_재등록과_카드_저장을_거절하고_지운_뒤_끝낸다() {
+    PhotoFiles ok = files("i");
+    PhotoFiles file = files("j");
+    checks.schedule(List.of(file), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    // 1) 카드가 없어 지우는 중을 커밋한다
+    DueCheck claimed = transaction.execute(status -> checks.claim(one(file), NOW).orElseThrow());
+    assertThat(status(file)).isEqualTo("SENDING");
+
+    // 같은 표로 다시 시도: 같은 키로 복사하면 지우기가 새 파일을 지울 수 있어 거절한다(A 리뷰 1번). 순번은 그 파일의 자리(1)이고 앞 줄도 되돌아간다
+    assertThatThrownBy(() -> checks.schedule(List.of(ok, file), NOW, NOW.plusSeconds(3600)))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> {
+              assertThat(e.errorCode()).isEqualTo(ErrorCode.PHOTO_CHECK_FAILED);
+              assertThat(e.photoIndex()).contains(1);
+            });
+    assertThat(status(ok)).isNull();
+    assertThat(status(file)).isEqualTo("SENDING");
+    assertThatThrownBy(() ->
+            transaction.executeWithoutResult(status -> checks.clear(List.of(file.originalKey()))))
+        .isInstanceOf(BusinessException.class);
+
+    // 2) 커밋 뒤 파일을 지우고 3) 새 트랜잭션에서 끝낸다. 끝난 뒤에는 재등록이 다시 대기로 되살린다
+    assertThat(done(claimed)).isTrue();
+    assertThat(status(file)).isEqualTo("DONE");
+    checks.schedule(List.of(file), NOW, NOW.plusSeconds(3600));
+    assertThat(status(file)).isEqualTo("PENDING");
+  }
+
+  @Test
+  void 지우다_멈춘_줄은_정해진_시간이_지나면_다시_꺼내고_옛_가져감으로는_끝내지_않는다() {
+    PhotoFiles file = files("k");
+    checks.schedule(List.of(file), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    DueCheck old =
+        transaction.execute(status -> checks.claim(one(file), NOW.minusSeconds(60)).orElseThrow());
+
+    // 방금 가져간 줄은 꺼내지 않고, 10분(app.outbox.recovery.stale-after 기본)이 지나면 다시 꺼낸다(A 리뷰 3번). 대기로 되돌리지
+    // 않는다(2번)
+    assertThat(due()).isEmpty();
+    DueCheck again =
+        transaction.execute(status -> {
+          DueCheck stale =
+              mine(checks.lockDue(NOW.plusSeconds(600), 100)).stream()
+                  .filter(c -> c.files().equals(file))
+                  .findFirst()
+                  .orElseThrow();
+          return checks.claim(stale, NOW.plusSeconds(600)).orElseThrow();
+        });
+    assertThat(status(file)).isEqualTo("SENDING");
+
+    // 앞서 가져간 작업자가 늦게 끝내려 해도 바꾸지 않는다. 지금 가져간 값으로만 끝난다
+    assertThat(done(old)).isFalse();
+    assertThat(done(again)).isTrue();
+    assertThat(status(file)).isEqualTo("DONE");
+  }
+
+  @Test
   void 키가_어긋나거나_망가진_줄은_꺼내지_않고_트랜잭션_밖이나_잘못된_수는_거절한다() {
     String key = "orphan-check:" + prefix + "broken/original.jpg";
     jdbc.update(
@@ -251,6 +308,14 @@ class OrphanCheckOutboxTest {
   private List<DueCheck> due() {
     List<DueCheck> got = transaction.execute(status -> mine(checks.lockDue(NOW, 100)));
     return got == null ? List.of() : got;
+  }
+
+  /** 이 파일의 줄을 꺼낸 값. 같은 트랜잭션에서 부른다. */
+  private DueCheck one(PhotoFiles file) {
+    return mine(checks.lockDue(NOW, 100)).stream()
+        .filter(c -> c.files().equals(file))
+        .findFirst()
+        .orElseThrow();
   }
 
   private boolean done(DueCheck check) {
