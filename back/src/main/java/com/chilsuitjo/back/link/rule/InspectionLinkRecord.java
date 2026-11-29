@@ -61,15 +61,18 @@ public final class InspectionLinkRecord {
     Objects.requireNonNull(photos, "photos");
     Objects.requireNonNull(zone, "zone");
     Objects.requireNonNull(viewerSide, "viewerSide");
+    boolean solo = soloLocked(inspection);
     List<LinkRecordResponse.Item> items =
-        inspection.items().stream().map(item -> item(item, photos, zone, viewerSide)).toList();
+        inspection.items().stream()
+            .map(item -> item(item, photos, zone, viewerSide, solo))
+            .toList();
     Map<UUID, String> partNames =
         inspection.items().stream()
             .collect(
                 Collectors.toMap(InspectionForLink.Item::id, InspectionForLink.Item::partName));
     List<LinkRecordResponse.HistoryItem> history =
         inspection.history().stream()
-            .map(line -> history(line, partNames))
+            .map(line -> history(line, partNames, solo))
             .flatMap(Optional::stream)
             .toList();
     return new LinkRecordResponse(
@@ -87,7 +90,8 @@ public final class InspectionLinkRecord {
       InspectionForLink.Item item,
       Map<PhotoTarget, List<LinkPhoto>> photos,
       ZoneId zone,
-      PartySide viewerSide) {
+      PartySide viewerSide,
+      boolean solo) {
     List<LinkPhoto> shown = photos.get(item.photoTarget());
     if (shown == null) {
       throw new IllegalStateException("항목 사진 대상의 결과가 없어요(linkPhotos 계약)");
@@ -95,7 +99,7 @@ public final class InspectionLinkRecord {
     return new LinkRecordResponse.Item(
         item.partName(),
         item.description(),
-        statusLine(item, zone, viewerSide),
+        statusLine(item, zone, viewerSide, solo),
         shown.stream().map(InspectionLinkRecord::photo).toList());
   }
 
@@ -125,7 +129,8 @@ public final class InspectionLinkRecord {
    * <p>보류·이견의 사유와 확인 날짜는 {@code InspectionForLink.Item}에 없어 적지 않는다. 행동 시각으로 짐작하지 않는다. 사유 자리에는 부록 A의
    * 뜻 말("더 필요한 게 있어요"·"사실과 달라요")을 쓴다.
    */
-  private static String statusLine(InspectionForLink.Item item, ZoneId zone, PartySide viewerSide) {
+  private static String statusLine(
+      InspectionForLink.Item item, ZoneId zone, PartySide viewerSide, boolean solo) {
     List<String> parts = new ArrayList<>();
     if (item.addedAfterEnd()) {
       parts.add("거주 종료 뒤 추가 · " + day(item.createdAt(), zone));
@@ -137,7 +142,9 @@ public final class InspectionLinkRecord {
     String responder = sideWord(responderSide);
     parts.add(
         switch (item.status()) {
-          case PENDING -> viewerAnswers ? "확인 기다림" : responder + " 확인 기다림";
+          // 혼자 잠근 점검(단독 기록)의 답이 없던 항목은 기다림이 아니라 "확인 없음"이다(08 혼자 잠그기, 누가 봐도 같은 말)
+          case PENDING ->
+              solo ? responder + " 확인 없음" : viewerAnswers ? "확인 기다림" : responder + " 확인 기다림";
           case ACK -> responder + " 확인 ✓";
           case NEED_MORE -> "보충 요청됨 · 더 필요한 게 있어요";
           case DISPUTE -> "이견 · 사실과 달라요";
@@ -155,6 +162,9 @@ public final class InspectionLinkRecord {
       lines.add("잠김 · " + day(lockedAt, zone));
       if (inspection.lockReason() == LockReason.NO_ITEMS) {
         lines.add("하자 기록 없음");
+      } else if (inspection.lockReason() == LockReason.SOLO) {
+        // 함께 확인한 잠김과 나눈다(08 "단독 기록(상대 확인 없음)", 화면 말 "혼자 남긴 기록", 06 INSP-1g)
+        lines.add("혼자 남긴 기록 · 상대 확인 없음");
       }
     } else {
       lines.add("확인 요청");
@@ -170,9 +180,17 @@ public final class InspectionLinkRecord {
     return lines;
   }
 
+  /**
+   * [혼자 잠그기]로 잠긴 점검(06 INSP-1g, {@code lock_reason} {@code SOLO}). 함께 확인해 잠긴 것으로 보이지 않게 문구를 나눈다.
+   */
+  private static boolean soloLocked(InspectionForLink inspection) {
+    return inspection.status() == InspectionStatus.LOCKED
+        && inspection.lockReason() == LockReason.SOLO;
+  }
+
   /** 문구를 정한 행동만. 그 밖은 건너뛴다(#303 "모르는 행동 종류는 건너뜁니다"). */
   private static Optional<LinkRecordResponse.HistoryItem> history(
-      InspectionForLink.History line, Map<UUID, String> partNames) {
+      InspectionForLink.History line, Map<UUID, String> partNames, boolean solo) {
     String who = line.side() == null ? null : subject(line.side());
     String text =
         switch (line.type()) {
@@ -182,7 +200,7 @@ public final class InspectionLinkRecord {
           case ADD_ITEM -> who == null ? null : who + " 하자를 더했어요";
           case RESPOND_ITEM -> who == null ? null : who + " 답했어요";
           case SUPPLEMENT_ITEM -> who == null ? null : who + " 보충했어요";
-          case LOCK -> "점검이 잠겼어요";
+          case LOCK -> solo ? "혼자 남긴 기록으로 잠겼어요" : "점검이 잠겼어요";
           default -> null;
         };
     if (text == null) {
