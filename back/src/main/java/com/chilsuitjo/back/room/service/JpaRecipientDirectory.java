@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,14 +17,13 @@ import org.springframework.transaction.annotation.Transactional;
  * 자리는 {@code state.party}에서, 회원 번호는 member의 인증 번호 조회({@code MemberQueryService.verifiedPhone})로
  * 읽는다. 읽기만 한다.
  *
- * <p>문자 방식이 {@code disabled}이면 켜지지 않는다. 그때는 {@code DisabledRecipientDirectory}가 늘 빈 값을 돌려 문자를 보내지
- * 않는다 (decisions 2026-11-25 운영 문자 모드). {@code fake}(local·test)와 {@code solapi}에서는 이 구현이 실제 번호를
- * 읽는다.
+ * <p>문자 방식({@code app.sms.mode})과 상관없이 켜진다(decisions 2026-11-29 NOTI-8, #83 (ㄱ)). 번호를 읽는 것과 문자를 보내는
+ * 것은 다른 일이다: 초대 링크 발급은 {@code disabled}에서도 초대 번호를 읽어 HMAC을 만들고, 보내지 않는 것은 아웃박스 작업자({@code
+ * disabled}에서 받는 사람을 읽지 않고 줄을 끝냄)와 {@code DisabledSmsGateway}가 지킨다.
  *
  * <p>번호는 저장하거나 로그·예외 문구에 남기지 않는다(04 "개인정보 로그"). 예외 문구에는 자리 ID만 넣는다.
  */
 @Service
-@ConditionalOnExpression("!'${app.sms.mode:}'.equalsIgnoreCase('disabled')")
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class JpaRecipientDirectory implements RecipientDirectory {

@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.notification.repository.FakeSmsGateway;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
-import com.chilsuitjo.back.notification.service.DisabledRecipientDirectory;
 import com.chilsuitjo.back.notification.service.FakeVerificationSmsSender;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
@@ -29,7 +28,6 @@ abstract class SmsModeProfileTest {
         .isInstanceOf(FakeVerificationSmsSender.class);
     // 번호 조회는 가짜가 아니라 room 실제 구현이다(main 가짜는 지움, #163)
     assertThat(context.getBean(RecipientDirectory.class)).isInstanceOf(JpaRecipientDirectory.class);
-    assertThat(context.getBeanNamesForType(DisabledRecipientDirectory.class)).isEmpty();
   }
 
   @Import(TestcontainersConfiguration.class)
