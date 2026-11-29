@@ -191,13 +191,10 @@ class RoomEndDetailApiTest {
   @Test
   void 세입자_자리가_거절이면_집주인에게_이사함이_없다() throws Exception {
     // 실제 요청이 INVALID_STATE인 동안(#415, #421 댓글 3번)은 버튼도 없다. 판단이 바뀌면 같은 함수라 함께 바뀐다
-    for (String seatStatus : new String[] {"REJECTED"}) {
-      UUID room = room(jdbc, "LIVING");
-      seat(jdbc, room, "TENANT", null, seatStatus);
-      seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
-      detail(mvc, room, landlord)
-          .andExpect(jsonPath("$.availableActions", not(hasItem("move-out"))));
-    }
+    UUID room = room(jdbc, "LIVING");
+    seat(jdbc, room, "TENANT", null, "REJECTED");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    detail(mvc, room, landlord).andExpect(jsonPath("$.availableActions", not(hasItem("move-out"))));
   }
 
   @Test

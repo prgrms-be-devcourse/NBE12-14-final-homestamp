@@ -298,19 +298,17 @@ class RoomEndApiTest {
   @Test
   void 세입자_자리가_거절이면_INVALID_STATE다() throws Exception {
     // 거절은 03 1-1의 혼자 진행 이유가 아니라 열지 않는다(거절을 이유로 여는 것은 #478)
-    for (String seatStatus : new String[] {"REJECTED"}) {
-      UUID room = room("LIVING");
-      seat(room, "TENANT", null, seatStatus);
-      seat(room, "LANDLORD", landlord, "CONNECTED");
+    UUID room = room("LIVING");
+    seat(room, "TENANT", null, "REJECTED");
+    seat(room, "LANDLORD", landlord, "CONNECTED");
 
-      moveOut(room, landlord, key())
-          .andExpect(status().isConflict())
-          .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
+    moveOut(room, landlord, key())
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
-      assertThat(actions(room)).as(seatStatus).isEmpty();
-      assertThat(roomRow(room).get("status")).isEqualTo("LIVING");
-      assertThat(jdbc.queryForObject(countEndRequests(), Integer.class, room)).isZero();
-    }
+    assertThat(actions(room)).isEmpty();
+    assertThat(roomRow(room).get("status")).isEqualTo("LIVING");
+    assertThat(jdbc.queryForObject(countEndRequests(), Integer.class, room)).isZero();
   }
 
   @Test
