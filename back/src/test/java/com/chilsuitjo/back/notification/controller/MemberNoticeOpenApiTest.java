@@ -144,6 +144,36 @@ class MemberNoticeOpenApiTest {
     assertThat(waitStartedAt(request)).isNull();
   }
 
+  @Test
+  void 재통지_문자를_열면_미확인_기한을_적는다() throws Exception {
+    UUID request = request("WAITING");
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = ?, renotify_due_at = ? WHERE id = ?",
+        Timestamp.from(sentAt.minusSeconds(3 * 86400)),
+        Timestamp.from(sentAt.minusSeconds(60)),
+        request);
+    UUID renotice = smsNotice(request, landlordParty, "SENT", null);
+    jdbc.update("UPDATE state.notice SET kind = 'RENOTIFY' WHERE id = ?", renotice);
+
+    open(renotice, landlord).andExpect(status().isOk());
+
+    assertThat(notice(renotice).get("status")).isEqualTo("VIEWED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT unconfirmed_due_at FROM state.response_request WHERE id = ?",
+                Timestamp.class,
+                request))
+        .isNotNull();
+  }
+
+  @Test
+  void 로그인하지_않으면_401이다() throws Exception {
+    UUID notice = smsNotice(request("WAITING"), landlordParty, "SENT", null);
+
+    mvc.perform(post("/api/me/notices/{id}/open", notice)).andExpect(status().isUnauthorized());
+    assertThat(notice(notice).get("status")).isEqualTo("SENT");
+  }
+
   // ---- 준비물 ----
 
   private ResultActions open(UUID notice, UUID who) throws Exception {
