@@ -336,6 +336,34 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 계정_한도에_세지_않은_재통지가_나가지_않으면_센_두_키만_되돌리고_계정_줄은_그대로다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 3)",
+        "sms-member:" + sender,
+        day);
+    gateway.respondWith(SmsSendResult.Outcome.NOT_SENT);
+    enqueueDueAt(kst(9, 0), NoticeKind.RENOTIFY);
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(3);
+  }
+
+  @Test
+  void 문이_꺼졌으면_나가지_않아도_되돌릴_것이_없다() {
+    gateway.respondWith(SmsSendResult.Outcome.NOT_SENT);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0), 50, "fake", noticeRepository, gateWithReserve(10, false)).runOnce();
+
+    assertThat(outbox(notice)).containsEntry("status", "PENDING");
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+  }
+
+  @Test
   void 업체가_실패로_답하거나_결과를_몰라도_센_횟수는_되돌리지_않는다() {
     gateway.respondWith(SmsSendResult.Outcome.UNKNOWN);
     enqueueDueAt(kst(9, 0));
@@ -589,6 +617,10 @@ class SmsSendGateTest {
   }
 
   private SmsSendGate gateWithReserve(int reserve) {
+    return gateWithReserve(reserve, true);
+  }
+
+  private SmsSendGate gateWithReserve(int reserve, boolean enabled) {
     return new SmsSendGate(
         null,
         null,
@@ -601,7 +633,7 @@ class SmsSendGateTest {
         20,
         40,
         reserve,
-        true,
+        enabled,
         new org.springframework.mock.env.MockEnvironment());
   }
 
@@ -623,6 +655,11 @@ class SmsSendGateTest {
 
   private OutboxWorker worker(
       Instant now, int batchSize, String smsMode, NoticeRepository notices) {
+    return worker(now, batchSize, smsMode, notices, sendGate);
+  }
+
+  private OutboxWorker worker(
+      Instant now, int batchSize, String smsMode, NoticeRepository notices, SmsSendGate gate) {
     return new OutboxWorker(
         outboxRepository,
         notices,
@@ -636,7 +673,7 @@ class SmsSendGateTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
-        sendGate,
+        gate,
         smsMode);
   }
 
