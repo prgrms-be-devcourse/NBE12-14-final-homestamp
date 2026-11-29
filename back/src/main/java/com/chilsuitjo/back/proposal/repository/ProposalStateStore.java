@@ -166,7 +166,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       return SavedState.created(ActionTarget.of(TargetKind.PROPOSAL, proposalId));
     }
 
-    /** 안건 종류마다 제안 행을 만든다. 정산 항목·보증금은 정산 작업(SET-1·2)에서 더한다. */
+    /** 안건 종류마다 제안 행을 만든다. 정산 항목은 정산 작업(SET-2)에서 더한다. */
     private Proposal newProposal(UUID roomRecordId, PartySide side, Instant at) {
       return switch (agenda.kind()) {
         case REPAIR_BURDEN -> {
@@ -174,7 +174,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
           yield Proposal.forRepairCase(
               roomRecordId, agenda.targetId(), side, null, null, round, noCost, at);
         }
-        case SETTLEMENT_ITEM, DEPOSIT ->
+        case DEPOSIT -> {
+          int round = proposals.maxRoundOfDeposit(roomRecordId, agenda.targetId()) + 1;
+          yield Proposal.forDeposit(roomRecordId, agenda.targetId(), side, null, null, round, at);
+        }
+        case SETTLEMENT_ITEM ->
             throw new IllegalStateException("아직 이 안건의 제안은 만들 수 없어요: " + agenda.kind());
       };
     }
