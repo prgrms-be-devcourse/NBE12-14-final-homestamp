@@ -775,6 +775,27 @@ export function finishSoloInspection(
   m.requestedAt = nowText()
 }
 
+// 목업에서 [혼자 잠그기]를 열 상대 사정(03 H "잠기는 조건", 1-1). 지금 서버가 여는 상대 없음(초대 전)만 열어요
+// (초대 거절은 #392·#436 뒤, 상대 탈퇴는 KEEP-4 뒤. 문자를 그만 받은 것만으로는 열지 않음, #392).
+// roomSoloReason은 거절도 "상대 없음"으로 보니 연결 상태로 좁혀요. 상대가 연결되면 확인 요청이 다시 가요(requestSoloRecordsOnConnect)
+export function canLockAloneMock(room: Room) {
+  return room.connection === "연결 전" && roomSoloReason(room) === "상대 없음"
+}
+
+// [혼자 잠그기](06 4-7 lock-alone, INSP-1g): 확인 요청 중인 내 입주 점검을 상대 사정으로 혼자 잠가요.
+// 항목은 상태 그대로 두고(확인 대기는 "확인 없음"으로 보임) 잠긴 이유는 단독 기록이에요. 응답 요청은 열거나 닫지 않아요.
+// 서버의 "기다리는(WAITING) 확인 요청이 없어야 함"은 목업에 응답 요청이 없어 따로 보지 않아요(상대 없음이면 요청이 생기지 않음)
+export function lockInspectionAlone(d: DemoState, roomId: string, role: Role) {
+  const room = d.rooms.find((r) => r.id === roomId)!
+  const m = room.moveIn
+  if (!m || m.author !== role || m.status !== "확인 요청")
+    throw new Error("확인 요청 중인 내 입주 점검만 혼자 잠글 수 있어요.")
+  if (!canLockAloneMock(room))
+    throw new Error("아직 상대의 답을 기다리는 중이에요")
+  m.status = "잠김"
+  m.soloLocked = true
+}
+
 // 잠긴 점검에 "하자 기록 없음"을 붙일지(#417 리뷰). 서버 점검이면 lockReason이 NO_ITEMS일 때만이에요:
 // 기준 측 항목 없이 상대가 더한 항목만 있어 잠긴 점검은 ALL_RESOLVED라 하자 카드가 있어요(06 4-7 confirm-all, #409).
 // 목업은 서버 값이 없어 항목 없이 확인 요청한 점검(noDefects)으로 봐요.
