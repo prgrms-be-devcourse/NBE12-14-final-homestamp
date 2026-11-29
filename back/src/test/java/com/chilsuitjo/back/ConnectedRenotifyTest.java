@@ -333,6 +333,42 @@ class ConnectedRenotifyTest {
   }
 
   @Test
+  void 초대_단계에서_이미_재통지한_뒤_연결해도_연결은_새_기회가_아니라_다시_보내지_않는다() {
+    UUID request = dueRequest();
+    UUID link = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO link (id, room_record_id, kind, party_id, token_hash, issued_by_member_id,
+          invalidated_at, invalidated_reason, created_at, version)
+        VALUES (?, ?, 'INVITE', ?, ?, ?, CURRENT_TIMESTAMP, 'CONNECTED', ?, 0)
+        """,
+        link,
+        room,
+        landlord,
+        "hash-" + link,
+        member(true),
+        Timestamp.from(now.minus(Duration.ofDays(3))));
+    UUID invite = smsNotice(request, landlord, "INVITE", "DELIVERED");
+    UUID oldRenotify = smsNotice(request, landlord, "RENOTIFY", "DELIVERED");
+    jdbc.update(
+        "UPDATE notice SET link_id = ?, created_at = ? WHERE id IN (?, ?)",
+        link,
+        Timestamp.from(now.minus(Duration.ofHours(50))),
+        invite,
+        oldRenotify);
+    jdbc.update(
+        "UPDATE notice SET created_at = ? WHERE id = ?",
+        Timestamp.from(now.minus(Duration.ofHours(30))),
+        oldRenotify);
+
+    worker.runOnce(50);
+
+    assertThat(renotices(request)).extracting(n -> n.get("id")).containsExactly(oldRenotify);
+    assertThat(notifications(request)).isEmpty();
+    assertThat(renotifyActions()).isEmpty();
+  }
+
+  @Test
   void 그_자리에_간_요청_통지가_취소된_것뿐이면_재통지가_없다() {
     UUID request = dueRequest();
     inAppNotice(request, landlord, "REQUEST", "REQUESTED");
