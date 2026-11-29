@@ -11,6 +11,7 @@ import com.chilsuitjo.back.notification.rule.NoticeChannel;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import com.chilsuitjo.back.notification.rule.OutboxKind;
 import com.chilsuitjo.back.notification.rule.OutboxStatus;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -45,6 +46,7 @@ public class SmsCancellationService implements SmsCancellation {
   private final OutboxRepository outbox;
   private final RoomGateReader roomGateReader;
   private final ActionRequestContext requestContext;
+  private final Clock clock;
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
@@ -53,7 +55,8 @@ public class SmsCancellationService implements SmsCancellation {
     Objects.requireNonNull(linkIds, "linkIds");
     // MANDATORY는 트랜잭션 안인지만 본다. save 밖(커밋 뒤 리스너·예약 작업 등)이면 여기서 IllegalStateException(#236과 같은 방식)
     requestContext.requestId();
-    return cancel(roomRecordId, linkIds);
+    // 취소 시각은 번호 고치기 행동의 시각(같은 save의 행동 기록 created_at과 같음)
+    return cancel(roomRecordId, linkIds, requestContext.at());
   }
 
   @Override
@@ -61,11 +64,12 @@ public class SmsCancellationService implements SmsCancellation {
   public int cancelPendingSmsOnWithdrawal(UUID roomRecordId, Collection<UUID> linkIds) {
     Objects.requireNonNull(roomRecordId, "roomRecordId");
     Objects.requireNonNull(linkIds, "linkIds");
-    // 탈퇴 트랜잭션은 pipeline 밖이라 요청 문맥이 없다. 트랜잭션 안인지(MANDATORY)와 호실 잠금(아래)으로 지킨다
-    return cancel(roomRecordId, linkIds);
+    // 탈퇴 트랜잭션은 pipeline 밖이라 요청 문맥이 없다. 트랜잭션 안인지(MANDATORY)와 호실 잠금(아래)으로 지킨다. 취소 시각은 서버 시계의 지금이다
+    // (탈퇴 시각과 같게 하려면 인자가 필요해 #432와 맞출 계약 변경이라 두지 않음)
+    return cancel(roomRecordId, linkIds, clock.instant());
   }
 
-  private int cancel(UUID roomRecordId, Collection<UUID> linkIds) {
+  private int cancel(UUID roomRecordId, Collection<UUID> linkIds, Instant at) {
     Set<UUID> links = Set.copyOf(linkIds);
     if (links.isEmpty()) {
       return 0;
@@ -84,7 +88,6 @@ public class SmsCancellationService implements SmsCancellation {
             .collect(Collectors.toMap(Outbox::getDedupeKey, Function.identity()));
 
     int cancelled = 0;
-    Instant at = requestContext.at();
     for (Notice notice : targets) {
       Outbox row = rows.get(dedupeKey(notice.getId()));
       if (cancel(notice, row, at)) {
