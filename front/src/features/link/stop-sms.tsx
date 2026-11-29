@@ -84,7 +84,10 @@ export function StopSms({ token }: { token: string }) {
           if (!open && state.step === "confirm") setState({ step: "idle" })
         }}
       >
-        <DialogContent className="app-dialog sm:max-w-md">
+        <DialogContent
+          className="app-dialog sm:max-w-md"
+          showCloseButton={false}
+        >
           <DialogHeader>
             <DialogTitle>문자를 그만 받을까요?</DialogTitle>
             <DialogDescription>{CONFIRM}</DialogDescription>

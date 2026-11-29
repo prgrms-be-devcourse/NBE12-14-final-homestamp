@@ -124,7 +124,7 @@ export function LinkViewPage({
           onReload={retry}
         />
       )}
-      {token && current && <StopSms key={token} token={token} />}
+      {token && <StopSms key={token} token={token} />}
     </div>
   )
 }
