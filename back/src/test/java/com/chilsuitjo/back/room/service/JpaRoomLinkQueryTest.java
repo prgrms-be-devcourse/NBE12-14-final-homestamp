@@ -39,7 +39,7 @@ class JpaRoomLinkQueryTest extends RoomReadersTestSupport {
         .isEqualTo(
             new RoomForLink(
                 PartySide.LANDLORD,
-                new RoomRegion("9999999981", "테스트시", "테스트구", "테스트동"),
+                new RoomRegion("9599999981", "테스트시", "테스트구", "테스트동"),
                 PartyStatus.INVITED,
                 RoomStatus.LIVING,
                 false,
@@ -145,8 +145,8 @@ class JpaRoomLinkQueryTest extends RoomReadersTestSupport {
   private String seoulRegion() {
     jdbc.update(
         "INSERT INTO state.region (code, sido, sigungu, dong)"
-            + " VALUES ('9999999981', '테스트시', '테스트구', '테스트동') ON CONFLICT DO NOTHING");
-    return "9999999981";
+            + " VALUES ('9599999981', '테스트시', '테스트구', '테스트동') ON CONFLICT DO NOTHING");
+    return "9599999981";
   }
 
   private UUID roomIn(String regionCode, String status) {

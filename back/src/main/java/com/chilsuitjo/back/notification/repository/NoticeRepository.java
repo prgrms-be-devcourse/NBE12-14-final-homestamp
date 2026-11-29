@@ -78,6 +78,24 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
   long countSentWithoutDeliveryCheckDue();
 
   /**
+   * 이 링크로 보낸 문자 통지 가운데 상태가 {@code status}이고 {@code at} 이전에 보낸 것의 ID(ID 순서). 잠그지 않는다(링크 열람의 최근 열람 예외
+   * 판단, {@code NoticeWaitStart#unviewedSent}).
+   */
+  @Query(
+      """
+      SELECT n.id FROM Notice n
+      WHERE n.roomRecordId = :roomRecordId AND n.linkId = :linkId AND n.channel = :channel
+        AND n.status = :status AND n.sentAt <= :at
+      ORDER BY n.id
+      """)
+  List<UUID> findSentIdsByLink(
+      @Param("roomRecordId") UUID roomRecordId,
+      @Param("linkId") UUID linkId,
+      @Param("channel") NoticeChannel channel,
+      @Param("status") NoticeStatus status,
+      @Param("at") Instant at);
+
+  /**
    * 이 호실에서 넘겨받은 링크를 가리키는 문자 통지를 모두 잠근다(#100 U2 취소). 상태로 거르지 않는다: 문자 줄이 {@code PENDING}인데 통지가 {@code
    * REQUESTED}가 아닌 이상한 조합도 찾아야 해서다. 작업자가 결과를 적을 때와 같이 통지를 문자 줄보다 먼저 잠그고, 여러 행은 ID 순서로 잠근다.
    */
@@ -94,13 +112,39 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       @Param("channel") NoticeChannel channel);
 
   /**
-   * 이 요청에 걸린 통지 중 상태가 {@code statuses}인 것의 링크 ID(아직 닿지 않은 통지가 쓸 수 있는 문자인지 볼 때). 링크가 없는 통지는 {@code
-   * null}로 들어간다.
+   * 이 요청에 걸린 문자 통지 중 상태가 {@code statuses}인 것의 링크 ID(아직 닿지 않은 통지가 쓸 수 있는 문자인지 볼 때). 링크가 없는 통지는
+   * {@code null}로 들어간다. 서비스 안 알림 통지({@code IN_APP})는 링크가 없고 {@code REQUESTED}로 남지만 문자가 아니라 넣지 않는다.
    */
   @Query(
       "select n.linkId from Notice n where n.responseRequestId = :requestId"
+          + " and n.channel = com.chilsuitjo.back.notification.rule.NoticeChannel.SMS"
           + " and n.status in :statuses")
   List<UUID> findLinkIdsByRequestAndStatusIn(
       @Param("requestId") UUID responseRequestId,
+      @Param("statuses") Collection<NoticeStatus> statuses);
+
+  /**
+   * 이 요청에 걸린 이 종류 통지의 링크 ID(상태 무관, 링크가 없는 통지는 {@code null}). 재통지가 지금 응답 기회의 것인지 볼 때 쓴다: 링크가 번호 고치기로
+   * 무효({@code REINVITED})면 옛 기회다({@code RenotifyStateStore.check}, #370 T-2). 잠그지 않는다(호실을 잠근 뒤 부름).
+   */
+  @Query("select n.linkId from Notice n where n.responseRequestId = :requestId and n.kind = :kind")
+  List<UUID> findLinkIdsByRequestAndKind(
+      @Param("requestId") UUID responseRequestId, @Param("kind") NoticeKind kind);
+
+  /**
+   * 이 요청에 걸린 통지 중 종류가 {@code kinds}, 채널이 {@code channel}, 상태가 {@code statuses}인 것(만든 순서 거꾸로, 같으면 ID
+   * 거꾸로). 재통지가 갈 자리와 링크를 고를 때 쓴다. 잠그지 않는다(호실을 잠근 뒤 부름).
+   */
+  @Query(
+      """
+      SELECT n FROM Notice n
+      WHERE n.responseRequestId = :requestId AND n.kind IN :kinds AND n.channel = :channel
+        AND n.status IN :statuses
+      ORDER BY n.createdAt DESC, n.id DESC
+      """)
+  List<Notice> findByRequest(
+      @Param("requestId") UUID responseRequestId,
+      @Param("kinds") Collection<NoticeKind> kinds,
+      @Param("channel") NoticeChannel channel,
       @Param("statuses") Collection<NoticeStatus> statuses);
 }

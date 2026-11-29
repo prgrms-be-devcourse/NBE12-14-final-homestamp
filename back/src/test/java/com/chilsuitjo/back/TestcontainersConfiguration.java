@@ -1,8 +1,8 @@
 package com.chilsuitjo.back;
 
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -16,7 +16,12 @@ import org.testcontainers.utility.DockerImageName;
  * 표를 비운다). 여러 JVM으로 나눠 돌리면({@code maxParallelForks}) JVM마다 컨테이너가 따로라 JVM끼리는 섞이지 않는다.
  *
  * <p>컨테이너는 이 클래스를 처음 읽을 때 켜고, 끄는 것은 JVM이 끝날 때 Testcontainers(Ryuk)가 맡는다. 한 컨텍스트가 닫혀도 다른 컨텍스트가 쓰고 있을
- * 수 있어 빈이 끄지 않게 한다({@code destroyMethod = ""}).
+ * 수 있어 컨테이너를 <b>빈으로 두지 않고</b> 접속 정보만 넘긴다({@link DynamicPropertyRegistrar}).
+ *
+ * <p>빈으로 두면 Spring Boot(4.1.2)의 {@code TestcontainersLifecycleBeanPostProcessor}가 컨텍스트를 닫을 때 컨테이너를
+ * 끈다. 이 처리기는 빈 정의의 {@code destroyMethod}가 빈 문자열이면 "스프링이 끄지 않는다"로 보고 직접 {@code close()}를 부르고, 그 밖이면
+ * 스프링이 끈다. 그래서 {@code destroyMethod = ""}로도 막지 못한다. 컨텍스트 캐시(최대 32개)가 차서 오래된 컨텍스트가 닫히면 공유 컨테이너가 꺼지고,
+ * 남은 테스트가 접속 거부로 실패했다(#467, 회귀 테스트 {@code SharedTestDatabaseTest}).
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -35,9 +40,12 @@ public class TestcontainersConfiguration {
     POSTGRES.start();
   }
 
-  @Bean(destroyMethod = "")
-  @ServiceConnection
-  PostgreSQLContainer postgresContainer() {
-    return POSTGRES;
+  @Bean
+  DynamicPropertyRegistrar postgresProperties() {
+    return registry -> {
+      registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+      registry.add("spring.datasource.username", POSTGRES::getUsername);
+      registry.add("spring.datasource.password", POSTGRES::getPassword);
+    };
   }
 }

@@ -1,28 +1,39 @@
 package com.chilsuitjo.back.notification.service;
 
+import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
+import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RequestHandle;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
+import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.dto.SoloCheck;
 import com.chilsuitjo.back.notification.dto.SoloQuery;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.CloseAllScope;
+import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.rule.SoloRule;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -40,10 +51,10 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <ul>
  *   <li>통지·문자: 요청을 열어도 통지를 만들지 않는다(요청 → 통지 연결은 NOTI-1, #100). 기다림 시작({@code first_notified_at}·재통지
- *       기한)은 요청에 걸린 통지가 닿을 때 {@link NoticeWaitStart}가 적는다. 재통지·미확인 작업자가 없어 요청은 {@code WAITING}에서
- *       넘어가지 않는다
- *   <li>재통지 뒤 기한 다시 세기: {@code unconfirmed_due_at}이 있으면 {@code IllegalStateException}이다(기다림 타이머
- *       d3에서 정함)
+ *       기한)은 요청에 걸린 통지가 닿을 때 {@link NoticeWaitStart}가 적는다. 재통지는 {@link RenotifyWorker}가 내고 재통지가 닿으면
+ *       미확인 기한이 생기지만, 미확인 작업자가 없어 요청은 {@code WAITING}에서 넘어가지 않는다
+ *   <li>재통지가 닿은 뒤 기한 다시 세기: 고친 내용 확인·제안만 미확인 기한을 그 시각부터 72시간으로 다시 정하고(03 1-4·03 E, 미확인 뒤 다시 기다림
+ *       포함), 그 밖의 종류는 저장한 기한 그대로다({@link ResponseRequest#recount})
  *   <li>{@link #closeAll}: 상대 탈퇴와 거주 종료(#370 B-1)만 닫고, 공유 중단·정산 완료는 #113에서 정하기 전이라 {@code
  *       UnsupportedOperationException}이다
  * </ul>
@@ -57,17 +68,29 @@ public class JpaWaitService implements WaitService, WaitQuery {
   private final ResponseRequestRepository requests;
   private final CounterpartReader counterparts;
   private final ActionRequestContext requestContext;
+  private final RoomGateReader rooms;
+  private final NoticeOutbox outbox;
+  private final InAppResponseNotices inApp;
   private final Duration renotifyAfter;
+  private final Duration unconfirmedAfter;
 
   public JpaWaitService(
       ResponseRequestRepository requests,
       CounterpartReader counterparts,
       ActionRequestContext requestContext,
-      @Value("${app.wait.renotify:48h}") Duration renotifyAfter) {
+      RoomGateReader rooms,
+      NoticeOutbox outbox,
+      InAppResponseNotices inApp,
+      @Value("${app.wait.renotify:48h}") Duration renotifyAfter,
+      @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
     this.requests = requests;
     this.counterparts = counterparts;
     this.requestContext = requestContext;
+    this.rooms = rooms;
+    this.outbox = outbox;
+    this.inApp = inApp;
     this.renotifyAfter = WaitDurations.require(renotifyAfter, "app.wait.renotify");
+    this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
   }
 
   @Override
@@ -93,7 +116,70 @@ public class JpaWaitService implements WaitService, WaitQuery {
                 command.target(),
                 command.requestedBySide(),
                 requestContext.at()));
+    notifyConnectedCounterpart(command, created);
     return new RequestHandle(created.getId(), true);
+  }
+
+  /**
+   * 연결된 상대에게 새 요청의 첫 통지를 넣는다(SV-04·NOTI-1, 03 1-1 "타이머 시작점", 03 K "응답 필요"). 요청과 같은 트랜잭션이라 원인 행동이
+   * 되돌아가면 통지도 남지 않는다. 이미 열린 요청에 묶일 때({@code created=false})는 새 통지가 없다.
+   *
+   * <ul>
+   *   <li>서비스 안 "응답 필요" 알림과 그 통지 줄({@link InAppResponseNotices})은 문자 설정과 상관없이 만든다
+   *   <li>문자를 켰고 수신 거부가 아니면 요청 통지 {@code REQUEST} 문자를 더한다. 문자는 아웃박스 작업자가 보내고(운영 {@code disabled}면
+   *       보내지 않음), 닿거나 열리거나 알림을 읽으면 {@link NoticeWaitStart}가 기다림을 시작한다
+   *   <li>문자를 껐으면(03 K "그만 받기"도 설정 끔이 됨) 알림을 만든 시각부터 기다린다. 전달로 적지 않고 {@code first_notified_at}에만
+   *       남는다
+   *   <li>문자를 켰는데 번호가 수신 거부 목록에 있으면(예외 상태) 문자 없이 알림을 읽을 때부터 기다린다
+   * </ul>
+   *
+   * <p>넣지 않는 경우:
+   *
+   * <ul>
+   *   <li>상대가 연결된 회원이 아님. 초대한 자리는 초대 경로({@link InviteRequestLinker})가 통지를 맡고, 번호만 있거나 없는 자리는 받을 사람이
+   *       없다
+   *   <li>상대 공유 중단이 살아 있음(03 B "그만둔 사람에게는 새 확인 요청을 만들지 않는다"). 그만둔 사람도 답하는 거주 종료 요청만 보낸다
+   *   <li>받는 회원이 탈퇴 중. 탈퇴가 이 요청도 닫는다
+   * </ul>
+   *
+   * <p>고친 내용 확인도 새 요청이면 첫 통지가 간다. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4 "미확인 뒤 다시 고침")은 미확인이 된 같은 요청을 다시
+   * 기다림으로 돌릴 때({@link #restart}의 {@code rewait}, {@code created=false})의 규칙이라 이 길에 오지 않는다.
+   */
+  private void notifyConnectedCounterpart(OpenRequestCommand command, ResponseRequest request) {
+    RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
+    PartyFacts recipient = parties.counterpart();
+    if (recipient.presence() != PartyPresence.CONNECTED
+        || recipient.partyId() == null
+        || recipient.memberId() == null) {
+      return;
+    }
+    if (parties.counterpartSharingStoppedApplies() && command.kind() != RequestKind.END_REQUEST) {
+      return;
+    }
+    // 통지는 (요청, 호실) 복합 외래 키로 요청을 가리킨다. 엔티티 종류별로 삽입을 모아도 요청이 먼저 들어가게 내보낸다(InviteRequestLinker와 같음)
+    requests.flush();
+    Optional<Instant> shown =
+        inApp.open(request, recipient.partyId(), recipient.memberId(), request.getCreatedAt());
+    if (shown.isEmpty()) {
+      return; // 받는 회원이 탈퇴 중이다. 탈퇴가 이 요청도 닫는다(closeAll COUNTERPART_WITHDRAWN)
+    }
+    if (recipient.smsEnabled() && !recipient.optedOut()) {
+      outbox.enqueueSms(
+          new SmsNoticeCommand(
+              command.roomRecordId(),
+              recipient.partyId(),
+              NoticeKind.REQUEST,
+              request.getId(),
+              null));
+      return;
+    }
+    if (!recipient.smsEnabled()) {
+      // 문자를 끈 회원(그만 받기도 설정 끔이 된다, 03 K "회원의 문자 설정")은 알림을 만든 시각부터 센다(03 1-1 "타이머 시작점", 06
+      // NOTI-3d). 전달로 적지 않고 요청의 first_notified_at에만 남는다
+      request.startWaiting(shown.get(), renotifyAfter);
+    }
+    // 문자를 켰는데 번호가 수신 거부 목록에 있는 것은 본인이 알림을 고른 것이 아닌 예외 상태다(번호 인증이 수신 거부를 지움, decisions
+    // 2026-11-16·2026-11-28). 문자는 보내지 않고, 알림을 읽을 때부터 센다(A #492 계약)
   }
 
   @Override
@@ -132,16 +218,16 @@ public class JpaWaitService implements WaitService, WaitQuery {
         throw new IllegalStateException(
             "상대 쪽 제안 요청이 열려 있어요. 역제안이면 answered 다음 open을 불러 주세요(05 proposal ③)");
       }
-      request.rewait(requestContext.at(), renotifyAfter);
+      request.rewait(requestContext.at(), renotifyAfter, unconfirmedAfter);
     } else if (command.kind() == RequestKind.CORRECTION_CONFIRM
         && request.getStatus() == RequestStatus.UNCONFIRMED) {
       // 미확인 뒤 같은 기록을 또 고치면 새 요청을 열지 않고 같은 요청이 다시 기다림이 된다(03 1-4 "미확인 뒤 다시 고침", #104)
-      request.rewait(requestContext.at(), renotifyAfter);
+      request.rewait(requestContext.at(), renotifyAfter, unconfirmedAfter);
     } else if (!SoloRule.opensSolo(command.kind())
         && request.getStatus() == RequestStatus.WAITING) {
       // 고친 내용 확인 등은 마지막으로 더한 시각부터 다시 센다(03 1-4 "기한"). 혼자 진행이 열리는 종류는 기한이 보낸 뒤 고정이라 묶기만
       // 한다(미확인이어도 상태·기한 그대로)
-      request.recount(requestContext.at(), renotifyAfter);
+      request.recount(requestContext.at(), renotifyAfter, unconfirmedAfter);
     }
     return new RequestHandle(request.getId(), false);
   }
@@ -165,6 +251,21 @@ public class JpaWaitService implements WaitService, WaitQuery {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public int closeAll(UUID roomRecordId, ClosedReason reason, Set<RequestKind> kinds) {
+    return closeAll(roomRecordId, reason, kinds, requestContext::at);
+  }
+
+  /** 탈퇴처럼 pipeline 밖의 서버 업무가 자기 트랜잭션에서 업무 시각으로 부른다({@link WaitService}). 호실 잠금을 다시 확인한다. */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public int closeAll(UUID roomRecordId, ClosedReason reason, Set<RequestKind> kinds, Instant at) {
+    Objects.requireNonNull(roomRecordId, "roomRecordId");
+    Instant closedAt = Objects.requireNonNull(at, "at").truncatedTo(ChronoUnit.MICROS);
+    rooms.lockAndRead(roomRecordId, Actor.server());
+    return closeAll(roomRecordId, reason, kinds, () -> closedAt);
+  }
+
+  private int closeAll(
+      UUID roomRecordId, ClosedReason reason, Set<RequestKind> kinds, Supplier<Instant> at) {
     Map<RequestKind, Set<RequestStatus>> targets = CloseAllScope.targets(reason, kinds);
     Set<RequestStatus> anyStatus = EnumSet.noneOf(RequestStatus.class);
     targets.values().forEach(anyStatus::addAll);
@@ -173,8 +274,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
             .filter(r -> targets.get(r.getKind()).contains(r.getStatus()))
             .toList();
     if (!open.isEmpty()) {
-      var at = requestContext.at();
-      open.forEach(r -> r.close(reason, at));
+      Instant closedAt = at.get(); // 3인자는 닫을 것이 있을 때만 행동 시각을 읽는다(전과 같음)
+      open.forEach(r -> r.close(reason, closedAt));
     }
     return open.size();
   }

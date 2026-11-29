@@ -32,6 +32,7 @@ export type InspectionAction =
   | "request-confirm" // 확인 요청
   | "confirm-all" // 남은 항목 모두 맞아요(하자 기록 없음 확인 포함)
   | "finish-alone" // 상대 없이 혼자 마치기(06 4장 API 표에는 아직 없음)
+  | "lock-alone" // 확인 요청 중 상대 사정으로 혼자 잠그기(POST /api/inspections/{id}/lock-alone, INSP-1g)
 
 // 점검 항목 하나(POST /api/inspection-items/{id}/respond · /supplement, POST /api/corrections)
 export type InspectionItemAction =
@@ -76,12 +77,12 @@ export type TransferAction = "respond"
 export type RoomAction =
   | "invite" // 상대 초대(호실을 만든 측)
   | "counterpart-phone" // 초대 전 상대 번호 고치기
+  | "parts" // 부위 더하기·숨김·다시 보이기·켜고 끔(POST /api/rooms/{id}/parts…, 06 4-3, #456)
   | "repair-cases" // 하자 등록(거주 중)
   | "inspections" // 입주 점검 시작만(POST /api/rooms/{id}/inspections, kind MOVE_IN). 퇴거 점검 시작은 들지 않아요(06 4-3, #357)
   | "move-out" // 세입자: 거주 종료 / 집주인: 거주 종료 요청
-  | "move-out-confirm" // 집주인의 요청에 [맞아요]
-  | "move-out-reject" // [아직 살고 있어요]
-  | "move-out-alone" // 답이 없을 때 혼자 거주 종료(06 4장 API 표에는 아직 없음)
+  | "move-out-confirm" // 집주인의 요청에 [맞아요](서버 이름 confirm, http-rooms가 바꿔요)
+  | "move-out-reject" // [아직 살고 있어요](서버 이름 reject)
 
 export const hasAction = <A extends string>(list: readonly A[], a: A) =>
   list.includes(a)

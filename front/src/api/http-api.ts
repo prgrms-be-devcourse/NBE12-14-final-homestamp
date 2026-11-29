@@ -7,6 +7,7 @@ import { httpAvailableActions } from "./http-available-actions"
 import { createHttpDownloads } from "./downloads"
 import { createHttpPhotoUploads } from "./photo-uploads"
 import type { HttpRequest } from "./http-client"
+import { createHttpAnswers } from "./http-answers"
 import { listAllRooms, roomFromSummary } from "./http-rooms"
 import type { Notice } from "@/data/demo"
 
@@ -21,10 +22,11 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
     mode: "http",
     repairCases: createHttpRepairCases(request, photoUploads, parts.partsOf),
     parts,
-    records: createHttpRecords(request),
+    records: createHttpRecords(request, photoUploads),
     actions: httpAvailableActions,
     downloads: createHttpDownloads(request),
     photoUploads,
+    answers: createHttpAnswers(request),
     async listRooms(s) {
       return (await listAllRooms(request)).map((b) =>
         roomFromSummary(b, s.accountId),
