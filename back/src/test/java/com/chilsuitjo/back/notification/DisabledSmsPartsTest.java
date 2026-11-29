@@ -44,7 +44,7 @@ class DisabledSmsPartsTest {
   @Test
   void 인증_문자는_실패로_답한다(CapturedOutput output) {
     assertThat(new DisabledVerificationSmsSender().send(PHONE, "123456"))
-        .isEqualTo(VerificationSendResult.FAILED);
+        .isEqualTo(VerificationSendResult.NOT_SENT);
     assertThat(output).doesNotContain(PHONE).doesNotContain("123456");
   }
 }

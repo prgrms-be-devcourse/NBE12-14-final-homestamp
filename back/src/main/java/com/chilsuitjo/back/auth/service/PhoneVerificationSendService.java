@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
  *   <li>{@code SENT}: 보냈다
  *   <li>{@code FAILED}: 문자 업체가 실패로 답했다. 행을 지워 하루 횟수·다시 받기 간격에 세지 않고({@code sms-total}은 되돌리지 않음)
  *       {@code SMS_SEND_FAILED}로 답한다
+ *   <li>{@code NOT_SENT}: 요청이 업체로 나가지 않았다. 지금은 {@code FAILED}와 같다({@code sms-total} 되돌리기는 후속)
  *   <li>{@code UNKNOWN}: 시간 안에 답이 없었다. 실제로 갔을 수 있어 보낸 것으로 보고 인증번호를 그대로 둔다
  * </ul>
  *
@@ -50,7 +51,8 @@ public class PhoneVerificationSendService {
     VerificationSendResult result = sender.send(issued.phone(), issued.code());
     switch (result) {
       case SENT -> {}
-      case FAILED -> {
+      // 나가지 않음도 지금은 실패와 같이 답한다. 그 시도의 sms-total 되돌리기는 auth 후속(decisions 2026-11-29 문자 한도 ②)
+      case FAILED, NOT_SENT -> {
         verifications.forgetFailedSend(issued.verificationId());
         log.warn("인증 문자 발송 실패: 인증 ID {}, 목적 {}", issued.verificationId(), purpose);
         throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
