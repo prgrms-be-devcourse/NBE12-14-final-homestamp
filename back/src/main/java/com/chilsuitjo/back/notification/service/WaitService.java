@@ -117,6 +117,9 @@ public interface WaitService {
    *   <li>초대 거절({@code REJECT_INVITE})을 저장하는 room의 {@code save} 안, 호실을 잠근 트랜잭션에서 부른다({@code
    *       MANDATORY}). 닫힌 시각은 그 행동 시각({@code ActionRequestContext.at()})이다. 거절이 되돌아가면 닫기도 함께 되돌아간다
    *   <li>{@code requestedBySide}는 초대한 측(거절한 자리의 반대 측)이다
+   *   <li>이 함수는 응답 요청만 닫는다. 확인 전 고친 내용 행({@code correction_request})은 같은 {@code save}에서 correction의
+   *       {@code CorrectionCloser.closeAllInRoom(호실, INVITE_REJECTED)}이 닫는다. 빠지면 고친 내용이 기다림으로 남아,
+   *       다시 연결된 뒤 같은 칸을 고칠 수 없다(기다림 부분 UNIQUE)
    *   <li>같은 거절을 같은 키로 다시 보내면 pipeline이 저장을 다시 하지 않는다. 다시 불려도 이미 닫힌 요청은 세지 않아 0이다
    * </ul>
    */
