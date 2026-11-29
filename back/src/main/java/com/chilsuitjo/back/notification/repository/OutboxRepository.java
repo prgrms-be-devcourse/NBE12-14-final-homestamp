@@ -89,6 +89,23 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       @Param("nextAttemptAt") Instant nextAttemptAt,
       @Param("createdAt") Instant createdAt);
 
+  /**
+   * 확인할 시각이 지난 고아 파일 확인 줄을 잠가 가져온다(OPS-2, 04 5-1). {@code SKIP LOCKED}라서 확인 작업 둘이 같은 줄을 가져가지 않는다.
+   * 같은 사진의 재등록({@link #upsertOrphanCheck}·{@link #deleteByKindAndDedupeKeys})은 잡힌 줄을 기다린다. 트랜잭션
+   * 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT * FROM state.outbox
+          WHERE status = 'PENDING' AND kind = 'ORPHAN_CHECK' AND next_attempt_at <= :now
+          ORDER BY next_attempt_at, id
+          LIMIT :limit
+          FOR UPDATE SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockDueOrphanChecks(@Param("now") Instant now, @Param("limit") int limit);
+
   /** 고아 파일 확인 줄을 지운다. 사진 카드를 저장하는 트랜잭션에서 부른다. */
   @Modifying
   @Query("DELETE FROM Outbox o WHERE o.kind = :kind AND o.dedupeKey IN :dedupeKeys")
