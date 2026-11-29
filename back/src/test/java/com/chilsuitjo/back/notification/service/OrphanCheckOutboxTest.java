@@ -125,6 +125,11 @@ class OrphanCheckOutboxTest {
         java.sql.Timestamp.from(NOW.minusSeconds(7200)));
 
     assertThat(due()).isEmpty();
+    // 다시 꺼내지 않게 실패로 둔다(LIMIT을 먹지 않게)
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM state.outbox WHERE dedupe_key = ?", String.class, key))
+        .isEqualTo("FAILED");
     assertThatThrownBy(() -> checks.lockDue(NOW, 10))
         .isInstanceOf(IllegalTransactionStateException.class);
     assertThatThrownBy(() -> transaction.execute(status -> checks.lockDue(NOW, 0)))

@@ -95,7 +95,7 @@ public class OrphanCheckOutbox {
    * 확인할 시각({@code next_attempt_at})이 지난 줄을 {@code limit}개까지 잠가 꺼낸다(#370 Q8, C 7257288679: photo의
    * {@code PhotoOrphans.sweep}이 부른다). 부르는 트랜잭션이 끝날 때까지 잠금이 이어지므로, 그 안에서 카드가 정말 없는지 보고 파일을 지운 뒤
    * {@link #markDone}을 부른다. 같은 사진의 재등록은 그동안 기다린다(04 5-1). 다른 확인 작업이 잡은 줄은 건너뛴다. 끝낸 줄({@code DONE})은
-   * 다시 꺼내지 않는다. payload가 망가진 줄은 꺼내지 않고 로그를 남긴다(지울 키를 모르면 지우지 않음).
+   * 다시 꺼내지 않는다. payload가 망가졌거나 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code FAILED}로 둔다(지울 키를 모르면 지우지 않음).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<DueCheck> lockDue(Instant now, int limit) {
@@ -107,7 +107,10 @@ public class OrphanCheckOutbox {
     for (Outbox row : outbox.lockDueOrphanChecks(now, limit)) {
       Optional<PhotoFiles> files = files(row);
       if (files.isEmpty()) {
-        log.error("고아 파일 확인 줄의 payload가 올바르지 않아 건너뜀: outbox={}", row.getId());
+        // 지울 키를 모르면 지우지 않는다. FAILED로 돌려 다시 꺼내지 않게 한다(남겨 두면 매번 LIMIT을 먹어 정상 줄이 밀림). 같은 사진을 다시 등록하면
+        // schedule이 대기로 되돌린다
+        row.markFailed();
+        log.error("고아 파일 확인 줄의 payload가 올바르지 않아 실패로 둠: outbox={}", row.getId());
         continue;
       }
       due.add(new DueCheck(row.getId(), files.get()));
