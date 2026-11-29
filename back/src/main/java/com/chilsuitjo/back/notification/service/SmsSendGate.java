@@ -1,12 +1,16 @@
 package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.entity.Notice;
 import com.chilsuitjo.back.notification.repository.SmsQuotaRepository;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.QuietHours;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -41,8 +45,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 요청이 업체로 나가지 않은 것이 확실할 때({@code NOT_SENT})만 이 시도에 센 세 키를 함께 되돌린다({@link #giveBack}, decisions
  * 2026-11-29가 2026-11-18을 바꿈). 그래서 업체 장애 동안의 다시 시도가 받는 번호의 하루 몫을 쓰지 않는다.
  *
- * <p>아직 없는 것: 계정 한도에 닿았을 때 보낸 사람에게 가는 서비스 안 알림(알림 주제를 더하는 V 파일이 K-11·#486과 번호를 맞춰야 함), 전체 한도의 Slack
- * 알림(지금은 숫자만 로그). 받는 번호 한도에 닿은 사실은 보낸 쪽에 이유를 말하지 않는다(decisions 2026-11-13).
+ * <p>한도에 닿았을 때 알림(06 NOTI-9b·9c): 보낸 사람 계정 한도면 그 회원에게 서비스 안 알림 {@code SMS_DAILY_LIMIT_REACHED}를 하루
+ * 한 번(같은 {@code rate_counter}로 센다). 서비스 전체 한도면 지표 {@code homestamp.sms.daily.total.reached}를 하나
+ * 올린다(태그 없음). Slack은 앱이 부르지 않고 모니터링의 Grafana 알림 규칙이 이 숫자로 보낸다(04 "장애 알림": 지표 이름·숫자만). 알림이 실패해도 미루기는
+ * 그대로다. 받는 번호 한도에 닿은 사실은 보낸 쪽에 이유를 말하지 않는다(decisions 2026-11-13).
  *
  * <p>{@code app.sms.send-gate.enabled}는 테스트 클래스패스에서만 끈다: 테스트는 실제 시계와 같은 번호·같은 DB를 함께 써서, 켜 두면 밤에
  * 돌리거나 한 번호로 다섯 통을 넘기는 다른 테스트가 미뤄진다. 이 문을 보는 테스트는 켜고 시각을 정해 부른다. {@code prod}에서 끄면 시작하지 않는다.
@@ -63,6 +69,8 @@ public class SmsSendGate {
   private final int totalLimit;
   private final int verifyReserve;
   private final boolean enabled;
+  private final InAppNotifier inApp;
+  private final Counter totalReached;
 
   public SmsSendGate(
       SmsQuotaRepository quota,
@@ -77,7 +85,9 @@ public class SmsSendGate {
       @Value("${sms.daily.total}") int totalLimit,
       @Value("${sms.daily.verify-reserve}") int verifyReserve,
       @Value("${app.sms.send-gate.enabled:true}") boolean enabled,
-      Environment environment) {
+      Environment environment,
+      InAppNotifier inApp,
+      MeterRegistry meters) {
     if (!enabled && environment.acceptsProfiles(Profiles.of("prod"))) {
       throw new IllegalStateException("prod에서는 밤 보류·하루 문자 한도(app.sms.send-gate.enabled)를 끌 수 없어요");
     }
@@ -96,7 +106,15 @@ public class SmsSendGate {
     this.totalLimit = totalLimit;
     this.verifyReserve = verifyReserve;
     this.enabled = enabled;
+    this.inApp = inApp;
+    this.totalReached =
+        Counter.builder(TOTAL_REACHED)
+            .description("서비스 전체 하루 문자 한도에 닿아 미룬 문자 수(06 NOTI-9c)")
+            .register(meters);
   }
+
+  /** 서비스 전체 한도에 닿아 미룬 문자 수 지표(06 NOTI-9c). 숫자만이고 태그가 없다. */
+  static final String TOTAL_REACHED = "homestamp.sms.daily.total.reached";
 
   /** 밤 보류 시간이면 보낼 시각. 아무것도 세지 않는다. */
   Optional<Instant> quietUntil(Instant now) {
@@ -142,11 +160,35 @@ public class SmsSendGate {
       return new Quota(null, day, keys);
     }
     if (hit == Limit.TOTAL) {
-      // 06 NOTI-9c: 숫자만 알린다(번호·회원·호실 없이). Slack 연결 전에는 로그로 둔다
+      // 06 NOTI-9c: 숫자만 알린다(번호·회원·호실 없이). Slack은 이 지표로 Grafana가 보낸다
+      totalReached.increment();
       log.warn("서비스 전체 하루 문자 한도에 닿아 미룸: limit={}, verifyReserve={}", totalLimit, verifyReserve);
+    } else if (hit == Limit.MEMBER) {
+      notifyMemberLimit(sender, day);
     }
     return new Quota(quietHours.nextDayStart(now), null, List.of());
   }
+
+  /**
+   * 보낸 사람에게 계정 한도 알림을 그날 한 번만 남긴다(06 NOTI-9b). 한 번은 {@code rate_counter}의 {@code
+   * sms-member-notice:<회원>}(한도 1)로 센다: 여러 작업자가 같은 날 함께 닿아도 하나만 센다. 알림과 세기는 한 트랜잭션이라 알림이 실패하면 세기도
+   * 되돌려 다음 미루기 때 다시 남긴다. 탈퇴했거나 탈퇴 중인 회원에게는 알림이 만들어지지 않는다({@link InAppNotifier}). 실패는 로그만 남기고 미루기를
+   * 막지 않는다. 문자를 보내지 않는다(알림만).
+   */
+  private void notifyMemberLimit(UUID sender, LocalDate day) {
+    try {
+      transaction.executeWithoutResult(status -> {
+        if (quota.tryCount(MEMBER_NOTICE + sender, day, 1)) {
+          inApp.notify(InfoCommand.account(sender, InAppTopic.SMS_DAILY_LIMIT_REACHED));
+        }
+      });
+    } catch (RuntimeException e) {
+      log.warn("계정 문자 한도 알림 실패(미루기는 그대로): error={}", e.getClass().getName());
+    }
+  }
+
+  /** 계정 한도 알림을 하루 한 번 세는 키 앞부분. */
+  static final String MEMBER_NOTICE = "sms-member-notice:";
 
   /**
    * 요청이 업체로 나가지 않은 것이 확실한 시도({@code NOT_SENT})에 센 한도를 모두 되돌린다. 한 트랜잭션이고, 실패하면 예외를 올린다(부르는 쪽은 로그만

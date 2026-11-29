@@ -90,6 +90,7 @@ class SmsSendGateTest {
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private SmsSendGate sendGate;
+  @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
   @Autowired private SmsQuotaCleanup quotaCleanup;
   @Autowired private com.chilsuitjo.back.notification.service.SendingRecovery recovery;
 
@@ -148,11 +149,12 @@ class SmsSendGateTest {
     // 이 테스트의 날짜(그날과 다음 날)만 쓰는 하루 횟수 줄을 지운다. 지난 날짜라 다른 테스트·실제 발송과 겹치지 않고, 같은 컨테이너를 다시 써도 쌓이지 않는다
     jdbc.update(
         "DELETE FROM rate_counter WHERE window_date IN (?, ?)"
-            + " AND counter_key IN ('sms-total', ?, ?)",
+            + " AND counter_key IN ('sms-total', ?, ?, ?)",
         day,
         day.plusDays(1),
         "sms:" + phoneHmacs.phoneHmac(phone),
-        "sms-member:" + sender);
+        "sms-member:" + sender,
+        "sms-member-notice:" + sender);
     jdbc.update(
         "UPDATE outbox SET status = 'DONE' WHERE status = 'PENDING' AND dedupe_key IN"
             + " (SELECT 'sms:' || id FROM notice WHERE room_record_id = ?)",
@@ -518,6 +520,97 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 계정_한도에_닿으면_보낸_사람에게_하루_한_번만_서비스_안_알림을_남기고_문자는_보내지_않는다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID first = enqueueDueAt(kst(10, 0));
+    UUID second = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(first, second);
+    // 두 통이 모두 미뤄져도 알림은 하나(06 NOTI-9b, 하루 한 번)
+    assertThat(limitNotices()).isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT kind FROM in_app_notification WHERE member_id = ? AND topic = ?",
+                String.class,
+                sender,
+                "SMS_DAILY_LIMIT_REACHED"))
+        .isEqualTo("SERVICE");
+    // 계정 알림이라 호실·대상이 없다(어느 호실·누구에게 가는 문자인지 담지 않음)
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM in_app_notification WHERE member_id = ? AND topic = ?"
+                    + " AND room_record_id IS NULL AND target_id IS NULL",
+                Integer.class,
+                sender,
+                "SMS_DAILY_LIMIT_REACHED"))
+        .isEqualTo(1);
+    assertThat(count("sms-member-notice:" + sender, day)).isEqualTo(1);
+  }
+
+  @Test
+  void 탈퇴한_보낸_사람에게는_계정_한도_알림을_만들지_않는다() {
+    jdbc.update(
+        "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE id = ?",
+        sender);
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(limitNotices()).isZero();
+  }
+
+  @Test
+  void 받는_번호와_전체_한도는_보낸_사람에게_알리지_않고_전체_한도는_숫자_지표만_올린다() {
+    double before = totalReached();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 30)",
+        day);
+    enqueueDueAt(kst(12, 0));
+
+    worker(kst(12, 0)).runOnce();
+
+    assertThat(totalReached()).isEqualTo(before + 1);
+    assertThat(meters.find("homestamp.sms.daily.total.reached").counter().getId().getTags())
+        .isEmpty();
+    assertThat(limitNotices()).isZero();
+
+    jdbc.update(
+        "DELETE FROM rate_counter WHERE counter_key = 'sms-total' AND window_date = ?", day);
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 5)",
+        "sms:" + phoneHmacs.phoneHmac(phone),
+        day);
+    enqueueDueAt(kst(12, 30));
+    worker(kst(12, 30)).runOnce();
+    assertThat(limitNotices()).isZero();
+    assertThat(totalReached()).isEqualTo(before + 1);
+  }
+
+  private int limitNotices() {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM in_app_notification WHERE member_id = ? AND topic = ?",
+        Integer.class,
+        sender,
+        "SMS_DAILY_LIMIT_REACHED");
+  }
+
+  private double totalReached() {
+    io.micrometer.core.instrument.Counter c =
+        meters.find("homestamp.sms.daily.total.reached").counter();
+    return c == null ? 0 : c.count();
+  }
+
+  @Test
   void 재통지는_서버가_보내_보낸_사람_계정_한도에_세지_않는다() {
     jdbc.update(
         "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
@@ -579,6 +672,13 @@ class SmsSendGateTest {
     assertThat(count(key, today.minusDays(1))).isEqualTo(1);
     assertThat(count(key, today.minusDays(2))).isZero();
     assertThat(count(other, today.minusDays(2))).isEqualTo(1);
+    String notice = "sms-member-notice:" + UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 1)",
+        notice,
+        today.minusDays(2));
+    quotaCleanup.purge();
+    assertThat(count(notice, today.minusDays(2))).isZero();
     jdbc.update("DELETE FROM rate_counter WHERE counter_key IN (?, ?)", key, other);
   }
 
@@ -660,7 +760,9 @@ class SmsSendGateTest {
         40,
         reserve,
         enabled,
-        new org.springframework.mock.env.MockEnvironment());
+        new org.springframework.mock.env.MockEnvironment(),
+        null,
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
   }
 
   private OutboxWorker worker(Instant now) {

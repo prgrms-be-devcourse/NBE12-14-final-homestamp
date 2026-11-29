@@ -21,7 +21,13 @@ public enum InAppTopic {
    * 상대가 자기가 올린 사진에 "잘못 올린 사진" 표시를 붙였다(03 1-3 PHO-9, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그
    * 사진이다. 표시를 떼면 보내지 않는다. 표시 행동과 같은 트랜잭션에 저장한다(#485).
    */
-  PHOTO_MARKED_WRONG(InAppKind.INFO, true);
+  PHOTO_MARKED_WRONG(InAppKind.INFO, true),
+
+  /**
+   * 보낸 사람 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘다(03 K "한도", 06 NOTI-9b "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요").
+   * 그 회원에게 가는 계정 알림이고 하루에 한 번이다. 어느 호실·누구에게 가는 문자인지는 담지 않는다.
+   */
+  SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false);
 
   private final InAppKind kind;
   private final boolean roomScoped;
