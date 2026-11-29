@@ -9,28 +9,45 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.auth.service.MemberPhoneHmacFill;
 import com.chilsuitjo.back.link.rule.LinkToken;
+import com.chilsuitjo.back.notification.rule.InvitePhoneClearResult;
+import com.chilsuitjo.back.notification.service.InvitePhoneOptOuts;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.notification.service.VerifiedPhoneOwners;
+import com.chilsuitjo.back.room.service.JpaInvitePhoneOptOuts;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 06 NOTI-8a {@code POST /api/public/links/stop}(#83). 보안 설정·pipeline·실제 수신 거부 목록·room 자리 포트({@code
  * JpaInvitePhoneOptOuts})·auth 번호 잠금 회원 확인까지 띄워 부른다. 링크의 {@code phone_hmac}은 실제 초대 발급이 남기는지 따로 본다.
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PublicLinkStopTest.FailingInvitePhones.class})
 @SpringBootTest(properties = "app.outbox.worker.enabled=false")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -42,6 +59,9 @@ class PublicLinkStopTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private MemberPhoneHmacFill memberHmacFill;
+  @Autowired private VerifiedPhoneOwners verifiedOwners;
+  @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private FailingInvitePhones invitePhones;
 
   private UUID inviter;
   private UUID room;
@@ -57,6 +77,7 @@ class PublicLinkStopTest {
     seat("TENANT", inviter, "CONNECTED", null);
     // 번호 잠금 회원 확인은 HMAC을 아직 채우지 않은 회원이 하나라도 있으면 실패한다(#462). 다른 테스트가 넣은 행까지 채운다
     memberHmacFill.fillAll();
+    invitePhones.reset();
   }
 
   @Test
@@ -191,6 +212,87 @@ class PublicLinkStopTest {
   }
 
   @Test
+  void 같은_링크를_동시에_두_번_눌러도_행동은_한_줄이고_둘_다_204다() throws Exception {
+    String phone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+    String token = link(seat, phoneHmacs.phoneHmac(phone), null);
+
+    // 호실 행을 잡아 두 요청이 모두 pipeline 1단계(호실 잠금)에서 기다리게 한 뒤 놓는다
+    List<Integer> statuses =
+        whileHolding(
+            "SELECT id FROM state.room_record WHERE id = '" + room + "' FOR UPDATE",
+            2,
+            () -> stop(token).andReturn().getResponse().getStatus(),
+            () -> stop(token).andReturn().getResponse().getStatus());
+
+    assertThat(statuses).containsExactly(204, 204);
+    assertThat(optedOut(phone)).isTrue();
+    assertThat(invitePhone(seat)).isNull();
+    assertThat(actions()).extracting(row -> row.get("type")).containsExactly("OPT_OUT");
+  }
+
+  @Test
+  void 가입이_같은_번호_잠금을_잡고_있으면_기다렸다가_회원으로_보고_아무것도_하지_않는다() throws Exception {
+    String phone = newPhone();
+    String hmac = phoneHmacs.phoneHmac(phone);
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+    String token = link(seat, hmac, null);
+
+    // 가입 완료와 같은 순서: 번호 잠금 → 회원 행(HMAC 포함). 커밋 전까지 그만 받기는 번호 잠금에서 기다린다
+    List<Integer> statuses =
+        whileHolding(
+            () -> {
+              verifiedOwners.lockAndCheckVerifiedMember(hmac);
+              jdbc.update(
+                  "INSERT INTO state.member (id, display_name, phone, phone_hmac, phone_verified_at,"
+                      + " status, created_at, version) VALUES (?, '가입자', ?, ?, CURRENT_TIMESTAMP,"
+                      + " 'ACTIVE', CURRENT_TIMESTAMP, 0)",
+                  UUID.randomUUID(),
+                  phone,
+                  hmac);
+            },
+            1,
+            () -> stop(token).andReturn().getResponse().getStatus());
+
+    assertThat(statuses).containsExactly(204);
+    assertThat(optedOut(phone)).isFalse();
+    assertThat(invitePhone(seat)).isEqualTo(phone);
+    assertThat(actions()).isEmpty();
+  }
+
+  @Test
+  void 자리_번호_비우기가_실패하면_넣은_수신_거부도_되돌린다() throws Exception {
+    String phone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+    String token = link(seat, phoneHmacs.phoneHmac(phone), null);
+    invitePhones.failNext();
+
+    stop(token).andExpect(status().isInternalServerError());
+
+    assertThat(optedOut(phone)).isFalse();
+    assertThat(invitePhone(seat)).isEqualTo(phone);
+    assertThat(actions()).isEmpty();
+  }
+
+  @Test
+  void 합류_전_기록_호실이면_목록에만_넣고_자리와_행동은_그대로다() throws Exception {
+    UUID into = room("LIVING");
+    jdbc.update(
+        "UPDATE state.room_record SET joined_into_id = ?, joined_at = CURRENT_TIMESTAMP WHERE id = ?",
+        into,
+        room);
+    String phone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+    String token = link(seat, phoneHmacs.phoneHmac(phone), null);
+
+    stop(token).andExpect(status().isNoContent());
+
+    assertThat(optedOut(phone)).isTrue();
+    assertThat(invitePhone(seat)).isEqualTo(phone);
+    assertThat(actions()).isEmpty();
+  }
+
+  @Test
   void 정산_완료_호실이어도_목록에는_넣는다() throws Exception {
     room = room("SETTLED");
     seat("TENANT", inviter, "CONNECTED", null);
@@ -231,6 +333,73 @@ class PublicLinkStopTest {
   }
 
   // ---- 준비물 ----
+
+  /** 다른 트랜잭션이 이 문장으로 잠금을 잡은 채 요청들을 보내고, 요청이 {@code waiters}개 잠금을 기다리기 시작하면 놓는다. */
+  @SafeVarargs
+  private List<Integer> whileHolding(String lockSql, int waiters, Callable<Integer>... requests)
+      throws Exception {
+    return whileHolding(() -> jdbc.queryForList(lockSql), waiters, requests);
+  }
+
+  @SafeVarargs
+  private List<Integer> whileHolding(Runnable hold, int waiters, Callable<Integer>... requests)
+      throws Exception {
+    ExecutorService pool = Executors.newFixedThreadPool(requests.length + 1);
+    CountDownLatch held = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    try {
+      Future<?> holder =
+          pool.submit(() ->
+              new TransactionTemplate(transactionManager)
+                  .executeWithoutResult(status -> {
+                    hold.run();
+                    held.countDown();
+                    await(release);
+                  }));
+      assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+      List<Future<Integer>> sent = new ArrayList<>();
+      for (Callable<Integer> request : requests) {
+        sent.add(pool.submit(request));
+      }
+      awaitLockWaiters(waiters);
+      release.countDown();
+      holder.get(10, TimeUnit.SECONDS);
+      List<Integer> statuses = new ArrayList<>();
+      for (Future<Integer> future : sent) {
+        statuses.add(future.get(10, TimeUnit.SECONDS));
+      }
+      return statuses;
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      latch.await(10, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** 다른 연결 {@code count}개가 잠금을 기다리기 시작할 때까지(순서를 짐작하지 않고 DB 상태로 본다). */
+  private void awaitLockWaiters(int count) throws InterruptedException {
+    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < until) {
+      Integer waiting =
+          jdbc.queryForObject(
+              "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                  + " AND pid <> pg_backend_pid()",
+              Integer.class);
+      if (waiting != null && waiting >= count) {
+        return;
+      }
+      Thread.sleep(20);
+    }
+    throw new IllegalStateException("잠금을 기다리는 연결이 모자람");
+  }
 
   private ResultActions stop(String token) throws Exception {
     return mvc.perform(
@@ -336,5 +505,43 @@ class PublicLinkStopTest {
 
   private static String newPhone() {
     return "010" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
+  }
+
+  /**
+   * 실제 room 구현({@link JpaInvitePhoneOptOuts})에 넘기되, 한 번만 실패시킬 수 있는 포트. 목록을 넣은 뒤 자리 단계에서 실패하면 전체가
+   * 되돌아가는지 본다.
+   */
+  @TestConfiguration(proxyBeanMethods = false)
+  static class FailingInvitePhones implements InvitePhoneOptOuts {
+
+    private final JpaInvitePhoneOptOuts real;
+    private final AtomicBoolean failNext = new AtomicBoolean();
+
+    FailingInvitePhones(JpaInvitePhoneOptOuts real) {
+      this.real = real;
+    }
+
+    void failNext() {
+      failNext.set(true);
+    }
+
+    void reset() {
+      failNext.set(false);
+    }
+
+    @Override
+    public InvitePhoneClearResult clearInvitePhoneForOptOut(
+        UUID roomRecordId, UUID partyId, String phoneHmac) {
+      if (failNext.getAndSet(false)) {
+        throw new IllegalStateException("시험용 실패");
+      }
+      return real.clearInvitePhoneForOptOut(roomRecordId, partyId, phoneHmac);
+    }
+
+    @Bean
+    @Primary
+    InvitePhoneOptOuts failingInvitePhoneOptOuts() {
+      return this;
+    }
   }
 }
