@@ -71,38 +71,58 @@ public class SendingRecovery {
     this.giveUpAfter = giveUpAfter;
   }
 
-  /** 멈춘 줄을 최대 {@code limit}개 맞춘다. 맞춘 줄 수. */
+  /**
+   * 멈춘 줄을 최대 {@code limit}개 맞춘다. 맞춘 줄 수. 줄마다 따로 트랜잭션이라 한 줄의 실패가 다른 줄을 막지 않는다(실패한 줄은 다음 간격에 다시 본다).
+   */
   public int runOnce(int limit) {
-    Integer done =
-        transaction.execute(status -> {
-          Instant now = clock.instant();
-          List<Outbox> rows = outbox.lockStaleSending(now.minus(staleAfter), limit);
-          for (Outbox row : rows) {
-            settle(row, now);
-          }
-          return rows.size();
-        });
-    int count = done == null ? 0 : done;
-    if (count > 0) {
-      log.warn("멈춘 문자 줄을 결과 모름으로 맞춤(다시 보내지 않음): count={}", count);
+    Instant takenBefore = clock.instant().minus(staleAfter);
+    List<Outbox> candidates =
+        transaction.execute(status -> outbox.findStaleSending(takenBefore, limit));
+    int settled = 0;
+    for (Outbox candidate : candidates == null ? List.<Outbox>of() : candidates) {
+      try {
+        if (Boolean.TRUE.equals(
+            transaction.execute(status -> settle(candidate, takenBefore, clock.instant())))) {
+          settled++;
+        }
+      } catch (RuntimeException e) {
+        log.warn(
+            "멈춘 문자 줄 맞추기 실패, 다음에 다시: outbox={}, error={}",
+            candidate.getId(),
+            e.getClass().getName());
+      }
     }
-    return count;
+    if (settled > 0) {
+      log.warn("멈춘 문자 줄을 결과 모름으로 맞춤(다시 보내지 않음): count={}", settled);
+    }
+    return settled;
   }
 
-  private void settle(Outbox row, Instant now) {
-    Optional<UUID> noticeId = row.noticeId();
-    if (noticeId.isEmpty() || !("sms:" + noticeId.get()).equals(row.getDedupeKey())) {
+  /**
+   * 통지 → 아웃박스 순서로 잠그고(번호 고치기 취소·작업자 결과 저장과 같은 순서라 서로 기다리다 막히지 않음), 잠근 줄이 아직 같은 멈춘 줄인지 다시 본다. 그 사이
+   * 작업자·취소·다른 복구가 끝냈으면 아무것도 하지 않는다.
+   */
+  private boolean settle(Outbox candidate, Instant takenBefore, Instant now) {
+    Optional<UUID> noticeId = candidate.noticeId();
+    boolean validPayload =
+        noticeId.isPresent() && ("sms:" + noticeId.get()).equals(candidate.getDedupeKey());
+    Notice notice = validPayload ? notices.findForUpdate(noticeId.get()).orElse(null) : null;
+    Outbox row = outbox.lockById(candidate.getId()).orElse(null);
+    if (row == null || !row.isSending() || row.getNextAttemptAt().isAfter(takenBefore)) {
+      return false;
+    }
+    if (!validPayload) {
       // 작업자도 보내지 않는 모양이다(업체를 부르기 전에 실패로 끝냄)
       row.markFailed();
       log.error("멈춘 문자 줄의 payload 또는 중복 방지 키가 올바르지 않음: outbox={}", row.getId());
-      return;
+      return true;
     }
-    Notice notice = notices.findForUpdate(noticeId.get()).orElse(null);
     if (notice != null) {
       Instant due = DeliveryPollSchedule.deadline(now, giveUpAfter);
       // REQUESTED일 때만 바뀐다. 이미 보냄·전달·실패·취소면 그대로 둔다
       notice.markSent(null, now, deliveryPollSchedule.first(now, due), due);
     }
     row.markDone();
+    return true;
   }
 }

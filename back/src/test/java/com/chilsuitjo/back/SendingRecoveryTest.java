@@ -220,12 +220,48 @@ class SendingRecoveryTest {
 
     CompletableFuture<Integer> a = CompletableFuture.supplyAsync(() -> recovery.runOnce(100));
     CompletableFuture<Integer> b = CompletableFuture.supplyAsync(() -> recovery.runOnce(100));
-    a.get(30, TimeUnit.SECONDS);
-    b.get(30, TimeUnit.SECONDS);
+    int settled = a.get(30, TimeUnit.SECONDS) + b.get(30, TimeUnit.SECONDS);
+
+    assertThat(settled).isGreaterThanOrEqualTo(1);
 
     assertThat(outboxStatus(notice)).isEqualTo("DONE");
     assertThat(notice(notice)).containsEntry("status", "SENT");
     assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+  }
+
+  @Test
+  void 업체_호출_중_복구가_먼저_맞추면_늦게_끝난_작업자는_줄을_되살리지_않는다() {
+    UUID notice = enqueue();
+    SmsGateway slow =
+        new SmsGateway() {
+          @Override
+          public SmsSendResult send(SmsMessage message) {
+            // 이 작업자가 멈춘 것처럼 오래 지났고, 그사이 복구가 결과 모름으로 맞췄다
+            jdbc.update(
+                "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '20 minutes'"
+                    + " WHERE dedupe_key = ?",
+                "sms:" + notice);
+            CompletableFuture.supplyAsync(() -> recovery.runOnce(100)).join();
+            gateway.send(message);
+            // 업체에 닿지 못했다고 늦게 돌아와도 다시 시도(PENDING)로 되살리지 않는다
+            return SmsSendResult.retry();
+          }
+
+          @Override
+          public Map<UUID, DeliveryOutcome> queryResults(
+              List<com.chilsuitjo.back.notification.dto.DeliveryQuery> queries) {
+            throw new UnsupportedOperationException();
+          }
+        };
+
+    worker(slow).runOnce();
+
+    assertThat(outboxStatus(notice)).isEqualTo("DONE");
+    assertThat(notice(notice)).containsEntry("status", "SENT");
+    assertThat(gateway.sentBatchIds()).containsExactly(notice);
+    // 다음 작업자 실행에서도 다시 보내지 않는다
+    worker(gateway).runOnce();
+    assertThat(gateway.sentBatchIds()).containsExactly(notice);
   }
 
   // ---- 돕는 것 ----

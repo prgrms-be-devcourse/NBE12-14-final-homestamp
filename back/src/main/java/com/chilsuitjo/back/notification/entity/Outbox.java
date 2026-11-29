@@ -115,6 +115,11 @@ public class Outbox {
     this.nextAttemptAt = Objects.requireNonNull(takenAt, "takenAt");
   }
 
+  /** 작업자나 복구가 이 줄을 아직 맡고 있나. 끝난 줄(복구가 먼저 맞춘 줄 포함)은 다시 쓰지 않는다. */
+  public boolean isSending() {
+    return status == OutboxStatus.SENDING;
+  }
+
   public void markDone() {
     this.status = OutboxStatus.DONE;
   }

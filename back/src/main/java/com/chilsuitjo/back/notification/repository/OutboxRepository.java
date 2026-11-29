@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -32,9 +33,9 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   List<Outbox> lockDueSms(@Param("now") Instant now, @Param("limit") int limit);
 
   /**
-   * 가져간 지 오래된 {@code SENDING} 문자 줄을 잠가 가져온다(OPS-1, 04 4-2). {@code SENDING} 동안 {@code
-   * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}). {@code SKIP LOCKED}라 복구 둘이 겹쳐도 한 줄을 한
-   * 번만 맞춘다. 트랜잭션 안에서만 부른다.
+   * 가져간 지 오래된 {@code SENDING} 문자 줄 후보(OPS-1, 04 4-2). 잠그지 않는다: 잠금은 통지 → 아웃박스 순서여야 해서(번호 고치기 취소·작업자
+   * 결과 저장과 같은 순서) 복구가 줄마다 통지를 먼저 잠근 뒤 {@link #lockById}로 다시 읽어 확인한다. {@code SENDING} 동안 {@code
+   * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}).
    */
   @Query(
       value =
@@ -43,11 +44,15 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
           WHERE status = 'SENDING' AND kind = 'SMS' AND next_attempt_at <= :takenBefore
           ORDER BY next_attempt_at
           LIMIT :limit
-          FOR UPDATE SKIP LOCKED
           """,
       nativeQuery = true)
-  List<Outbox> lockStaleSending(
+  List<Outbox> findStaleSending(
       @Param("takenBefore") Instant takenBefore, @Param("limit") int limit);
+
+  /** 줄 하나를 잠가 다시 읽는다(기다림). 통지를 먼저 잠근 뒤에만 부른다. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT o FROM Outbox o WHERE o.id = :id")
+  Optional<Outbox> lockById(@Param("id") UUID id);
 
   /**
    * 중복 방지 키로 문자 줄을 잠근다(#100 U2 취소). {@code SKIP LOCKED}가 아니라 기다린다: 작업자가 가져가는 중이면 그 결과({@code
