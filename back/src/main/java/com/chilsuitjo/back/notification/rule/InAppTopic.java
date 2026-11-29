@@ -15,7 +15,13 @@ public enum InAppTopic {
    * 상대가 수리 건에 사진을 더했다(06 REP-7g, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그 수리 건이다. 사진 추가와 같은
    * 트랜잭션에 저장한다(#381).
    */
-  REPAIR_PHOTO_ADDED(InAppKind.INFO, true);
+  REPAIR_PHOTO_ADDED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 자기가 올린 사진에 "잘못 올린 사진" 표시를 붙였다(03 1-3 PHO-9, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그
+   * 사진이다. 표시를 떼면 보내지 않는다. 표시 행동과 같은 트랜잭션에 저장한다(#485).
+   */
+  PHOTO_MARKED_WRONG(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;

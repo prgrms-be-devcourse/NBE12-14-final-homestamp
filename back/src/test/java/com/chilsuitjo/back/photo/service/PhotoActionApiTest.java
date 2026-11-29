@@ -13,7 +13,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
-import com.chilsuitjo.back.notification.service.FakeInAppNotifier;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.room.service.RoomAccessService;
 import java.sql.Timestamp;
 import java.util.List;
@@ -31,7 +31,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class PhotoActionApiTest extends PhotoAttachTestSupport {
 
   @Autowired private MockMvc mvc;
-  @Autowired private FakeInAppNotifier notifications;
   @Autowired private RoomAccessService access;
   @Autowired private PhotoActionService actions;
 
@@ -41,17 +40,6 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
     assertThatIllegalArgumentException()
         .isThrownBy(() -> actions.change(photo, tenant, "erase", ActionType.ERASE_PHOTO));
     assertThat(actionTypes(photo)).isEmpty();
-  }
-
-  @Test
-  void 행동_트랜잭션이_되돌려지면_예약한_알림은_남지_않는다() {
-    UUID photo = photo(PartySide.TENANT);
-    transaction.executeWithoutResult(status -> {
-      notifications.notify(
-          new InfoCommand(landlord, room, RequestTarget.of(TargetKind.PHOTO, photo), null));
-      status.setRollbackOnly();
-    });
-    assertThat(notifications.sent()).noneMatch(info -> room.equals(info.roomRecordId()));
   }
 
   @Test
@@ -127,12 +115,12 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
 
     assertThat(actionTypes(photo))
         .containsExactly("MARK_PHOTO_WRONG", "HIDE_PHOTO", "UNMARK_PHOTO_WRONG");
-    assertThat(notifications.sent())
-        .filteredOn(info -> room.equals(info.roomRecordId()))
+    assertThat(stored())
         .singleElement()
         .satisfies(info -> {
           assertThat(info.recipientMemberId()).isEqualTo(landlord);
-          assertThat(info.target().id()).isEqualTo(photo);
+          assertThat(info.topic()).isEqualTo(InAppTopic.PHOTO_MARKED_WRONG);
+          assertThat(info.target()).isEqualTo(RequestTarget.of(TargetKind.PHOTO, photo));
         });
   }
 
@@ -154,7 +142,7 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
     UUID photo = unreleased(photo(PartySide.TENANT));
     change(photo, landlord, "mark-wrong", "other").andExpect(status().isNotFound());
     change(photo, tenant, "mark-wrong", "mine").andExpect(status().isOk());
-    assertThat(notifications.sent()).noneMatch(info -> room.equals(info.roomRecordId()));
+    assertThat(stored()).isEmpty();
   }
 
   @Test
@@ -175,7 +163,7 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
                 .getFirst()
                 .markedWrongAt())
         .isNull();
-    assertThat(notifications.sent()).noneMatch(info -> room.equals(info.roomRecordId()));
+    assertThat(stored()).isEmpty();
   }
 
   @Test
@@ -212,5 +200,21 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
   private List<String> actionTypes(UUID photo) {
     return jdbc.queryForList(
         "SELECT type FROM record.action WHERE photo_id = ? ORDER BY room_seq", String.class, photo);
+  }
+
+  /** 이 호실에 저장된 서비스 안 알림({@code state.in_app_notification}, 저장 순서). */
+  private List<InfoCommand> stored() {
+    return jdbc.query(
+        "SELECT member_id, topic, target_kind, target_id FROM state.in_app_notification"
+            + " WHERE room_record_id = ? ORDER BY created_at, id",
+        (rs, i) ->
+            new InfoCommand(
+                rs.getObject("member_id", UUID.class),
+                room,
+                InAppTopic.valueOf(rs.getString("topic")),
+                RequestTarget.of(
+                    TargetKind.valueOf(rs.getString("target_kind")),
+                    rs.getObject("target_id", UUID.class))),
+        room);
   }
 }

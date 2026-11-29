@@ -11,6 +11,7 @@ import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotifier;
@@ -77,8 +78,8 @@ public class PhotoVisibilityStateStore implements StateStore<State> {
           new InfoCommand(
               counterpart.memberId(),
               command.roomRecordId(),
-              RequestTarget.of(TargetKind.PHOTO, photoId),
-              null));
+              InAppTopic.PHOTO_MARKED_WRONG,
+              RequestTarget.of(TargetKind.PHOTO, photoId)));
     }
   }
 }
