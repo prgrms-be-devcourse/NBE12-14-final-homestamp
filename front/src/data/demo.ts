@@ -264,6 +264,8 @@ export interface Repair {
   art: string
   date: string
   proposal?: Proposal
+  // 서버가 준 수리비 상태(목록·상세 money.status). 제안(proposal)이 없을 때 이 값으로 보여요
+  moneyStatus?: Money
   proposalHistory?: Proposal[]
   causes?: CauseClaim[]
   progressNotes?: ProgressNote[]
