@@ -115,7 +115,8 @@ class JpaNoticeStatusQueryTest extends SchemaTestSupport {
         room,
         request,
         party,
-        Timestamp.from(T2.plusSeconds(9 * 3600)),
+        // 미룬 시각은 조회 시각(서버 시계) 뒤여야 "내일 아침"이다
+        Timestamp.from(Instant.now().plusSeconds(24 * 3600)),
         Timestamp.from(T2));
 
     SentRequest only = query.sentBy(room, PartySide.TENANT).getFirst();

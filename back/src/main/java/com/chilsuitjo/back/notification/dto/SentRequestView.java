@@ -22,6 +22,7 @@ public record SentRequestView(
     NoticeLine line,
     boolean renotified,
     Instant remainingUntil,
+    boolean remainingEstimated,
     List<Step> history) {
 
   /** 알림 이력 한 칸. 시각은 저장한 값 그대로이고 없으면 null이다. */
@@ -45,6 +46,7 @@ public record SentRequestView(
         sent.line(),
         sent.renotified(),
         sent.remainingUntil(),
+        sent.remainingEstimated(),
         sent.history().stream()
             .map(s ->
                 new Step(

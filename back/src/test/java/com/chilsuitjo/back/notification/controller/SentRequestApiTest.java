@@ -71,7 +71,7 @@ class SentRequestApiTest {
         room,
         request,
         landlordParty,
-        Timestamp.from(T.plusSeconds(9 * 3600)),
+        Timestamp.from(Instant.now().plusSeconds(24 * 3600)),
         Timestamp.from(T));
 
     list(tenant)
@@ -83,6 +83,7 @@ class SentRequestApiTest {
         .andExpect(jsonPath("$[0].line").value("LATER"))
         .andExpect(jsonPath("$[0].renotified").value(false))
         .andExpect(jsonPath("$[0].remainingUntil").value(nullValue()))
+        .andExpect(jsonPath("$[0].remainingEstimated").value(false))
         .andExpect(jsonPath("$[0].history", hasSize(1)))
         .andExpect(jsonPath("$[0].history[0].status").value("REQUESTED"))
         .andExpect(jsonPath("$[0].history[0].sentAt").value(nullValue()))
@@ -108,17 +109,38 @@ class SentRequestApiTest {
 
     list(tenant)
         .andExpect(jsonPath("$[0].line").value("DELIVERED"))
-        .andExpect(jsonPath("$[0].remainingUntil").value("2026-12-03T01:00:00Z"));
+        .andExpect(jsonPath("$[0].remainingUntil").value("2026-12-03T01:00:00Z"))
+        .andExpect(jsonPath("$[0].remainingEstimated").value(true));
 
     jdbc.update(
         "UPDATE state.response_request SET unconfirmed_due_at = ? WHERE id = ?",
         Timestamp.from(T.plusSeconds(80 * 3600)),
         request);
-    list(tenant).andExpect(jsonPath("$[0].remainingUntil").value("2026-12-03T09:00:00Z"));
+    list(tenant)
+        .andExpect(jsonPath("$[0].remainingUntil").value("2026-12-03T09:00:00Z"))
+        .andExpect(jsonPath("$[0].remainingEstimated").value(false));
 
     // 기다림이 끝난 요청(답함)에는 남은 시간이 없다
     jdbc.update("UPDATE state.response_request SET status = 'ANSWERED' WHERE id = ?", request);
     list(tenant).andExpect(jsonPath("$[0].remainingUntil").value(nullValue()));
+  }
+
+  @Test
+  void 추정_기한이_지났으면_남은_시간을_주지_않고_요청은_기다림_그대로다() throws Exception {
+    UUID request = request("TENANT");
+    Instant delivered = Instant.now().minusSeconds(80 * 3600);
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = ?, renotify_due_at = ? WHERE id = ?",
+        Timestamp.from(delivered),
+        Timestamp.from(delivered.plusSeconds(48 * 3600)),
+        request);
+    notice(request, "REQUEST", "DELIVERED");
+
+    // 재통지가 밤에 미뤄지거나 실패해 미확인 기한이 없다: 지난 추정 기한을 보이면 미확인처럼 보인다
+    list(tenant)
+        .andExpect(jsonPath("$[0].status").value("WAITING"))
+        .andExpect(jsonPath("$[0].remainingUntil").value(nullValue()))
+        .andExpect(jsonPath("$[0].remainingEstimated").value(false));
   }
 
   @Test

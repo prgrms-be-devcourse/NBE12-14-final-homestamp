@@ -165,11 +165,13 @@ class NoticeOutboxCancelTest {
   @Test
   void 미룬_문자만_미룸이고_서비스_안_알림이나_보낸_뒤나_예정_시각이_없으면_아니다() {
     Notice sms = notice();
-    assertThat(sms.isDeferred()).isFalse(); // 만들 때 보낼 예정 시각 = 만든 시각
+    assertThat(sms.isDeferred(sms.getCreatedAt())).isFalse(); // 만들 때 보낼 예정 시각 = 만든 시각
     sms.deferTo(sms.getCreatedAt().plusSeconds(3600));
-    assertThat(sms.isDeferred()).isTrue();
+    assertThat(sms.isDeferred(sms.getCreatedAt())).isTrue();
+    // 미룬 시각이 와 보내는 중이면 이미 그 아침이라 미룸이 아니다
+    assertThat(sms.isDeferred(sms.getCreatedAt().plusSeconds(3600))).isFalse();
     sms.markSent("p", NOW, NOW.plusSeconds(60), NOW.plusSeconds(3 * 24 * 3600));
-    assertThat(sms.isDeferred()).isFalse();
+    assertThat(sms.isDeferred(sms.getCreatedAt())).isFalse();
 
     Notice inApp =
         new Notice(
@@ -181,6 +183,6 @@ class NoticeOutboxCancelTest {
             com.chilsuitjo.back.notification.rule.NoticeChannel.IN_APP,
             null,
             NOW);
-    assertThat(inApp.isDeferred()).isFalse();
+    assertThat(inApp.isDeferred(NOW)).isFalse();
   }
 }

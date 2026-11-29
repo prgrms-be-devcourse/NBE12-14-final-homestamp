@@ -204,14 +204,16 @@ public class Notice {
 
   /**
    * 밤 보류·한도로 보낼 시각을 미뤘나(06 NOTI-4b "내일 아침에 보낼게요"). 발송 요청됨 문자 통지만 본다. 문자 통지는 만들 때 보낼 예정 시각이 만든 시각과
-   * 같고 미루기({@link #deferTo})만 그것을 뒤로 옮긴다. 미룬 시각이 지나 보내는 중(다시 시도 포함)이어도 보내기 전까지는 미룸이다. 업체 실패 뒤 다시
-   * 시도하다 밤·한도에 걸린 문자는 기준을 옮기지 않아(작업자 {@code hold}) 미룸이 아니다. 문자 모으기가 보낼 예정 시각을 옮기게 되면 이 판정을 다시 본다.
+   * 같고 미루기({@link #deferTo})만 그것을 뒤로 옮긴다. 미룬 시각이 {@code now} 뒤일 때만 미룸이다: 그 아침이 와 보내는 중(다시 시도 포함)이면
+   * 이미 그 아침이라 "내일 아침"이 틀린 약속이 되므로 미룸이 아니다(#538 리뷰). 업체 실패 뒤 다시 시도하다 밤·한도에 걸린 문자는 기준을 옮기지 않아(작업자
+   * {@code hold}) 미룸이 아니다. 문자 모으기가 보낼 예정 시각을 옮기게 되면 이 판정을 다시 본다.
    */
-  public boolean isDeferred() {
+  public boolean isDeferred(Instant now) {
     return status == NoticeStatus.REQUESTED
         && channel == NoticeChannel.SMS
         && scheduledFor != null
-        && scheduledFor.isAfter(createdAt);
+        && scheduledFor.isAfter(createdAt)
+        && scheduledFor.isAfter(now);
   }
 
   /**
