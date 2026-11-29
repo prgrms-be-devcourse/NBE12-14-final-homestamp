@@ -951,6 +951,13 @@ function HomeStampApp({
           onChangePassword={(current, next) =>
             auth.changePassword(current, next)
           }
+          // 탈퇴 전 안내(KEEP-4e). auth는 바뀌지 않아 같은 함수를 넘겨, 창이 다시 그려져도 한 번만 불러요.
+          // [탈퇴하기](onWithdraw)는 탈퇴 API(#432)가 머지된 뒤 연결해요(#464)
+          loadWithdrawPreview={auth.withdrawPreview}
+          onOpenRooms={() => {
+            closeModal()
+            go("rooms")
+          }}
         />
       )}
       {modal === "room" && account && (

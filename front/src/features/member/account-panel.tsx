@@ -13,9 +13,11 @@ import {
   type Account,
   type AccountPatch,
   type AcknowledgementKind,
+  type WithdrawPreview,
 } from "@/api/auth"
 import { maskPhone } from "@/lib/phone"
 import { ACKNOWLEDGEMENT_LABELS } from "@/features/member/terms-text"
+import { WithdrawSection } from "@/features/member/withdraw-section"
 
 const KINDS = Object.keys(ACKNOWLEDGEMENT_LABELS) as AcknowledgementKind[]
 
@@ -47,7 +49,7 @@ type Editing = "name" | "password" | null
 type Busy = "logout" | "name" | "sms" | "password"
 
 // 내 계정(06 S-18을 만들기 전까지 이 창, decisions 2026-11-28): 이름·문자 설정·비밀번호 바꾸기(ACC-4·6),
-// 인증한 휴대폰, 약관·확인 항목, 로그아웃. 칸마다 따로 보내서 아래 공통 버튼 줄은 없어요.
+// 인증한 휴대폰, 약관·확인 항목, 로그아웃, 탈퇴(KEEP-4c·4e). 칸마다 따로 보내서 아래 공통 버튼 줄은 없어요.
 export function AccountPanel({
   account,
   roomCount,
@@ -56,6 +58,9 @@ export function AccountPanel({
   onOpenTerms,
   onUpdate,
   onChangePassword,
+  loadWithdrawPreview,
+  onWithdraw,
+  onOpenRooms,
   onCancel,
 }: {
   account: Account
@@ -68,6 +73,12 @@ export function AccountPanel({
   onUpdate: (patch: AccountPatch) => Promise<void>
   // 비밀번호 변경(POST /api/me/password)
   onChangePassword: (current: string, next: string) => Promise<void>
+  // 탈퇴 전 안내(GET /api/me/withdraw-preview). 없으면 아직 불러올 수 없다고 보여요(#461 머지 전 HTTP 모드)
+  loadWithdrawPreview?: () => Promise<WithdrawPreview>
+  // 탈퇴(KEEP-4c). 없으면 [탈퇴하기]를 막아 둬요(#432 머지 전)
+  onWithdraw?: (password: string) => Promise<void>
+  // [내려받기]: 내 호실 목록으로 보내요(호실마다 S-19)
+  onOpenRooms: () => void
   onCancel: () => void
 }) {
   const [busy, setBusy] = useState<Busy>()
@@ -367,6 +378,12 @@ export function AccountPanel({
           )}
           로그아웃
         </Button>
+        <WithdrawSection
+          loadPreview={loadWithdrawPreview}
+          onWithdraw={onWithdraw}
+          onOpenRooms={onOpenRooms}
+          disabled={busy !== undefined}
+        />
       </div>
     </FormDialog>
   )

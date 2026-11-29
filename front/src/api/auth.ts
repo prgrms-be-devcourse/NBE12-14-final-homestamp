@@ -137,6 +137,17 @@ export interface AccountPatch {
   name?: string
   smsEnabled?: boolean
 }
+// 탈퇴 전 안내(06 KEEP-4e, 4-1 GET /api/me/withdraw-preview). 응답 칸은 #461 제안 계약이에요.
+// 호실은 한 칸에만 세요: 혼자 쓴 기록(soloRooms) → 상대도 탈퇴(deletedOnBothWithdrawn) → 공동 기록(sharedRooms).
+// counterparts는 sharedRooms의 상대 회원 수(같은 사람은 한 번), openRepairs는 sharedRooms 중 정산 완료가 아닌
+// 호실에서 내가 볼 수 있는 미완료 수리 건 수예요.
+export interface WithdrawPreview {
+  sharedRooms: number
+  counterparts: number
+  soloRooms: number
+  deletedOnBothWithdrawn: number
+  openRepairs: number
+}
 export interface SignupInput {
   email: string
   password: string
@@ -179,6 +190,9 @@ export interface AuthApi {
   // 비밀번호 재설정(06 4-1 POST /api/auth/reset-password, ACC-5b). RESET 인증 표로 부르고 모든 기기가 로그아웃돼요.
   // 그 번호를 인증한 회원이 없어도 가입 여부를 따로 알리지 않고 CODE_EXPIRED예요(ACC-5c)
   resetPassword(phoneToken: string, newPassword: string): Promise<void>
+  // 탈퇴 전 안내(06 KEEP-4e). 서버 창구(#461)가 머지되기 전이라 서버 없이 개발할 때만 있어요.
+  // 없으면 화면이 "탈퇴 전 안내를 아직 불러올 수 없어요"를 보여요
+  withdrawPreview?(): Promise<WithdrawPreview>
 }
 
 // 임시(개발용) 고정 인증번호. 서버 없이 개발할 때(createLocalAuth)만 쓰여요.
@@ -645,5 +659,18 @@ export function createLocalAuth(): AuthApi {
     async logout() {
       current = null
     },
+    // 서버 없이 개발할 때는 상대가 연결된 적 있는지·상대가 탈퇴했는지를 알 수 없어, 06 KEEP-4e 예시와 같은 고정 값을 줘요
+    async withdrawPreview() {
+      signedIn()
+      return { ...DEV_WITHDRAW_PREVIEW }
+    },
   }
+}
+// 임시(개발용) 탈퇴 전 안내 값(06 KEEP-4e: 3호실 중 2호실에 세입자 연결)
+export const DEV_WITHDRAW_PREVIEW: WithdrawPreview = {
+  sharedRooms: 2,
+  counterparts: 2,
+  soloRooms: 1,
+  deletedOnBothWithdrawn: 0,
+  openRepairs: 1,
 }
