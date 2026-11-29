@@ -115,9 +115,11 @@ public class OrphanCheckOutbox {
 
   /**
    * 확인할 시각({@code next_attempt_at})이 지난 줄을 {@code limit}개까지 잠가 꺼낸다(#370 Q8, C 7257288679: photo의
-   * {@code PhotoOrphans.sweep}이 부른다). 부르는 트랜잭션이 끝날 때까지 잠금이 이어지므로, 그 안에서 카드가 정말 없는지 보고 파일을 지운 뒤
-   * {@link #markDone}을 부른다. 같은 사진의 재등록은 그동안 기다린다(04 5-1). 다른 확인 작업이 잡은 줄은 건너뛴다. 끝낸 줄({@code DONE})은
-   * 다시 꺼내지 않는다. payload가 망가졌거나 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code FAILED}로 둔다(지울 키를 모르면 지우지 않음).
+   * {@code PhotoOrphans.sweep}이 부른다). 부르는 트랜잭션이 끝날 때까지 잠금이 이어지므로, 그 안에서 카드가 정말 없는지 보고 {@link
+   * #markDone}을 부른다. <b>파일은 그 커밋 뒤에 지운다</b>: 커밋 전에 지웠다가 커밋이 실패하면 줄이 대기로 돌아가, 기다리던 카드 저장의 {@link
+   * #clear}가 지운 파일을 가리키는 카드를 남긴다. 커밋 뒤 지우기가 실패하면 {@link #schedule}로 줄을 다시 대기로 돌려 다음에 다시 본다(남은 파일은
+   * 되살릴 수 없는 손실이 아니다). 같은 사진의 재등록은 그동안 기다린다(04 5-1). 다른 확인 작업이 잡은 줄은 건너뛴다. 끝낸 줄({@code DONE})은 다시
+   * 꺼내지 않는다. payload가 망가졌거나 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code FAILED}로 둔다(지울 키를 모르면 지우지 않음).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<DueCheck> lockDue(Instant now, int limit) {
