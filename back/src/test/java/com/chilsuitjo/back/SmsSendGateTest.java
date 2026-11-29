@@ -89,6 +89,7 @@ class SmsSendGateTest {
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private SmsSendGate sendGate;
   @Autowired private SmsQuotaCleanup quotaCleanup;
+  @Autowired private com.chilsuitjo.back.notification.service.SendingRecovery recovery;
 
   private UUID room;
   private UUID party;
@@ -208,6 +209,43 @@ class SmsSendGateTest {
     assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 1);
     assertThat(notice(notice)).containsEntry("status", "REQUESTED");
     assertThat(count("sms-total", day)).isZero();
+  }
+
+  @Test
+  void 한도를_세는_동안_복구가_먼저_맞춘_줄은_미루기가_되살리지_않는다() {
+    UUID notice = enqueueDueAt(kst(22, 0));
+    AtomicBoolean recovered = new AtomicBoolean();
+    // 밤 판단 직후(미루기 저장 전) 멈춘 줄 복구가 이 줄을 결과 모름으로 끝낸 경우
+    NoticeRepository recoverFirst =
+        org.mockito.Mockito.mock(
+            NoticeRepository.class,
+            invocation -> {
+              if (invocation.getMethod().getName().equals("findForUpdate")
+                  && !recovered.getAndSet(true)) {
+                // 다른 트랜잭션에서 실제 복구가 돈다(가져간 지 오래된 것처럼 시각만 당김)
+                java.util.concurrent.CompletableFuture.runAsync(
+                        () -> {
+                          jdbc.update(
+                              "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '20 minutes'"
+                                  + " WHERE dedupe_key = ?",
+                              "sms:" + notice);
+                          recovery.runOnce(100);
+                        })
+                    .join();
+              }
+              try {
+                return invocation.getMethod().invoke(noticeRepository, invocation.getArguments());
+              } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+
+    worker(kst(22, 0), 50, "fake", recoverFirst).runOnce();
+
+    assertThat(recovered).isTrue();
+    assertThat(outbox(notice)).containsEntry("status", "DONE");
+    assertThat(notice(notice)).containsEntry("status", "SENT");
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
   }
 
   @Test
