@@ -115,6 +115,16 @@ public class SettlementItem {
         createdAt);
   }
 
+  /**
+   * 금액 안건의 head를 옮긴다(돈 안건 장치가 정한 값, {@code SettlementItemHeadStore}). 규칙은 검사하지 않는다(규칙은 {@code
+   * ProposalTransitions}에만).
+   */
+  public void moveHead(SettlementItemStatus status, UUID currentProposalId, UUID agreedProposalId) {
+    this.status = Objects.requireNonNull(status, "정산 항목 상태가 있어야 해요");
+    this.currentProposalId = currentProposalId;
+    this.agreedProposalId = agreedProposalId;
+  }
+
   /** 직접 입력한 항목. 수리 건은 없고, 부위는 비울 수 있다. */
   public static SettlementItem forManual(
       UUID roomRecordId, UUID settlementId, UUID roomPartId, String category, Instant createdAt) {

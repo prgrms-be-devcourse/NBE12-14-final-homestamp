@@ -145,6 +145,10 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new IllegalStateException(
           "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
     }
+    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다
+    if (now.head().status() == AgendaStatus.EXCLUDED) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
     ProposalState.Waiting waiting = now.waiting();
     UUID currentId = waiting == null ? null : waiting.id();
     if (!Objects.equals(draft.seenProposalId(), currentId)) {
@@ -174,14 +178,18 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    *       보지 않는다
    * </ol>
    *
-   * <p>합의하면 기다리는 안은 비우고 합의한 안이 이 안이 된다. 합의 뒤 바꾸자는 안에 동의하면 새 합의다(03 1-2).
+   * <p>합의하면 기다리는 안은 비우고 합의한 안이 이 안이 된다. 합의 뒤 바꾸자는 안에 동의하면 새 합의다(03 1-2). 정산 항목 빼기 안에 동의하면
+   * 제외됨({@code EXCLUDED})이고, 그 안이 합의한 안이 된다(03 I "제외 제안 + 상대 확인").
    */
   private static ProposalState agree(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = counterpartsWaiting(now, action);
     AgendaState head = now.head();
     Long required = head.requiredTotal();
-    requireSum(waiting.noCost(), waiting.total(), required);
-    AgendaStatus status = waiting.noCost() ? AgendaStatus.NO_COST : AgendaStatus.AGREED;
+    requireSum(waiting.noCost() || waiting.exclude(), waiting.total(), required);
+    AgendaStatus status =
+        waiting.exclude()
+            ? AgendaStatus.EXCLUDED
+            : waiting.noCost() ? AgendaStatus.NO_COST : AgendaStatus.AGREED;
     return new ProposalState(
         new AgendaState(head.roomRecordId(), head.agenda(), status, null, waiting.id(), required),
         null);

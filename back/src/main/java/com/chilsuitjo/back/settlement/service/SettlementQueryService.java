@@ -22,13 +22,17 @@ import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.entity.Settlement;
+import com.chilsuitjo.back.settlement.entity.SettlementItem;
 import com.chilsuitjo.back.settlement.entity.SettlementTransfer;
 import com.chilsuitjo.back.settlement.entity.SettlementTransferVersion;
+import com.chilsuitjo.back.settlement.repository.SettlementItemRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferVersionRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
+import com.chilsuitjo.back.settlement.rule.SettlementItemStatus;
 import com.chilsuitjo.back.settlement.rule.SettlementState;
 import com.chilsuitjo.back.settlement.rule.SettlementTransitions;
 import com.chilsuitjo.back.settlement.rule.TransferDirection;
@@ -67,6 +71,7 @@ public class SettlementQueryService {
   private final Clock clock;
   private final ActionReader actions;
   private final ProposalService proposals;
+  private final SettlementItemRepository items;
 
   /**
    * 정산 화면(06 4-8 {@code GET /api/settlements/{id}}). 없는 정산·당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a).
@@ -128,6 +133,15 @@ public class SettlementQueryService {
     if (depositOpen && gate.rejection(ActionType.PROPOSE).isEmpty()) {
       actions.add("deposit-proposals");
     }
+    // 항목 넣기는 실제 요청과 같은 판단(ADD_SETTLEMENT_ITEM과 첫 PROPOSE 둘 다)
+    if (gate.rejection(ActionType.ADD_SETTLEMENT_ITEM).isEmpty()
+        && gate.rejection(ActionType.PROPOSE).isEmpty()) {
+      actions.add("items");
+    }
+    List<SettlementDetail.Item> itemViews = new ArrayList<>();
+    for (SettlementItem item : items.findBySettlementIdOrderByCreatedAtAscIdAsc(row.getId())) {
+      itemViews.add(itemOf(item, gate, cutoff));
+    }
     // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions
     SettlementState state = settlementStore.current(row, viewer);
     if (gate.rejection(ActionType.PROPOSE_FINISH).isEmpty()
@@ -149,6 +163,7 @@ public class SettlementQueryService {
         viewer,
         row.getDepositStatus(),
         deposit,
+        List.copyOf(itemViews),
         row.getSnapshotNo(),
         row.getCreatedAt(),
         state.settled(),
@@ -158,6 +173,72 @@ public class SettlementQueryService {
         confirmedTotal(views, TransferDirection.REFUND),
         confirmedTotal(views, TransferDirection.EXTRA),
         List.copyOf(actions));
+  }
+
+  /**
+   * 정산 항목 하나(SET-2). 합의·기다리는 안은 head가 가리키는 안에서 읽는다. 공유를 그만둔 뒤에는 그 시각 뒤에 상대가 낸 기다리는 안을 보이지 않는다(보증금과
+   * 같은 기준·같은 한계). 버튼은 실제 요청과 같은 판단이다: 제외됐으면 없고, 상대가 낸 안이 기다리면 빼기·바꾸기가 없다(역제안 없음, {@code
+   * INVALID_STATE}).
+   */
+  private SettlementDetail.Item itemOf(SettlementItem item, RoomGate gate, Instant cutoff) {
+    PartySide viewer = gate.side();
+    UUID room = item.getRoomRecordId();
+    SettlementDetail.ItemTerms agreed =
+        item.getAgreedProposalId() == null
+            ? null
+            : termsOf(briefOf(room, item.getAgreedProposalId()));
+    SettlementDetail.ItemWaiting waiting = null;
+    ProposalBrief current =
+        item.getCurrentProposalId() == null ? null : briefOf(room, item.getCurrentProposalId());
+    if (current != null
+        && (current.proposedBy() == viewer
+            || cutoff == null
+            || !current.createdAt().isAfter(cutoff))) {
+      List<String> answers = new ArrayList<>();
+      if (current.proposedBy() != viewer && gate.rejection(ActionType.AGREE).isEmpty()) {
+        answers.add("agree");
+        answers.add("dispute");
+      }
+      waiting =
+          new SettlementDetail.ItemWaiting(
+              current.id(),
+              current.exclude(),
+              termsOf(current),
+              current.proposedBy(),
+              current.createdAt(),
+              List.copyOf(answers));
+    }
+    List<String> actions = new ArrayList<>();
+    boolean open =
+        item.getStatus() != SettlementItemStatus.EXCLUDED
+            && (current == null || current.proposedBy() == viewer)
+            && gate.rejection(ActionType.PROPOSE).isEmpty();
+    if (open) {
+      actions.add("exclude");
+      if (item.getSource() == SettlementItemSource.MANUAL) {
+        actions.add("proposals");
+      }
+    }
+    return new SettlementDetail.Item(
+        item.getId(),
+        item.getSource(),
+        item.getRepairCaseId(),
+        item.getCategory(),
+        item.getStatus(),
+        item.getCreatedAt(),
+        agreed,
+        waiting,
+        List.copyOf(actions));
+  }
+
+  private ProposalBrief briefOf(UUID roomRecordId, UUID proposalId) {
+    return proposals
+        .brief(roomRecordId, proposalId)
+        .orElseThrow(() -> new IllegalStateException("head가 가리키는 안이 없어요: " + proposalId));
+  }
+
+  private static SettlementDetail.ItemTerms termsOf(ProposalBrief brief) {
+    return new SettlementDetail.ItemTerms(brief.lineKind(), brief.total(), brief.reason());
   }
 
   /**

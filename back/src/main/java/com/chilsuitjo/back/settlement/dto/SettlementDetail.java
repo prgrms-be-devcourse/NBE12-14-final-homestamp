@@ -3,7 +3,10 @@ package com.chilsuitjo.back.settlement.dto;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.proposal.rule.LineKind;
 import com.chilsuitjo.back.settlement.rule.DepositStatus;
+import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
+import com.chilsuitjo.back.settlement.rule.SettlementItemStatus;
 import com.chilsuitjo.back.settlement.rule.TransferDirection;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,14 +16,15 @@ import java.util.UUID;
 /**
  * 정산 화면(S-15, 06 4-8 {@code GET /api/settlements/{id}}).
  *
- * <p><b>현재 구현 범위의 한계</b>(06과 다른 점): 수리 건 후보, 세 칸, 합의된 항목으로 계산한 금액(과 "차이 ○원")은 아직 담지 않는다.
- * 항목(SET-2·3)을 만들 때 칸을 더한다.
+ * <p><b>현재 구현 범위의 한계</b>(06과 다른 점): 수리 건 후보(넣기 전), 세 칸, 합의된 항목으로 계산한 금액(과 "차이 ○원")은 아직 담지 않는다. 후보
+ * 계산 연결(SET-2a·3, #487)에서 칸을 더한다.
  *
  * @param id 정산
  * @param roomRecordId 호실 기록
  * @param mySide 보는 사람의 측
  * @param depositStatus 보증금 상태(화면 말은 "보증금 확인 전"/"둘 다 확인", 06 SET-1b)
  * @param deposit 보증금 금액(둘 다 확인한 금액과 답 기다리는 금액, SET-1)
+ * @param items 정산 항목, 넣은 순서대로(SET-2). 제외된 항목도 이력으로 담는다
  * @param snapshotNo 정산 모습 번호. 끝내기 확인 때 {@code seenVersionNo}로 돌려보낸다(06 SET-5e)
  * @param createdAt 정산을 연 시각
  * @param settled 정산 완료인지(확인·혼자 끝내기·자동 마감)
@@ -37,6 +41,7 @@ public record SettlementDetail(
     PartySide mySide,
     DepositStatus depositStatus,
     Deposit deposit,
+    List<Item> items,
     int snapshotNo,
     Instant createdAt,
     boolean settled,
@@ -69,6 +74,58 @@ public record SettlementDetail(
   public record DepositWaiting(
       UUID proposalId,
       long amount,
+      PartySide proposedBySide,
+      Instant proposedAt,
+      List<String> availableActions) {}
+
+  /**
+   * 정산 항목 하나(SET-2, 03 I). 금액·방향·사유는 한 안이다.
+   *
+   * @param id 항목
+   * @param source 출처(수리 건·직접 입력)
+   * @param repairCaseId 수리 건에서 온 항목이면 그 수리 건. 아니면 null
+   * @param category 종류
+   * @param status 상태(확인 대기·합의됨·이견·제외됨)
+   * @param createdAt 넣은 시각
+   * @param agreed 지금 합의(정산 계산에 쓰는 것). 없으면 null. 바꾸자는 안이 기다려도 상대가 동의할 때까지 그대로다
+   * @param waiting 답을 기다리는 안. 없으면 null
+   * @param availableActions 이 항목에 지금 누를 수 있는 행동({@code exclude}, 직접 입력 항목의 {@code
+   *     proposals}([바꾸기]))
+   */
+  public record Item(
+      UUID id,
+      SettlementItemSource source,
+      UUID repairCaseId,
+      String category,
+      SettlementItemStatus status,
+      Instant createdAt,
+      ItemTerms agreed,
+      ItemWaiting waiting,
+      List<String> availableActions) {}
+
+  /**
+   * 정산 항목의 한 안의 내용.
+   *
+   * @param direction {@code DEDUCT}(보증금에서 뺌)·{@code ADD}(더함)
+   * @param amount 금액
+   * @param reason 사유
+   */
+  public record ItemTerms(LineKind direction, long amount, String reason) {}
+
+  /**
+   * 답을 기다리는 정산 항목 안.
+   *
+   * @param proposalId 그 안. 답은 {@code POST /api/proposals/{id}/agree}·{@code dispute}
+   * @param exclude 빼기 안인지(동의하면 제외됨)
+   * @param terms 금액 안의 내용. 빼기 안이면 방향·금액 없이 사유만({@code direction} null, {@code amount} 0)
+   * @param proposedBySide 낸 측
+   * @param proposedAt 낸 시각
+   * @param availableActions 이 안에 지금 누를 수 있는 행동({@code agree}·{@code dispute}, 내지 않은 측만)
+   */
+  public record ItemWaiting(
+      UUID proposalId,
+      boolean exclude,
+      ItemTerms terms,
       PartySide proposedBySide,
       Instant proposedAt,
       List<String> availableActions) {}
