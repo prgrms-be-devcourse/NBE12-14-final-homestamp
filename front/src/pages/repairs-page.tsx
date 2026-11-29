@@ -7,7 +7,12 @@ import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RepairListItem } from "@/components/common/home-dashboard"
 import type { Event, Repair, Role } from "@/data/demo"
 import { daysSince, lastActivity } from "@/lib/activity"
-import { myTurn } from "@/lib/turn"
+import {
+  nextForMe,
+  REPAIR_GROUP_TITLE,
+  repairGroup,
+  type RepairGroup,
+} from "@/lib/repair-stage"
 import { plainText } from "@/lib/plain-words"
 import { monthDay } from "@/lib/words"
 
@@ -129,7 +134,7 @@ export function RepairsPage({
               (!q || r.title.includes(q) || r.zone.includes(q)) &&
               (filter === "전체" ||
                 (filter === "내 차례"
-                  ? Boolean(myTurn(r, role))
+                  ? Boolean(nextForMe(r, role))
                   : page === "money"
                     ? filter === "돈이 남은 건"
                       ? moneyLeft.some((m) => m.id === r.id)
@@ -138,36 +143,54 @@ export function RepairsPage({
                       ? r.status !== "처리 완료"
                       : r.status === filter)),
           )
-          return items.length ? (
-            <div className="flex flex-col gap-2">
-              {items.map((r) => (
-                <RepairListItem
-                  key={r.id}
-                  r={r}
-                  role={role}
-                  thumb={
-                    <PhotoGallery
-                      title={r.title}
-                      photos={r.photos}
-                      art={r.art}
-                      layout="compact"
-                    />
-                  }
-                  onOpen={() => detail(r.id)}
-                  extra={
-                    page === "money" ? (
-                      r.payments?.length ? (
-                        <Status>{`지불 기록 ${r.payments.length}건`}</Status>
-                      ) : undefined
-                    ) : r.status !== "처리 완료" && !r.closeBy ? (
-                      // "N일째"는 시작 전·처리 중에서만, 마지막 당사자 행동부터 세요(03 G "멈춘 기간", 06 4-6 lastActionAt).
-                      // 종료 확인 대기도 화면 상태는 "처리 중"이라 요청한 측(closeBy)으로 빼요
-                      <Status>{`${daysSince(lastActivity(r, events))}일째`}</Status>
-                    ) : undefined
-                  }
+          const row = (r: Repair) => (
+            <RepairListItem
+              key={r.id}
+              r={r}
+              role={role}
+              thumb={
+                <PhotoGallery
+                  title={r.title}
+                  photos={r.photos}
+                  art={r.art}
+                  layout="compact"
                 />
-              ))}
-            </div>
+              }
+              onOpen={() => detail(r.id)}
+              extra={
+                page === "money" ? (
+                  r.payments?.length ? (
+                    <Status>{`지불 기록 ${r.payments.length}건`}</Status>
+                  ) : undefined
+                ) : r.status !== "처리 완료" && !r.closeBy ? (
+                  // "N일째"는 시작 전·처리 중에서만, 마지막 당사자 행동부터 세요(03 G "멈춘 기간", 06 4-6 lastActionAt).
+                  // 종료 확인 대기도 화면 상태는 "처리 중"이라 요청한 측(closeBy)으로 빼요
+                  <Status>{`${daysSince(lastActivity(r, events))}일째`}</Status>
+                ) : undefined
+              }
+            />
+          )
+          // 전체 보기는 "내가 할 일 → 상대 답 기다리는 중 → 진행 중 → 끝난 수리"로 묶어요(빈 묶음은 숨김)
+          const grouped = page === "repairs" && filter === "전체" && !q
+          const order: RepairGroup[] = ["mine", "theirs", "progress", "done"]
+          return items.length ? (
+            grouped ? (
+              <div className="flex flex-col gap-6">
+                {order.map((g) => {
+                  const list = items.filter((r) => repairGroup(r, role) === g)
+                  return list.length ? (
+                    <section key={g} className="flex flex-col gap-2">
+                      <h3 className="px-1 text-sm font-bold text-sub">
+                        {`${REPAIR_GROUP_TITLE[g]} ${list.length}`}
+                      </h3>
+                      {list.map(row)}
+                    </section>
+                  ) : null
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">{items.map(row)}</div>
+            )
           ) : (
             <EmptyState
               title={
