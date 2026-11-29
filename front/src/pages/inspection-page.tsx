@@ -38,6 +38,7 @@ import type {
   Room,
   Settlement,
 } from "@/data/demo"
+import { other } from "@/data/demo"
 import {
   confirmItem,
   respondItem,
@@ -51,7 +52,8 @@ import {
   finishSoloInspection,
   inspectionStatus,
   kindLabel,
-  lockedWithNoDefects,
+  lockedAloneAwaiting,
+  lockedText,
   sessionOf,
   startInspection,
 } from "@/lib/inspection-rules"
@@ -208,7 +210,9 @@ export function InspectionPage({
                 : "작성 중"
               : i.solo
                 ? "혼자 남긴 기록(상대 확인 없음)"
-                : ackText(i.ack)}
+                : lockedAloneAwaiting(session, i)
+                  ? `${sideName(other(i.author))} 확인 없음`
+                  : ackText(i.ack)}
           </StatusTag>
         </div>
         <small className="rec-meta">
@@ -345,11 +349,7 @@ export function InspectionPage({
                     : `${kindLabel(sessKind)} 점검 · ${session!.author} 기준 기록 · ${moveIn}`}
                 </StatusTag>
                 {inspectionLocked && (
-                  <StatusTag>
-                    {lockedWithNoDefects(session)
-                      ? "점검 완료 · 잠김 · 하자 기록 없음"
-                      : "점검 완료 · 잠김"}
-                  </StatusTag>
+                  <StatusTag>{lockedText(session, role)}</StatusTag>
                 )}
                 {room.since && (
                   <span className="text-[13px] text-sub">
@@ -485,11 +485,7 @@ export function InspectionPage({
         action={
           inspectionLocked ? (
             <div className="actions">
-              <Status>
-                {lockedWithNoDefects(session)
-                  ? "점검 완료 · 잠김 · 하자 기록 없음"
-                  : "점검 완료 · 잠김"}
-              </Status>
+              <Status>{lockedText(session, role)}</Status>
               {has("items") && (
                 <Button variant="outline" onClick={() => setMissingOpen(true)}>
                   <Plus />

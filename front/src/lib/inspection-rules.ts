@@ -6,6 +6,7 @@ import {
   type InspectionSession,
   type Role,
   type Room,
+  other,
 } from "@/data/demo"
 import { factRequestName, nowText, roomSoloReason } from "@/lib/repair-rules"
 import { isLateMoveInInspection, todayKey } from "@/lib/workflows"
@@ -15,7 +16,7 @@ import {
   versionOf,
   VERSION_CONFLICT_MESSAGE,
 } from "@/lib/versions"
-import { sideText } from "@/lib/words"
+import { sideName, sideText } from "@/lib/words"
 import { assertCanReask, newEvidence } from "@/lib/reask"
 import { declineCorrection, resubmitCorrection } from "@/lib/corrections"
 
@@ -781,6 +782,31 @@ export function finishSoloInspection(
 export function lockedWithNoDefects(session?: InspectionSession) {
   if (session?.server) return session.server.lockReason === "NO_ITEMS"
   return Boolean(session?.noDefects)
+}
+
+// [혼자 잠그기]로 잠긴 점검(단독 기록, 06 INSP-1g). 서버 점검이면 lockReason SOLO, 목업은 혼자 마친 점검(soloLocked)이에요.
+// 상대가 답해 잠긴 점검과 같아 보이지 않게 따로 보여요(08 9장 "언제 잠기나", #465 리뷰)
+export function lockedAlone(session?: InspectionSession) {
+  if (session?.server) return session.server.lockReason === "SOLO"
+  return Boolean(session?.soloLocked)
+}
+
+// 잠긴 점검의 머리 꼬리표. 혼자 잠근 점검은 "단독 기록 · (상대) 확인 없음"(08 9장), 항목 없이 확인으로 잠긴 점검은 "하자 기록 없음"
+export function lockedText(session: InspectionSession | undefined, role: Role) {
+  if (lockedAlone(session))
+    return `점검 완료 · 잠김 · 단독 기록 · ${sideName(other(role))} 확인 없음`
+  return lockedWithNoDefects(session)
+    ? "점검 완료 · 잠김 · 하자 기록 없음"
+    : "점검 완료 · 잠김"
+}
+
+// 혼자 잠근 점검에서 답이 없던 항목(확인 대기)은 기다림이 아니라 "(답할 쪽) 확인 없음"으로 보여요(08 8장 예시
+// "남은 항목은 확인 없음으로 남아요"). 서버는 항목 상태를 그대로 두고 잠가요(#392)
+export function lockedAloneAwaiting(
+  session: InspectionSession | undefined,
+  item: Inspection,
+) {
+  return lockedAlone(session) && item.ack === "확인 대기"
 }
 
 // 기준 측 항목 없이 확인 요청한 점검에서 상대가 더한 항목 중 아직 답이 없는(확인 대기) 것이 있나.

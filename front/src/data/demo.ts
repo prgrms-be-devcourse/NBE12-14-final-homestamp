@@ -514,7 +514,7 @@ export interface InspectionServerState {
   // 점검에 지금 누를 수 있는 행동(items·request-confirm·confirm-all)
   availableActions: string[]
   lockedAt: string | null
-  lockReason: "ALL_RESOLVED" | "NO_ITEMS" | null
+  lockReason: "ALL_RESOLVED" | "NO_ITEMS" | "SOLO" | null
   // 상대도 "지금까지 쓴 것으로" 확인 요청을 보낼 수 있게 되는 시각(INSP-1f)
   counterpartCanRequestAt: string
   // 공유를 그만둬 보이는 범위를 고정한 시각. 고정되지 않았으면 null

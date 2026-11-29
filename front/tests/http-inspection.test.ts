@@ -28,6 +28,9 @@ import {
   confirmReach,
   counterpartItemsAwaitingAnswer,
   inspectionStatus,
+  lockedAlone,
+  lockedAloneAwaiting,
+  lockedText,
   lockedWithNoDefects,
 } from "../src/lib/inspection-rules"
 import {
@@ -282,6 +285,46 @@ test("잠긴 점검의 하자 기록 없음 표시는 서버 lockReason이 NO_IT
   expect(counterpartOnly.session.noDefects).toBe(true)
   expect(lockedWithNoDefects(counterpartOnly.session)).toBe(false)
   expect(lockedWithNoDefects(empty.session)).toBe(true)
+})
+
+test("혼자 잠근 점검(SOLO)은 단독 기록 · 상대 확인 없음으로 보이고, 답이 없던 항목은 확인 없음이다(08 9장, #465 리뷰)", () => {
+  // 집주인이 상대 없이 [혼자 잠그기]: 항목 상태는 서버가 그대로 둬요(#392)
+  const solo = inspectionFromDetail(
+    inspection({
+      mySide: "LANDLORD",
+      status: "LOCKED",
+      lockedAt: "2026-11-21T00:00:00Z",
+      lockReason: "SOLO",
+      items: [item({ status: "PENDING", availableActions: [] })],
+    }),
+  )
+  const answered = inspectionFromDetail(
+    inspection({
+      mySide: "LANDLORD",
+      status: "LOCKED",
+      lockedAt: "2026-11-21T00:00:00Z",
+      lockReason: "ALL_RESOLVED",
+      items: [item({ status: "ACK", availableActions: [] })],
+    }),
+  )
+
+  expect(lockedAlone(solo.session)).toBe(true)
+  expect(lockedText(solo.session, "임대인")).toBe(
+    "점검 완료 · 잠김 · 단독 기록 · 세입자 확인 없음",
+  )
+  expect(lockedAloneAwaiting(solo.session, solo.items[0])).toBe(true)
+  // 상대가 답해 잠긴 점검과 같은 말이 아니에요
+  expect(lockedAlone(answered.session)).toBe(false)
+  expect(lockedText(answered.session, "임대인")).toBe("점검 완료 · 잠김")
+  expect(lockedAloneAwaiting(answered.session, answered.items[0])).toBe(false)
+  // 항목이 없어도 SOLO면 하자 기록 없음이 아니라 단독 기록이에요(06 INSP-1g)
+  const soloEmpty = inspectionFromDetail(
+    inspection({ status: "LOCKED", lockReason: "SOLO", items: [] }),
+  )
+  expect(lockedWithNoDefects(soloEmpty.session)).toBe(false)
+  expect(lockedText(soloEmpty.session, "임차인")).toBe(
+    "점검 완료 · 잠김 · 단독 기록 · 집주인 확인 없음",
+  )
 })
 
 test("상대가 더한 항목에 답이 남았을 때만 잠금 두 조건을 함께 안내한다(03 H, #409)", () => {
