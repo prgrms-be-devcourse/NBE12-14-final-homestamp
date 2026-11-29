@@ -24,8 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 않는다").
  *
  * <p>결과 모름(작업자의 {@code UNKNOWN})과 같은 끝으로 맞춘다: 통지를 "보냄"으로 두고 지금 시각부터 전달 확인 기한({@code
- * delivery.unknown-after})까지 묶음 ID로 전달 결과를 묻는다(전달 결과 조회 작업자). 기한까지 결과가 없으면 그 작업자가 최종 실패로 두고, 사람이
- * [다시 보내기]를 누른다. 이 복구는 전달·열람 증거를 만들지 않으므로 기다림은 시작되지 않는다(03 1-4).
+ * delivery.unknown-after})을 건다. 업체 메시지 ID가 없어 전달 결과 조회는 업체에 묻지 못하므로(#467은 메시지 ID로만 조회) 기한 뒤 최종 실패가
+ * 되고, 사람이 [다시 보내기]를 누른다. 이 복구는 전달·열람 증거를 만들지 않으므로 기다림은 시작되지 않는다(03 1-4).
  *
  * <ul>
  *   <li>멈춘 줄: 가져간 지 {@code app.outbox.recovery.stale-after}가 지난 {@code SENDING}. 업체 호출은 연결·응답 제한 안에
@@ -35,7 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>한도로 센 횟수는 되돌리지 않는다(보냈을 수 있음, decisions 2026-11-18과 같은 원칙)
  * </ul>
  *
- * <p>업체에 통지 ID로 찾아 보는 일(사용자 정의 칸 검색)은 업체 구현(#467)과 확인이 끝나야 해서 여기서는 하지 않고, 그 뒤 전달 결과 조회가 묶음 ID로 묻는다.
+ * <p>업체에 통지 ID(사용자 정의 칸)로 찾아 보는 일은 업체 구현(#467)과 확인이 끝나야 해서 여기서는 하지 않는다. 그 전에는 실제로 전달된 문자도 기한 뒤 최종
+ * 실패로 보일 수 있다(decisions 2026-11-29 감수한 위험 ④, 문자를 켜기 전 조건).
  */
 @Service
 public class SendingRecovery {

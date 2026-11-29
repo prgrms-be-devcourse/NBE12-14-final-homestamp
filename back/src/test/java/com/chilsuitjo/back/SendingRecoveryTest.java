@@ -126,7 +126,7 @@ class SendingRecoveryTest {
     recovery.runOnce(100);
     assertThat(notice(notice).get("sent_at")).isEqualTo(row.get("sent_at"));
 
-    // 전달 결과 조회가 묶음 ID로 맞춘다(업체가 실제로 받아 전달했던 경우)
+    // 가짜 발송기는 묶음 ID로 답해 조회가 이어지는 것만 본다. 솔라피(#467)는 메시지 ID가 없으면 묻지 않아 기한 뒤 최종 실패다
     gateway.respondDelivery(notice, DeliveryOutcome.DELIVERED);
     jdbc.update(
         "UPDATE notice SET next_poll_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = ?",
