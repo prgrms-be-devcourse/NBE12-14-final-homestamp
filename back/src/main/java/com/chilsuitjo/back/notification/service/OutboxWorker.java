@@ -38,6 +38,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * delivery.unknown-after}(3일)가 지나면 최종 실패로 둔다(06 0-1). 최종 실패는 "다시 보내기 → 또 실패면 혼자 진행"으로 이어지므로(03
  * 1-1), 업체 장애를 받는 사람 탓으로 돌리지 않으려고 짧게 포기하지 않는다.
  *
+ * <p>업체를 부르기 직전에 밤 보류와 하루 한도({@link SmsSendGate})를 본다. 닿으면 보내지 않고 미룬다(실패가 아님).
+ *
  * <p>업체 호출 중에 앱이 멈추면 줄이 {@code SENDING}으로 남고, 켜질 때 다시 보내지 않고 전달 결과 조회로 맞춘다(OPS-1, 2주차). 그래서 "자동으로 두
  * 번 보내지 않는다".
  */
@@ -49,6 +51,7 @@ public class OutboxWorker {
   private final OutboxRepository outbox;
   private final NoticeRepository notices;
   private final InviteLinks inviteLinks;
+  private final LinkAddresses linkAddresses;
   private final RecipientDirectory recipients;
   private final SmsOptOuts smsOptOuts;
   private final SmsGateway gateway;
@@ -59,11 +62,13 @@ public class OutboxWorker {
   private final Duration giveUpAfter;
   private final boolean sendingDisabled;
   private final DeliveryPollSchedule deliveryPollSchedule;
+  private final SmsSendGate gate;
 
   public OutboxWorker(
       OutboxRepository outbox,
       NoticeRepository notices,
       InviteLinks inviteLinks,
+      LinkAddresses linkAddresses,
       RecipientDirectory recipients,
       SmsOptOuts smsOptOuts,
       SmsGateway gateway,
@@ -73,6 +78,7 @@ public class OutboxWorker {
       @Value("${app.notice.send.retry:1m,5m,15m}") List<Duration> retryDelays,
       @Value("${app.delivery.unknown-after:3d}") Duration giveUpAfter,
       DeliveryPollSchedule deliveryPollSchedule,
+      SmsSendGate gate,
       @Value("${" + SmsMode.PROPERTY + ":}") String smsMode) {
     if (retryDelays.isEmpty()) {
       throw new IllegalArgumentException("app.notice.send.retry가 비어 있어요");
@@ -87,6 +93,7 @@ public class OutboxWorker {
     this.outbox = outbox;
     this.notices = notices;
     this.inviteLinks = inviteLinks;
+    this.linkAddresses = linkAddresses;
     this.recipients = recipients;
     this.smsOptOuts = smsOptOuts;
     this.gateway = gateway;
@@ -96,6 +103,7 @@ public class OutboxWorker {
     this.retryDelays = List.copyOf(retryDelays);
     this.giveUpAfter = giveUpAfter;
     this.deliveryPollSchedule = deliveryPollSchedule;
+    this.gate = gate;
     // 값 검사·조합 거절은 SmsModeGuard가 기동 전에 한다. 여기서는 모르는 값을 조용히 다른 방식으로 읽지 않게만 막는다
     this.sendingDisabled =
         SmsMode.parse(smsMode)
@@ -142,6 +150,8 @@ public class OutboxWorker {
     Optional<Notice> notice;
     Optional<String> phone;
     boolean optedOut;
+    Optional<String> address = Optional.empty();
+    boolean linkUnsendable = false;
     try {
       Outbox row = outbox.findById(outboxId).orElse(null);
       if (row == null) {
@@ -178,6 +188,15 @@ public class OutboxWorker {
       // 가지 않게(decisions 2026-11-27 수신 거부 조회 "발송 직전 재확인"). 조회가 실패하면 예외라 아래에서 보내지 않고 다시 시도로 둔다(false로
       // 바꾸지 않음)
       optedOut = phone.isPresent() && smsOptOuts.isOptedOut(phone.get());
+      UUID linkId = notice.get().getLinkId();
+      if (phone.isPresent() && !optedOut && linkId != null) {
+        // 링크 주소는 업체를 부르기 직전에 이 통지의 링크로만 만든다(통지마다 한 통이라 다른 통지의 링크가 섞이지 않음). 받는 자리가 다르거나 그 사이 닫힌
+        // 링크면 빈 값이라 보내지 않는다. 조회가 실패하면 예외라 다시 시도로 둔다
+        address =
+            linkAddresses.inviteAddress(
+                notice.get().getRoomRecordId(), linkId, notice.get().getRecipientPartyId());
+        linkUnsendable = address.isEmpty();
+      }
     } catch (RuntimeException e) {
       log.warn("보내기 전 단계 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
       finish(outboxId, null, SmsSendResult.retry());
@@ -191,8 +210,70 @@ public class OutboxWorker {
       skipOptedOut(outboxId, notice.get().getId());
       return;
     }
-    SmsSendResult result = send(notice.get(), phone.get());
+    if (linkUnsendable) {
+      skipUnsendableLink(outboxId, notice.get());
+      return;
+    }
+    // 밤 보류·하루 한도는 수신 거부·번호·링크 확인 뒤, 업체를 부르기 직전에 본다: 보내지 않을 문자로 한도를 쓰지 않게. 밤이면 아무것도 세지 않는다
+    Instant now = clock.instant();
+    Optional<Instant> holdUntil;
+    SmsSendGate.Quota taken = SmsSendGate.Quota.NONE;
+    try {
+      holdUntil = gate.quietUntil(now);
+      if (holdUntil.isEmpty()) {
+        taken = gate.takeQuota(notice.get(), phone.get(), now);
+        holdUntil = taken.hold();
+      }
+    } catch (RuntimeException e) {
+      log.warn("문자 한도 확인 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
+      finish(outboxId, null, SmsSendResult.retry());
+      return;
+    }
+    if (holdUntil.isPresent()) {
+      try {
+        hold(outboxId, notice.get().getId(), holdUntil.get());
+      } catch (RuntimeException e) {
+        // 업체에 넘기지 않은 것이 확실하다. SENDING으로 남기면 "보냈을 수 있음"으로 다뤄져 다시 꺼내지 않으므로 다시 시도로 둔다
+        log.warn("문자 미루기 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
+        finish(outboxId, null, SmsSendResult.retry());
+      }
+      return;
+    }
+    SmsSendResult result = send(notice.get(), phone.get(), address);
+    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
+      giveBack(outboxId, taken);
+    }
     finish(outboxId, notice.get().getId(), result);
+  }
+
+  /** 요청이 나가지 않은 것이 확실한 시도의 한도를 되돌린다. 실패해도 이 줄의 다시 시도는 막지 않는다(더 센 쪽으로 남음). */
+  private void giveBack(UUID outboxId, SmsSendGate.Quota taken) {
+    try {
+      gate.giveBack(taken);
+    } catch (RuntimeException e) {
+      log.warn("나가지 않은 문자의 한도 되돌리기 실패: outbox={}, error={}", outboxId, e.getClass().getName());
+    }
+  }
+
+  /**
+   * 밤 보류·하루 한도로 미룬다(06 0-1, NOTI-1b·9a~c). 줄은 {@code PENDING}으로 돌아가 그 시각에 다시 꺼내고, 통지는 {@code
+   * REQUESTED} 그대로다. 실패·무응답으로 적지 않는다.
+   *
+   * <p>통지의 보낼 예정 시각(포기 기준, {@link #giveUpBase})은 <b>업체에 아직 한 번도 시도하지 않은 줄</b>일 때만 옮긴다(#370 Q1). 업체에
+   * 닿지 못해 다시 시도하던 줄이 밤에 걸릴 때마다 옮기면 기준이 매일 아침 새로 잡혀 최종 실패("문자가 가지 않았어요"·[다시 보내기])가 끝내 오지 않는다.
+   */
+  private void hold(UUID outboxId, UUID noticeId, Instant until) {
+    transaction.executeWithoutResult(status -> {
+      Outbox row = outbox.findById(outboxId).orElse(null);
+      if (row == null || !row.holdUntil(until)) {
+        return;
+      }
+      // holdUntil이 이번 가져감을 되돌린 뒤의 횟수다. 0이면 업체를 부른 적이 없다. 한도 확인·미루기 저장 실패의 다시 시도도 횟수에 남아
+      // 그 뒤 미루기는 기준을 옮기지 않는다(최종 실패가 이를 뿐 끝나지 않는 일은 없음)
+      if (row.getAttempts() == 0) {
+        notices.findForUpdate(noticeId).ifPresent(n -> n.deferTo(until));
+      }
+    });
   }
 
   /**
@@ -256,6 +337,30 @@ public class OutboxWorker {
     };
   }
 
+  /**
+   * 통지의 링크로 이 받는 사람에게 보낼 주소를 만들 수 없다: 확인 뒤에 링크가 닫혔거나, 링크의 받는 자리·호실이 통지와 다르거나, 지금 키로 만든 토큰이 저장된 해시와
+   * 다르다. 링크가 닫혔으면 무효 링크와 같이 취소로 끝낸다. 나머지는 다른 사람에게 갈 링크나 열리지 않는 링크를 보내지 않으려고 줄만 보내지 않은 채 끝내고 통지는 그대로
+   * 둔다(업체 실패가 아님). 개발·설정 오류라 error로 남기고, 주소·토큰은 남기지 않는다.
+   */
+  private void skipUnsendableLink(UUID outboxId, Notice notice) {
+    boolean invalidated;
+    try {
+      invalidated = inviteLinks.isInvalidatedInvite(notice.getLinkId());
+    } catch (RuntimeException e) {
+      // 아직 업체를 부르지 않았다. 다시 시도로 둔다(보내기 전 단계 실패와 같음)
+      log.warn("보내기 전 단계 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
+      finish(outboxId, null, SmsSendResult.retry());
+      return;
+    }
+    if (invalidated) {
+      cancelInvalidatedInvite(outboxId, notice.getId());
+      return;
+    }
+    transaction.executeWithoutResult(
+        status -> outbox.findById(outboxId).ifPresent(Outbox::markFailed));
+    log.error("통지의 링크로 이 받는 사람에게 보낼 주소를 만들 수 없어 보내지 않음: notice={}", notice.getId());
+  }
+
   /** disabled에서 보내지 않고 끝낸다. 번호가 없을 때와 같은 끝(줄만 끝내고 통지는 그대로)이고, 로그로 이유를 구분한다. */
   private void skipWhileDisabled(UUID outboxId, UUID noticeId) {
     transaction.executeWithoutResult(status ->
@@ -263,9 +368,20 @@ public class OutboxWorker {
     log.warn("문자 발송이 꺼져 있어(app.sms.mode=disabled) 보내지 않음: notice={}", noticeId);
   }
 
-  private SmsSendResult send(Notice notice, String phone) {
+  private SmsSendResult send(Notice notice, String phone, Optional<String> address) {
+    // 본문은 업체를 부르기 전에 만든다. 여기서 실패하면 업체에 닿지 않았으니 결과 모름이 아니라 다시 시도로 둔다
+    String text;
     try {
-      return gateway.send(new SmsMessage(notice.getId(), phone, NoticeText.of(notice.getKind())));
+      text =
+          address
+              .map(value -> NoticeText.of(notice.getKind(), value))
+              .orElseGet(() -> NoticeText.of(notice.getKind()));
+    } catch (RuntimeException e) {
+      log.warn("문자 본문을 만들지 못함, 다시 시도: notice={}, error={}", notice.getId(), e.getClass().getName());
+      return SmsSendResult.retry();
+    }
+    try {
+      return gateway.send(new SmsMessage(notice.getId(), phone, text));
     } catch (RuntimeException e) {
       // 업체에 닿았는지 모른다. 보낸 것으로 보고 다시 보내지 않는다. 예외 문구에 번호가 있을 수 있어 종류만 남긴다.
       log.warn(
@@ -303,9 +419,9 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         }
-        case RETRY -> {
+        case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
-          if (next.isAfter(row.getCreatedAt().plus(giveUpAfter))) {
+          if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
             if (noticeId == null) {
               UUID savedNoticeId =
                   row.noticeId().orElseThrow(() -> new IllegalStateException("문자 작업에 통지 ID가 없어요"));
@@ -326,6 +442,20 @@ public class OutboxWorker {
         }
       }
     });
+  }
+
+  /**
+   * 업체에 닿지 못한 문자를 포기하는 기준 시각. 넣은 시각이지만, 첫 업체 시도 전에 밤·한도로 미뤘으면 미룬 끝(통지 {@code scheduled_for})이다: 한도로
+   * 며칠 미룬 문자가 처음 보내는 날 한 번 닿지 못했다고 바로 최종 실패(→ 다시 보내기·혼자 진행, 03 1-1)가 되지 않게. 미룬 시간은 업체 장애가 아니다. 다시
+   * 시도하던 줄의 미루기는 기준을 옮기지 않는다({@link #hold}).
+   */
+  private Instant giveUpBase(Outbox row, Notice known) {
+    // 미룬 적이 있을 때만 scheduled_for를 본다: 넣을 때 scheduled_for = 통지를 만든 시각이라, 그보다 뒤여야 미룬 끝이다
+    Notice target =
+        known != null ? known : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
+    Instant scheduled = target == null ? null : target.getScheduledFor();
+    boolean deferred = scheduled != null && scheduled.isAfter(target.getCreatedAt());
+    return deferred && scheduled.isAfter(row.getCreatedAt()) ? scheduled : row.getCreatedAt();
   }
 
   /** {@code attempts}번째 시도 뒤의 간격. 목록을 다 쓰면 마지막 간격을 계속 쓴다. */

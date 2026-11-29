@@ -16,10 +16,12 @@ import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.service.DeliveryResultPoller;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.SendingRecovery;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -71,6 +73,7 @@ class SendingRecoveryTest {
   @Autowired private FakeSmsGateway gateway;
   @Autowired private InMemoryRecipientDirectory recipients;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private OutboxRepository outboxRepository;
   @Autowired private NoticeRepository noticeRepository;
@@ -78,6 +81,7 @@ class SendingRecoveryTest {
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private TransactionTemplate transaction;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private SmsSendGate sendGate;
 
   private UUID room;
   private UUID party;
@@ -286,6 +290,7 @@ class SendingRecoveryTest {
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         sender,
@@ -295,6 +300,7 @@ class SendingRecoveryTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 

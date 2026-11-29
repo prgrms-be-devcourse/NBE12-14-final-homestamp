@@ -33,3 +33,9 @@ spring:
 terms:
   gate:
     enabled: false
+# 밤 보류·하루 문자 한도(SmsSendGate)도 끈다. 테스트는 실제 시계와 같은 번호·같은 DB를 함께 써서 밤에 돌리거나 한 번호로 여러 통 보내면 다른 테스트가 미뤄진다.
+# 문 자체는 SmsSendGateTest가 켜고 시각을 정해 본다. prod 프로필에서는 끈 채로 시작하지 않는다(SmsSendGate)
+app:
+  sms:
+    send-gate:
+      enabled: false

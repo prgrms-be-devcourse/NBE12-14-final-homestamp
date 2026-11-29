@@ -158,4 +158,18 @@ public class Outbox {
     this.status = OutboxStatus.PENDING;
     this.nextAttemptAt = at;
   }
+
+  /**
+   * 가져간 줄을 업체에 넘기지 않고 미룬다(밤 보류·하루 한도, 06 0-1). 시도가 아니므로 가져갈 때 올린 시도 횟수를 되돌린다(다시 시도 간격·포기 기준에 세지
+   * 않게). {@code SENDING}일 때만 바뀌고 바뀌었는지를 돌려준다.
+   */
+  public boolean holdUntil(Instant at) {
+    if (status != OutboxStatus.SENDING) {
+      return false;
+    }
+    this.status = OutboxStatus.PENDING;
+    this.nextAttemptAt = Objects.requireNonNull(at, "at");
+    this.attempts = Math.max(0, attempts - 1);
+    return true;
+  }
 }
