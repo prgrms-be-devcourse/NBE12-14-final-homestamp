@@ -99,7 +99,9 @@ class SentRequestApiTest {
   @Test
   void 기다림이_시작되면_남은_시간의_기한이_보이고_미확인_기한이_있으면_그것이다() throws Exception {
     UUID request = request("TENANT");
-    Instant delivered = T;
+    // 조회가 서버 시계와 비교하므로(지난 추정은 주지 않음) 지금 기준으로 잡는다
+    Instant delivered =
+        Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).minusSeconds(3600);
     jdbc.update(
         "UPDATE state.response_request SET first_notified_at = ?, renotify_due_at = ? WHERE id = ?",
         Timestamp.from(delivered),
@@ -109,15 +111,17 @@ class SentRequestApiTest {
 
     list(tenant)
         .andExpect(jsonPath("$[0].line").value("DELIVERED"))
-        .andExpect(jsonPath("$[0].remainingUntil").value("2026-12-03T01:00:00Z"))
+        .andExpect(
+            jsonPath("$[0].remainingUntil").value(delivered.plusSeconds(72 * 3600).toString()))
         .andExpect(jsonPath("$[0].remainingEstimated").value(true));
 
     jdbc.update(
         "UPDATE state.response_request SET unconfirmed_due_at = ? WHERE id = ?",
-        Timestamp.from(T.plusSeconds(80 * 3600)),
+        Timestamp.from(delivered.plusSeconds(80 * 3600)),
         request);
     list(tenant)
-        .andExpect(jsonPath("$[0].remainingUntil").value("2026-12-03T09:00:00Z"))
+        .andExpect(
+            jsonPath("$[0].remainingUntil").value(delivered.plusSeconds(80 * 3600).toString()))
         .andExpect(jsonPath("$[0].remainingEstimated").value(false));
 
     // 기다림이 끝난 요청(답함)에는 남은 시간이 없다
