@@ -6,14 +6,23 @@ import static org.mockito.Mockito.doAnswer;
 
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.entity.Notice;
 import com.chilsuitjo.back.notification.repository.InAppNotificationRepository;
 import com.chilsuitjo.back.notification.repository.NoticeRepository;
+import com.chilsuitjo.back.notification.repository.OutboxRepository;
+import com.chilsuitjo.back.notification.repository.SmsGateway;
+import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.RenotifyKey;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotificationService;
+import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
+import com.chilsuitjo.back.notification.service.OutboxWorker;
+import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.RenotifyWorker;
+import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -65,6 +74,9 @@ class ConnectedRenotifyTest {
   /** 잠근 뒤 확인이 읽은 자리 사실은 연결 회원인데 저장 때 회원이 이미 탈퇴한 경합을 흉내 낼 호실 → 그 회원. */
   private static final Map<UUID, UUID> STALE_CONNECTED = new ConcurrentHashMap<>();
 
+  /** 문자 줄 넣기가 실패할 호실. */
+  private static final Set<UUID> FAILING_OUTBOX_ROOMS = ConcurrentHashMap.newKeySet();
+
   @Autowired private RenotifyWorker worker;
   @Autowired private NoticeWaitStart waitStart;
   @Autowired private NoticeRepository notices;
@@ -73,6 +85,13 @@ class ConnectedRenotifyTest {
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private JdbcTemplate jdbc;
   @MockitoSpyBean private CounterpartReader counterparts;
+  @MockitoSpyBean private NoticeOutbox noticeOutbox;
+  @Autowired private OutboxRepository outboxRepository;
+  @Autowired private InviteLinks inviteLinks;
+  @Autowired private RecipientDirectory recipients;
+  @Autowired private SmsOptOuts smsOptOuts;
+  @Autowired private SmsGateway gateway;
+  @Autowired private DeliveryPollSchedule deliveryPollSchedule;
 
   private Instant now;
   private UUID room;
@@ -125,6 +144,19 @@ class ConnectedRenotifyTest {
             })
         .when(counterparts)
         .read(any(), any());
+    // 스파이 대상이 트랜잭션 필수(MANDATORY)라 스텁을 거는 호출도 트랜잭션 안에서 한다
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status ->
+            doAnswer(
+                    invocation -> {
+                      SmsNoticeCommand command = invocation.getArgument(0);
+                      if (FAILING_OUTBOX_ROOMS.contains(command.roomRecordId())) {
+                        throw new IllegalStateException("테스트: 문자 줄 넣기 실패");
+                      }
+                      return invocation.callRealMethod();
+                    })
+                .when(noticeOutbox)
+                .enqueueSms(any()));
   }
 
   @Test
@@ -380,7 +412,199 @@ class ConnectedRenotifyTest {
     assertThat(renotifyActions()).isEmpty();
   }
 
+  @Test
+  void 번호를_고쳐_새_기회가_된_뒤_연결하면_새_기회에서_한_번_재통지하고_옛_기회의_재통지는_세지_않는다() {
+    UUID request = dueRequest();
+    UUID oldLink = inviteLink("REINVITED", now.minus(Duration.ofDays(5)));
+    UUID oldInvite = smsNotice(request, landlord, "INVITE", "DELIVERED");
+    UUID oldRenotify = smsNotice(request, landlord, "RENOTIFY", "DELIVERED");
+    UUID newLink = inviteLink("CONNECTED", now.minus(Duration.ofDays(3)));
+    UUID newInvite = smsNotice(request, landlord, "INVITE", "DELIVERED");
+    jdbc.update(
+        "UPDATE notice SET link_id = ?, created_at = ? WHERE id IN (?, ?)",
+        oldLink,
+        Timestamp.from(now.minus(Duration.ofDays(4))),
+        oldInvite,
+        oldRenotify);
+    jdbc.update(
+        "UPDATE notice SET link_id = ?, created_at = ? WHERE id = ?",
+        newLink,
+        Timestamp.from(now.minus(Duration.ofHours(50))),
+        newInvite);
+
+    worker.runOnce(50);
+    worker.runOnce(50);
+
+    assertThat(renotices(request))
+        .extracting(n -> n.get("channel") + ":" + n.get("link_id"))
+        .containsExactlyInAnyOrder("SMS:" + oldLink, "IN_APP:null", "SMS:null");
+    assertThat(renotifyActions())
+        .singleElement()
+        .satisfies(
+            a -> assertThat(a).containsEntry("idempotency_key", RenotifyKey.of(request, newLink)));
+  }
+
+  @Test
+  void 운영_disabled에서는_재통지_문자가_보내지지_않아_알림을_읽기_전에는_미확인_기한이_없다() {
+    UUID request = dueRequest();
+    smsNotice(request, landlord, "REQUEST", "DELIVERED");
+
+    worker.runOnce(50);
+    UUID sms = renotice(request, "SMS");
+    disabledOutboxWorker().runOnce();
+
+    // disabled는 줄만 끝내고 통지는 발송 요청 그대로다(전달도 실패도 아님)
+    assertThat(status(sms)).isEqualTo("REQUESTED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM outbox WHERE dedupe_key = ?", String.class, "sms:" + sms))
+        .isEqualTo("FAILED");
+    assertThat(unconfirmedDue(request)).isNull();
+
+    read(renotifyNotification(request));
+    assertThat(unconfirmedDue(request)).isNotNull();
+  }
+
+  @Test
+  void 첫_통지_때_문자를_켰다가_재통지_전에_끄면_재통지는_알림만이고_만든_시각이_닿은_시각이다() {
+    UUID request = dueRequest();
+    smsNotice(request, landlord, "REQUEST", "DELIVERED");
+    smsEnabled(false);
+
+    Instant before = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    worker.runOnce(50);
+
+    assertThat(renotices(request))
+        .singleElement()
+        .satisfies(n -> assertThat(n).containsEntry("channel", "IN_APP"));
+    Instant created = ((Timestamp) renotices(request).getFirst().get("created_at")).toInstant();
+    assertThat(created).isAfterOrEqualTo(before);
+    assertThat(unconfirmedDue(request)).isEqualTo(created.plus(UNCONFIRMED));
+    // 이미 닿았던 첫 문자 통지는 그대로다(설정을 끈 시각을 새 전달로 만들지 않음)
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM notice WHERE response_request_id = ? AND kind = 'REQUEST'"
+                    + " AND status = 'DELIVERED'",
+                Integer.class,
+                request))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void 첫_응답_필요_알림을_재통지_뒤에_읽어도_재통지의_증거가_아니다() {
+    UUID request = dueRequest();
+    UUID first = inAppNotice(request, landlord, "REQUEST", "REQUESTED");
+    UUID firstNotification = responseNotification(request, first);
+
+    worker.runOnce(50);
+    read(firstNotification);
+
+    assertThat(status(first)).isEqualTo("VIEWED");
+    assertThat(unconfirmedDue(request)).isNull();
+
+    read(renotifyNotification(request));
+    assertThat(unconfirmedDue(request)).isNotNull();
+  }
+
+  @Test
+  void 답했거나_닫힌_요청의_재통지_알림을_읽으면_읽음만_남는다() {
+    UUID request = dueRequest();
+    inAppNotice(request, landlord, "REQUEST", "VIEWED");
+    worker.runOnce(50);
+    UUID renotify = renotifyNotification(request);
+    jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", request);
+
+    read(renotify);
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT read_at IS NOT NULL FROM in_app_notification WHERE id = ?",
+                Boolean.class,
+                renotify))
+        .isTrue();
+    assertThat(unconfirmedDue(request)).isNull();
+    assertThat(status(renotice(request, "IN_APP"))).isEqualTo("REQUESTED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM response_request WHERE id = ?", String.class, request))
+        .isEqualTo("ANSWERED");
+  }
+
+  @Test
+  void 문자_줄을_넣지_못하면_알림도_통지도_행동도_남지_않는다() {
+    FAILING_OUTBOX_ROOMS.add(room);
+    UUID request = dueRequest();
+    inAppNotice(request, landlord, "REQUEST", "VIEWED");
+
+    worker.runOnce(50);
+
+    assertThat(renotices(request)).isEmpty();
+    assertThat(notifications(request)).isEmpty();
+    assertThat(renotifyActions()).isEmpty();
+    assertThat(unconfirmedDue(request)).isNull();
+
+    // 실패가 풀리면 같은 기회에서 다시 한 번 간다
+    FAILING_OUTBOX_ROOMS.remove(room);
+    worker.runOnce(50);
+    assertThat(renotifyActions()).hasSize(1);
+  }
+
   // ---- 돕는 것 ----
+
+  private UUID inviteLink(String invalidatedReason, Instant createdAt) {
+    UUID link = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO link (id, room_record_id, kind, party_id, token_hash, issued_by_member_id,
+          invalidated_at, invalidated_reason, created_at, version)
+        VALUES (?, ?, 'INVITE', ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, 0)
+        """,
+        link,
+        room,
+        landlord,
+        "hash-" + link,
+        member(true),
+        invalidatedReason,
+        Timestamp.from(createdAt));
+    return link;
+  }
+
+  /** 첫 통지의 응답 필요 알림(#492가 만드는 모양: 통지 한 줄을 가리킴). */
+  private UUID responseNotification(UUID request, UUID noticeId) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO in_app_notification (id, member_id, room_record_id, kind, response_request_id,
+          notice_id, created_at, expires_at, version)
+        VALUES (?, ?, ?, 'RESPONSE', ?, ?, ?, ?, 0)
+        """,
+        id,
+        landlordMember,
+        room,
+        request,
+        noticeId,
+        Timestamp.from(now.minus(Duration.ofHours(50))),
+        Timestamp.from(now.plus(Duration.ofDays(20))));
+    return id;
+  }
+
+  /** 운영과 같은 {@code app.sms.mode=disabled} 아웃박스 작업자. 다른 줄은 건드리지 않게 이 테스트 줄만 꺼낼 때 쓴다. */
+  private OutboxWorker disabledOutboxWorker() {
+    return new OutboxWorker(
+        outboxRepository,
+        notices,
+        inviteLinks,
+        recipients,
+        smsOptOuts,
+        gateway,
+        java.time.Clock.systemUTC(),
+        transactionManager,
+        50,
+        List.of(Duration.ofMinutes(1)),
+        Duration.ofDays(3),
+        deliveryPollSchedule,
+        "disabled");
+  }
 
   private void read(UUID notificationId) {
     inbox.read(landlordMember, notificationId);
@@ -459,7 +683,8 @@ class ConnectedRenotifyTest {
     return id;
   }
 
-  private void inAppNotice(UUID request, UUID party, String kind, String status) {
+  private UUID inAppNotice(UUID request, UUID party, String kind, String status) {
+    UUID id = UUID.randomUUID();
     Instant at = now.minus(Duration.ofHours(50));
     jdbc.update(
         """
@@ -468,13 +693,14 @@ class ConnectedRenotifyTest {
         SELECT ?, r.room_record_id, r.id, ?, ?, 'IN_APP', ?, ?, ?, 0
         FROM response_request r WHERE r.id = ?
         """,
-        UUID.randomUUID(),
+        id,
         party,
         kind,
         status,
         status.equals("VIEWED") ? Timestamp.from(at.plusSeconds(60)) : null,
         Timestamp.from(at),
         request);
+    return id;
   }
 
   private UUID smsNotice(UUID request, UUID party, String kind, String status) {
