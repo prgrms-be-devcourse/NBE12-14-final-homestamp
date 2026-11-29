@@ -200,22 +200,28 @@ class FirstRequestNoticeTest {
 
   @Test
   void 통지를_넣다_실패하면_요청과_원인_행동도_함께_되돌아간다() throws Exception {
+    // 이 호실의 통지만 실패시키는 트리거. 이름에 호실을 넣어 다른 테스트와 겹치지 않게 하고, 함수까지 지운다
+    String name = "sv04_fail_" + room.toString().replace("-", "");
     jdbc.execute(
-        "CREATE OR REPLACE FUNCTION state.sv04_fail_notice() RETURNS trigger AS $$ BEGIN"
+        "CREATE FUNCTION state."
+            + name
+            + "() RETURNS trigger AS $$ BEGIN"
             + " IF NEW.room_record_id = '"
             + room
             + "' THEN RAISE EXCEPTION 'sv04 test'; END IF;"
             + " RETURN NEW; END $$ LANGUAGE plpgsql");
-    String trigger = "sv04_fail_" + room.toString().replace("-", "");
     jdbc.execute(
         "CREATE TRIGGER "
-            + trigger
+            + name
             + " BEFORE INSERT ON state.notice FOR EACH ROW"
-            + " EXECUTE FUNCTION state.sv04_fail_notice()");
+            + " EXECUTE FUNCTION state."
+            + name
+            + "()");
     try {
       register("reg-6").andExpect(status().is5xxServerError());
     } finally {
-      jdbc.execute("DROP TRIGGER " + trigger + " ON state.notice");
+      jdbc.execute("DROP TRIGGER " + name + " ON state.notice");
+      jdbc.execute("DROP FUNCTION state." + name + "()");
     }
 
     assertThat(count("state.repair_case")).isZero();
