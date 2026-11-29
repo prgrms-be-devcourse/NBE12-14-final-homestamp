@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -177,6 +178,36 @@ class SmsSendGateTest {
     assertThat(gateway.sentBatchIds()).contains(notice);
     assertThat(notice(notice)).containsEntry("status", "SENT");
     assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day.plusDays(1))).isEqualTo(1);
+  }
+
+  @Test
+  void 미루기를_저장하지_못하면_보내지_않고_SENDING에_남기지_않고_다시_시도로_둔다() {
+    UUID notice = enqueueDueAt(kst(22, 0));
+    // 미루기 트랜잭션 안의 첫 통지 잠금만 실패시킨다. 그 뒤 결과 저장(다시 시도)은 실제로 간다
+    AtomicBoolean failOnce = new AtomicBoolean(true);
+    NoticeRepository failingOnce =
+        org.mockito.Mockito.mock(
+            NoticeRepository.class,
+            invocation -> {
+              if (invocation.getMethod().getName().equals("findForUpdate")
+                  && failOnce.getAndSet(false)) {
+                throw new IllegalStateException("미루기 저장 실패");
+              }
+              try {
+                return invocation.getMethod().invoke(noticeRepository, invocation.getArguments());
+              } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+
+    worker(kst(22, 0), 50, "fake", failingOnce).runOnce();
+
+    assertThat(failOnce).isFalse();
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    // 업체에 넘기지 않은 것이 확실하므로 결과 모름(SENDING)으로 두지 않는다. 결과 저장이 SENDING 줄만 쓰는 판(#501)에서도 같다
+    assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+    assertThat(count("sms-total", day)).isZero();
   }
 
   @Test
@@ -463,9 +494,14 @@ class SmsSendGateTest {
   }
 
   private OutboxWorker worker(Instant now, int batchSize, String smsMode) {
+    return worker(now, batchSize, smsMode, noticeRepository);
+  }
+
+  private OutboxWorker worker(
+      Instant now, int batchSize, String smsMode, NoticeRepository notices) {
     return new OutboxWorker(
         outboxRepository,
-        noticeRepository,
+        notices,
         inviteLinks,
         recipients,
         smsOptOuts,
