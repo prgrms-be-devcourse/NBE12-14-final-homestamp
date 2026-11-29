@@ -89,6 +89,10 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
    * 트랜잭션에 남긴다(03 K, #83 7236500165). {@code CLEARED_QUIET}은 알릴 상대가 없어(거절됨, 초대한 측 탈퇴) 남기지 않는다. 같은
    * 링크를 다시 누르면 pipeline이 재생해 이 메서드가 다시 불리지 않고, 다른 링크로 눌러도 번호가 이미 비어 {@code UNCHANGED}라 알림은 한 번이다.
    * 혼자 진행 이유 {@code OPTED_OUT}은 아직 없다(#83 7257487012).
+   *
+   * <p>받는 사람은 링크를 발급한 회원이다. MVP에는 자리 교체가 없어(03 B) 발급자가 곧 지금 반대쪽 자리 회원이고, 초대한 측 탈퇴는 room 포트가 자리
+   * {@code WITHDRAWN}으로 보고 {@code CLEARED_QUIET}을 준다(자리 교체가 생기면 이 가정을 다시 본다). 알림 저장이 실패하면 같은 트랜잭션이라
+   * 수신 거부·번호 비우기·행동도 함께 되돌아가고 요청은 500이다(#106 "원인 업무도 함께 되돌림").
    */
   @Override
   public SavedState save(ActionCommand command, InvitePhoneClearResult next) {

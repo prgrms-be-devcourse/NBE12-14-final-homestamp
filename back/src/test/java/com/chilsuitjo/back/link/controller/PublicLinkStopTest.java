@@ -236,6 +236,50 @@ class PublicLinkStopTest {
   }
 
   @Test
+  void 초대한_측이_탈퇴한_자리면_번호를_비우고_알림은_없다() throws Exception {
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+    String phone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+
+    stop(link(seat, phoneHmacs.phoneHmac(phone), null)).andExpect(status().isNoContent());
+
+    assertThat(invitePhone(seat)).isNull();
+    assertThat(actions()).extracting(row -> row.get("type")).containsExactly("OPT_OUT");
+    assertThat(notices()).isEmpty();
+  }
+
+  @Test
+  void 초대한_측이_공유를_그만둬도_알림은_간다() throws Exception {
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = CURRENT_TIMESTAMP"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+    String phone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+
+    stop(link(seat, phoneHmacs.phoneHmac(phone), "SHARING_STOPPED"))
+        .andExpect(status().isNoContent());
+
+    assertThat(notices()).extracting(row -> row.get("member_id")).containsExactly(inviter);
+  }
+
+  @Test
+  void 번호를_비운_뒤_다른_링크로_눌러도_알림은_한_건이다() throws Exception {
+    String phone = newPhone();
+    UUID seat = seat("LANDLORD", null, "INVITED", phone);
+    String hmac = phoneHmacs.phoneHmac(phone);
+    stop(link(seat, hmac, null)).andExpect(status().isNoContent());
+
+    stop(link(seat, hmac, "REINVITED")).andExpect(status().isNoContent());
+
+    assertThat(actions()).hasSize(1);
+    assertThat(notices()).hasSize(1);
+  }
+
+  @Test
   void 같은_링크를_동시에_두_번_눌러도_행동은_한_줄이고_둘_다_204다() throws Exception {
     String phone = newPhone();
     UUID seat = seat("LANDLORD", null, "INVITED", phone);
