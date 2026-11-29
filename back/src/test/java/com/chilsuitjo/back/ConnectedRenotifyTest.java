@@ -17,6 +17,7 @@ import com.chilsuitjo.back.notification.rule.RenotifyKey;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotificationService;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
@@ -89,6 +90,7 @@ class ConnectedRenotifyTest {
   @MockitoSpyBean private NoticeOutbox noticeOutbox;
   @Autowired private OutboxRepository outboxRepository;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private RecipientDirectory recipients;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private SmsGateway gateway;
@@ -596,6 +598,7 @@ class ConnectedRenotifyTest {
         outboxRepository,
         notices,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         gateway,

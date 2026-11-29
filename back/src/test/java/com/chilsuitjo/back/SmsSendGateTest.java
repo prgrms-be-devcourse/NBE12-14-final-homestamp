@@ -80,6 +80,7 @@ class SmsSendGateTest {
   @Autowired private FakeSmsGateway gateway;
   @Autowired private InMemoryRecipientDirectory recipients;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private com.chilsuitjo.back.notification.service.LinkAddresses linkAddresses;
   @Autowired private TransactionTemplate transaction;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private OutboxRepository outboxRepository;
@@ -689,6 +690,7 @@ class SmsSendGateTest {
         outboxRepository,
         notices,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         gateway,
