@@ -157,7 +157,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
     }
     // 통지는 (요청, 호실) 복합 외래 키로 요청을 가리킨다. 엔티티 종류별로 삽입을 모아도 요청이 먼저 들어가게 내보낸다(InviteRequestLinker와 같음)
     requests.flush();
-    Optional<Instant> shown = inApp.open(request, recipient.partyId(), recipient.memberId());
+    Optional<Instant> shown =
+        inApp.open(request, recipient.partyId(), recipient.memberId(), request.getCreatedAt());
     if (shown.isEmpty()) {
       return; // 받는 회원이 탈퇴 중이다. 탈퇴가 이 요청도 닫는다(closeAll COUNTERPART_WITHDRAWN)
     }

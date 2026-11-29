@@ -58,7 +58,12 @@ public class InAppNotificationService {
         notifications
             .findVisible(notificationId, memberId, now)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-    boolean response = seen.getKind() == InAppKind.RESPONSE && !seen.isRead();
+    // 응답 필요 알림은 늘 호실과 요청을 가진다(InAppNotification.ofResponse). DB가 모두 막지는 않아 없으면 읽음만 남긴다
+    boolean response =
+        seen.getKind() == InAppKind.RESPONSE
+            && !seen.isRead()
+            && seen.getRoomRecordId() != null
+            && seen.getResponseRequestId() != null;
     if (response) {
       rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
     }

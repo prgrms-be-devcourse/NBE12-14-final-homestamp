@@ -10,7 +10,6 @@ import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -43,7 +42,6 @@ public class InAppResponseNotices {
   private final ResponseRequestRepository requests;
   private final ActiveRecipients recipients;
   private final NoticeWaitStart waitStart;
-  private final Clock clock;
   private final Duration ttl;
 
   public InAppResponseNotices(
@@ -52,14 +50,12 @@ public class InAppResponseNotices {
       ResponseRequestRepository requests,
       ActiveRecipients recipients,
       NoticeWaitStart waitStart,
-      Clock clock,
       @Value("${app.notification.ttl:30d}") Duration ttl) {
     this.notifications = notifications;
     this.notices = notices;
     this.requests = requests;
     this.recipients = recipients;
     this.waitStart = waitStart;
-    this.clock = clock;
     this.ttl = JpaInAppNotifier.requireTtl(ttl);
   }
 
@@ -67,14 +63,15 @@ public class InAppResponseNotices {
    * 새 응답 요청의 응답 필요 알림과 통지 줄을 만든다. 받는 회원이 탈퇴했거나 탈퇴 중이면 아무것도 만들지 않는다({@link ActiveRecipients}, #424).
    * 요청 행이 DB에 먼저 들어가 있어야 한다(통지의 복합 외래 키).
    *
+   * @param now 요청을 연 행동의 기록 시각. 알림·통지를 만든 시각이자 문자를 끈 회원의 기다림 시작점이라 요청 생성 시각과 같다
    * @return 만든 시각. 만들지 않았으면 빈 값
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public Optional<Instant> open(ResponseRequest request, UUID recipientPartyId, UUID memberId) {
+  public Optional<Instant> open(
+      ResponseRequest request, UUID recipientPartyId, UUID memberId, Instant now) {
     if (!recipients.holdActive(memberId)) {
       return Optional.empty();
     }
-    Instant now = clock.instant();
     RequestTarget target = request.target();
     notifications.save(
         InAppNotification.ofResponse(

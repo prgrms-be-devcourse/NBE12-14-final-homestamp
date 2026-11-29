@@ -395,6 +395,8 @@ class FirstRequestNoticeTest {
     register("lock-1").andExpect(status().isCreated());
     UUID notification = (UUID) inbox(landlord).getFirst().get("id");
     CountDownLatch locked = new CountDownLatch(1);
+    java.util.concurrent.atomic.AtomicInteger holderPid =
+        new java.util.concurrent.atomic.AtomicInteger();
     CountDownLatch release = new CountDownLatch(1);
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
@@ -406,6 +408,7 @@ class FirstRequestNoticeTest {
                         "SELECT id FROM state.room_record WHERE id = ? FOR UPDATE",
                         UUID.class,
                         room);
+                    holderPid.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
                     locked.countDown();
                     await(release);
                   }));
@@ -415,7 +418,7 @@ class FirstRequestNoticeTest {
             read(landlord, notification).andExpect(status().isNoContent());
             return null;
           });
-      waitUntilBlockedOnRoom();
+      waitUntilBlockedBy(holderPid.get());
       assertThat(inbox(landlord).getFirst()).containsEntry("read_at", null);
 
       release.countDown();
@@ -463,6 +466,58 @@ class FirstRequestNoticeTest {
     assertThat(request(caseId, "DEFECT_CONFIRM").get("first_notified_at")).isNotNull();
   }
 
+  @Test
+  void 문자를_끈_회원이_알림을_읽으면_통지는_열람이_되고_기다림은_만든_시각_그대로다() throws Exception {
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+    UUID caseId = idOf(register("read-off").andReturn().getResponse().getContentAsString());
+    Instant created = firstNotifiedAt(caseId);
+
+    read(landlord, (UUID) inbox(landlord).getFirst().get("id")).andExpect(status().isNoContent());
+
+    assertThat(inAppNotices().getFirst()).containsEntry("status", "VIEWED");
+    assertThat(firstNotifiedAt(caseId)).isEqualTo(created);
+  }
+
+  @Test
+  void 미확인_요청의_알림을_읽으면_통지는_열람이_되고_기한은_그대로다() throws Exception {
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+    UUID caseId = idOf(register("read-unconf").andReturn().getResponse().getContentAsString());
+    jdbc.update(
+        "UPDATE state.response_request SET status = 'UNCONFIRMED',"
+            + " unconfirmed_due_at = renotify_due_at + interval '24 hours'"
+            + " WHERE repair_case_id = ? AND kind = 'DEFECT_CONFIRM'",
+        caseId);
+    Map<String, Object> before = dues(caseId);
+
+    read(landlord, (UUID) inbox(landlord).getFirst().get("id")).andExpect(status().isNoContent());
+
+    assertThat(inAppNotices().getFirst()).containsEntry("status", "VIEWED");
+    assertThat(dues(caseId)).isEqualTo(before);
+  }
+
+  @Test
+  void 받는_회원이_탈퇴했으면_알림도_통지도_만들지_않고_요청만_연다() throws Exception {
+    jdbc.update(
+        "UPDATE state.member SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE id = ?",
+        landlord);
+
+    UUID caseId = idOf(register("gone").andReturn().getResponse().getContentAsString());
+
+    assertThat(request(caseId, "DEFECT_CONFIRM"))
+        .containsEntry("status", "WAITING")
+        .containsEntry("first_notified_at", null);
+    assertThat(inbox(landlord)).isEmpty();
+    assertThat(inAppNotices()).isEmpty();
+    assertThat(roomNotices()).isEmpty();
+  }
+
+  private Map<String, Object> dues(UUID caseId) {
+    return jdbc.queryForMap(
+        "SELECT status, first_notified_at, renotify_due_at, unconfirmed_due_at"
+            + " FROM state.response_request WHERE repair_case_id = ? AND kind = 'DEFECT_CONFIRM'",
+        caseId);
+  }
+
   private ResultActions read(UUID memberId, UUID notificationId) throws Exception {
     return mvc.perform(
         post("/api/me/notifications/{id}/read", notificationId).with(loginAs(memberId)));
@@ -482,13 +537,14 @@ class FirstRequestNoticeTest {
         .toInstant();
   }
 
-  private void waitUntilBlockedOnRoom() throws InterruptedException {
+  /** 호실 행을 쥔 세션({@code holderPid})을 기다리는 세션이 생길 때까지 본다(다른 테스트의 대기와 섞이지 않게 쥔 쪽으로 좁힘). */
+  private void waitUntilBlockedBy(int holderPid) throws InterruptedException {
     for (int i = 0; i < 100; i++) {
       Integer waiting =
           jdbc.queryForObject(
-              "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                  + " AND query LIKE '%room_record%' AND pid <> pg_backend_pid()",
-              Integer.class);
+              "SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))",
+              Integer.class,
+              holderPid);
       if (waiting != null && waiting > 0) {
         return;
       }
