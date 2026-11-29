@@ -28,6 +28,9 @@ import {
   confirmReach,
   counterpartItemsAwaitingAnswer,
   inspectionStatus,
+  lockedAlone,
+  lockedAloneAwaiting,
+  lockedText,
   lockedWithNoDefects,
 } from "../src/lib/inspection-rules"
 import {
@@ -282,6 +285,86 @@ test("잠긴 점검의 하자 기록 없음 표시는 서버 lockReason이 NO_IT
   expect(counterpartOnly.session.noDefects).toBe(true)
   expect(lockedWithNoDefects(counterpartOnly.session)).toBe(false)
   expect(lockedWithNoDefects(empty.session)).toBe(true)
+})
+
+test("혼자 잠근 점검(SOLO)은 단독 기록 · 상대 확인 없음으로 보이고, 답이 없던 항목은 확인 없음이다(08 9장, #465 리뷰)", () => {
+  // 집주인이 상대 없이 [혼자 잠그기]: 항목 상태는 서버가 그대로 둬요(#392)
+  const solo = inspectionFromDetail(
+    inspection({
+      mySide: "LANDLORD",
+      status: "LOCKED",
+      lockedAt: "2026-11-21T00:00:00Z",
+      lockReason: "SOLO",
+      items: [item({ status: "PENDING", availableActions: [] })],
+    }),
+  )
+  const answered = inspectionFromDetail(
+    inspection({
+      mySide: "LANDLORD",
+      status: "LOCKED",
+      lockedAt: "2026-11-21T00:00:00Z",
+      lockReason: "ALL_RESOLVED",
+      items: [item({ status: "ACK", availableActions: [] })],
+    }),
+  )
+
+  expect(lockedAlone(solo.session)).toBe(true)
+  expect(lockedText(solo.session)).toBe(
+    "점검 완료 · 잠김 · 단독 기록(상대 확인 없음)",
+  )
+  expect(lockedAloneAwaiting(solo.session, solo.items[0])).toBe(true)
+  // 상대가 답해 잠긴 점검과 같은 말이 아니에요
+  expect(lockedAlone(answered.session)).toBe(false)
+  expect(lockedText(answered.session)).toBe("점검 완료 · 잠김")
+  expect(lockedAloneAwaiting(answered.session, answered.items[0])).toBe(false)
+  // 항목이 없어도 SOLO면 하자 기록 없음이 아니라 단독 기록이에요(06 INSP-1g)
+  const soloEmpty = inspectionFromDetail(
+    inspection({ status: "LOCKED", lockReason: "SOLO", items: [] }),
+  )
+  expect(lockedWithNoDefects(soloEmpty.session)).toBe(false)
+  expect(lockedText(soloEmpty.session)).toBe(
+    "점검 완료 · 잠김 · 단독 기록(상대 확인 없음)",
+  )
+  // 나중에 연결된 상대(세입자)가 봐도 머리는 같고, 집주인이 쓴 항목에 답할 쪽은 세입자예요(보는 사람과 상관없음)
+  const lateViewer = inspectionFromDetail(
+    inspection({
+      mySide: "TENANT",
+      status: "LOCKED",
+      lockReason: "SOLO",
+      items: [item({ addedBy: "LANDLORD", status: "PENDING" })],
+    }),
+  )
+  expect(lockedText(lateViewer.session)).toBe(
+    "점검 완료 · 잠김 · 단독 기록(상대 확인 없음)",
+  )
+  expect(lockedAloneAwaiting(lateViewer.session, lateViewer.items[0])).toBe(
+    true,
+  )
+  expect(lateViewer.items[0].author).toBe("임대인")
+  // 보류·이견은 이미 답이 붙어 확인 없음으로 바꾸지 않아요
+  const disputed = inspectionFromDetail(
+    inspection({
+      status: "LOCKED",
+      lockReason: "SOLO",
+      items: [item({ status: "DISPUTE" })],
+    }),
+  )
+  expect(lockedAloneAwaiting(disputed.session, disputed.items[0])).toBe(false)
+})
+
+test("목업에서 혼자 마친 점검(soloLocked)도 단독 기록으로 보인다", () => {
+  const mock = {
+    author: "임대인",
+    status: "잠김",
+    startedAt: "2026-11-20",
+    noDefects: true,
+    soloLocked: true,
+  } as const
+  expect(lockedAlone(mock)).toBe(true)
+  expect(lockedText(mock)).toBe("점검 완료 · 잠김 · 단독 기록(상대 확인 없음)")
+  expect(lockedText({ ...mock, soloLocked: false })).toBe(
+    "점검 완료 · 잠김 · 하자 기록 없음",
+  )
 })
 
 test("상대가 더한 항목에 답이 남았을 때만 잠금 두 조건을 함께 안내한다(03 H, #409)", () => {
@@ -667,7 +750,12 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침�
   expect(isConnected("GET", endpoints.timeline(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.inspection(INSPECTION))).toBe(true)
   expect(isConnected("POST", endpoints.inspections(ROOM))).toBe(true)
-  for (const a of ["items", "request-confirm", "confirm-all"] as const)
+  for (const a of [
+    "items",
+    "request-confirm",
+    "confirm-all",
+    "lock-alone",
+  ] as const)
     expect(isConnected("POST", endpoints.inspectionAction(INSPECTION, a))).toBe(
       true,
     )
@@ -722,4 +810,74 @@ test("모두 확인 자리의 버튼은 기준 측과 상대 측에 맞게 나�
       false,
     ),
   ).toEqual({ noDefects: false, items: false })
+})
+
+test("혼자 잠그기: 서버가 준 lock-alone만 버튼이 되고, 본문 없이 점검 주소로 보낸다(06 4-7, #504)", async () => {
+  const detail = inspection({
+    mySide: "TENANT",
+    authorSide: "TENANT",
+    items: [item({ addedBy: "TENANT", availableActions: [] })],
+    availableActions: ["items", "lock-alone"],
+  })
+  expect(inspectionFromDetail(detail).session.server?.availableActions).toEqual(
+    ["items", "lock-alone"],
+  )
+  const { calls, request } = fakeServer({ started: true, detail })
+  const records = createHttpRecords(request)
+  await records.load(s)
+  await records.send(
+    s,
+    change(
+      post(
+        endpoints.inspectionAction(
+          inspectionIdIn(roomOf(records), "in"),
+          "lock-alone",
+        ),
+      ),
+    ),
+  )
+  expect(calls.filter((c) => c.method === "POST")).toEqual([
+    {
+      method: "POST",
+      path: `/api/inspections/${INSPECTION}/lock-alone`,
+      body: undefined,
+    },
+  ])
+})
+
+test("혼자 잠그기가 SOLO_NOT_ALLOWED로 거절되면 점검을 다시 받아 지금 버튼으로 그린다(#504)", async () => {
+  const opts: Parameters<typeof fakeServer>[0] = {
+    started: true,
+    detail: inspection({
+      mySide: "TENANT",
+      authorSide: "TENANT",
+      availableActions: ["items", "lock-alone"],
+    }),
+    fail: new ApiError({
+      status: 409,
+      code: "SOLO_NOT_ALLOWED",
+      detail: "아직 상대의 답을 기다리는 중이에요",
+    }),
+  }
+  const records = createHttpRecords(fakeServer(opts).request)
+  await records.load(s)
+  expect(roomOf(records).moveIn?.server?.availableActions).toContain(
+    "lock-alone",
+  )
+
+  // 그사이 상대가 연결돼 서버가 더는 lock-alone을 주지 않아요
+  opts.detail = inspection({
+    mySide: "TENANT",
+    authorSide: "TENANT",
+    availableActions: ["items"],
+  })
+  await expect(
+    records.send(
+      s,
+      change(post(endpoints.inspectionAction(INSPECTION, "lock-alone"))),
+    ),
+  ).rejects.toMatchObject({ code: "SOLO_NOT_ALLOWED" })
+  expect(roomOf(records).moveIn?.server?.availableActions).not.toContain(
+    "lock-alone",
+  )
 })
