@@ -71,6 +71,7 @@ public record LinkRecordResponse(
    * @param erasedAt 지운 시각. 지우지 않았으면 null
    * @param erasedSide 지운 측(= 올린 측). 다른 사람의 요청({@code THIRD_PARTY})으로 지웠거나 지우지 않았으면 null
    * @param erasedReason 지운 사유. 지우지 않았으면 null
+   * @param markedWrongAt 잘못 올린 사진 표시 시각. 표시가 없거나 지운 사진이면 null
    */
   public record Photo(
       UUID id,
@@ -80,7 +81,8 @@ public record LinkRecordResponse(
       boolean erased,
       Instant erasedAt,
       PartySide erasedSide,
-      EraseReason erasedReason) {
+      EraseReason erasedReason,
+      Instant markedWrongAt) {
 
     public Photo {
       if (erased != (erasedAt != null) || erased != (erasedReason != null)) {
@@ -98,13 +100,15 @@ public record LinkRecordResponse(
     }
 
     /** 지우지 않은 사진. */
-    public static Photo shown(UUID id, String thumbUrl, String originalUrl, Instant expiresAt) {
-      return new Photo(id, thumbUrl, originalUrl, expiresAt, false, null, null, null);
+    public static Photo shown(
+        UUID id, String thumbUrl, String originalUrl, Instant expiresAt, Instant markedWrongAt) {
+      return new Photo(
+          id, thumbUrl, originalUrl, expiresAt, false, null, null, null, markedWrongAt);
     }
 
     /** 지운 사진. 주소 없이 흔적(측·시각·사유)만 담는다. */
     public static Photo erased(UUID id, ErasedPhoto trace) {
-      return new Photo(id, null, null, null, true, trace.at(), trace.side(), trace.reason());
+      return new Photo(id, null, null, null, true, trace.at(), trace.side(), trace.reason(), null);
     }
   }
 

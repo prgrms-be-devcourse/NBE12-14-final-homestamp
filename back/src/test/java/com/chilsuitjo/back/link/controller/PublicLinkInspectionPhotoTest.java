@@ -164,7 +164,48 @@ class PublicLinkInspectionPhotoTest {
         .andExpect(jsonPath("$.record.items[0].photos").isEmpty());
   }
 
+  @Test
+  void 공개_링크는_사진_숨김과_잘못_올림_표시를_다음_조회에서_반영한다() throws Exception {
+    UUID inspection = requestedInspection();
+    UUID item =
+        jdbc.queryForObject(
+            "SELECT id FROM state.inspection_item WHERE inspection_id = ?", UUID.class, inspection);
+    UUID first = photo(item, 0, false, false);
+    UUID second = photo(item, 1, false, false);
+    String token = link(inspection);
+
+    changePhoto(first, "mark-wrong");
+    view(token)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.record.items[0].photos[0].id").value(second.toString()))
+        .andExpect(jsonPath("$.record.items[0].photos[1].id").value(first.toString()))
+        .andExpect(jsonPath("$.record.items[0].photos[1].markedWrongAt").isNotEmpty())
+        .andExpect(jsonPath("$.record.items[0].photos[1].thumbUrl").isNotEmpty());
+
+    changePhoto(first, "hide-on-link");
+    view(token)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.record.items[0].photos.length()").value(1))
+        .andExpect(jsonPath("$.record.items[0].photos[0].id").value(second.toString()));
+
+    changePhoto(first, "show-on-link");
+    changePhoto(first, "unmark-wrong");
+    view(token)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.record.items[0].photos[0].id").value(first.toString()))
+        .andExpect(jsonPath("$.record.items[0].photos[0].markedWrongAt").doesNotExist())
+        .andExpect(jsonPath("$.record.items[0].photos[1].id").value(second.toString()));
+  }
+
   // ---- 도우미 ----
+
+  private void changePhoto(UUID photo, String path) throws Exception {
+    mvc.perform(
+            post("/api/photos/{id}/{action}", photo, path)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", path))
+        .andExpect(status().isOk());
+  }
 
   private UUID photo(UUID item, int sortOrder, boolean hiddenOnLink, boolean erased) {
     return photo(item, sortOrder, hiddenOnLink, erased ? "PRIVACY" : null);
