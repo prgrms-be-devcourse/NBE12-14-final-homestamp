@@ -14,6 +14,7 @@ import java.util.UUID;
  * @param originalUrl 원본 열람 주소. 지운 사진이면 null
  * @param expiresAt 주소 만료({@code photo.url.short}, 자격 증명 만료 − 10분 이하). 지운 사진이면 null
  * @param erased 지운 사진이면 흔적. 이때 주소 둘은 null
+ * @param markedWrongAt 잘못 올린 사진 표시 시각. 표시가 없거나 지운 사진이면 null
  */
 public record LinkPhoto(
     UUID id,
@@ -22,4 +23,5 @@ public record LinkPhoto(
     String thumbUrl,
     String originalUrl,
     Instant expiresAt,
-    ErasedPhoto erased) {}
+    ErasedPhoto erased,
+    Instant markedWrongAt) {}

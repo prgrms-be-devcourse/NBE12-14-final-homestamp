@@ -18,6 +18,7 @@ import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.RoomStatus;
+import com.chilsuitjo.back.room.service.RoomAccessService;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -73,6 +74,7 @@ class InspectionDraftPhotoSightTest {
   @Autowired private RecordingPhotoObjectStore store;
   @Autowired private PhotoUploadTicketSigner signer;
   @Autowired private StepClock clock;
+  @Autowired private RoomAccessService roomAccess;
 
   private UUID room;
   private UUID tenant;
@@ -137,6 +139,76 @@ class InspectionDraftPhotoSightTest {
 
     assertThat(photos.cards(access(PartySide.LANDLORD), List.of(target)).get(target)).isEmpty();
     assertThat(photos.cards(access(PartySide.TENANT), List.of(target)).get(target)).hasSize(1);
+  }
+
+  @Test
+  void 작성_중_사진의_표시_행동은_사진이_공개되기_전까지_상대의_경과와_내려받기에_없다() throws Exception {
+    UUID inspection = start(tenant);
+    UUID photo = itemPhoto(addItem(tenant, inspection, "벽지 찢어짐"));
+    changePhoto(photo, "mark-wrong");
+
+    for (String path : List.of("timeline", "download")) {
+      assertThat(roomRead(path, landlord)).doesNotContain(photo.toString());
+      assertThat(roomRead(path, tenant)).contains("MARK_PHOTO_WRONG");
+    }
+    later();
+    requestConfirm(tenant, inspection);
+    for (String path : List.of("timeline", "download")) {
+      assertThat(roomRead(path, landlord)).contains(photo.toString(), "MARK_PHOTO_WRONG");
+    }
+  }
+
+  @Test
+  void 공유_중단_뒤_표시를_떼거나_숨겨도_상대_카드는_중단_때의_상태로_남는다() throws Exception {
+    UUID inspection = start(tenant);
+    UUID item = addItem(tenant, inspection, "벽지 찢어짐");
+    UUID photo = itemPhoto(item);
+    requestConfirm(tenant, inspection);
+    later();
+    mvc.perform(
+            post("/api/inspection-items/{id}/respond", item)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "ack")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    later();
+    changePhoto(photo, "mark-wrong");
+    viewUrls(landlord, photo)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].url").isNotEmpty());
+    Instant markedAt = clock.instant();
+    later();
+    stopSharing(PartySide.LANDLORD, clock.instant());
+    later();
+    changePhoto(photo, "unmark-wrong");
+    changePhoto(photo, "hide-on-link");
+
+    PhotoTarget target = new PhotoTarget.Ref(PhotoTargetType.INSPECTION_ITEM, item);
+    var ownerCard =
+        photos.cards(roomAccess.require(room, tenant), List.of(target)).get(target).getFirst();
+    var otherCard =
+        photos.cards(roomAccess.require(room, landlord), List.of(target)).get(target).getFirst();
+    assertThat(ownerCard.markedWrongAt()).isNull();
+    assertThat(ownerCard.hiddenOnLink()).isTrue();
+    assertThat(otherCard.markedWrongAt()).isEqualTo(markedAt);
+    assertThat(otherCard.hiddenOnLink()).isFalse();
+  }
+
+  private void changePhoto(UUID photo, String path) throws Exception {
+    mvc.perform(
+            post("/api/photos/{id}/{action}", photo, path)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", path))
+        .andExpect(status().isOk());
+  }
+
+  private String roomRead(String path, UUID member) throws Exception {
+    return mvc.perform(get("/api/rooms/{id}/{path}", room, path).with(loginAs(member)))
+        .andExpect(status().isOk())
+        .andReturn()
+        .getResponse()
+        .getContentAsString();
   }
 
   // ---- 보이기 시작한 시각(released_at) ----

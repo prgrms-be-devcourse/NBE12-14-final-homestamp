@@ -45,7 +45,7 @@ class InspectionLinkRecordTest {
         Map.of(
             target(tile),
             List.of(
-                new LinkPhoto(shot, target(tile), 0, "thumb", "orig", CREATED, null),
+                new LinkPhoto(shot, target(tile), 0, "thumb", "orig", CREATED, null, CREATED),
                 new LinkPhoto(
                     erased,
                     target(tile),
@@ -53,7 +53,8 @@ class InspectionLinkRecordTest {
                     null,
                     null,
                     null,
-                    new ErasedPhoto(PartySide.TENANT, erasedAt, EraseReason.PRIVACY))),
+                    new ErasedPhoto(PartySide.TENANT, erasedAt, EraseReason.PRIVACY),
+                    null)),
             target(wall),
             List.of());
 
@@ -83,9 +84,17 @@ class InspectionLinkRecordTest {
             org.assertj.core.groups.Tuple.tuple("벽", "얼룩", "세입자 확인 ✓"));
     assertThat(record.items().getFirst().photos())
         .containsExactly(
-            LinkRecordResponse.Photo.shown(shot, "thumb", "orig", CREATED),
+            LinkRecordResponse.Photo.shown(shot, "thumb", "orig", CREATED, CREATED),
             new LinkRecordResponse.Photo(
-                erased, null, null, null, true, erasedAt, PartySide.TENANT, EraseReason.PRIVACY));
+                erased,
+                null,
+                null,
+                null,
+                true,
+                erasedAt,
+                PartySide.TENANT,
+                EraseReason.PRIVACY,
+                null));
     assertThat(record.items().get(1).photos()).isEmpty();
   }
 
