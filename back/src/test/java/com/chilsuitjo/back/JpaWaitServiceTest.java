@@ -658,6 +658,10 @@ class JpaWaitServiceTest extends SchemaTestSupport {
                     new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.LANDLORD))
                 .allowed())
         .isFalse();
+    // 이미 답했거나 닫힌 요청은 실패 이력이 남아도 열리지 않는다
+    setStatus(request.requestId(), "ANSWERED");
+    entityManager.clear();
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
   }
 
   @Test
