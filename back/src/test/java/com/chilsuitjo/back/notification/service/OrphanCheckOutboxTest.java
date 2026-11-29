@@ -294,7 +294,8 @@ class OrphanCheckOutboxTest {
     checks.schedule(List.of(other), NOW.minusSeconds(7200), NOW.minusSeconds(60));
     DueCheck taken = transaction.execute(status -> one(other));
     checks.schedule(List.of(other), NOW, NOW.plusSeconds(3600));
-    assertThat(transaction.execute(status -> checks.claim(taken, NOW))).isEmpty();
+    java.util.Optional<DueCheck> late = transaction.execute(status -> checks.claim(taken, NOW));
+    assertThat(late).isEmpty();
     assertThat(status(other)).isEqualTo("PENDING");
   }
 
