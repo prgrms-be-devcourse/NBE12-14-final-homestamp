@@ -17,9 +17,12 @@ import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RenotifyPlan;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.notification.service.InAppResponseNotices;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
+import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
@@ -59,6 +62,8 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
   private static final Set<NoticeStatus> REACHED =
       EnumSet.of(NoticeStatus.DELIVERED, NoticeStatus.VIEWED);
 
+  private static final Set<NoticeStatus> NOTIFIED =
+      EnumSet.complementOf(EnumSet.of(NoticeStatus.CANCELLED, NoticeStatus.FAILED));
   private static final Set<PartyPresence> CAN_ANSWER =
       EnumSet.of(PartyPresence.INVITED, PartyPresence.CONNECTED);
 
@@ -68,6 +73,8 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
   private final RoomGateReader rooms;
   private final InviteLinks inviteLinks;
   private final NoticeOutbox outbox;
+  private final InAppResponseNotices responses;
+  private final NoticeWaitStart waitStart;
   private final Clock clock;
 
   public RenotifyStateStore(
@@ -77,6 +84,8 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
       RoomGateReader rooms,
       InviteLinks inviteLinks,
       NoticeOutbox outbox,
+      InAppResponseNotices responses,
+      NoticeWaitStart waitStart,
       Clock clock) {
     this.requests = requests;
     this.notices = notices;
@@ -84,6 +93,8 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
     this.rooms = rooms;
     this.inviteLinks = inviteLinks;
     this.outbox = outbox;
+    this.responses = responses;
+    this.waitStart = waitStart;
     this.clock = clock;
   }
 
@@ -118,6 +129,9 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
         || parties.mySharingStoppedApplies()) {
       throw new RenotifySkipped("답할 자리가 답할 수 없음");
     }
+    if (answering.presence() == PartyPresence.CONNECTED && answering.memberId() != null) {
+      return connectedPlan(roomRecordId, requestId, answering);
+    }
     Optional<Notice> evidence =
         notices.findByRequest(requestId, EVIDENCE_KINDS, NoticeChannel.SMS, REACHED).stream()
             .filter(n -> answering.partyId().equals(n.getRecipientPartyId()))
@@ -126,8 +140,38 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
     if (evidence.isEmpty()) {
       throw new RenotifySkipped("그 자리에 닿은 통지의 링크가 지금 유효하지 않음");
     }
-    return new RenotifyPlan(
+    return RenotifyPlan.invited(
         roomRecordId, requestId, answering.partyId(), evidence.get().getLinkId());
+  }
+
+  /**
+   * 연결 회원에게 낼 재통지(SV-25, 03 1-1 "재통지도 서비스 안 알림으로"). 서비스 안 알림은 늘 가고, 문자는 잠근 뒤 읽은 지금 설정으로 정한다: 문자를 켰고
+   * 번호가 수신 거부 목록에 없으면 문자도 같이 가고(먼저 닿은 쪽이 미확인 기한의 시작), 문자를 껐으면 알림을 만든 시각을 닿은 시각으로 본다. 문자를 켰는데 수신 거부
+   * 목록에 있으면(예외 상태, #492) 문자 없이 알림을 읽을 때부터다. 링크는 담지 않는다(회원은 서비스에서 연다, 첫 통지와 같음).
+   *
+   * <p>그 자리에 이 요청의 요청·초대 통지가 하나는 있어야 한다(채널 무관, 취소·최종 실패 빼고). 기다림이 시작된 것({@code isWaitStarted})이 이미
+   * 닿은 증거이고, 이 확인은 다른 자리(예: 거절 뒤 다시 초대된 새 자리)에 간 통지로 재통지하지 않게 막는다.
+   */
+  private RenotifyPlan connectedPlan(UUID roomRecordId, UUID requestId, PartyFacts answering) {
+    boolean notified =
+        notices.findByRequest(requestId, EVIDENCE_KINDS, NoticeChannel.SMS, NOTIFIED).stream()
+                .anyMatch(n -> answering.partyId().equals(n.getRecipientPartyId()))
+            || notices
+                .findByRequest(requestId, EVIDENCE_KINDS, NoticeChannel.IN_APP, NOTIFIED)
+                .stream()
+                .anyMatch(n -> answering.partyId().equals(n.getRecipientPartyId()));
+    if (!notified) {
+      throw new RenotifySkipped("그 자리에 간 요청 통지가 없음");
+    }
+    boolean sms = answering.smsEnabled() && !answering.optedOut();
+    return new RenotifyPlan(
+        roomRecordId,
+        requestId,
+        answering.partyId(),
+        null,
+        answering.memberId(),
+        sms,
+        !answering.smsEnabled());
   }
 
   /**
@@ -167,13 +211,35 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
   @Override
   public SavedState save(ActionCommand command, RenotifyPlan next) {
     Objects.requireNonNull(next, "next");
-    outbox.enqueueSms(
-        new SmsNoticeCommand(
-            next.roomRecordId(),
-            next.recipientPartyId(),
-            NoticeKind.RENOTIFY,
-            next.requestId(),
-            next.linkId()));
+    if (next.connected()) {
+      ResponseRequest request =
+          requests
+              .findById(next.requestId())
+              .orElseThrow(() -> new IllegalStateException("재통지할 응답 요청이 없어요"));
+      Instant now = clock.instant();
+      // 받는 회원이 그사이 탈퇴를 시작했으면 아무것도 남기지 않는다(행동 기록까지 되돌린다, #424)
+      Notice inApp =
+          responses
+              .notify(
+                  request,
+                  NoticeKind.RENOTIFY,
+                  next.recipientPartyId(),
+                  next.recipientMemberId(),
+                  now)
+              .orElseThrow(() -> new RenotifySkipped("받는 회원이 탈퇴 중"));
+      if (next.reachedOnCreate()) {
+        waitStart.reached(inApp, now);
+      }
+    }
+    if (next.sms()) {
+      outbox.enqueueSms(
+          new SmsNoticeCommand(
+              next.roomRecordId(),
+              next.recipientPartyId(),
+              NoticeKind.RENOTIFY,
+              next.requestId(),
+              next.linkId()));
+    }
     return SavedState.unchanged();
   }
 
