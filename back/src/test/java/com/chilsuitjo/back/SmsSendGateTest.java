@@ -437,7 +437,7 @@ class SmsSendGateTest {
       assertThat(time(notice(notice), "scheduled_for")).isEqualTo(kst(9, 0));
       worker(kst(8, 0).plus(Duration.ofDays(d + 1))).runOnce();
     }
-    // 넣은 지 3일이 되기 전(08:00 시도의 다음 시각 08:01)까지는 다시 시도한다
+    // 넣은 지 3일(09:00)이 되기 전까지는 다시 시도한다(08:00 시도 뒤 다음 시각은 몇 분 뒤)
     assertThat(outbox(notice)).containsEntry("status", "PENDING");
     assertThat(notice(notice)).containsEntry("status", "REQUESTED");
 

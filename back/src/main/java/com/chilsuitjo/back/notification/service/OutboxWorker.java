@@ -250,7 +250,8 @@ public class OutboxWorker {
       if (row == null || !row.holdUntil(until)) {
         return;
       }
-      // holdUntil이 이번 가져감을 되돌린 뒤의 횟수다. 0이면 업체를 부른 적이 없다
+      // holdUntil이 이번 가져감을 되돌린 뒤의 횟수다. 0이면 업체를 부른 적이 없다. 한도 확인·미루기 저장 실패의 다시 시도도 횟수에 남아
+      // 그 뒤 미루기는 기준을 옮기지 않는다(최종 실패가 이를 뿐 끝나지 않는 일은 없음)
       if (row.getAttempts() == 0) {
         notices.findForUpdate(noticeId).ifPresent(n -> n.deferTo(until));
       }
