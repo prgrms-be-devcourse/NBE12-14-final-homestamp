@@ -298,6 +298,23 @@ public class Notice {
   }
 
   /**
+   * 회원이 서비스 안 알림을 열었다(06 NOTI-3c, 05 {@code notice} "알림 확인"). 서비스 안 알림 통지({@code IN_APP})의 {@code
+   * REQUESTED}만 {@code VIEWED}가 되고 바뀌었는지를 돌려준다. {@code delivered_at}은 적지 않는다(업체가 확인한 문자 전달만 담는다).
+   * 문자 통지는 이것으로 바꾸지 않는다(문자 링크를 연 증거가 아님).
+   *
+   * @param at 서버가 읽음 요청을 받은 시각(알림의 {@code read_at}과 같음)
+   */
+  public boolean markInAppViewed(Instant at) {
+    Objects.requireNonNull(at, "at");
+    if (channel != NoticeChannel.IN_APP || status != NoticeStatus.REQUESTED) {
+      return false;
+    }
+    this.status = NoticeStatus.VIEWED;
+    this.viewedAt = at;
+    return true;
+  }
+
+  /**
    * 보낸 문자가 전달되지 않았다고 끝났다(업체의 최종 실패 결과, 또는 전달 확인 기한({@link #deliveryCheckDueAt})까지 결과 없음, 04 4-2·05
    * {@code notice}). 보낸(SENT) 통지만 바뀌고 그 밖의 상태는 그대로 둔다. 보내기 전 실패는 {@link #markFailed}다. 더 묻지 않으므로 다음
    * 조회 시각을 지운다.

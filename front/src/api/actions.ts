@@ -32,6 +32,7 @@ export type InspectionAction =
   | "request-confirm" // 확인 요청
   | "confirm-all" // 남은 항목 모두 맞아요(하자 기록 없음 확인 포함)
   | "finish-alone" // 상대 없이 혼자 마치기(06 4장 API 표에는 아직 없음)
+  | "lock-alone" // 확인 요청 중 상대 사정으로 혼자 잠그기(POST /api/inspections/{id}/lock-alone, INSP-1g)
 
 // 점검 항목 하나(POST /api/inspection-items/{id}/respond · /supplement, POST /api/corrections)
 export type InspectionItemAction =
