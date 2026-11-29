@@ -39,7 +39,8 @@ import org.springframework.test.web.servlet.ResultActions;
 @ActiveProfiles("test")
 class RoomQueryApiTest {
 
-  private static final String REGION = "9999999993";
+  /** 시·도 이름이 "테스트시"라 앞 두 자리를 따로 쓴다. 앞 두 자리가 같은 테스트 지역은 시·도 이름이 같아야 한다(RegionApiTest). */
+  private static final String REGION = "9599999993";
 
   /** 호실 ID의 시각. 테스트마다 앞으로만 간다. */
   private static final AtomicLong CLOCK = new AtomicLong(System.currentTimeMillis());

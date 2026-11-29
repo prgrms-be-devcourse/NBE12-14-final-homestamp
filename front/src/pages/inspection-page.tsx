@@ -38,6 +38,7 @@ import type {
   Room,
   Settlement,
 } from "@/data/demo"
+import { other } from "@/data/demo"
 import {
   confirmItem,
   respondItem,
@@ -51,7 +52,9 @@ import {
   finishSoloInspection,
   inspectionStatus,
   kindLabel,
-  lockedWithNoDefects,
+  lockedAloneAwaiting,
+  lockedText,
+  lockInspectionAlone,
   sessionOf,
   startInspection,
 } from "@/lib/inspection-rules"
@@ -208,7 +211,9 @@ export function InspectionPage({
                 : "작성 중"
               : i.solo
                 ? "혼자 남긴 기록(상대 확인 없음)"
-                : ackText(i.ack)}
+                : lockedAloneAwaiting(session, i)
+                  ? `${sideName(other(i.author))} 확인 없음`
+                  : ackText(i.ack)}
           </StatusTag>
         </div>
         <small className="rec-meta">
@@ -345,11 +350,7 @@ export function InspectionPage({
                     : `${kindLabel(sessKind)} 점검 · ${session!.author} 기준 기록 · ${moveIn}`}
                 </StatusTag>
                 {inspectionLocked && (
-                  <StatusTag>
-                    {lockedWithNoDefects(session)
-                      ? "점검 완료 · 잠김 · 하자 기록 없음"
-                      : "점검 완료 · 잠김"}
-                  </StatusTag>
+                  <StatusTag>{lockedText(session)}</StatusTag>
                 )}
                 {room.since && (
                   <span className="text-[13px] text-sub">
@@ -485,11 +486,7 @@ export function InspectionPage({
         action={
           inspectionLocked ? (
             <div className="actions">
-              <Status>
-                {lockedWithNoDefects(session)
-                  ? "점검 완료 · 잠김 · 하자 기록 없음"
-                  : "점검 완료 · 잠김"}
-              </Status>
+              <Status>{lockedText(session)}</Status>
               {has("items") && (
                 <Button variant="outline" onClick={() => setMissingOpen(true)}>
                   <Plus />
@@ -545,6 +542,33 @@ export function InspectionPage({
               >
                 혼자 마치기
               </Button>
+            )}
+            {/* 상대 사정으로 혼자 진행할 수 있을 때만 서버가 줘요(06 4-7 lock-alone). 버튼과 안내 한 줄(08 8장 "혼자 진행 가능") */}
+            {has("lock-alone") && (
+              <>
+                <small className="muted">
+                  {/* 상대 없음의 이유 줄은 호실 맨 위에 한 번만 있어요(08 8장 "상대가 아직 없음") */}
+                  기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로
+                  남아요.
+                </small>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    commit(
+                      post(
+                        endpoints.inspectionAction(
+                          inspectionIdIn(room, sessKind),
+                          "lock-alone",
+                        ),
+                      ),
+                      `${kindLabel(sessKind)} 점검 혼자 잠그기 · 단독 기록`,
+                      (d) => lockInspectionAlone(d, roomId, role),
+                    )
+                  }
+                >
+                  혼자 잠그기
+                </Button>
+              </>
             )}
             {session?.soloLocked && (
               <small className="muted">

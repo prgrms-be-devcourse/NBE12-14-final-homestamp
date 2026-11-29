@@ -37,7 +37,7 @@ export interface InspectionDetailBody {
   authorSide: ServerSide
   late: boolean
   lockedAt: string | null
-  lockReason: "ALL_RESOLVED" | "NO_ITEMS" | null
+  lockReason: "ALL_RESOLVED" | "NO_ITEMS" | "SOLO" | null
   createdAt: string
   asOf: string | null
   items: InspectionItemBody[]
@@ -75,6 +75,7 @@ const INSPECTION_ACTIONS: readonly InspectionAction[] = [
   "items",
   "request-confirm",
   "confirm-all",
+  "lock-alone",
 ]
 const ITEM_ACTIONS: readonly InspectionItemAction[] = ["respond", "supplement"]
 const only = <A extends string>(list: readonly A[], names: readonly string[]) =>
