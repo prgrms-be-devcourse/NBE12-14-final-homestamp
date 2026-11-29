@@ -23,6 +23,7 @@ import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.RenotifyWorker;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -92,6 +93,7 @@ class ConnectedRenotifyTest {
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private SmsGateway gateway;
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
+  @Autowired private SmsSendGate sendGate;
 
   private Instant now;
   private UUID room;
@@ -603,6 +605,7 @@ class ConnectedRenotifyTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "disabled");
   }
 
