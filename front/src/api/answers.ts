@@ -51,6 +51,8 @@ export interface AnswerCard {
   answers: readonly Answer[]
   // 점검·여러 칸 고친 기록처럼 카드 안에서 고르지 않고 그 기록 화면을 여는 건(03 1-4 "한 건씩")
   openInRecord?: boolean
+  // [기록 화면에서 고르기]로 열 수리 건. 대상이 진행 기록(바뀐 상황 확인)이면 그 수리 건이고, 진행 기록 ID를 수리 건 ID로 쓰지 않아요(#510)
+  recordId?: string
 }
 
 // 고른 것 하나. 멱등 키는 고를 때 정해 기기에 함께 남겨요(다시 보내도 서버가 같은 요청으로 알아봐요, 06 4-0)

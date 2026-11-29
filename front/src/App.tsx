@@ -1294,6 +1294,12 @@ function HomeStampApp({
                                 c.kind === "PROGRESS_CHECK"
                               )
                                 detail(c.targetId)
+                              // 바뀐 상황 확인의 대상은 진행 기록이라, 서버가 준 상위 수리 건 상세에서 답해요(#510). 없으면 경과로
+                              else if (
+                                c.kind === "SITUATION_CHECK" &&
+                                c.recordId
+                              )
+                                detail(c.recordId)
                               else if (c.kind === "INSPECTION_CONFIRM")
                                 go("inspection")
                               else go("timeline")

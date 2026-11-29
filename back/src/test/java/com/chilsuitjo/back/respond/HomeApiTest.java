@@ -77,6 +77,8 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].kind").value("DEFECT_CONFIRM"))
         .andExpect(jsonPath("$.toAnswer[0].target.kind").value("REPAIR_CASE"))
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(caseId.toString()))
+        // 대상이 진행 기록이 아니면 상위 기록은 없다
+        .andExpect(jsonPath("$.toAnswer[0].parent").value(org.hamcrest.Matchers.nullValue()))
         .andExpect(jsonPath("$.toAnswer[0].status").value("WAITING"))
         .andExpect(jsonPath("$.toAnswer[0].openedAt").exists())
         .andExpect(jsonPath("$.stale", hasSize(0)))
@@ -84,6 +86,40 @@ class HomeApiTest {
         // 2단계 칸은 내보내지 않는다(null도 빈 배열도 아님)
         .andExpect(jsonPath("$.moneyLeft").doesNotExist());
     home(tenant).andExpect(jsonPath("$.toAnswer", hasSize(0)));
+  }
+
+  @Test
+  void 바뀐_상황_확인은_대상이_진행_기록이고_상위_수리_건을_함께_준다() throws Exception {
+    UUID caseId = register();
+    mvc.perform(
+            post("/api/repair-cases/{id}/respond", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "ack-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    act(caseId, tenant, "start").andExpect(status().isOk());
+    String note =
+        mvc.perform(
+                post("/api/repair-cases/{id}/progress-notes", caseId)
+                    .with(loginAs(tenant))
+                    .header("Idempotency-Key", "note-" + UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"text\":\"배관을 바꿨어요\",\"asksCheck\":true}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString()
+            .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+
+    // 진행 기록 ID는 그대로 대상이고(답은 이 ID로), 화면이 갈 곳은 상위 수리 건이다(#510)
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].kind").value("SITUATION_CHECK"))
+        .andExpect(jsonPath("$.toAnswer[0].target.kind").value("PROGRESS_NOTE"))
+        .andExpect(jsonPath("$.toAnswer[0].target.id").value(note))
+        .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
   }
 
   @Test
