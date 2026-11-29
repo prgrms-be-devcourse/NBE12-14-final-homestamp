@@ -121,11 +121,12 @@
 | 수리비 부담안 동의·이견 | `proposalId`, `counterpart_token` | - |
 
 - 금액이 있는 제안은 줄 금액의 합이 **확인된 지불 합계**(상대가 맞아요를 누른 지불의 금액 합, 받는 사람이 `COUNTERPART`인 지불은 뺌)와 같아야 한다. 다르면 422 `SUM_MISMATCH`다. 그래서 맞아요 전에 제안을 보내면 `SUM_MISMATCH`, 맞아요 뒤에 보내면 201이다. 예시 본문은 지불 82,000원 기준이다
-- 같은 수리 건에 방향·금액이 같은 지불을 다시 기록하면 409 `DUPLICATE_PAYMENT`이고 `duplicateOf`에 먼저 남은 기록 ID가 온다
-  - 내가 남긴 기록과 낸 날짜가 앞뒤 30일 안이면 `similar: true`다. 본문에 `"similarConfirmed": true`를 더하면 남는다(MONEY-1c)
-  - 상대가 남겼고 내가 아직 맞아요를 누르지 않은 기록이면 `similar: false`이고 `similarConfirmed`로도 넘길 수 없다(MONEY-1a)
-  - 다시 시험하려면 `amount`나 방향(`payer`·`payee`)을 바꾸거나 하자를 새로 등록한다
-- 지불 응답은 기록한 측의 상대만 한다. 같은 토큰으로 보내면 403 `NOT_COUNTERPART_SIDE`다. 맞아요는 되돌릴 수 없어서, 이견을 시험하려면 지불을 새로 기록한다
+- 같은 수리 건에 방향·금액이 같은 지불이 있으면 409 `DUPLICATE_PAYMENT`가 될 수 있고, `duplicateOf`에 먼저 남은 기록 ID가 온다
+  - 상대가 남겼고 내가 아직 맞아요를 누르지 않은 기록이면 날짜와 상관없이 `similar: false`이고 `similarConfirmed`로도 넘길 수 없다(MONEY-1a)
+  - 그 밖에 낸 날짜가 앞뒤 30일 안인 기록(내가 남긴 것, 또는 상대가 남겨 맞아요를 누른 것)이 있으면 `similar: true`다. 본문에 `"similarConfirmed": true`를 더하면 남는다(MONEY-1c)
+  - 30일보다 멀면 그대로 201로 남는다
+  - 다시 시험하려면 `amount`나 방향(`payer`·`payee`)을 바꾸거나, `"similarConfirmed": true`를 더하거나, 하자를 새로 등록한다
+- 지불 응답은 기록한 측의 상대만 한다. 같은 토큰으로 보내면 403 `NOT_COUNTERPART_SIDE`다. 맞아요는 되돌릴 수 없어서, 이견을 시험하려면 지불을 새로 기록한다(같은 금액·날짜면 `DUPLICATE_PAYMENT`이니 `amount`를 바꾸거나 `"similarConfirmed": true`를 더한다)
 - **수리 건 상세**의 `money.status`로 제안 뒤 `PENDING`, 동의 뒤 `AGREED`, 이견 뒤 `DISPUTE`를 볼 수 있다
 
 ## 사진 (06 photo)
