@@ -43,8 +43,8 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
   Optional<String> lockPasswordHashForShare(@Param("id") UUID id);
 
   /**
-   * 활동 중인 회원이면 그 행을 공유 잠금하고 ID를 돌려준다({@code FOR SHARE}). 탈퇴의 쓰기 잠금({@link #lockById})과 서로 기다린다.
-   * 탈퇴했거나 없으면 비어 있다(연결, #424).
+   * 활동 중인 회원이면 그 행을 공유 잠금하고 ID를 돌려준다({@code FOR SHARE}). 탈퇴의 쓰기 잠금과 서로 기다린다. 탈퇴했거나 없으면 비어 있다(#424,
+   * #432와 같은 이름·모양·SQL).
    */
   @Query(
       value = "SELECT id FROM state.member WHERE id = :id AND status = 'ACTIVE' FOR SHARE",

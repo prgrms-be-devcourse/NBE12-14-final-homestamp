@@ -47,6 +47,12 @@ public class SecurityConfig {
   /** 배포 스크립트가 앱이 떴는지 확인한다(04 블루/그린 전환). */
   private static final String[] HEALTH = {"/actuator/health", "/actuator/health/**"};
 
+  /** 로컬 모니터링에서 Prometheus가 지표를 가져가는 프로필(#488). {@code prod}가 함께 켜지면 열지 않는다. */
+  static final String MONITORING_PROFILES = "monitoring & !prod";
+
+  /** Prometheus 수집 주소. 관리 포트(127.0.0.1:9091)에서만 노출된다(application.yml monitoring 프로필). */
+  private static final String PROMETHEUS = "/actuator/prometheus";
+
   /** springdoc 주소(04 API 문서). springdoc 자체도 local·test에서만 켜진다. */
   private static final String[] API_DOCS = {
     "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**"
@@ -68,6 +74,7 @@ public class SecurityConfig {
               + "를 넣어야 켜진다");
     }
     boolean devProfile = environment.acceptsProfiles(Profiles.of(DEV_PROFILES));
+    boolean monitoringProfile = environment.acceptsProfiles(Profiles.of(MONITORING_PROFILES));
 
     http.csrf(AbstractHttpConfigurer::disable)
         .formLogin(AbstractHttpConfigurer::disable)
@@ -83,6 +90,9 @@ public class SecurityConfig {
           auth.requestMatchers(HttpMethod.GET, HEALTH).permitAll();
           if (devProfile) {
             auth.requestMatchers(HttpMethod.GET, API_DOCS).permitAll();
+          }
+          if (monitoringProfile) {
+            auth.requestMatchers(HttpMethod.GET, PROMETHEUS).permitAll();
           }
           auth.anyRequest().authenticated();
         });

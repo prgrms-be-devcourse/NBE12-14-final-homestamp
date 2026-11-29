@@ -1,0 +1,42 @@
+# 로컬 모니터링(#488, docs/rules/04 11장). 내 PC에서 띄운 앱(local,monitoring 프로필)의 지표를 본다.
+# 운영 서버·모니터링 EC2용이 아니다. 실행: docker compose -f infra/monitoring/local/compose.yaml up -d (docs/setup.md 7장)
+name: homestamp-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      # 로컬 측정용이라 오래 두지 않는다(04 11장 운영 보관 15일과 별개)
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Linux Docker에서도 host.docker.internal로 내 PC의 앱에 닿게 한다(Docker Desktop은 원래 된다)
+      - "host.docker.internal:host-gateway"
+    ports:
+      # 127.0.0.1: 내 PC 안에서만 연다
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    depends_on:
+      - prometheus
+    environment:
+      # 로컬 전용이라 로그인 없이 보기만 한다(공개 저장소에 비밀번호를 두지 않으려고). 바깥에는 열지 않는다
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  prometheus-data:
+  grafana-data:

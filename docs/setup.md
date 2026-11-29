@@ -122,6 +122,20 @@ npm run dev                # http://localhost:5173, /api는 백엔드(8080)로 �
     - `@SpringBootTest` + `@ActiveProfiles("test")`에서는 그대로 쓴다.
     - `@WebMvcTest`에서는 `AccessTokenConfig`와 `ClockConfig`를 `@Import`해야 한다.
   - 리프레시 쿠키는 주지 않는다. 재발급까지 확인하려면 위 로그인 API를 쓴다.
+- **지표는 `monitoring` 프로필을 더했을 때만 본다(로컬 전용, #488).** 평소 `bootRun`에서는 꺼져 있다. 운영 서버에는 연결되지 않는다(`docs/rules/04` 11장).
+  ```
+  # 1. 백엔드를 monitoring 프로필과 함께 띄운다 → 지표: http://127.0.0.1:9091/actuator/prometheus
+  cd back
+  SPRING_PROFILES_ACTIVE=local,monitoring ./gradlew bootRun     # PowerShell: $env:SPRING_PROFILES_ACTIVE="local,monitoring"; ./gradlew bootRun
+
+  # 2. Prometheus·Grafana (저장소 루트에서, 다른 터미널)
+  docker compose -f infra/monitoring/local/compose.yaml up -d
+  # Grafana http://localhost:3000 → HomeStamp 폴더의 "HomeStamp 로컬 앱" 대시보드 (로그인 없음)
+  # Prometheus http://localhost:9090 → Status > Targets에서 homestamp-app이 UP인지 확인
+  docker compose -f infra/monitoring/local/compose.yaml down          # 끄기(-v를 붙이면 쌓인 지표까지 지움)
+  ```
+  - Actuator는 관리 포트 `127.0.0.1:9091`에만 열리고 `health`·`prometheus`만 노출한다. 이 프로필에서는 `/actuator/health`도 9091로 옮겨 가 앱 포트(8080)에는 Actuator가 없다(평소 `local`은 지금처럼 8080). `prod`가 함께 켜지면 이 설정과 `/actuator/prometheus` 공개는 쓰지 않는다.
+  - 대시보드는 `infra/monitoring/local/grafana/dashboards/`의 JSON이다. 화면에서 고친 것은 저장되지 않으니, 바꾸려면 JSON을 내보내 그 폴더에 커밋한다.
 - **테이블은 Flyway가 만든다.** 앱이 뜰 때 `back/src/main/resources/db/migration`의 V 파일을 차례로 적용한다(`state`·`record`·`log` 스키마). 브랜치를 바꿔 V 파일이 달라지면 로컬 DB와 어긋날 수 있으니, 그때는 `cd back && docker compose down -v`로 지우고 다시 띄운다(되돌릴 수 없음).
 
 ## 문제가 생기면
