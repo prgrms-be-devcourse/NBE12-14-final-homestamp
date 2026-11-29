@@ -106,7 +106,8 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * 대기이면 기다리는 안이 있다").
    *
    * <p>금액이 바뀌어 풀린 합의는 이렇게 되살릴 수 없다(기다리는 안과 달리 뒤 행동에서 알 수 없음). 그래서 다시 쌓으면 새 합의가 생길 때까지 합의로 보인다(알려진
-   * 한계, decisions 2026-11-29).
+   * 한계, decisions 2026-11-29). 닫힌 기다리던 안도 뒤에 새 제안이 없으면 닫혔다는 단서가 없어, 합의가 없던 건은 미정이 아니라 합의 대기로
+   * 보인다(알려진 한계, #484 리뷰).
    *
    * @param now 지금까지 쌓은 상태
    * @param replacesId 적용할 제안 행의 {@code replaces_id}. 바꾸기면 바꾼 안, 새 제안이면 null
