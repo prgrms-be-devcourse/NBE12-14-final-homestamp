@@ -83,7 +83,7 @@ class NoticeOutboxCancelTest {
   @Test
   void 다시_시도_대기_중인_문자_줄도_취소되고_시도_횟수와_다음_시각은_그대로다() {
     Outbox row = Outbox.sms(UUID.randomUUID(), NOW, NOW);
-    row.markSending();
+    row.markSending(Instant.now());
     Instant next = NOW.plusSeconds(60);
     row.retryAt(next);
 
@@ -100,7 +100,7 @@ class NoticeOutboxCancelTest {
       names = {"SENDING", "DONE", "FAILED"})
   void 대기_중이_아닌_문자_줄은_취소하지_않는다(OutboxStatus status) {
     Outbox row = Outbox.sms(UUID.randomUUID(), NOW, NOW);
-    row.markSending();
+    row.markSending(Instant.now());
     switch (status) {
       case DONE -> row.markDone();
       case FAILED -> row.markFailed();
@@ -116,7 +116,7 @@ class NoticeOutboxCancelTest {
   @Test
   void 작업자가_가져간_줄은_보내기_전_취소로만_취소되고_시도_횟수는_그대로다() {
     Outbox row = Outbox.sms(UUID.randomUUID(), NOW, NOW);
-    row.markSending();
+    row.markSending(Instant.now());
 
     assertThat(row.markCancelledBeforeSend()).isTrue();
 
