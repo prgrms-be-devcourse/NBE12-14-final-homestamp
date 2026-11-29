@@ -112,7 +112,12 @@ export const endpoints = {
   inspectionAction: (
     iid: string,
     action:
-      "items" | "part-photos" | "request-confirm" | "confirm-all" | "finish",
+      | "items"
+      | "part-photos"
+      | "request-confirm"
+      | "confirm-all"
+      | "lock-alone"
+      | "finish",
   ) => `/api/inspections/${id(iid)}/${action}`,
   inspectionItemAction: (itemId: string, action: "respond" | "supplement") =>
     `/api/inspection-items/${id(itemId)}/${action}`,

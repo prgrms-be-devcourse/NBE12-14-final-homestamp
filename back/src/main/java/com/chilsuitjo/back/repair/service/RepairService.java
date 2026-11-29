@@ -236,7 +236,12 @@ public class RepairService {
         memberId,
         idempotencyKey,
         new AgendaRef(AgendaKind.REPAIR_BURDEN, repairCaseId),
-        new ProposalCommand(request.lines(), request.isNoCost(), false, request.reason()));
+        new ProposalCommand(
+            request.lines(),
+            request.isNoCost(),
+            false,
+            request.reason(),
+            request.seenProposalId()));
   }
 
   /**
