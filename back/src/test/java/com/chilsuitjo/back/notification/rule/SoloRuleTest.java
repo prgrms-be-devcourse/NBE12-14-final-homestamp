@@ -70,9 +70,9 @@ class SoloRuleTest {
   @ParameterizedTest
   @EnumSource(
       value = PartyPresence.class,
-      names = {"REJECTED", "WITHDRAWN"})
-  void 상대가_거절_탈퇴이면_정산_끝내기도_바로_열지_않는다(PartyPresence presence) {
-    // 거절은 #421 조건 5(정산 끝내기는 따로), 탈퇴는 접근 차단(KEEP-4) 전이라 그대로다
+      names = {"REJECTED"})
+  void 상대가_거절이면_정산_끝내기도_바로_열지_않는다(PartyPresence presence) {
+    // 거절은 #421 조건 5(정산 끝내기는 따로). 탈퇴는 다섯 종류 모두 연다(아래, #432 (가))
     assertThat(SoloRule.direct(parties(seat(presence, null)), RequestKind.SETTLE_FINISH))
         .isEqualTo(SoloCheck.notYet(null));
   }
@@ -151,7 +151,6 @@ class SoloRuleTest {
         .isEqualTo(SoloCheck.notYet(null));
   }
 
-  @Test
   @ParameterizedTest
   @EnumSource(
       value = RequestKind.class,
