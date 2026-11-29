@@ -70,6 +70,7 @@ public class JpaNoticeStatusQuery implements NoticeStatusQuery {
 
   private static NoticeStep step(Notice n) {
     return new NoticeStep(
+        n.getId(),
         n.getKind(),
         n.getChannel(),
         n.getStatus(),
@@ -77,6 +78,8 @@ public class JpaNoticeStatusQuery implements NoticeStatusQuery {
         n.getSentAt(),
         n.getDeliveredAt(),
         n.getViewedAt(),
-        n.getFailedAt());
+        n.getFailedAt(),
+        n.getCancelledAt(),
+        n.isDeferred());
   }
 }

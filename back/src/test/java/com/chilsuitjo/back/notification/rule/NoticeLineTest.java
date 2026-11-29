@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chilsuitjo.back.notification.dto.NoticeStep;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /** 보낸 측 통지 상태 한 줄(03 K "보낸 사람에게", 06 NOTI-4a). */
@@ -94,15 +95,54 @@ class NoticeLineTest {
     assertThat(NoticeLine.renotified(history)).isTrue();
   }
 
+  @Test
+  void 밤이나_한도로_미룬_문자는_내일_아침에_보낼게요이고_보낸_뒤에는_그_줄이_아니다() {
+    assertThat(NoticeLine.of(List.of(deferredSms()))).isEqualTo(NoticeLine.DEFERRED);
+    assertThat(NoticeLine.of(List.of(sms(NoticeStatus.REQUESTED)))).isEqualTo(NoticeLine.SOON);
+    // 미룬 문자 옆에 아직 열지 않은 서비스 안 알림이 있어도 줄은 문자 쪽이다
+    assertThat(NoticeLine.of(List.of(inApp(NoticeStatus.REQUESTED), deferredSms())))
+        .isEqualTo(NoticeLine.DEFERRED);
+    // 회원이 알림을 열었으면 미뤘어도 열어 봤어요다
+    assertThat(NoticeLine.of(List.of(inApp(NoticeStatus.VIEWED), deferredSms())))
+        .isEqualTo(NoticeLine.VIEWED);
+  }
+
   private static NoticeStep sms(NoticeStatus status) {
     return step(NoticeKind.REQUEST, status);
   }
 
   private static NoticeStep inApp(NoticeStatus status) {
-    return new NoticeStep(NoticeKind.REQUEST, NoticeChannel.IN_APP, status, T, null, T, null, null);
+    return new NoticeStep(
+        UUID.randomUUID(),
+        NoticeKind.REQUEST,
+        NoticeChannel.IN_APP,
+        status,
+        T,
+        null,
+        T,
+        null,
+        null,
+        null,
+        false);
   }
 
   private static NoticeStep step(NoticeKind kind, NoticeStatus status) {
-    return new NoticeStep(kind, NoticeChannel.SMS, status, T, null, null, null, null);
+    return new NoticeStep(
+        UUID.randomUUID(), kind, NoticeChannel.SMS, status, T, null, null, null, null, null, false);
+  }
+
+  private static NoticeStep deferredSms() {
+    return new NoticeStep(
+        UUID.randomUUID(),
+        NoticeKind.REQUEST,
+        NoticeChannel.SMS,
+        NoticeStatus.REQUESTED,
+        T,
+        null,
+        null,
+        null,
+        null,
+        null,
+        true);
   }
 }

@@ -7,13 +7,14 @@ import java.util.List;
  * 보낸 측이 보는 통지 상태 한 줄(03 K "보낸 사람에게", 06 NOTI-4a). 화면 문구는 화면이 정하고 여기는 어느 줄인지만 정한다. "발송 성공"이라는 줄은
  * 없다(받았다는 오해).
  *
- * <p>"내일 아침에 보낼게요"(밤·한도로 미룸)는 아직 없다. 미루기는 아웃박스 작업자가 하고({@code SmsSendGate}) 통지 {@code
- * scheduled_for}에 보낼 시각만 적어서, 지금 발송 요청됨은 모두 {@link #SOON}이다. 이 줄을 더하면 보낸 측 응답 계약(06 NOTI-4a)이 바뀌어
- * 화면 쪽과 함께 정한다.
+ * <p>발송 요청됨은 둘로 나뉜다: 밤·한도로 미뤘으면 {@link #DEFERRED}("내일 아침에 보낼게요"), 아니면 {@link #SOON}. 미룬 이유와 시각은 말하지
+ * 않는다(03 K). 어느 줄이든 남은 시간은 보이지 않는다: 기다림은 전달·열람 뒤에야 시작한다(06 NOTI-4b).
  */
 public enum NoticeLine {
-  /** 곧 보낼게요(발송 요청됨). */
+  /** 곧 보낼게요(발송 요청됨, 모으는 중 포함). */
   SOON,
+  /** 내일 아침에 보낼게요(발송 요청됨인데 밤 보류·한도로 미룸, 06 NOTI-4b). */
+  DEFERRED,
   /** 보냈어요 · 받았는지 확인 중. 남은 시간 없이 "받으면 그때부터 72시간을 세요". */
   SENT,
   /** 받았어요(이때부터 남은 시간). */
@@ -36,7 +37,8 @@ public enum NoticeLine {
     }
     return switch (last.status()) {
       case VIEWED -> VIEWED;
-      case REQUESTED -> last.channel() == NoticeChannel.IN_APP ? IN_APP : SOON;
+      case REQUESTED ->
+          last.channel() == NoticeChannel.IN_APP ? IN_APP : last.deferred() ? DEFERRED : SOON;
       case SENT -> last.channel() == NoticeChannel.IN_APP ? IN_APP : SENT;
       case DELIVERED -> last.channel() == NoticeChannel.IN_APP ? IN_APP : DELIVERED;
       case FAILED -> FAILED;

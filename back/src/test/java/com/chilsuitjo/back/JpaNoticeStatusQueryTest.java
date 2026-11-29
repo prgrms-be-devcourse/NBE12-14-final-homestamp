@@ -86,6 +86,52 @@ class JpaNoticeStatusQueryTest extends SchemaTestSupport {
   }
 
   @Test
+  void 미룬_문자는_내일_아침에_보낼게요이고_이력에는_미룬_사실만_있고_취소는_취소_시각과_함께_남는다() {
+    UUID room = room();
+    UUID party = party(room);
+    UUID request = request(room, "DEFECT_CONFIRM", repair(room), "WAITING", "TENANT", T1);
+    UUID cancelled = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO notice (id, room_record_id, response_request_id, recipient_party_id, kind,
+          channel, status, scheduled_for, cancelled_at, created_at, version)
+        VALUES (?, ?, ?, ?, 'REQUEST', 'SMS', 'CANCELLED', ?, ?, ?, 0)
+        """,
+        cancelled,
+        room,
+        request,
+        party,
+        Timestamp.from(T1),
+        Timestamp.from(T1.plusSeconds(30)),
+        Timestamp.from(T1));
+    UUID deferred = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO notice (id, room_record_id, response_request_id, recipient_party_id, kind,
+          channel, status, scheduled_for, created_at, version)
+        VALUES (?, ?, ?, ?, 'REQUEST', 'SMS', 'REQUESTED', ?, ?, 0)
+        """,
+        deferred,
+        room,
+        request,
+        party,
+        Timestamp.from(T2.plusSeconds(9 * 3600)),
+        Timestamp.from(T2));
+
+    SentRequest only = query.sentBy(room, PartySide.TENANT).getFirst();
+
+    assertThat(only.line()).isEqualTo(NoticeLine.DEFERRED);
+    assertThat(only.history())
+        .extracting(
+            NoticeStep::noticeId, NoticeStep::status, NoticeStep::cancelledAt, NoticeStep::deferred)
+        .containsExactly(
+            tuple(cancelled, NoticeStatus.CANCELLED, T1.plusSeconds(30), false),
+            tuple(deferred, NoticeStatus.REQUESTED, null, true));
+    // 기다림은 닿은 뒤에야 시작한다: 미룬 동안 남은 시간의 근거(기한)가 없다(NOTI-4b)
+    assertThat(only.request().dueAt()).isNull();
+  }
+
+  @Test
   void 받는_쪽은_상대가_보낸_요청의_통지를_보지_않는다() {
     UUID room = room();
     UUID party = party(room);
