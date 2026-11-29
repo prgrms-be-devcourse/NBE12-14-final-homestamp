@@ -349,7 +349,7 @@ export function InspectionPage({
                     : `${kindLabel(sessKind)} 점검 · ${session!.author} 기준 기록 · ${moveIn}`}
                 </StatusTag>
                 {inspectionLocked && (
-                  <StatusTag>{lockedText(session, role)}</StatusTag>
+                  <StatusTag>{lockedText(session)}</StatusTag>
                 )}
                 {room.since && (
                   <span className="text-[13px] text-sub">
@@ -485,7 +485,7 @@ export function InspectionPage({
         action={
           inspectionLocked ? (
             <div className="actions">
-              <Status>{lockedText(session, role)}</Status>
+              <Status>{lockedText(session)}</Status>
               {has("items") && (
                 <Button variant="outline" onClick={() => setMissingOpen(true)}>
                   <Plus />
