@@ -71,6 +71,13 @@ public class Notice {
   @Column(name = "failed_at")
   private Instant failedAt;
 
+  /**
+   * 보내기 전에 취소한 시각(Q9, V21). {@link #markCancelled}가 실제로 바꿀 때 한 번만 적는다. 이 칸 전에 취소된 행은 비어 있다(시각을 만들지
+   * 않음).
+   */
+  @Column(name = "cancelled_at")
+  private Instant cancelledAt;
+
   /** 솔라피 messageId. 결과 모름이면 비어 있고 전달 결과 조회가 묶음 ID로 찾는다. */
   @Column(name = "provider_message_id")
   private String providerMessageId;
@@ -180,14 +187,31 @@ public class Notice {
    * 바뀌었는지를 돌려준다.
    *
    * <p>문자 줄({@link Outbox#markCancelled})이 실제로 취소된 경우에만 같은 트랜잭션에서 함께 부른다. 취소는 전달이 아니므로 전달·열람 시각을
-   * 채우지 않고, 응답 요청의 {@code first_notified_at}도 건드리지 않는다. 취소 시각·이유는 원인 행동 기록이 원본이라 칸을 두지 않는다.
+   * 채우지 않고, 응답 요청의 {@code first_notified_at}도 건드리지 않는다. 취소 시각은 이번에 바꿀 때만 적고(Q9), 이미 끝난 통지에 다시 불러도
+   * 바뀌지 않는다. 취소 이유는 원인 행동 기록(번호 고치기)과 {@code link.invalidated_at}이 원본이라 칸을 두지 않는다.
+   *
+   * @param at 취소한 서버 시각(번호 고치기는 그 요청의 행동 시각, 작업자는 그때의 시각)
    */
-  public boolean markCancelled() {
+  public boolean markCancelled(Instant at) {
+    Objects.requireNonNull(at, "at");
     if (status != NoticeStatus.REQUESTED) {
       return false;
     }
     this.status = NoticeStatus.CANCELLED;
+    this.cancelledAt = at;
     return true;
+  }
+
+  /**
+   * 밤 보류·한도로 보낼 시각을 미뤘나(06 NOTI-4b "내일 아침에 보낼게요"). 발송 요청됨 문자 통지만 본다. 문자 통지는 만들 때 보낼 예정 시각이 만든 시각과
+   * 같고 미루기({@link #deferTo})만 그것을 뒤로 옮긴다. 미룬 시각이 지나 보내는 중(다시 시도 포함)이어도 보내기 전까지는 미룸이다. 업체 실패 뒤 다시
+   * 시도하다 밤·한도에 걸린 문자는 기준을 옮기지 않아(작업자 {@code hold}) 미룸이 아니다. 문자 모으기가 보낼 예정 시각을 옮기게 되면 이 판정을 다시 본다.
+   */
+  public boolean isDeferred() {
+    return status == NoticeStatus.REQUESTED
+        && channel == NoticeChannel.SMS
+        && scheduledFor != null
+        && scheduledFor.isAfter(createdAt);
   }
 
   /**

@@ -22,7 +22,7 @@ class NoticeOutboxCancelTest {
   void 발송_요청된_통지는_취소된다() {
     Notice notice = notice();
 
-    assertThat(notice.markCancelled()).isTrue();
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"))).isTrue();
 
     assertThat(notice.getStatus()).isEqualTo(NoticeStatus.CANCELLED);
     assertThat(notice.getSentAt()).isNull();
@@ -39,25 +39,28 @@ class NoticeOutboxCancelTest {
     Notice notice = notice();
     ReflectionTestUtils.setField(notice, "status", status);
 
-    assertThat(notice.markCancelled()).isFalse();
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"))).isFalse();
 
     assertThat(notice.getStatus()).isEqualTo(status);
+    assertThat(notice.getCancelledAt()).isNull();
   }
 
   @Test
   void 이미_취소된_통지를_다시_취소해도_바뀌지_않는다() {
     Notice notice = notice();
-    notice.markCancelled();
+    notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"));
 
-    assertThat(notice.markCancelled()).isFalse();
+    // 다시 불러도 처음 취소 시각이 그대로다(Q9)
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T02:00:00Z"))).isFalse();
 
     assertThat(notice.getStatus()).isEqualTo(NoticeStatus.CANCELLED);
+    assertThat(notice.getCancelledAt()).isEqualTo(java.time.Instant.parse("2026-11-30T01:00:00Z"));
   }
 
   @Test
   void 취소된_통지는_뒤늦은_발송_결과로_바뀌지_않는다() {
     Notice notice = notice();
-    notice.markCancelled();
+    notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"));
 
     notice.markSent("provider-1", NOW, NOW.plusSeconds(60), NOW.plusSeconds(3 * 24 * 3600));
     notice.markFailed(NOW);
@@ -157,5 +160,27 @@ class NoticeOutboxCancelTest {
         NoticeChannel.SMS,
         NOW,
         NOW);
+  }
+
+  @Test
+  void 미룬_문자만_미룸이고_서비스_안_알림이나_보낸_뒤나_예정_시각이_없으면_아니다() {
+    Notice sms = notice();
+    assertThat(sms.isDeferred()).isFalse(); // 만들 때 보낼 예정 시각 = 만든 시각
+    sms.deferTo(sms.getCreatedAt().plusSeconds(3600));
+    assertThat(sms.isDeferred()).isTrue();
+    sms.markSent("p", NOW, NOW.plusSeconds(60), NOW.plusSeconds(3 * 24 * 3600));
+    assertThat(sms.isDeferred()).isFalse();
+
+    Notice inApp =
+        new Notice(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            null,
+            UUID.randomUUID(),
+            com.chilsuitjo.back.notification.rule.NoticeKind.REQUEST,
+            com.chilsuitjo.back.notification.rule.NoticeChannel.IN_APP,
+            null,
+            NOW);
+    assertThat(inApp.isDeferred()).isFalse();
   }
 }

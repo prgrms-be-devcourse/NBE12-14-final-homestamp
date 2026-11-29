@@ -108,12 +108,29 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
             // V11(#124) 전달 확인 기한·조회 보호 제약. 이름이 달라 상태 CHECK와 겹치지 않는다
             "ck_notice_delivery_check_due",
             "ck_notice_delivery_poll_lease",
+            // V21(Q9) 취소 시각은 취소한 통지에만
+            "ck_notice_cancelled_at",
             "notice_channel_check",
             "notice_kind_check",
             "notice_status_check",
             "outbox_attempts_check",
             "outbox_kind_check",
             "outbox_status_check");
+  }
+
+  @Test
+  void 취소하지_않은_통지에는_취소_시각을_넣을_수_없다() {
+    UUID room = room();
+    Instant now = Instant.parse("2026-11-30T01:00:00Z");
+    Notice notice =
+        notices.save(
+            new Notice(
+                room, null, null, party(room), NoticeKind.INVITE, NoticeChannel.SMS, now, now));
+    notices.flush();
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            jdbc.update(
+                "UPDATE state.notice SET cancelled_at = now() WHERE id = ?", notice.getId()))
+        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
   }
 
   @Test
@@ -127,7 +144,7 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
     Outbox row = outbox.save(Outbox.sms(notice.getId(), now, now));
 
     assertThat(row.markCancelled()).isTrue();
-    assertThat(notice.markCancelled()).isTrue();
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"))).isTrue();
     entityManager.flush();
 
     assertThat(status("notice", notice.getId())).isEqualTo("CANCELLED");
