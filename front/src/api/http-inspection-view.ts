@@ -37,7 +37,7 @@ export interface InspectionDetailBody {
   authorSide: ServerSide
   late: boolean
   lockedAt: string | null
-  lockReason: "ALL_RESOLVED" | "NO_ITEMS" | null
+  lockReason: "ALL_RESOLVED" | "NO_ITEMS" | "SOLO" | null
   createdAt: string
   asOf: string | null
   items: InspectionItemBody[]

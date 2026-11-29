@@ -27,6 +27,8 @@ const isTermsRequired = (e: ApiError) =>
 export type RequestOptions = {
   body?: unknown
   idempotent?: boolean
+  // 정해 둔 Idempotency-Key. 화면을 닫았다 다시 보내도 같은 요청으로 알아보게 할 때(확인 카드, 06 4-0). 없으면 요청마다 새로 만들어요
+  idempotencyKey?: string
   signal?: AbortSignal
 }
 const networkError = () =>
@@ -66,7 +68,7 @@ export function createHttpClient({
     if (opts.body !== undefined) headers["Content-Type"] = "application/json"
     // 다시 보낼 때도 처음 요청과 같은 키를 써요(서버가 같은 요청으로 알아보게)
     if (method === "POST" && opts.idempotent !== false)
-      headers["Idempotency-Key"] = crypto.randomUUID()
+      headers["Idempotency-Key"] = opts.idempotencyKey ?? crypto.randomUUID()
     const body = opts.body === undefined ? undefined : JSON.stringify(opts.body)
     const send = async (token: string | undefined) => {
       try {
