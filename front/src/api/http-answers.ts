@@ -51,15 +51,18 @@ export const cardFromHome = (
   b: HomeToAnswerBody,
   roomNames: ReadonlyMap<string, string>,
 ): AnswerCard => ({
-  // 1단계 줄에는 응답 요청 ID가 없어요. 한 대상에 같은 종류의 열린 요청은 하나라 종류와 대상으로 카드를 구분해요
-  requestId: `${b.kind}:${b.target.kind}:${b.target.id}`,
+  // 1단계 줄에는 응답 요청 ID가 없어요. 종류·대상·열린 시각으로 카드를 구분해요(기다림과 미확인이 같은 대상에 함께 있어도 겹치지 않게)
+  requestId: `${b.kind}:${b.target.kind}:${b.target.id}:${b.openedAt}`,
   kind: b.kind,
   targetId: b.target.id,
   roomId: b.roomRecordId,
   roomName: roomNames.get(b.roomRecordId),
   title: KIND_TITLE[b.kind] ?? "확인할 일",
+  // 미확인이어도 정산을 마치기 전까지는 늦게 답할 수 있어요(03 1-1). 탓하는 말 없이 사실만 보여요
   detail:
-    b.status === "UNCONFIRMED" ? "72시간 동안 답하지 않았어요" : undefined,
+    b.status === "UNCONFIRMED"
+      ? "확인 기한이 지났어요. 지금도 답할 수 있어요"
+      : undefined,
   openedAt: b.openedAt,
   // "먼저 보면 좋아요"는 서버의 혼자 진행 판단이 필요해 1단계에서는 보이지 않아요
   first: false,
