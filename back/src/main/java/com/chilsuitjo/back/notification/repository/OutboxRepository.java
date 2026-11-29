@@ -91,9 +91,9 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       @Param("createdAt") Instant createdAt);
 
   /**
-   * 확인할 시각이 지난 고아 파일 확인 줄을 잠가 가져온다(OPS-2, 04 5-1). {@code SKIP LOCKED}라서 확인 작업 둘이 같은 줄을 가져가지 않는다.
-   * 같은 사진의 재등록({@link #upsertOrphanCheck}·{@link #deleteByKindAndDedupeKeys})은 잡힌 줄을 기다린다. 트랜잭션
-   * 안에서만 부른다.
+   * 확인할 시각이 지난 고아 파일 확인 줄과, 가져간 시각이 {@code staleBefore} 이전인 지우는 중({@code SENDING}) 줄을 잠가
+   * 가져온다(OPS-2, 04 5-1). {@code SKIP LOCKED}라서 확인 작업 둘이 같은 줄을 가져가지 않는다. 같은 사진의 재등록({@link
+   * #upsertOrphanCheck}·{@link #deleteByKindAndDedupeKeys})은 잡힌 줄을 기다린다. 트랜잭션 안에서만 부른다.
    */
   @Query(
       value =

@@ -281,6 +281,24 @@ class OrphanCheckOutboxTest {
   }
 
   @Test
+  void 가져간_시각에_나노초가_있어도_지운_뒤_끝낼_수_있고_그_사이_다시_등록되면_가져가지_않는다() {
+    PhotoFiles file = files("l");
+    checks.schedule(List.of(file), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    // 실제 서버 시계는 나노초를 줄 수 있다. DB는 마이크로초까지다
+    DueCheck claimed =
+        transaction.execute(
+            status -> checks.claim(one(file), NOW.plusNanos(123_456_789)).orElseThrow());
+    assertThat(done(claimed)).isTrue();
+
+    PhotoFiles other = files("m");
+    checks.schedule(List.of(other), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    DueCheck taken = transaction.execute(status -> one(other));
+    checks.schedule(List.of(other), NOW, NOW.plusSeconds(3600));
+    assertThat(transaction.execute(status -> checks.claim(taken, NOW))).isEmpty();
+    assertThat(status(other)).isEqualTo("PENDING");
+  }
+
+  @Test
   void 키가_어긋나거나_망가진_줄은_꺼내지_않고_트랜잭션_밖이나_잘못된_수는_거절한다() {
     String key = "orphan-check:" + prefix + "broken/original.jpg";
     jdbc.update(

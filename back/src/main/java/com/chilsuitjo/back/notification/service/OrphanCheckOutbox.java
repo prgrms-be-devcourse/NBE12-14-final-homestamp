@@ -9,6 +9,7 @@ import com.chilsuitjo.back.notification.rule.OutboxKind;
 import com.chilsuitjo.back.notification.rule.OutboxStatus;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -181,10 +182,11 @@ public class OrphanCheckOutbox {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<DueCheck> claim(DueCheck check, Instant takenAt) {
-    Objects.requireNonNull(takenAt, "takenAt");
+    // DB는 마이크로초까지 둔다. 자르지 않으면 다시 읽은 값과 같지 않아 markDone이 늘 false다
+    Instant at = Objects.requireNonNull(takenAt, "takenAt").truncatedTo(ChronoUnit.MICROS);
     Optional<Outbox> row = locked(check, OutboxStatus.PENDING, OutboxStatus.SENDING);
-    row.ifPresent(o -> o.markSending(takenAt));
-    return row.map(o -> new DueCheck(o.getId(), check.files(), takenAt));
+    row.ifPresent(o -> o.markSending(at));
+    return row.map(o -> new DueCheck(o.getId(), check.files(), at));
   }
 
   /**
