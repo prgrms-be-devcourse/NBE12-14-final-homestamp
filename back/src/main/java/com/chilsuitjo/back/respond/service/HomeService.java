@@ -5,6 +5,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.payment.service.PaymentReader;
 import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.respond.dto.HomeAnswer;
 import com.chilsuitjo.back.respond.dto.HomeStale;
@@ -16,6 +17,7 @@ import com.chilsuitjo.back.room.service.RoomViewService;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -54,6 +56,7 @@ public class HomeService {
   private final RoomViewService roomViews;
   private final WaitQuery waits;
   private final RepairListService repairs;
+  private final PaymentReader payments;
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public HomeView home(UUID memberId) {
@@ -84,12 +87,14 @@ public class HomeService {
 
   /** 진행 기록 대상(바뀐 상황 확인)이면 그 수리 건. 진행 기록이 없어졌으면 null(화면은 경과로 간다). */
   private RequestTarget parent(MemberRoom room, UUID memberId, RequestView request) {
-    if (request.target().kind() != TargetKind.PROGRESS_NOTE) {
-      return null;
-    }
-    return repairs
-        .repairCaseOfProgressNote(room.roomRecordId(), memberId, request.target().id())
-        .map(id -> RequestTarget.of(TargetKind.REPAIR_CASE, id))
-        .orElse(null);
+    UUID id = request.target().id();
+    Optional<UUID> repairCase =
+        switch (request.target().kind()) {
+          case PROGRESS_NOTE -> repairs.repairCaseOfProgressNote(room.roomRecordId(), memberId, id);
+          // 금액 확인·지불 고친 내용 확인은 수리 상세의 지불 칸에서 답한다
+          case PAYMENT -> payments.repairCaseOf(room.roomRecordId(), id);
+          default -> Optional.empty();
+        };
+    return repairCase.map(caseId -> RequestTarget.of(TargetKind.REPAIR_CASE, caseId)).orElse(null);
   }
 }

@@ -43,6 +43,7 @@ import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { clearAllDrafts } from "@/lib/answer-draft"
+import { recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
 import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
 import { errorMessage, shouldReload } from "@/api/errors"
@@ -1288,21 +1289,10 @@ function HomeStampApp({
                             readOnly={readOnly}
                             onOpenRecord={(c) => {
                               setRoomId(c.roomId)
-                              if (
-                                c.kind === "DEFECT_CONFIRM" ||
-                                c.kind === "CLOSE_CONFIRM" ||
-                                c.kind === "PROGRESS_CHECK"
-                              )
-                                detail(c.targetId)
-                              // 바뀐 상황 확인의 대상은 진행 기록이라, 서버가 준 상위 수리 건 상세에서 답해요(#510). 없으면 경과로
-                              else if (
-                                c.kind === "SITUATION_CHECK" &&
-                                c.recordId
-                              )
-                                detail(c.recordId)
-                              else if (c.kind === "INSPECTION_CONFIRM")
-                                go("inspection")
-                              else go("timeline")
+                              // 그 요청에 답하는 기존 화면으로(lib/answer-cards recordRoute, #510)
+                              const to = recordRoute(c)
+                              if (to.page === "detail") detail(to.repairId)
+                              else go(to.page)
                             }}
                           />
                         )

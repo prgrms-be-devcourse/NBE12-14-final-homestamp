@@ -123,6 +123,41 @@ class HomeApiTest {
   }
 
   @Test
+  void 금액_확인은_대상이_지불이고_상위_수리_건을_함께_준다() throws Exception {
+    UUID caseId = register();
+    mvc.perform(
+            post("/api/repair-cases/{id}/respond", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "ack-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    String payment =
+        mvc.perform(
+                post("/api/repair-cases/{id}/payments", caseId)
+                    .with(loginAs(tenant))
+                    .header("Idempotency-Key", "pay-" + UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"payer\":{\"kind\":\"TENANT\"},\"payee\":{\"kind\":\"VENDOR\"},"
+                            + "\"amount\":82000,\"paidOn\":\"2026-11-27\"}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString()
+            .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+
+    // 지불 ID는 그대로 대상이고(답은 이 ID로), 화면이 갈 곳은 지불 칸이 있는 수리 상세다(#510)
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].kind").value("AMOUNT_CONFIRM"))
+        .andExpect(jsonPath("$.toAnswer[0].target.kind").value("PAYMENT"))
+        .andExpect(jsonPath("$.toAnswer[0].target.id").value(payment))
+        .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
+  }
+
+  @Test
   void 여러_호실의_요청을_오래된_것부터_모으고_정산_완료_호실은_뺀다() throws Exception {
     register();
     clock.advance(Duration.ofMinutes(5));
