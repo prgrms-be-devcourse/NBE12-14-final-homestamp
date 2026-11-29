@@ -13,6 +13,9 @@ import com.chilsuitjo.back.auth.service.MemberPhoneHmacFill;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.member.repository.MemberRepository;
 import com.chilsuitjo.back.member.service.MemberLoginService;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.VerifiedPhoneOwners;
 import java.sql.Timestamp;
@@ -62,6 +65,7 @@ class WithdrawApiTest {
   @Autowired private AuthTokenService tokens;
   @Autowired private MemberLoginService memberLogins;
   @Autowired private PhoneHmacs hmacs;
+  @Autowired private InAppNotifier notifier;
   @Autowired private MemberPhoneHmacFill hmacFill;
   @Autowired private VerifiedPhoneOwners phoneOwners;
   @Autowired private MemberRepository memberRows;
@@ -92,6 +96,7 @@ class WithdrawApiTest {
   void cleanUp() {
     for (UUID id : created) {
       jdbc.update("DELETE FROM state.refresh_token WHERE member_id = ?", id);
+      jdbc.update("DELETE FROM state.in_app_notification WHERE member_id = ?", id);
       jdbc.queryForList(
               "SELECT phone FROM state.member WHERE id = ? AND phone IS NOT NULL AND phone_hmac IS NULL",
               String.class,
@@ -305,6 +310,28 @@ class WithdrawApiTest {
         .isEqualTo(Timestamp.from(stoppedAt));
   }
 
+  // ---- 본인 서비스 안 알림(03 K, 05 in_app_notification "탈퇴하면 바로 삭제", #424) ----
+
+  @Test
+  void 탈퇴하면_내가_받은_알림은_모두_지워지고_상대가_받은_알림은_남는다() throws Exception {
+    UUID room = room();
+    seat(room, "TENANT", me, "CONNECTED");
+    UUID landlord = member(newEmail(), newPhone());
+    seat(room, "LANDLORD", landlord, "CONNECTED");
+    inTransaction(() -> {
+      notifier.notify(InfoCommand.account(me, InAppTopic.PHONE_VERIFICATION_RELEASED));
+      notifier.notify(new InfoCommand(me, room, InAppTopic.REPAIR_PHOTO_ADDED, null));
+      notifier.notify(new InfoCommand(landlord, room, InAppTopic.REPAIR_PHOTO_ADDED, null));
+      return null;
+    });
+    assertThat(notificationsOf(me)).isEqualTo(2);
+
+    withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
+
+    assertThat(notificationsOf(me)).isZero();
+    assertThat(notificationsOf(landlord)).isOne();
+  }
+
   // ---- 번호 HMAC(#466) ----
 
   @Test
@@ -453,6 +480,13 @@ class WithdrawApiTest {
 
   private <T> T inTransaction(Supplier<T> work) {
     return new TransactionTemplate(transactionManager).execute(status -> work.get());
+  }
+
+  private Integer notificationsOf(UUID memberId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.in_app_notification WHERE member_id = ?",
+        Integer.class,
+        memberId);
   }
 
   private void acknowledge(UUID memberId) {

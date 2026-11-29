@@ -11,6 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.auth.dto.WithdrawRequest;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.room.service.RoomWithdrawalService;
 import java.sql.Timestamp;
@@ -66,6 +69,7 @@ class WithdrawRaceTest {
   @Autowired private WithdrawService withdrawals;
   @Autowired private TransactionTemplate transaction;
   @Autowired private PhoneHmacs hmacs;
+  @Autowired private InAppNotifier notifier;
   @MockitoSpyBean private RoomWithdrawalService rooms;
 
   private final List<UUID> created = new ArrayList<>();
@@ -86,6 +90,7 @@ class WithdrawRaceTest {
   void removeTokens() {
     for (UUID id : created) {
       jdbc.update("DELETE FROM state.refresh_token WHERE member_id = ?", id);
+      jdbc.update("DELETE FROM state.in_app_notification WHERE member_id = ?", id);
     }
   }
 
@@ -166,7 +171,74 @@ class WithdrawRaceTest {
     assertThat(seatStatus(room, "LANDLORD")).isEqualTo("INVITED");
   }
 
+  // ---- 탈퇴와 서비스 안 알림 저장(#424, #473 ActiveRecipients) ----
+
+  @Test
+  void 알림_저장이_먼저_회원_행을_잡으면_탈퇴가_기다렸다가_그_알림까지_지운다() throws Exception {
+    CountDownLatch saved = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // 알림 저장 트랜잭션이 받는 회원 행을 공유 잠금하고 줄을 넣은 채 커밋 전인 모양
+    CompletableFuture<Void> notifying =
+        CompletableFuture.runAsync(() ->
+            transaction.executeWithoutResult(status -> {
+              notifier.notify(InfoCommand.account(me, InAppTopic.PHONE_VERIFICATION_RELEASED));
+              saved.countDown();
+              await(release);
+            }));
+    await(saved);
+
+    CompletableFuture<Void> withdrawing =
+        CompletableFuture.runAsync(() -> withdrawals.withdraw(me, new WithdrawRequest(PASSWORD)));
+    Thread.sleep(300);
+    assertThat(withdrawing).isNotDone();
+    release.countDown();
+    notifying.get(10, TimeUnit.SECONDS);
+    withdrawing.get(10, TimeUnit.SECONDS);
+
+    assertThat(memberStatus(me)).isEqualTo("WITHDRAWN");
+    assertThat(notificationsOf(me)).isZero();
+  }
+
+  @Test
+  void 탈퇴가_회원_행을_잡은_동안_온_알림은_기다렸다가_저장되지_않는다() throws Exception {
+    CountDownLatch inside = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // 탈퇴가 회원 행을 쓰기 잠금하고 알림을 지운 뒤(자리 바꾸기까지 마침) 커밋 전에 멈춘다
+    doAnswer(
+            invocation -> {
+              Object left = invocation.callRealMethod();
+              inside.countDown();
+              await(release);
+              return left;
+            })
+        .when(AopTestUtils.<RoomWithdrawalService>getTargetObject(rooms))
+        .leave(any(), any(), any());
+    CompletableFuture<Void> withdrawing =
+        CompletableFuture.runAsync(() -> withdrawals.withdraw(me, new WithdrawRequest(PASSWORD)));
+    await(inside);
+
+    CompletableFuture<Void> notifying =
+        CompletableFuture.runAsync(() ->
+            transaction.executeWithoutResult(status ->
+                notifier.notify(InfoCommand.account(me, InAppTopic.PHONE_VERIFICATION_RELEASED))));
+    Thread.sleep(300);
+    assertThat(notifying).isNotDone();
+    release.countDown();
+    withdrawing.get(10, TimeUnit.SECONDS);
+    notifying.get(10, TimeUnit.SECONDS);
+
+    assertThat(memberStatus(me)).isEqualTo("WITHDRAWN");
+    assertThat(notificationsOf(me)).isZero();
+  }
+
   // ---- 준비물 ----
+
+  private Integer notificationsOf(UUID memberId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.in_app_notification WHERE member_id = ?",
+        Integer.class,
+        memberId);
+  }
 
   private ResultActions connect(UUID party) throws Exception {
     return mvc.perform(

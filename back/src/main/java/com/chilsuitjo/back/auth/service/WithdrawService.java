@@ -6,6 +6,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.security.ConditionalOnLoginTokenKeys;
 import com.chilsuitjo.back.member.dto.LoginCheck;
 import com.chilsuitjo.back.member.service.MemberWithdrawService;
+import com.chilsuitjo.back.notification.service.MemberNotifications;
 import com.chilsuitjo.back.room.service.RoomWithdrawalService;
 import java.time.Clock;
 import java.time.Instant;
@@ -21,8 +22,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 탈퇴({@code POST /api/me/withdraw}, 06 KEEP-4, 03 L "탈퇴"). 회원(member)·토큰(auth)·호실 자리(room)를 <b>한
  * 트랜잭션</b>에서 바꾼다. 어느 하나가 실패하면 모두 되돌아간다(KEEP-4f "확인 기록 삭제나 감사 보존이 실패하면 롤백").
  *
- * <p>순서(#424): 비밀번호 확인(잠금 없음) → 트랜잭션[호실 잠금(ID 순) → 회원 행 잠금·가림·확인 기록 삭제 → 자리 다시 읽기·탈퇴함·호실마다 요청 닫기·링크
- * 무효·문자 취소 → 리프레시 토큰 폐기]. 잠금 순서는 호실 → 회원 행 → 토큰 묶음이고, 연결(호실 → 회원 행 공유 잠금)과 같은 방향이다.
+ * <p>순서(#424): 비밀번호 확인(잠금 없음) → 트랜잭션[호실 잠금(ID 순) → 회원 행 잠금·가림·확인 기록 삭제 → 본인 서비스 안 알림 삭제 → 자리 다시
+ * 읽기·탈퇴함·호실마다 요청 닫기·링크 무효·문자 취소 → 리프레시 토큰 폐기]. 잠금 순서는 호실 → 회원 행 → 토큰 묶음이고, 연결(호실 → 회원 행 공유 잠금)과 같은
+ * 방향이다.
  *
  * <p><b>다시 시도</b>: 호실을 잠근 뒤 회원 행을 잡기 전에 같은 회원의 연결이 커밋되면 잠그지 않은 호실에 자리가 생긴다. 그 호실을 지금 잠그면 순서가 깨지므로
  * 트랜잭션을 되돌리고 처음부터 다시 한다({@link RoomWithdrawalService#leave}). 회원 행을 잡은 뒤 시작하는 연결은 그 잠금에서 기다렸다가
@@ -30,6 +32,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>이미 낸 액세스 토큰은 만료까지 남지만(04 4-1), 탈퇴한 자리는 당사자가 아니라 호실을 읽거나 행동할 수 없고({@code RoomSeats.seatOf}), 내
  * 정보·비밀번호는 {@code LOGIN_REQUIRED}다.
+ *
+ * <p><b>본인 알림</b>: 회원 행을 쓰기 잠금한 뒤 그 회원이 받은 서비스 안 알림을 모두 지운다({@link
+ * MemberNotifications#deleteAllOf}, 03 K·05 {@code in_app_notification} "탈퇴하면 바로 삭제", #424). 알림 저장은
+ * 받는 회원 행을 공유 잠금하고 활동 중인지 보므로({@code ActiveRecipients}) 저장이 먼저 커밋되면 이 삭제가 그 줄까지 지우고, 탈퇴가 먼저면 저장 쪽이
+ * 탈퇴한 회원을 보고 저장하지 않는다.
  *
  * <p>자리를 바꾼 뒤 room이 호실마다 같은 탈퇴 시각으로 ① 열린 확인 요청 닫기 ② 탈퇴자가 발급한 초대·정산 초대 링크 무효 ③ 그 링크의 보내지 않은 문자 취소를
  * 차례로 한다({@link RoomWithdrawalService#leave}, #435). 하나라도 실패하면 탈퇴 전체가 되돌아간다.
@@ -48,6 +55,7 @@ public class WithdrawService {
   private final MemberWithdrawService members;
   private final AuthTokenService tokens;
   private final RoomWithdrawalService rooms;
+  private final MemberNotifications notifications;
   private final Clock clock;
   private final TransactionTemplate transaction;
 
@@ -72,6 +80,7 @@ public class WithdrawService {
     Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
     List<UUID> locked = rooms.lockRoomsOf(memberId);
     members.withdraw(checked, at);
+    notifications.deleteAllOf(memberId);
     if (!rooms.leave(memberId, locked, at)) {
       status.setRollbackOnly();
       return false;
