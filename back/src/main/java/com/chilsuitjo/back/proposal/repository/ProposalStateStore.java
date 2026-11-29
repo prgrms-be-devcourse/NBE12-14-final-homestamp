@@ -5,6 +5,7 @@ import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -38,8 +39,10 @@ import org.springframework.stereotype.Component;
  * <p><b>기다리는 안</b>은 head의 {@code currentProposalId}만으로 정한다. 그래서 기다림이 끝나는 행동(동의·이견·거둠, 금액이 바뀌어 풀림)은
  * 늘 그 칸을 비운다. 05 2-4의 "응답 요청이 WAITING·UNCONFIRMED"는 이 약속으로 함께 지켜진다.
  *
- * <p>이 빈은 동의({@code AGREE})·이견({@code DISPUTE_PROPOSAL})에 쓴다. 제안({@code PROPOSE})처럼 금액 줄을 들고 가야 하는
- * 행동은 그 요청만 쓰는 저장 방법({@link #proposing})을 만든다({@code RepairStateStore.registering}과 같은 모양).
+ * <p>이 빈은 동의({@code AGREE})·이견({@code DISPUTE_PROPOSAL})·철회({@code WITHDRAW})에 쓴다. 제안({@code
+ * PROPOSE}, [바꾸기] 포함)처럼 금액 줄을 들고 가야 하는 행동은 그 요청만 쓰는 저장 방법({@link #proposing})을 만든다({@code
+ * RepairStateStore.registering}과 같은 모양). 바탕 금액이 바뀌는 일은 행동이 아니라 pipeline을 지나지 않아 {@link
+ * #loadForRebase}·{@link #saveRebased}로 따로 읽고 쓴다.
  */
 @Component
 public class ProposalStateStore implements StateStore<ProposalState> {
@@ -102,9 +105,45 @@ public class ProposalStateStore implements StateStore<ProposalState> {
         headOf(head.agenda().kind()).save(head);
         waits.answered(requestTarget(head.agenda()), RequestKind.PROPOSAL, command.actor().side());
       }
+      // 철회는 요청한 측이 거둔 것이라 "거둠"으로 닫고 문자는 없다(03 E "제안 철회", 06 MONEY-3g)
+      case WITHDRAW -> {
+        headOf(head.agenda().kind()).save(head);
+        waits.withdrawn(requestTarget(head.agenda()), RequestKind.PROPOSAL, command.actor().side());
+      }
       default -> throw new IllegalStateException("아직 저장할 수 없는 행동이에요: " + command.type());
     }
     return SavedState.unchanged();
+  }
+
+  /**
+   * 바탕 금액이 바뀔 때({@code ProposalService.rebase}) 볼 안건 상태. head·기다리는 안에 더해 합의한 안의 요약({@link
+   * ProposalState#agreed()})을 채운다. 원인 행동이 호실을 잠근 트랜잭션 안에서 불린다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 바탕 금액이 바뀐 안건
+   */
+  public ProposalState loadForRebase(UUID roomRecordId, AgendaRef agenda) {
+    AgendaState head = headOf(agenda.kind()).load(roomRecordId, agenda.targetId());
+    return new ProposalState(head, waiting(head), null, agreed(head));
+  }
+
+  /**
+   * {@code ProposalTransitions.rebase}가 정한 head를 쓴다. 바뀐 것이 없으면 쓰지 않는다(금액이 그대로여도 불림, decisions
+   * 2026-11-24). 기다리던 안이 닫혔으면 그 안건의 응답 요청을 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫아 재통지를 멈춘다(05
+   * {@code proposal} ④). 행동은 남기지 않는다(decisions 2026-11-17).
+   *
+   * @param now {@link #loadForRebase}가 읽은 상태
+   * @param next 규칙이 정한 다음 상태
+   */
+  public void saveRebased(ProposalState now, ProposalState next) {
+    AgendaState head = next.head();
+    if (head.equals(now.head())) {
+      return;
+    }
+    headOf(head.agenda().kind()).save(head);
+    if (now.waiting() != null && next.waiting() == null) {
+      waits.close(requestTarget(head.agenda()), RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
+    }
   }
 
   private final class Proposing implements StateStore<ProposalState> {
@@ -112,11 +151,13 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     private final AgendaRef agenda;
     private final List<MoneyLine> lineItems;
     private final boolean noCost;
+    private final UUID seenProposalId;
 
     private Proposing(AgendaRef agenda, ProposalCommand cmd) {
       this.agenda = agenda;
       this.lineItems = cmd.lines() == null ? List.of() : List.copyOf(cmd.lines());
       this.noCost = cmd.noCost();
+      this.seenProposalId = cmd.seenProposalId();
     }
 
     /**
@@ -130,12 +171,17 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       }
       AgendaState head = headOf(agenda.kind()).load(command.roomRecordId(), agenda.targetId());
       long total = noCost ? 0 : lineItems.stream().mapToLong(MoneyLine::amount).sum();
-      return new ProposalState(head, waiting(head), new ProposalState.Draft(total, noCost));
+      return new ProposalState(
+          head, waiting(head), new ProposalState.Draft(total, noCost, seenProposalId));
     }
 
     /**
      * 제안 행과 줄을 쓰고, head가 새 안을 가리키게 하고, 상대에게 응답 요청을 연다(03 E "응답 필요"). 시각은 행동 기록과 같은 {@code at()}이다.
-     * 회차는 그 안건의 마지막 회차 + 1이다(호실을 잠근 뒤라 겹치지 않음).
+     *
+     * <p>새 제안이면 회차는 그 안건의 마지막 회차 + 1이고(호실을 잠근 뒤라 겹치지 않음) 응답 요청을 새로 연다. {@code apply}가 [바꾸기]로
+     * 정했으면({@link ProposalState.Draft#replacesId()}) {@code replaces_id}를 채우고 회차는 바꾼 안 그대로이며(주고받은
+     * 횟수를 셈, decisions 2026-11-29) 응답 요청은 {@code restart}로 같은 요청에 묶는다(미확인이었으면 기다림으로, 기한은 바꾼 시각부터,
+     * 06 MONEY-3f).
      *
      * <p>{@code apply}는 새 안의 ID를 모르므로 head의 기다리는 안은 여기서 채운다. 상태·합의는 {@code apply}가 정한 그대로다.
      */
@@ -144,7 +190,8 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       UUID roomRecordId = command.roomRecordId();
       PartySide side = command.actor().side();
       Instant at = requestContext.at();
-      Proposal proposal = proposals.save(newProposal(roomRecordId, side, at));
+      UUID replacesId = next.draft().replacesId();
+      Proposal proposal = proposals.save(newProposal(roomRecordId, side, at, replacesId));
       UUID proposalId = proposal.getId();
       for (MoneyLine line : lineItems) {
         lines.save(
@@ -161,18 +208,30 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                   proposalId,
                   decided.agreedProposalId(),
                   decided.requiredTotal()));
-      waits.open(
-          new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, requestTarget(agenda), side));
+      OpenRequestCommand request =
+          new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, requestTarget(agenda), side);
+      if (replacesId != null) {
+        waits.restart(request);
+      } else {
+        waits.open(request);
+      }
       return SavedState.created(ActionTarget.of(TargetKind.PROPOSAL, proposalId));
     }
 
-    /** 안건 종류마다 제안 행을 만든다. 정산 항목·보증금은 정산 작업(SET-1·2)에서 더한다. */
-    private Proposal newProposal(UUID roomRecordId, PartySide side, Instant at) {
+    /**
+     * 안건 종류마다 제안 행을 만든다. 정산 항목·보증금은 정산 작업(SET-1·2)에서 더한다.
+     *
+     * @param replacesId [바꾸기]로 바꾼 내 안. 새 제안이면 null
+     */
+    private Proposal newProposal(UUID roomRecordId, PartySide side, Instant at, UUID replacesId) {
       return switch (agenda.kind()) {
         case REPAIR_BURDEN -> {
-          int round = proposals.maxRoundOfRepairCase(roomRecordId, agenda.targetId()) + 1;
+          int round =
+              replacesId != null
+                  ? roundOf(replacesId)
+                  : proposals.maxRoundOfRepairCase(roomRecordId, agenda.targetId()) + 1;
           yield Proposal.forRepairCase(
-              roomRecordId, agenda.targetId(), side, null, null, round, noCost, at);
+              roomRecordId, agenda.targetId(), side, null, replacesId, round, noCost, at);
         }
         case SETTLEMENT_ITEM, DEPOSIT ->
             throw new IllegalStateException("아직 이 안건의 제안은 만들 수 없어요: " + agenda.kind());
@@ -204,6 +263,32 @@ public class ProposalStateStore implements StateStore<ProposalState> {
               head.agreedProposalId(),
               head.requiredTotal()));
     }
+  }
+
+  /**
+   * 바꾼 안의 회차. 같은 트랜잭션의 {@code load}가 기다리는 안으로 이미 읽은 행이라 {@code findById}로 1차 캐시에서 꺼낸다(SQL 없음). 규칙이
+   * 지금 기다리는 안만 바꾸기로 받으므로 없을 수 없다.
+   */
+  private int roundOf(UUID replacesId) {
+    return proposals
+        .findById(replacesId)
+        .map(Proposal::getRound)
+        .orElseThrow(() -> new IllegalStateException("바꾼 안이 없어요: " + replacesId));
+  }
+
+  /** head가 가리키는 합의한 안의 요약. 합의가 없으면 null. */
+  private ProposalState.Agreed agreed(AgendaState head) {
+    UUID agreedId = head.agreedProposalId();
+    if (agreedId == null) {
+      return null;
+    }
+    // head와 제안은 V1 복합 FK로 같은 호실·같은 안건이라 없을 수 없다
+    Proposal agreed =
+        proposals
+            .findByIdAndRoomRecordId(agreedId, head.roomRecordId())
+            .orElseThrow(() -> new IllegalStateException("head가 없는 제안을 가리켜요: " + agreedId));
+    return new ProposalState.Agreed(
+        agreed.getId(), agreed.isNoCost() ? 0 : lines.sumAmount(agreedId), agreed.isNoCost());
   }
 
   /** head가 가리키는 기다리는 안의 요약. 가리키는 안이 없으면 null. */
