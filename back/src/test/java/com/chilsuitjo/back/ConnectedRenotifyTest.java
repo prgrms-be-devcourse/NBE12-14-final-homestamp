@@ -302,6 +302,48 @@ class ConnectedRenotifyTest {
     assertThat(renotices(request)).isEmpty();
   }
 
+  @Test
+  void 초대_문자로_첫_통지가_닿은_뒤_연결된_회원에게도_재통지는_링크_없이_알림과_문자로_간다() {
+    UUID request = dueRequest();
+    UUID inviteNotice = smsNotice(request, landlord, "INVITE", "DELIVERED");
+    UUID link = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO link (id, room_record_id, kind, party_id, token_hash, issued_by_member_id,
+          invalidated_at, invalidated_reason, created_at, version)
+        VALUES (?, ?, 'INVITE', ?, ?, ?, CURRENT_TIMESTAMP, 'CONNECTED', ?, 0)
+        """,
+        link,
+        room,
+        landlord,
+        "hash-" + link,
+        member(true),
+        Timestamp.from(now.minus(Duration.ofDays(3))));
+    jdbc.update("UPDATE notice SET link_id = ? WHERE id = ?", link, inviteNotice);
+
+    worker.runOnce(50);
+
+    assertThat(renotices(request))
+        .extracting(n -> n.get("channel") + ":" + n.get("link_id"))
+        .containsExactlyInAnyOrder("IN_APP:null", "SMS:null");
+    assertThat(renotifyActions())
+        .singleElement()
+        .satisfies(
+            a -> assertThat(a).containsEntry("idempotency_key", RenotifyKey.of(request, link)));
+  }
+
+  @Test
+  void 그_자리에_간_요청_통지가_취소된_것뿐이면_재통지가_없다() {
+    UUID request = dueRequest();
+    inAppNotice(request, landlord, "REQUEST", "REQUESTED");
+    jdbc.update("UPDATE notice SET status = 'CANCELLED' WHERE response_request_id = ?", request);
+
+    worker.runOnce(50);
+
+    assertThat(renotices(request)).isEmpty();
+    assertThat(renotifyActions()).isEmpty();
+  }
+
   // ---- 돕는 것 ----
 
   private void read(UUID notificationId) {
@@ -399,7 +441,7 @@ class ConnectedRenotifyTest {
         request);
   }
 
-  private void smsNotice(UUID request, UUID party, String kind, String status) {
+  private UUID smsNotice(UUID request, UUID party, String kind, String status) {
     UUID id = UUID.randomUUID();
     Instant sentAt = now.minus(Duration.ofHours(50));
     jdbc.update(
@@ -421,6 +463,7 @@ class ConnectedRenotifyTest {
         Timestamp.from(sentAt.plus(Duration.ofDays(3))),
         Timestamp.from(sentAt.minusSeconds(1)),
         request);
+    return id;
   }
 
   private List<Map<String, Object>> renotices(UUID request) {

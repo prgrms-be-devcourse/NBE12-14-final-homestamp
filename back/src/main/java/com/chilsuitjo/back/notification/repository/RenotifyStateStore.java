@@ -4,6 +4,7 @@ import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
+import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RoomParties;
@@ -32,8 +33,10 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * 재통지 행동({@code RENOTIFY}, 서버)의 상태 저장. 요청 행은 바꾸지 않고 재통지 문자({@code notice} {@code RENOTIFY})를 아웃박스에
- * 넣는다. 부르는 곳은 {@code RenotifyWorker}뿐이다.
+ * 재통지 행동({@code RENOTIFY}, 서버)의 상태 저장. 연결 전 자리에는 재통지 문자({@code notice} {@code RENOTIFY})를 아웃박스에
+ * 넣는다. 연결 회원에게는 서비스 안 알림(통지 {@code IN_APP} + 응답 필요 알림)을 늘 넣고 문자는 설정에 따라 같이 넣는다(SV-25, {@code
+ * connectedPlan}). 재통지 기한은 바꾸지 않는다. 문자를 끈 회원은 알림을 만든 시각이 재통지 도달이라 같은 트랜잭션에서 미확인 기한이 생긴다. 부르는 곳은
+ * {@code RenotifyWorker}뿐이다.
  *
  * <p><b>잠근 뒤 확인({@link #check})</b>. 호실을 잠근 뒤 부른다(작업자의 접근 검증과 {@link #load}). 하나라도 맞지 않으면 {@link
  * RenotifySkipped}이고 아무것도 쓰지 않는다:
@@ -45,6 +48,7 @@ import org.springframework.stereotype.Component;
  *       K "거주 종료 뒤"). 합류 전 기록이 아니다
  *   <li>답할 자리가 연결 전이나 연결됨이고, 어느 쪽도 공유 중단 제한이 없다. 거절·탈퇴·공유 중단 때 요청을 어떻게 정리할지는 각 결정을 따르고 여기서 문자를 내지
  *       않는다
+ *   <li>연결 회원이면 그 자리에 이 요청의 요청·초대 통지가 채널 무관하게 있다(취소·최종 실패 빼고). 아래 줄은 연결 전 자리만이다
  *   <li>그 자리에 이미 닿은 요청 통지(요청 통지·요청이 걸린 초대 문자, 전달됨·열람)가 있고 그 링크가 지금도 유효하다(링크가 없는 통지면 그대로). 재통지는 그
  *       자리·그 링크로 간다(가장 최근에 만든 것). 무효가 된 링크로는 보내지 않는다: 번호를 고쳐 무효가 된 옛 링크는 옛 번호의 문자이고(#370 T-2, 새 링크
  *       통지와 기한 다시 세기는 번호 고치기 처리가 함), 다른 이유로 무효가 된 링크는 받는 사람이 열 수 없다
@@ -75,6 +79,7 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
   private final NoticeOutbox outbox;
   private final InAppResponseNotices responses;
   private final NoticeWaitStart waitStart;
+  private final ActionRequestContext requestContext;
   private final Clock clock;
 
   public RenotifyStateStore(
@@ -86,6 +91,7 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
       NoticeOutbox outbox,
       InAppResponseNotices responses,
       NoticeWaitStart waitStart,
+      ActionRequestContext requestContext,
       Clock clock) {
     this.requests = requests;
     this.notices = notices;
@@ -95,6 +101,7 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
     this.outbox = outbox;
     this.responses = responses;
     this.waitStart = waitStart;
+    this.requestContext = requestContext;
     this.clock = clock;
   }
 
@@ -216,7 +223,7 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
           requests
               .findById(next.requestId())
               .orElseThrow(() -> new IllegalStateException("재통지할 응답 요청이 없어요"));
-      Instant now = clock.instant();
+      Instant now = requestContext.at(); // 행동 기록 시각과 같게(마이크로초)
       // 받는 회원이 그사이 탈퇴를 시작했으면 아무것도 남기지 않는다(행동 기록까지 되돌린다, #424)
       Notice inApp =
           responses
