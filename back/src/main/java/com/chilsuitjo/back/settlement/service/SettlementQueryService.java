@@ -1,16 +1,44 @@
 package com.chilsuitjo.back.settlement.service;
 
+import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.RoomGate;
+import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.AnswerPayload;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
+import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.correction.dto.CorrectionView;
+import com.chilsuitjo.back.correction.rule.CorrectionStatus;
+import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
+import com.chilsuitjo.back.correction.service.CorrectionReader;
+import com.chilsuitjo.back.global.common.AckState;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.entity.Settlement;
+import com.chilsuitjo.back.settlement.entity.SettlementTransfer;
+import com.chilsuitjo.back.settlement.entity.SettlementTransferVersion;
 import com.chilsuitjo.back.settlement.repository.SettlementRepository;
+import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
+import com.chilsuitjo.back.settlement.repository.SettlementTransferVersionRepository;
+import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.TransferDirection;
+import com.chilsuitjo.back.settlement.rule.TransferTransitions;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,8 +49,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class SettlementQueryService {
 
   private final SettlementRepository settlements;
+  private final SettlementTransferRepository transfers;
+  private final SettlementTransferVersionRepository versions;
+  private final TransferStateStore transferStore;
   private final RoomGateReader gates;
+  private final CounterpartReader parties;
   private final WaitQuery waits;
+  private final CorrectionReader correctionReader;
+  private final ActionReader actions;
 
   /**
    * 정산 화면(06 4-8 {@code GET /api/settlements/{id}}). 없는 정산·당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a).
@@ -56,15 +90,284 @@ public class SettlementQueryService {
   }
 
   private SettlementDetail detailOf(Settlement row, RoomGate gate) {
-    int unanswered = waits.awaiting(row.getRoomRecordId(), gate.side()).size();
+    PartySide viewer = gate.side();
+    int unanswered = waits.awaiting(row.getRoomRecordId(), viewer).size();
+    Instant cutoff = sharingCutoff(parties.read(row.getRoomRecordId(), viewer));
+    List<SettlementTransfer> shown =
+        transfers.findBySettlementIdOrderByCreatedAtAscIdAsc(row.getId()).stream()
+            .filter(t -> visible(t, viewer, cutoff))
+            .toList();
+    Map<UUID, List<SettlementTransferVersion>> byId = versionsOf(shown, cutoff);
+    Map<UUID, List<ActionEntry>> responses =
+        cutoff == null ? Map.of() : responsesIn(row.getRoomRecordId());
+    boolean canAnswer = gate.rejection(ActionType.RESPOND_TRANSFER).isEmpty();
+    boolean canCorrect = gate.rejection(ActionType.CORRECT).isEmpty();
+    List<SettlementDetail.Transfer> views = new ArrayList<>();
+    for (SettlementTransfer t : shown) {
+      views.add(view(t, byId, viewer, cutoff, responses, canAnswer, canCorrect));
+    }
+    List<String> actions = new ArrayList<>();
+    if (gate.rejection(ActionType.RECORD_TRANSFER).isEmpty()) {
+      actions.add("transfers");
+    }
     return new SettlementDetail(
         row.getId(),
         row.getRoomRecordId(),
-        gate.side(),
+        viewer,
         row.getDepositStatus(),
         row.getSnapshotNo(),
         row.getCreatedAt(),
         unanswered,
-        List.of());
+        List.copyOf(views),
+        confirmedTotal(views, TransferDirection.REFUND),
+        confirmedTotal(views, TransferDirection.EXTRA),
+        List.copyOf(actions));
+  }
+
+  private SettlementDetail.Transfer view(
+      SettlementTransfer t,
+      Map<UUID, List<SettlementTransferVersion>> byTransfer,
+      PartySide viewer,
+      Instant cutoff,
+      Map<UUID, List<ActionEntry>> responses,
+      boolean canAnswer,
+      boolean canCorrect) {
+    // 지금 판·도장 판도 공유를 그만둔 시각까지와 보는 사람 자신이 만든 것만 보인다(불변식 18)
+    VersionSight seen =
+        versionSight(t, byTransfer.getOrDefault(t.getId(), List.of()), viewer, cutoff);
+    SettlementTransferVersion current = seen.current();
+    // 내 기록에 상대가 단 응답은 공유를 그만둔 시각까지의 마지막 응답만 보인다(맞아요·보류·이견 모두, 불변식 18)
+    AckState response =
+        t.getRecordedBySide() == viewer && cutoff != null
+            ? answerAsOf(responses.getOrDefault(t.getId(), List.of()), cutoff)
+            : AckState.valueOf(t.getResponse().name());
+    boolean confirmShown = seen.confirmed() != null && response == AckState.ACK;
+    SettlementTransferVersion confirmed = confirmShown ? seen.confirmed() : null;
+    List<String> actions = new ArrayList<>();
+    if (canAnswer && TransferTransitions.canRespond(transferStore.current(t), viewer)) {
+      actions.add("respond");
+    }
+    if (canCorrect && t.getRecordedBySide() == viewer) {
+      actions.add("corrections");
+    }
+    // 고친 내용: 내가 고친 것은 늘, 상대가 고친 것은 공유를 그만둔 시각까지 보인다(불변식 18)
+    List<CorrectionView> pending =
+        correctionReader.findByRecord(CorrectionTargetKind.SETTLEMENT_TRANSFER, t.getId()).stream()
+            .filter(c ->
+                c.requestedBySide() == viewer || cutoff == null || !c.createdAt().isAfter(cutoff))
+            .map(c -> correctionAsOf(c, viewer, cutoff))
+            .toList();
+    return new SettlementDetail.Transfer(
+        t.getId(),
+        t.getDirection(),
+        t.getRecordedBySide(),
+        current.getAmount(),
+        current.getPaidOn(),
+        current.getNo(),
+        response,
+        confirmed == null ? null : confirmed.getAmount(),
+        t.getSameAsTransferId(),
+        confirmShown ? t.getReceiptConfirmedAt() : null,
+        t.getCreatedAt(),
+        pending,
+        List.copyOf(actions));
+  }
+
+  /**
+   * 송금 합계: 상대가 확인한 판만 더한다. 같은 송금으로 묶인 기록(보낸 쪽 기록과 받은 쪽의 [받았어요(혼자)])은 한 번만 세고, 둘 다 확인됐으면 받은 쪽이 적은 실제
+   * 받은 금액을 쓴다(03 J, 06 SET-4e).
+   */
+  static long confirmedTotal(List<SettlementDetail.Transfer> views, TransferDirection direction) {
+    Map<UUID, List<SettlementDetail.Transfer>> groups = new LinkedHashMap<>();
+    for (SettlementDetail.Transfer t : views) {
+      if (t.direction() != direction || t.confirmedAmount() == null) {
+        continue;
+      }
+      UUID root = t.sameAsTransferId() == null ? t.id() : t.sameAsTransferId();
+      groups.computeIfAbsent(root, key -> new ArrayList<>()).add(t);
+    }
+    long total = 0;
+    for (List<SettlementDetail.Transfer> group : groups.values()) {
+      Optional<SettlementDetail.Transfer> received =
+          group.stream()
+              .filter(t -> t.sameAsTransferId() != null)
+              .max(Comparator.comparing(SettlementDetail.Transfer::createdAt));
+      total += received.orElse(group.get(0)).confirmedAmount();
+    }
+    return total;
+  }
+
+  /** 송금마다 읽을 판(번호 순). 보이는 범위를 고정하지 않았으면 지금 판·도장 판만, 고정했으면 그 시각의 판을 고를 수 있게 모든 판을 읽는다. */
+  private Map<UUID, List<SettlementTransferVersion>> versionsOf(
+      List<SettlementTransfer> shown, Instant cutoff) {
+    if (shown.isEmpty()) {
+      return Map.of();
+    }
+    List<SettlementTransferVersion> loaded;
+    if (cutoff == null) {
+      Set<UUID> ids = new HashSet<>();
+      for (SettlementTransfer t : shown) {
+        ids.add(t.getCurrentVersionId());
+        if (t.getConfirmedVersionId() != null) {
+          ids.add(t.getConfirmedVersionId());
+        }
+      }
+      loaded = versions.findAllById(ids);
+    } else {
+      loaded =
+          versions.findBySettlementTransferIdInOrderBySettlementTransferIdAscNoAsc(
+              shown.stream().map(SettlementTransfer::getId).toList());
+    }
+    return loaded.stream()
+        .sorted(Comparator.comparingInt(SettlementTransferVersion::getNo))
+        .collect(
+            Collectors.groupingBy(
+                SettlementTransferVersion::getSettlementTransferId,
+                LinkedHashMap::new,
+                Collectors.toList()));
+  }
+
+  /** 보는 사람에게 보이는 지금 판과 도장 판. 도장이 보이지 않으면 {@code confirmed}는 null이다. */
+  record VersionSight(SettlementTransferVersion current, SettlementTransferVersion confirmed) {}
+
+  /**
+   * 보는 사람에게 보이는 판(불변식 18, 점검의 {@code InspectionSight.items}와 같은 원칙). 고정하지 않았으면 지금 판·도장 판이다.
+   *
+   * <p>고정했으면 그 시각까지 만든 판과 보는 사람 자신이 만든 판만 보인다. 송금 판은 첫 수령 확인({@code receipt_confirmed_at}) 전에는 기록한
+   * 측이 만들고(첫 판·도장 전 고치기, SET-4c), 그 뒤에는 상대가 고친 내용을 확인할 때 생긴다(SET-4d). 도장은 늘 기록하지 않은 측이 찍는다: 첫 수령 확인
+   * 때 그때의 지금 판에, 그 뒤에는 확인으로 생긴 판에. 그래서 공유를 그만두기 전에 요청한 고친 내용을 상대가 그 뒤 확인해도 그만둔 사람에게는 고치기 전 금액과 도장이
+   * 보인다(#451 리뷰).
+   */
+  static VersionSight versionSight(
+      SettlementTransfer t, List<SettlementTransferVersion> all, PartySide viewer, Instant cutoff) {
+    if (cutoff == null) {
+      return new VersionSight(
+          find(all, t.getCurrentVersionId()),
+          t.getConfirmedVersionId() == null ? null : find(all, t.getConfirmedVersionId()));
+    }
+    Instant ackAt = t.getReceiptConfirmedAt();
+    boolean viewerRecorded = t.getRecordedBySide() == viewer;
+    SettlementTransferVersion current = null;
+    for (SettlementTransferVersion v : all) {
+      boolean byAnswerer = ackAt != null && v.getCreatedAt().isAfter(ackAt);
+      boolean own = byAnswerer != viewerRecorded;
+      if (!v.getCreatedAt().isAfter(cutoff) || own) {
+        current = v;
+      }
+    }
+    if (current == null) {
+      throw new IllegalStateException("이 사람에게 보이는 송금 판이 없어요: " + t.getId());
+    }
+    if (t.getConfirmedVersionId() == null) {
+      return new VersionSight(current, null);
+    }
+    if (!viewerRecorded) {
+      // 도장은 보는 사람 자신이 찍었다
+      return new VersionSight(current, find(all, t.getConfirmedVersionId()));
+    }
+    if (ackAt.isAfter(cutoff)) {
+      return new VersionSight(current, null);
+    }
+    // 첫 수령 확인이 고정 시각 전이면 그때 도장 판은 고정 시각까지 만든 판 가운데 마지막 것이다
+    // (확인 때의 지금 판이거나, 그 뒤 고정 시각까지 확인으로 생긴 판)
+    SettlementTransferVersion confirmed = null;
+    for (SettlementTransferVersion v : all) {
+      if (!v.getCreatedAt().isAfter(cutoff)) {
+        confirmed = v;
+      }
+    }
+    return new VersionSight(current, confirmed);
+  }
+
+  private static SettlementTransferVersion find(List<SettlementTransferVersion> all, UUID id) {
+    return all.stream()
+        .filter(v -> v.getId().equals(id))
+        .findFirst()
+        .orElseThrow(() -> new IllegalStateException("송금 판이 없어요: " + id));
+  }
+
+  /**
+   * 보는 사람에게 보이는 고친 내용(불변식 18). 고정했으면 그 시각까지의 응답과 보는 사람 자신의 응답 중 마지막으로 상태를 다시 본다(수리 건 {@code
+   * RepairQueryService.shownAnswer}와 같은 방법: 맞아요 → 확인됨, 보류·이견 → 거절, 없음 → 기다림). 그 뒤 상대가 남긴 응답이 없으면
+   * 그대로다.
+   */
+  static CorrectionView correctionAsOf(CorrectionView view, PartySide viewer, Instant cutoff) {
+    if (cutoff == null) {
+      return view;
+    }
+    List<CorrectionView.Response> seen = new ArrayList<>();
+    boolean hidden = false;
+    for (CorrectionView.Response r : view.responses()) {
+      if (!r.at().isAfter(cutoff) || r.side() == viewer) {
+        seen.add(r);
+      } else {
+        hidden = true;
+      }
+    }
+    if (!hidden) {
+      return view;
+    }
+    CorrectionView.Response last = seen.isEmpty() ? null : seen.get(seen.size() - 1);
+    CorrectionStatus status =
+        last == null
+            ? CorrectionStatus.WAITING
+            : last.answer() == AckState.ACK ? CorrectionStatus.ACCEPTED : CorrectionStatus.REJECTED;
+    return new CorrectionView(
+        view.id(),
+        view.field(),
+        view.newValue(),
+        view.requestedBySide(),
+        view.reason(),
+        status,
+        last == null ? AckState.PENDING : last.answer(),
+        last == null ? null : last.reason(),
+        last == null ? null : last.at(),
+        view.closedReason(),
+        view.createdAt(),
+        seen);
+  }
+
+  /** 호실의 송금 응답 행동을 송금마다 시각 순으로(행동 기록이 원본). 공유 중단 제한이 살아 있을 때만 읽는다. */
+  private Map<UUID, List<ActionEntry>> responsesIn(UUID roomRecordId) {
+    Map<UUID, List<ActionEntry>> byTransfer = new LinkedHashMap<>();
+    for (ActionEntry entry : actions.findByRoom(roomRecordId)) {
+      if (entry.type() == ActionType.RESPOND_TRANSFER && entry.target() != null) {
+        byTransfer.computeIfAbsent(entry.target().id(), key -> new ArrayList<>()).add(entry);
+      }
+    }
+    byTransfer.values().forEach(list -> list.sort(Comparator.comparing(ActionEntry::roomSeq)));
+    return byTransfer;
+  }
+
+  /** 그 시각까지의 마지막 응답. 없으면 확인 기다림이다. */
+  static AckState answerAsOf(List<ActionEntry> responses, Instant cutoff) {
+    AckState shown = AckState.PENDING;
+    for (ActionEntry entry : responses) {
+      if (!entry.createdAt().isAfter(cutoff)) {
+        shown = AckState.valueOf(entry.payloadAs(AnswerPayload.class).answer().name());
+      }
+    }
+    return shown;
+  }
+
+  /** 공유를 그만둔 시각 뒤 상대가 남긴 송금은 보이지 않는다(불변식 18). 내 기록은 늘 보인다. */
+  private static boolean visible(SettlementTransfer t, PartySide viewer, Instant cutoff) {
+    return t.getRecordedBySide() == viewer || cutoff == null || !t.getCreatedAt().isAfter(cutoff);
+  }
+
+  /**
+   * 보이는 범위를 고정하는 시각(03 6-6 9번, 불변식 18). 제한이 살아 있는 공유 중단 시각 중 이른 것이고, 없으면 null이다(점검의 {@code
+   * InspectionSight.sharingCutoff}와 같은 기준).
+   */
+  private static Instant sharingCutoff(RoomParties room) {
+    Instant cutoff = null;
+    if (room.mySharingStoppedApplies()) {
+      cutoff = room.mine().sharingStoppedAt();
+    }
+    if (room.counterpartSharingStoppedApplies()) {
+      Instant other = room.counterpart().sharingStoppedAt();
+      cutoff = cutoff == null || other.isBefore(cutoff) ? other : cutoff;
+    }
+    return cutoff;
   }
 }
