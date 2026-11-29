@@ -61,7 +61,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class ReinviteWaitingTest {
 
+  /** 초대 테스트들의 97 지역과 시·도·시군구 이름을 맞춘다. 앞 두 자리가 같은 테스트 지역은 시·도 이름이 같아야 한다(RegionApiTest). */
   private static final String REGION = "9799999904";
+
   private static final Duration RENOTIFY = Duration.ofHours(48);
 
   @Autowired private MockMvc mvc;
@@ -116,7 +118,7 @@ class ReinviteWaitingTest {
         .enqueueSms(any());
     now = Instant.now().truncatedTo(ChronoUnit.MICROS);
     jdbc.update(
-        "INSERT INTO state.region (code, sido, sigungu, dong) VALUES (?, '재초대시', '재초대구', '재초대동')"
+        "INSERT INTO state.region (code, sido, sigungu, dong) VALUES (?, '초대시', '초대구', '재초대동')"
             + " ON CONFLICT DO NOTHING",
         REGION);
     me = member(phone());
