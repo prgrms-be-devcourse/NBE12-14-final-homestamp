@@ -9,7 +9,7 @@ import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.RequestContextTestSupport;
 import com.chilsuitjo.back.global.common.PartySide;
-import com.chilsuitjo.back.payment.service.FakePaymentService;
+import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import java.sql.Timestamp;
@@ -36,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>기대값: 06 MONEY-3f·3g, 03 1-2 "바꾸기"·"철회"·"합의 대기", decisions 2026-11-29. 금액이 바뀌어 풀린 합의(rebase)는
  * 행동이 없어 다시 계산에 보이지 않는 알려진 한계라 여기서 보지 않는다.
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -46,7 +46,7 @@ class ProposalStatusAsSeenTest {
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
-  @Autowired private FakePaymentService payments;
+  @Autowired private PaymentFixtures payments;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private ProposalService proposals;
   @Autowired private ActionRequestContext requestContext;
@@ -56,7 +56,7 @@ class ProposalStatusAsSeenTest {
   @BeforeEach
   void setUp() {
     f = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
-    payments.seedConfirmedTotal(f.room, f.repair, 82_000);
+    confirmTotal(82_000);
   }
 
   @Test
@@ -150,7 +150,7 @@ class ProposalStatusAsSeenTest {
 
   /** 확인된 합을 바꾸고 원인 행동의 트랜잭션·행동 시각 안에서 rebase를 부른다(리스너가 하는 일, #468 뒤). */
   private void rebase(long newTotal) {
-    payments.seedConfirmedTotal(f.room, f.repair, newTotal);
+    confirmTotal(newTotal);
     RequestContextTestSupport.within(
         requestContext,
         Instant.parse("2026-11-29T00:00:00Z"),
@@ -169,5 +169,22 @@ class ProposalStatusAsSeenTest {
   private AgendaStatus statusAsSeen(BiPredicate<PartySide, Instant> sees) {
     return new TransactionTemplate(transactionManager)
         .execute(tx -> proposals.statusAsSeen(f.room, f.agenda(), sees));
+  }
+
+  /** 이 테스트에서 지금까지 확인된 지불의 합. */
+  private long confirmedTotal;
+
+  /**
+   * 확인된 합을 {@code total}로 올린다. 실제 지불을 남겨 모자란 만큼만 더한다({@code PaymentFixtures}, 세입자가 남기고 집주인이 맞아요).
+   * 같으면 지불을 남기지 않는다. 확인된 합은 줄일 수 없다.
+   */
+  private void confirmTotal(long total) {
+    if (total < confirmedTotal) {
+      throw new IllegalArgumentException("확인된 합은 줄일 수 없어요: " + confirmedTotal + " → " + total);
+    }
+    if (total > confirmedTotal) {
+      payments.confirmed(f.room, f.repair, f.tenant, f.landlord, total - confirmedTotal);
+      confirmedTotal = total;
+    }
   }
 }

@@ -13,7 +13,7 @@ import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
-import com.chilsuitjo.back.payment.service.FakePaymentService;
+import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,9 +35,10 @@ import org.springframework.transaction.PlatformTransactionManager;
  * replayed}, 오류 {@code NOT_CURRENT_PROPOSAL}·{@code NOT_COUNTERPART_SIDE}), 03 1-2 "철회"·"합의 대기", 03
  * E "제안 철회", 05 {@code proposal} ⑤, decisions 2026-11-29.
  *
- * <p>응답 요청은 가짜({@code FakeWaitService})라 상태만 확인하고, 기준 금액은 가짜 지불 창구에 적어 둔다.
+ * <p>응답 요청은 가짜({@code FakeWaitService})라 상태만 확인하고, 기준 금액은 세입자가 지불을 남기고 집주인이 맞아요를 눌러 만든다({@code
+ * PaymentFixtures}).
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -46,7 +47,7 @@ class ProposalWithdrawApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
-  @Autowired private FakePaymentService payments;
+  @Autowired private PaymentFixtures payments;
   @Autowired private PlatformTransactionManager transactionManager;
 
   private MoneyAgendaFixture f;
@@ -54,7 +55,7 @@ class ProposalWithdrawApiTest {
   @BeforeEach
   void setUp() {
     f = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
-    payments.seedConfirmedTotal(f.room, f.repair, 82_000);
+    confirmTotal(82_000);
   }
 
   @Test
@@ -258,5 +259,22 @@ class ProposalWithdrawApiTest {
         .andExpect(status().isBadRequest());
 
     assertThat(f.actions(proposal, "WITHDRAW")).isEmpty();
+  }
+
+  /** 이 테스트에서 지금까지 확인된 지불의 합. */
+  private long confirmedTotal;
+
+  /**
+   * 확인된 합을 {@code total}로 올린다. 실제 지불을 남겨 모자란 만큼만 더한다({@code PaymentFixtures}, 세입자가 남기고 집주인이 맞아요).
+   * 같으면 지불을 남기지 않는다. 확인된 합은 줄일 수 없다.
+   */
+  private void confirmTotal(long total) {
+    if (total < confirmedTotal) {
+      throw new IllegalArgumentException("확인된 합은 줄일 수 없어요: " + confirmedTotal + " → " + total);
+    }
+    if (total > confirmedTotal) {
+      payments.confirmed(f.room, f.repair, f.tenant, f.landlord, total - confirmedTotal);
+      confirmedTotal = total;
+    }
   }
 }

@@ -70,6 +70,18 @@ public interface ProposalService {
   void rebase(UUID roomRecordId, AgendaRef agenda);
 
   /**
+   * 정산 완료 때 그 호실의 기다리는 안을 모두 비운다(03 3장 G "정산 완료 때 … 기다리던 제안 … 정산 완료로 닫힘", 06 SET-5f). {@link
+   * #rebase}처럼 행동으로 남기지 않고 정산 완료 행동에 딸린 일이라, 그 트랜잭션 안에서 호실을 잠근 뒤에만 부른다.
+   *
+   * <p>안건의 상태와 합의는 그대로 둔다. 합의가 있으면 그 합의가 굳고, 합의 대기였으면 미합의로 남는다(03 1-5 "미합의는 미합의로", #452 리뷰). 기다리던
+   * 안의 {@code PROPOSAL} 응답 요청은 부르는 쪽이 같은 트랜잭션에서 {@code SETTLED}로 닫으므로, 그 안은 "정산 완료로 닫힘"으로
+   * 보인다({@code ProposalOutcome.CLOSED}). 정산 완료 뒤에는 호실 단위 거절({@code SETTLED})로 새 제안·답이 막힌다.
+   *
+   * @param roomRecordId 정산이 완료된 호실 기록 ID
+   */
+  void closeAllInRoom(UUID roomRecordId);
+
+  /**
    * 기다리는 안에 상대 측이 동의한다({@code AGREE}, 06 MONEY-3). {@code POST /api/proposals/{id}/agree}를 {@code
    * ProposalController}가 받아 부른다. 트랜잭션·측·재요청은 {@link #propose}와 같다.
    *

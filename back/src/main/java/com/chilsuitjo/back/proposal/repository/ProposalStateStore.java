@@ -25,8 +25,10 @@ import com.chilsuitjo.back.proposal.rule.ProposalState;
 import com.chilsuitjo.back.proposal.service.AgendaHeadStore;
 import java.time.Instant;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -234,6 +236,32 @@ public class ProposalStateStore implements StateStore<ProposalState> {
         case SETTLEMENT_ITEM, DEPOSIT ->
             throw new IllegalStateException("아직 이 안건의 제안은 만들 수 없어요: " + agenda.kind());
       };
+    }
+  }
+
+  /**
+   * 그 호실의 기다리는 안을 모두 비운다({@code ProposalService.closeAllInRoom}, 정산 완료). 제안이 하나라도 있었던 안건만 본다(기다리는
+   * 안은 늘 그 안건의 제안이다). 상태와 합의는 그대로 쓴다. 호실을 잠근 트랜잭션 안에서 부른다.
+   */
+  public void clearWaitingInRoom(UUID roomRecordId) {
+    Set<AgendaRef> agendas = new LinkedHashSet<>();
+    for (Proposal proposal : proposals.findByRoomRecordId(roomRecordId)) {
+      agendas.add(proposal.agenda());
+    }
+    for (AgendaRef agenda : agendas) {
+      AgendaHeadStore store = headOf(agenda.kind());
+      AgendaState head = store.load(roomRecordId, agenda.targetId());
+      if (head.currentProposalId() == null) {
+        continue;
+      }
+      store.save(
+          new AgendaState(
+              roomRecordId,
+              agenda,
+              head.status(),
+              null,
+              head.agreedProposalId(),
+              head.requiredTotal()));
     }
   }
 

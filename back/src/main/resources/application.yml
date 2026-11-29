@@ -52,6 +52,16 @@ app:
       interval-ms: 5000
       batch-size: 50
   # 06 0-1 설정값
+  # 서비스 안 알림 보관(06 0-1 notification.ttl). 만들 때 만료 시각으로 저장해서 값을 바꿔도 이미 만든 알림은 그대로다
+  notification:
+    ttl: 30d
+    # 만료된 알림을 실제로 지우는 작업(04 "켜질 때 따라잡기"). 켜진 뒤 1분, 그 뒤 1시간마다. 한 번에 500줄씩 최대 20묶음
+    cleanup:
+      enabled: true
+      initial-delay-ms: 60000
+      interval-ms: 3600000
+      batch-size: 500
+      max-batches: 20
   notice:
     send:
       retry: 1m,5m,15m
@@ -63,6 +73,14 @@ app:
   # 거주 종료 뒤 정산 자동 마감까지(06 0-1 settlement.autoclose-after). 거주 종료 때 room_record.autoclose_due_at으로 저장한다
   settlement:
     autoclose-after: 90d
+  # 정산 완료 뒤 삭제까지(06 0-1 retention.after-settled 1y). 정산 완료 때 room_record.delete_due_at으로 저장한다
+  retention:
+    after-settled: 365d
+  # [아직 안 끝났어요] 뒤 정산 끝내기 다시 요청 간격(06 0-1 settle.finish.reask.interval)
+  settle:
+    finish:
+      reask:
+        interval: 7d
   # 기다림 기한(06 0-1). 기한은 생길 때 시각으로 저장해서 값을 바꿔도 이미 정한 기한은 그대로다
   wait:
     renotify: 48h
@@ -228,3 +246,28 @@ spring:
 app:
   sms:
     log-code: true
+
+---
+# 로컬 모니터링(#488, docs/rules/04 11장 "수집 경로"): SPRING_PROFILES_ACTIVE=local,monitoring 일 때만 켠다.
+# Actuator를 앱 포트와 떨어진 관리 포트로 열고 health·prometheus만 노출한다. infra/monitoring/local의 Prometheus가 수집한다.
+# prod가 함께 켜지면 쓰지 않는다(운영 관리 포트는 deploy.sh와 함께 따로 연결, 04 11장 후속)
+spring:
+  config:
+    activate:
+      on-profile: monitoring & !prod
+management:
+  server:
+    port: 9091
+    # 내 PC 안에서만 받는다(Docker Desktop의 host.docker.internal은 닿는다)
+    address: 127.0.0.1
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      application: homestamp
+    distribution:
+      # Grafana에서 HTTP 지연 분위수(p95 등)를 계산할 수 있게 히스토그램을 남긴다
+      percentiles-histogram:
+        http.server.requests: true

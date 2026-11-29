@@ -16,7 +16,7 @@ import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
-import com.chilsuitjo.back.payment.service.FakePaymentService;
+import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
@@ -37,16 +37,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 바탕 금액이 같이 확인돼 바뀔 때의 {@code ProposalService.rebase}(06 MONEY-3b·3e). 부르는 리스너({@code
- * PaymentAmountConfirmed}를 듣는 repair)는 #468 뒤라 여기서는 가짜 지불 창구에 새 확인된 합을 적고 바로 부른다(rebase는 금액을 받지 않고
- * head 저장소가 읽은 합과 비교함). 원인 행동({@code RESPOND_AMOUNT} 등)의 트랜잭션·행동 시각 안에서만 불리므로 테스트도 트랜잭션과 행동 시각 창구를
- * 열고 부른다.
+ * PaymentAmountConfirmed}를 듣는 repair)는 PR ②라 여기서는 실제 지불을 더 남겨 확인된 합을 올리고({@code PaymentFixtures})
+ * 바로 부른다(rebase는 금액을 받지 않고 head 저장소가 읽은 합과 비교함). 원인 행동({@code RESPOND_AMOUNT} 등)의 트랜잭션·행동 시각 안에서만
+ * 불리므로 테스트도 트랜잭션과 행동 시각 창구를 열고 부른다.
  *
  * <p>기대값: 06 3장 MONEY-3b·3e, 03 1-2 "합의가 풀리는 유일한 경우"·"합의 대기", 03 E "(자동) 지불 합계 변경", 05 {@code
  * proposal} ④, decisions 2026-11-17(행동으로 남기지 않음)·2026-11-24(금액이 그대로여도 불림)·2026-11-29.
  *
  * <p>앞 상태는 실제 API(제안·동의)로 만든다. 응답 요청은 가짜({@code FakeWaitService})다.
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -57,7 +57,7 @@ class ProposalRebaseTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
-  @Autowired private FakePaymentService payments;
+  @Autowired private PaymentFixtures payments;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private ProposalService proposals;
   @Autowired private ActionRequestContext requestContext;
@@ -67,15 +67,16 @@ class ProposalRebaseTest {
   @BeforeEach
   void setUp() {
     f = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
-    payments.seedConfirmedTotal(f.room, f.repair, 82_000);
+    confirmTotal(82_000);
   }
 
   @Test
   void MONEY_3b_합의한_금액과_다른_금액이_같이_확인되면_합의가_풀려_미정이_된다() throws Exception {
     UUID agreed = agreedOn(split(82_000, 0));
-    long actionsBefore = f.countActions();
+    confirmTotal(92_000);
+    long actionsBefore = f.countActions(); // 지불 기록·맞아요 행동까지 센 뒤
 
-    rebase(92_000);
+    rebaseNow();
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
@@ -206,7 +207,7 @@ class ProposalRebaseTest {
     rebase(92_000);
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
 
-    payments.seedConfirmedTotal(f.room, f.repair, 92_000);
+    confirmTotal(92_000);
     UUID p = f.proposed(f.landlord, "p1", split(92_000, 0));
     f.dispute(p, f.tenant, "d1", "달라요").andExpect(status().isOk());
 
@@ -243,7 +244,7 @@ class ProposalRebaseTest {
   void 원인_행동의_트랜잭션_없이_부르면_거절하고_head를_옮기지_않는다() throws Exception {
     // 행동이 아니라 pipeline 잠금을 지나지 않으므로 원인 행동의 트랜잭션 안에서만 받는다(MANDATORY)
     agreedOn(split(82_000, 0));
-    payments.seedConfirmedTotal(f.room, f.repair, 92_000);
+    confirmTotal(92_000);
 
     assertThatThrownBy(() -> proposals.rebase(f.room, f.agenda()))
         .isInstanceOf(IllegalTransactionStateException.class);
@@ -277,7 +278,12 @@ class ProposalRebaseTest {
 
   /** 확인된 합을 바꾸고 rebase를 부른다(리스너가 하는 일). */
   private void rebase(long newTotal) {
-    payments.seedConfirmedTotal(f.room, f.repair, newTotal);
+    confirmTotal(newTotal);
+    rebaseNow();
+  }
+
+  /** 원인 행동의 트랜잭션·행동 시각 안에서 rebase만 부른다. */
+  private void rebaseNow() {
     RequestContextTestSupport.within(
         requestContext,
         AT,
@@ -322,5 +328,22 @@ class ProposalRebaseTest {
     waits.open(
         new OpenRequestCommand(f.room, RequestKind.PROPOSAL, f.agendaRequest(), PartySide.TENANT));
     return id;
+  }
+
+  /** 이 테스트에서 지금까지 확인된 지불의 합. */
+  private long confirmedTotal;
+
+  /**
+   * 확인된 합을 {@code total}로 올린다. 실제 지불을 남겨 모자란 만큼만 더한다({@code PaymentFixtures}, 세입자가 남기고 집주인이 맞아요).
+   * 같으면 지불을 남기지 않는다. 확인된 합은 줄일 수 없다.
+   */
+  private void confirmTotal(long total) {
+    if (total < confirmedTotal) {
+      throw new IllegalArgumentException("확인된 합은 줄일 수 없어요: " + confirmedTotal + " → " + total);
+    }
+    if (total > confirmedTotal) {
+      payments.confirmed(f.room, f.repair, f.tenant, f.landlord, total - confirmedTotal);
+      confirmedTotal = total;
+    }
   }
 }

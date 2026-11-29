@@ -193,6 +193,12 @@ public class JpaProposalService implements ProposalService {
     stateStore.saveRebased(now, rules.rebase(now));
   }
 
+  /** {@inheritDoc} head는 {@code ProposalStateStore}가 안건 주인의 {@code AgendaHeadStore}로 쓴다. */
+  @Override
+  public void closeAllInRoom(UUID roomRecordId) {
+    stateStore.clearWaitingInRoom(roomRecordId);
+  }
+
   /**
    * {@inheritDoc}
    *
