@@ -209,6 +209,12 @@ abstract class PhotoAttachTestSupport {
         NOW);
   }
 
+  /** {@code original} 자리에 붙일 가린 사본(06 PHO-5d). */
+  PhotoAttachCommand redacted(UUID original, PhotoTarget target, Upload upload) {
+    return PhotoAttachCommand.redactedCopy(
+        tenantAccess(), target, PhotoStage.BEFORE, upload.ticket(), NOW, original);
+  }
+
   List<PhotoDigest> attach(Upload... uploads) {
     return attach(command(List.of(uploads)));
   }
@@ -245,6 +251,10 @@ abstract class PhotoAttachTestSupport {
   List<Map<String, Object>> photoRows() {
     return jdbc.queryForList(
         "SELECT * FROM record.photo WHERE room_record_id = ? ORDER BY sort_order, id", room);
+  }
+
+  Map<String, Object> photoRow(UUID id) {
+    return jdbc.queryForMap("SELECT * FROM record.photo WHERE id = ?", id);
   }
 
   /** 확인 줄. 없으면 null. */
