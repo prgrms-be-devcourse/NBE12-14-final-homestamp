@@ -97,11 +97,11 @@ class NoticeLineTest {
 
   @Test
   void 밤이나_한도로_미룬_문자는_내일_아침에_보낼게요이고_보낸_뒤에는_그_줄이_아니다() {
-    assertThat(NoticeLine.of(List.of(deferredSms()))).isEqualTo(NoticeLine.DEFERRED);
+    assertThat(NoticeLine.of(List.of(deferredSms()))).isEqualTo(NoticeLine.LATER);
     assertThat(NoticeLine.of(List.of(sms(NoticeStatus.REQUESTED)))).isEqualTo(NoticeLine.SOON);
     // 미룬 문자 옆에 아직 열지 않은 서비스 안 알림이 있어도 줄은 문자 쪽이다
     assertThat(NoticeLine.of(List.of(inApp(NoticeStatus.REQUESTED), deferredSms())))
-        .isEqualTo(NoticeLine.DEFERRED);
+        .isEqualTo(NoticeLine.LATER);
     // 회원이 알림을 열었으면 미뤘어도 열어 봤어요다
     assertThat(NoticeLine.of(List.of(inApp(NoticeStatus.VIEWED), deferredSms())))
         .isEqualTo(NoticeLine.VIEWED);

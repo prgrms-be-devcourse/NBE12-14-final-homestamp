@@ -120,7 +120,7 @@ class JpaNoticeStatusQueryTest extends SchemaTestSupport {
 
     SentRequest only = query.sentBy(room, PartySide.TENANT).getFirst();
 
-    assertThat(only.line()).isEqualTo(NoticeLine.DEFERRED);
+    assertThat(only.line()).isEqualTo(NoticeLine.LATER);
     assertThat(only.history())
         .extracting(
             NoticeStep::noticeId, NoticeStep::status, NoticeStep::cancelledAt, NoticeStep::deferred)

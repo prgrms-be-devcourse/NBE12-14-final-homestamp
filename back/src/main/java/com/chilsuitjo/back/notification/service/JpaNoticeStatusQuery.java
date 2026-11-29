@@ -9,6 +9,9 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeLine;
+import com.chilsuitjo.back.notification.rule.RequestStatus;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,7 +19,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
  * 한 번 읽는다.
  */
 @Service
-@RequiredArgsConstructor
 public class JpaNoticeStatusQuery implements NoticeStatusQuery {
 
   private static final EnumSet<NoticeKind> SENT_TO_COUNTERPART =
@@ -33,6 +35,16 @@ public class JpaNoticeStatusQuery implements NoticeStatusQuery {
 
   private final ResponseRequestRepository requests;
   private final NoticeRepository notices;
+  private final Duration unconfirmedAfter;
+
+  public JpaNoticeStatusQuery(
+      ResponseRequestRepository requests,
+      NoticeRepository notices,
+      @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
+    this.requests = requests;
+    this.notices = notices;
+    this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
+  }
 
   @Override
   @Transactional(readOnly = true)
@@ -63,6 +75,7 @@ public class JpaNoticeStatusQuery implements NoticeStatusQuery {
               JpaWaitService.view(r),
               NoticeLine.of(history),
               NoticeLine.renotified(history),
+              remainingUntil(r),
               history);
         })
         .toList();
@@ -81,5 +94,16 @@ public class JpaNoticeStatusQuery implements NoticeStatusQuery {
         n.getFailedAt(),
         n.getCancelledAt(),
         n.isDeferred());
+  }
+
+  /** 남은 시간의 기한(06 NOTI-4b). 받기 전(기다림 시작 전)이나 기다리는 중이 아니면 없다. */
+  private Instant remainingUntil(ResponseRequest r) {
+    if (r.getStatus() != RequestStatus.WAITING || !r.isWaitStarted()) {
+      return null;
+    }
+    if (r.getUnconfirmedDueAt() != null) {
+      return r.getUnconfirmedDueAt();
+    }
+    return r.getRenotifyDueAt() == null ? null : r.getRenotifyDueAt().plus(unconfirmedAfter);
   }
 }
