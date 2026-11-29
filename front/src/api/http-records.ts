@@ -15,6 +15,7 @@ import {
   moveInInspectionId,
 } from "./http-inspection-view"
 import { endpoints } from "./endpoints"
+import { toNotices } from "./http-notifications"
 import { ApiError } from "./errors"
 import type { HttpRequest } from "./http-client"
 import { createHttpPhotoUploads, type PhotoUploadsApi } from "./photo-uploads"
@@ -44,7 +45,6 @@ const inspectionNotLoaded = () =>
 
 // HTTP 기록 API: 서버에서 받은 기록을 화면 모델로 바꿔 두고, 기록을 바꾸는 요청은 POST로 보낸 뒤 다시 받아요.
 // 호실은 http-rooms가 서버 모양(06 4-3)을 화면 모델로 바꿔요. 나머지는 연결할 때 변환 함수를 서버 모양에 맞춰 바꿔요.
-const toNotices = (body: unknown) => body as Notice[]
 // 아직 연결 전인 목록은 빈 목록으로 두고, 다른 목록(호실)은 그대로 받아요
 const unlessNotConnected =
   <T>(fallback: T) =>

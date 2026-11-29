@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, test, vi } from "vitest"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { createHttpApi } from "../src/api/http-api"
+import { createHttpClient } from "../src/api/http-client"
+import { isConnected } from "../src/api/connected"
+import {
+  toNotices,
+  type InAppNotificationBody,
+} from "../src/api/http-notifications"
+import { ConfirmCard } from "../src/components/common/confirm-card"
+import type { Notice } from "../src/data/demo"
+
+// 서비스 안 알림을 서버 API(06 4-1, NOTI-7, #473)에 연결(#507). 읽음은 응답·동의가 아니고, 목록을 받거나 보여 주는 것은 읽음이 아니에요.
+afterEach(() => vi.unstubAllGlobals())
+
+const body = (
+  patch: Partial<InAppNotificationBody> = {},
+): InAppNotificationBody => ({
+  id: "n1",
+  kind: "RESPONSE",
+  topic: null,
+  roomRecordId: "room-1",
+  target: { kind: "REPAIR_CASE", id: "case-1" },
+  createdAt: "2026-11-29T01:00:00Z",
+  read: false,
+  ...patch,
+})
+
+describe("서버 알림 → 화면 알림", () => {
+  test("응답 필요 알림은 대상 이름으로 문구를 고르고 수리 건이면 그 상세로 간다", () => {
+    const [n] = toNotices([body()])
+    expect(n).toMatchObject({
+      id: "n1",
+      roomId: "room-1",
+      title: "수리 건에 확인할 일이 있어요",
+      read: false,
+      kind: "RESPONSE",
+      repairId: "case-1",
+      createdAt: "2026-11-29T01:00:00Z",
+    })
+    expect(n.to).toBeUndefined()
+  })
+  test("계정 알림은 호실이 없고, 아는 주제는 그 문구다", () => {
+    const [n] = toNotices([
+      body({
+        kind: "SERVICE",
+        topic: "PHONE_VERIFICATION_RELEASED",
+        roomRecordId: null,
+        target: null,
+      }),
+    ])
+    expect(n.roomId).toBe("")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toMatch(/번호 인증이 풀렸어요/)
+  })
+  test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
+    const list = toNotices([
+      body({ id: "a", kind: "INFO", topic: "SOMETHING_NEW", target: null }),
+      body({ id: "b", kind: "SERVICE", topic: "OTHER", target: null }),
+      body({ id: "c", target: { kind: "UNKNOWN", id: "x" } }),
+    ])
+    expect(list.map((n) => n.title)).toEqual([
+      "새 소식이 있어요",
+      "서비스 안내가 있어요",
+      "기록에 확인할 일이 있어요",
+    ])
+  })
+  test("배열이 아니면 빈 목록", () => {
+    expect(toNotices(null)).toEqual([])
+  })
+})
+
+describe("HTTP 알림 API", () => {
+  test("목록과 읽음 주소는 연결됐고, 안 읽은 수는 아직 부르지 않는다", () => {
+    expect(isConnected("GET", "/api/me/notifications")).toBe(true)
+    expect(isConnected("POST", "/api/me/notifications/n1/read")).toBe(true)
+    expect(isConnected("POST", "/api/me/notifications/a/b/read")).toBe(false)
+    expect(isConnected("GET", "/api/me/notifications/unread-count")).toBe(false)
+  })
+  test("목록을 받는 것은 읽음을 보내지 않고, 연 알림 한 건만 읽음을 보낸다", async () => {
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET")
+        return new Response(
+          JSON.stringify([body(), body({ id: "n2", read: true })]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      return new Response(null, { status: 204 })
+    })
+    vi.stubGlobal("fetch", fetch)
+    const api = createHttpApi(createHttpClient({ baseUrl: "" }))
+    const s = { accountId: "member-1" }
+
+    const list = await api.listNotifications(s)
+    expect(list.map((n) => n.id)).toEqual(["n1", "n2"])
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0][0]).toBe("/api/me/notifications")
+
+    await api.readNotification(s, "n1")
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[1][0]).toBe("/api/me/notifications/n1/read")
+    expect(fetch.mock.calls[1][1]?.method).toBe("POST")
+  })
+})
+
+describe("확인 카드 서버 연결 전의 홈", () => {
+  const notices: Notice[] = [
+    {
+      id: "n1",
+      roomId: "room-1",
+      title: "수리 건에 확인할 일이 있어요",
+      read: false,
+      kind: "RESPONSE",
+      repairId: "case-1",
+    },
+  ]
+  test("숫자 0을 보이지 않고 응답 필요 알림을 대신 보이며, 눌러도 읽음이 아니라 기록으로만 간다", () => {
+    const onOpenNotice = vi.fn()
+    render(
+      <ConfirmCard
+        accountId="member-1"
+        cards={[]}
+        connected={false}
+        onSend={async () => []}
+        onOpenRecord={() => {}}
+        responseNotices={notices}
+        onOpenNotice={onOpenNotice}
+      />,
+    )
+    expect(screen.queryByText("0")).toBeNull()
+    expect(screen.getByText("수리 건에 확인할 일이 있어요")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "기록 보기" }))
+    expect(onOpenNotice).toHaveBeenCalledWith(notices[0])
+  })
+  test("연결되면 그대로 카드 수를 센다", () => {
+    render(
+      <ConfirmCard
+        accountId="member-1"
+        cards={[]}
+        connected
+        onSend={async () => []}
+        onOpenRecord={() => {}}
+      />,
+    )
+    expect(screen.getByText("0")).toBeTruthy()
+  })
+})

@@ -1,0 +1,67 @@
+import type { Notice } from "@/data/demo"
+
+// 서비스 안 알림(06 4-1 GET /api/me/notifications, NOTI-7, #473). 서버는 문구를 저장하지 않아요(#116):
+// 화면이 kind·topic·target으로 문구를 골라요(06 S-04 "답할 것"·"알려 드려요"·"서비스 안내").
+// 서버가 이미 내 알림·만료 전 알림만 주므로(30일 뒤 만료) 여기서 거르지 않아요. 모르는 주제도 빼지 않고 일반 문구로 보여요.
+export interface InAppNotificationBody {
+  id: string
+  kind: "RESPONSE" | "INFO" | "SERVICE" | string
+  topic: string | null
+  roomRecordId: string | null
+  target: { kind: string; id: string } | null
+  createdAt: string
+  read: boolean
+}
+
+// 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
+const TARGET_NAME: Record<string, string> = {
+  REPAIR_CASE: "수리 건",
+  CAUSE_NOTE: "원인 메모",
+  PROGRESS_NOTE: "진행 상황",
+  PAYMENT: "지불 기록",
+  INSPECTION: "입주 점검",
+  INSPECTION_ITEM: "점검 항목",
+  SETTLEMENT: "정산",
+  SETTLEMENT_TRANSFER: "송금 기록",
+  CORRECTION_REQUEST: "고친 내용",
+  ROOM_RECORD: "호실 기록",
+}
+
+const TOPIC_TITLE: Record<string, string> = {
+  PHONE_VERIFICATION_RELEASED:
+    "다른 계정이 이 번호를 인증해서 이 계정의 번호 인증이 풀렸어요",
+  REPAIR_PHOTO_ADDED: "상대가 수리 건에 사진을 더했어요",
+  REQUEST_UNCONFIRMED: "확인 요청이 미확인으로 남았어요",
+  PRIVACY_POLICY_CHANGED: "개인정보 처리 안내가 바뀌었어요",
+}
+
+export function noticeTitle(b: InAppNotificationBody): string {
+  if (b.kind === "RESPONSE") {
+    const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
+    return `${name}에 확인할 일이 있어요`
+  }
+  const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
+  if (known) return known
+  return b.kind === "SERVICE" ? "서비스 안내가 있어요" : "새 소식이 있어요"
+}
+
+export function toNotice(b: InAppNotificationBody): Notice {
+  const target = b.target ?? undefined
+  return {
+    id: b.id,
+    // 계정 알림(번호 인증 해제 등)은 호실이 없어요
+    roomId: b.roomRecordId ?? "",
+    title: noticeTitle(b),
+    read: b.read,
+    kind: b.kind === "RESPONSE" || b.kind === "INFO" ? b.kind : "SERVICE",
+    topic: b.topic ?? undefined,
+    createdAt: b.createdAt,
+    target,
+    repairId: target?.kind === "REPAIR_CASE" ? target.id : undefined,
+  }
+}
+
+export function toNotices(body: unknown): Notice[] {
+  if (!Array.isArray(body)) return []
+  return (body as InAppNotificationBody[]).map(toNotice)
+}

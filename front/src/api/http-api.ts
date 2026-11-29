@@ -9,10 +9,9 @@ import { createHttpPhotoUploads } from "./photo-uploads"
 import type { HttpRequest } from "./http-client"
 import { createHttpAnswers } from "./http-answers"
 import { listAllRooms, roomFromSummary } from "./http-rooms"
-import type { Notice } from "@/data/demo"
+import { toNotices } from "./http-notifications"
 
 // 백엔드 연결용 구현. 응답 본문 형식이 아직 정의되지 않은 곳은 연결 때 아래 변환 함수에서 화면 모델로 맞춥니다.
-const toNotices = (body: unknown) => body as Notice[]
 const toRegions = (body: unknown) => body as Region[]
 const toRegionOptions = (body: unknown) => body as RegionOption[]
 export function createHttpApi(request: HttpRequest): HomeStampApi {
