@@ -63,6 +63,14 @@ public class InAppNotification {
   @Column(name = "target_id", updatable = false)
   private UUID targetId;
 
+  /** 하루 묶음 알림이면 그 키({@code <주제>:<호실>:<날짜>}), 아니면 null. 묶음 줄은 저장소의 upsert로만 만든다(NOTI-7b). */
+  @Column(name = "group_key", updatable = false)
+  private String groupKey;
+
+  /** 하루 묶음 알림이면 그날 모인 수(1 이상), 아니면 null. 늘리는 것은 저장소의 upsert다. */
+  @Column(name = "group_count", updatable = false)
+  private Integer groupCount;
+
   @Column(name = "read_at")
   private Instant readAt;
 

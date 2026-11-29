@@ -1,7 +1,7 @@
 package com.chilsuitjo.back.notification.rule;
 
 /**
- * 알려 줌·서비스 안내의 주제(V14 {@code ck_in_app_topic}, #116). 주제가 종류와 범위(계정·호실)를 정한다. 이름은 받는 사람이 겪은 사건을
+ * 알려 줌·서비스 안내의 주제(V16 {@code ck_in_app_topic}, #116). 주제가 종류와 범위(계정·호실)를 정한다. 이름은 받는 사람이 겪은 사건을
  * 과거형으로 쓰고, 문구는 08이 정한다. 주제를 더하면 새 V 파일로 CHECK도 다시 만든다.
  */
 public enum InAppTopic {
@@ -28,14 +28,30 @@ public enum InAppTopic {
    * 안이 "금액이 바뀌어 닫힘"으로 닫혔다. 누구의 차례도 아니라 응답 요청·문자 없이 알려 줌만 두 사람에게 간다(#484 D 리뷰). 호실 알림이고 대상은 그 수리
    * 건이다. {@code PaymentAmountConfirmed}를 낸 행동(지불 확인)과 같은 트랜잭션에 저장하고, 저장이 실패하면 그 행동도 함께 되돌아간다(#224).
    */
-  REPAIR_TOTAL_CHANGED(InAppKind.INFO, true);
+  REPAIR_TOTAL_CHANGED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 자기가 올린 사진을 개인정보 때문에 지웠다(03 6-1 PHO-5, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 없다(하루치
+   * 여러 장을 한 줄로 묶어서, 누르면 그 호실로 간다). 같은 날({@code app.zone}) 같은 호실이면 새 줄 없이 개수만 늘린다(NOTI-7b). 지우기 행동과
+   * 같은 트랜잭션에 저장한다(#485).
+   */
+  PHOTO_ERASED(InAppKind.INFO, true, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;
+  private final boolean dailyDigest;
 
   InAppTopic(InAppKind kind, boolean roomScoped) {
+    this(kind, roomScoped, false);
+  }
+
+  InAppTopic(InAppKind kind, boolean roomScoped, boolean dailyDigest) {
+    if (dailyDigest && !roomScoped) {
+      throw new IllegalArgumentException("하루 묶음은 호실 알림만 돼요");
+    }
     this.kind = kind;
     this.roomScoped = roomScoped;
+    this.dailyDigest = dailyDigest;
   }
 
   public InAppKind kind() {
@@ -45,5 +61,13 @@ public enum InAppTopic {
   /** 호실 알림이면 true(호실 필수), 계정 알림이면 false(호실·대상 없음). */
   public boolean roomScoped() {
     return roomScoped;
+  }
+
+  /**
+   * 같은 날 같은 호실의 알림을 한 줄로 묶나({@code group_key}·{@code group_count}, NOTI-7b). 호실 주제만 된다. 키는 {@code
+   * JpaInAppNotifier}가 만든다.
+   */
+  public boolean dailyDigest() {
+    return dailyDigest;
   }
 }
