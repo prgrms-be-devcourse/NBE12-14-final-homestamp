@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.error.BusinessException;
+import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.service.OrphanCheckOutbox.DueCheck;
 import com.chilsuitjo.back.notification.service.OrphanCheckOutbox.PhotoFiles;
 import java.time.Instant;
@@ -60,11 +62,11 @@ class OrphanCheckOutboxTest {
 
     assertThat(first).extracting(DueCheck::files).containsExactly(due);
     DueCheck check = first.getFirst();
-    assertThat(done(check.checkId())).isTrue();
+    assertThat(done(check)).isTrue();
     assertThat(status(due)).isEqualTo("DONE");
     // 끝낸 줄은 다시 꺼내지 않고, 다시 끝냈다고 적어도 false다
     assertThat(due()).isEmpty();
-    assertThat(done(check.checkId())).isFalse();
+    assertThat(done(check)).isFalse();
 
     // 같은 사진을 다시 등록하면 줄이 다시 대기가 된다(schedule)
     checks.schedule(List.of(due), NOW, NOW.minusSeconds(1));
@@ -85,7 +87,7 @@ class OrphanCheckOutboxTest {
                 List<DueCheck> got = mine(checks.lockDue(NOW, 100));
                 locked.countDown();
                 await(release);
-                got.forEach(c -> checks.markDone(c.checkId()));
+                got.forEach(c -> checks.markDone(c));
                 return got;
               }));
       assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
@@ -103,8 +105,10 @@ class OrphanCheckOutboxTest {
 
       release.countDown();
       assertThat(holder.get(10, TimeUnit.SECONDS)).hasSize(1);
-      clearing.get(10, TimeUnit.SECONDS);
-      assertThat(status(file)).isNull();
+      // 확인이 끝낸(DONE) 뒤라 카드 저장은 거절된다(지운 파일을 가리키는 카드를 남기지 않음)
+      assertThatThrownBy(() -> clearing.get(10, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(BusinessException.class);
+      assertThat(status(file)).isEqualTo("DONE");
     } finally {
       release.countDown();
       pool.shutdownNow();
@@ -125,7 +129,7 @@ class OrphanCheckOutboxTest {
                 List<DueCheck> got = mine(checks.lockDue(NOW, 100));
                 locked.countDown();
                 await(release);
-                got.forEach(c -> checks.markDone(c.checkId()));
+                got.forEach(c -> checks.markDone(c));
               }));
       assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
 
@@ -155,15 +159,68 @@ class OrphanCheckOutboxTest {
     // 파일 지우기가 실패해 확인 트랜잭션이 되돌아간 경우
     assertThatThrownBy(() ->
             transaction.executeWithoutResult(status -> {
-              mine(checks.lockDue(NOW, 100)).forEach(c -> checks.markDone(c.checkId()));
+              mine(checks.lockDue(NOW, 100)).forEach(c -> checks.markDone(c));
               throw new IllegalStateException("파일 지우기 실패");
             }))
         .isInstanceOf(IllegalStateException.class);
 
     assertThat(status(file)).isEqualTo("PENDING");
     assertThat(due()).extracting(DueCheck::files).containsExactly(file);
-    assertThatThrownBy(() -> checks.markDone(UUID.randomUUID()))
+    assertThatThrownBy(() -> checks.markDone(new DueCheck(UUID.randomUUID(), file, NOW)))
         .isInstanceOf(IllegalTransactionStateException.class);
+  }
+
+  @Test
+  void 확인이_파일을_지우고_끝낸_뒤_늦은_카드_저장의_지우기는_거절된다() {
+    PhotoFiles late = files("f");
+    PhotoFiles fresh = files("g");
+    checks.schedule(List.of(fresh, late), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    // 확인 작업이 카드 저장보다 먼저 커밋한다: 카드가 없다고 보고 파일을 지운 뒤 끝냄(A 리뷰 6103942863 1번)
+    transaction.executeWithoutResult(status ->
+        mine(checks.lockDue(NOW, 100)).stream()
+            .filter(c -> c.files().equals(late))
+            .forEach(checks::markDone));
+    assertThat(status(late)).isEqualTo("DONE");
+
+    // 기다리던 카드 저장이 이어지면, 지운 파일을 가리키는 카드를 남기지 않게 거절한다. 거절한 사진의 순번(1)을 알린다
+    assertThatThrownBy(() ->
+            transaction.executeWithoutResult(
+                status -> checks.clear(List.of(fresh.originalKey(), late.originalKey()))))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> {
+              assertThat(e.errorCode()).isEqualTo(ErrorCode.PHOTO_CHECK_FAILED);
+              assertThat(e.photoIndex()).contains(1);
+            });
+    // 되돌아가서 줄도 그대로다
+    assertThat(status(fresh)).isEqualTo("PENDING");
+    assertThat(status(late)).isEqualTo("DONE");
+
+    // 줄이 아예 없는 키도 거절한다(복사 전에 늘 줄을 남기므로 정상 흐름에는 없다)
+    assertThatThrownBy(() ->
+            transaction.executeWithoutResult(
+                status -> checks.clear(List.of(files("none").originalKey()))))
+        .isInstanceOf(BusinessException.class);
+    // 정상: 대기 줄만 있으면 지운다
+    transaction.executeWithoutResult(status -> checks.clear(List.of(fresh.originalKey())));
+    assertThat(status(fresh)).isNull();
+  }
+
+  @Test
+  void 꺼낸_뒤_다시_등록된_줄은_다른_트랜잭션의_끝냄으로_바뀌지_않는다() {
+    PhotoFiles file = files("h");
+    checks.schedule(List.of(file), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    DueCheck taken =
+        transaction.execute(status ->
+            mine(checks.lockDue(NOW, 100)).stream()
+                .filter(c -> c.files().equals(file))
+                .findFirst()
+                .orElseThrow());
+    // 그 트랜잭션이 끝난 뒤 같은 사진을 다시 등록해 시각이 바뀜
+    checks.schedule(List.of(file), NOW, NOW.plusSeconds(3600));
+
+    assertThat(done(taken)).isFalse();
+    assertThat(status(file)).isEqualTo("PENDING");
   }
 
   @Test
@@ -196,8 +253,8 @@ class OrphanCheckOutboxTest {
     return got == null ? List.of() : got;
   }
 
-  private boolean done(UUID checkId) {
-    return Boolean.TRUE.equals(transaction.execute(status -> checks.markDone(checkId)));
+  private boolean done(DueCheck check) {
+    return Boolean.TRUE.equals(transaction.execute(status -> checks.markDone(check)));
   }
 
   private List<DueCheck> mine(List<DueCheck> due) {

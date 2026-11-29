@@ -106,6 +106,28 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       nativeQuery = true)
   List<Outbox> lockDueOrphanChecks(@Param("now") Instant now, @Param("limit") int limit);
 
+  /** 고아 파일 확인 줄의 키와 상태. */
+  interface OrphanCheckState {
+    String getDedupeKey();
+
+    String getStatus();
+  }
+
+  /**
+   * 고아 파일 확인 줄을 잠가 키와 상태를 읽는다(카드 저장). 상태로 거르지 않고 기다린다: 확인 작업이 잡고 있으면 끝난 뒤의 상태({@code DONE})를 봐야 한다.
+   * 엔터티가 아니라 값으로 읽어, 같은 트랜잭션에 남은 옛 엔터티 상태를 쓰지 않는다. 여러 행은 ID 순서로 잠근다.
+   */
+  @Query(
+      value =
+          """
+          SELECT dedupe_key AS dedupeKey, status AS status FROM state.outbox
+          WHERE kind = 'ORPHAN_CHECK' AND dedupe_key IN (:dedupeKeys)
+          ORDER BY id
+          FOR UPDATE
+          """,
+      nativeQuery = true)
+  List<OrphanCheckState> lockOrphanChecks(@Param("dedupeKeys") Collection<String> dedupeKeys);
+
   /** 고아 파일 확인 줄을 지운다. 사진 카드를 저장하는 트랜잭션에서 부른다. */
   @Modifying
   @Query("DELETE FROM Outbox o WHERE o.kind = :kind AND o.dedupeKey IN :dedupeKeys")
