@@ -57,6 +57,30 @@ class NoticeLineTest {
         .isEqualTo(NoticeLine.FAILED);
   }
 
+  @Test
+  void 문자를_켠_회원은_서비스_안_알림을_열기_전까지_문자_상태가_줄이고_열면_열어_봤어요다() {
+    assertThat(NoticeLine.of(List.of(inApp(NoticeStatus.REQUESTED), sms(NoticeStatus.SENT))))
+        .isEqualTo(NoticeLine.SENT);
+    assertThat(NoticeLine.of(List.of(sms(NoticeStatus.SENT), inApp(NoticeStatus.REQUESTED))))
+        .isEqualTo(NoticeLine.SENT);
+    // 문자가 아직 가지 않았거나 실패했어도 회원이 알림을 열었으면 열어 봤어요
+    assertThat(NoticeLine.of(List.of(inApp(NoticeStatus.VIEWED), sms(NoticeStatus.REQUESTED))))
+        .isEqualTo(NoticeLine.VIEWED);
+    assertThat(NoticeLine.of(List.of(sms(NoticeStatus.FAILED), inApp(NoticeStatus.VIEWED))))
+        .isEqualTo(NoticeLine.VIEWED);
+  }
+
+  @Test
+  void 요청_알림을_열었어도_뒤에_만든_재통지가_지금이다() {
+    List<NoticeStep> history =
+        List.of(
+            inApp(NoticeStatus.VIEWED),
+            sms(NoticeStatus.DELIVERED),
+            step(NoticeKind.RENOTIFY, NoticeStatus.REQUESTED));
+    assertThat(NoticeLine.of(history)).isEqualTo(NoticeLine.SOON);
+    assertThat(NoticeLine.renotified(history)).isTrue();
+  }
+
   private static NoticeStep sms(NoticeStatus status) {
     return step(NoticeKind.REQUEST, status);
   }

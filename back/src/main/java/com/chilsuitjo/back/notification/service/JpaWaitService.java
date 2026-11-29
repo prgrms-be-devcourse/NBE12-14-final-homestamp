@@ -70,6 +70,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   private final ActionRequestContext requestContext;
   private final RoomGateReader rooms;
   private final NoticeOutbox outbox;
+  private final InAppResponseNotices inApp;
   private final Duration renotifyAfter;
   private final Duration unconfirmedAfter;
 
@@ -79,6 +80,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
       ActionRequestContext requestContext,
       RoomGateReader rooms,
       NoticeOutbox outbox,
+      InAppResponseNotices inApp,
       @Value("${app.wait.renotify:48h}") Duration renotifyAfter,
       @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
     this.requests = requests;
@@ -86,6 +88,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
     this.requestContext = requestContext;
     this.rooms = rooms;
     this.outbox = outbox;
+    this.inApp = inApp;
     this.renotifyAfter = WaitDurations.require(renotifyAfter, "app.wait.renotify");
     this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
   }
@@ -113,47 +116,64 @@ public class JpaWaitService implements WaitService, WaitQuery {
                 command.target(),
                 command.requestedBySide(),
                 requestContext.at()));
-    notifyConnectedCounterpart(command, created.getId());
+    notifyConnectedCounterpart(command, created);
     return new RequestHandle(created.getId(), true);
   }
 
   /**
-   * 연결된 상대에게 새 요청의 첫 통지(요청 통지 {@code REQUEST} 문자)를 넣는다(SV-04, 03 1-1 "타이머 시작점", 06 NOTI-1·NOTI-2).
-   * 요청과 같은 트랜잭션이라 원인 행동이 되돌아가면 통지도 남지 않는다. 문자는 아웃박스 작업자가 보내고(운영 {@code disabled}면 보내지 않음), 닿거나 열리면
-   * {@link NoticeWaitStart}가 기다림을 시작한다. 넣기만 해서는 기다림이 시작되지 않는다. 이미 열린 요청에 묶일 때({@code
-   * created=false})는 새 통지가 없다.
+   * 연결된 상대에게 새 요청의 첫 통지를 넣는다(SV-04·NOTI-1, 03 1-1 "타이머 시작점", 03 K "응답 필요"). 요청과 같은 트랜잭션이라 원인 행동이
+   * 되돌아가면 통지도 남지 않는다. 이미 열린 요청에 묶일 때({@code created=false})는 새 통지가 없다.
+   *
+   * <ul>
+   *   <li>서비스 안 "응답 필요" 알림과 그 통지 줄({@link InAppResponseNotices})은 문자 설정과 상관없이 만든다
+   *   <li>문자를 켰고 수신 거부가 아니면 요청 통지 {@code REQUEST} 문자를 더한다. 문자는 아웃박스 작업자가 보내고(운영 {@code disabled}면
+   *       보내지 않음), 닿거나 열리거나 알림을 읽으면 {@link NoticeWaitStart}가 기다림을 시작한다
+   *   <li>문자를 껐거나 수신 거부(03 K "그만 받기 = 설정 끔")면 알림을 만든 시각부터 기다린다. 전달로 적지 않고 {@code
+   *       first_notified_at}에만 남는다
+   * </ul>
    *
    * <p>넣지 않는 경우:
    *
    * <ul>
    *   <li>상대가 연결된 회원이 아님. 초대한 자리는 초대 경로({@link InviteRequestLinker})가 통지를 맡고, 번호만 있거나 없는 자리는 받을 사람이
-   *       없다. 회원이 아니면 문자 설정이 늘 꺼져 있어({@code PartyFacts}) 아래 조건으로도 빠지지만, #473 뒤 서비스 안 알림을 고를 때도 같은
-   *       기준이 되게 먼저 본다
+   *       없다
    *   <li>상대 공유 중단이 살아 있음(03 B "그만둔 사람에게는 새 확인 요청을 만들지 않는다"). 그만둔 사람도 답하는 거주 종료 요청만 보낸다
-   *   <li>상대가 문자를 껐거나 수신 거부. 서비스 안 알림으로 통지하는 것(03 1-1 "문자를 끈 회원")은 #473 뒤에 더한다. 그 전까지는 지금처럼 기다림이
-   *       시작되지 않는다
+   *   <li>받는 회원이 탈퇴 중. 탈퇴가 이 요청도 닫는다
    * </ul>
    *
    * <p>고친 내용 확인도 새 요청이면 첫 통지가 간다. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4 "미확인 뒤 다시 고침")은 미확인이 된 같은 요청을 다시
    * 기다림으로 돌릴 때({@link #restart}의 {@code rewait}, {@code created=false})의 규칙이라 이 길에 오지 않는다.
    */
-  private void notifyConnectedCounterpart(OpenRequestCommand command, UUID requestId) {
+  private void notifyConnectedCounterpart(OpenRequestCommand command, ResponseRequest request) {
     RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
     PartyFacts recipient = parties.counterpart();
-    if (recipient.presence() != PartyPresence.CONNECTED || recipient.partyId() == null) {
+    if (recipient.presence() != PartyPresence.CONNECTED
+        || recipient.partyId() == null
+        || recipient.memberId() == null) {
       return;
     }
     if (parties.counterpartSharingStoppedApplies() && command.kind() != RequestKind.END_REQUEST) {
       return;
     }
-    if (!recipient.smsEnabled() || recipient.optedOut()) {
-      return;
-    }
     // 통지는 (요청, 호실) 복합 외래 키로 요청을 가리킨다. 엔티티 종류별로 삽입을 모아도 요청이 먼저 들어가게 내보낸다(InviteRequestLinker와 같음)
     requests.flush();
-    outbox.enqueueSms(
-        new SmsNoticeCommand(
-            command.roomRecordId(), recipient.partyId(), NoticeKind.REQUEST, requestId, null));
+    Optional<Instant> shown = inApp.open(request, recipient.partyId(), recipient.memberId());
+    if (shown.isEmpty()) {
+      return; // 받는 회원이 탈퇴 중이다. 탈퇴가 이 요청도 닫는다(closeAll COUNTERPART_WITHDRAWN)
+    }
+    if (recipient.smsEnabled() && !recipient.optedOut()) {
+      outbox.enqueueSms(
+          new SmsNoticeCommand(
+              command.roomRecordId(),
+              recipient.partyId(),
+              NoticeKind.REQUEST,
+              request.getId(),
+              null));
+      return;
+    }
+    // 문자를 끈 회원(그만 받기도 설정 끔과 같다, 03 K "회원의 문자 설정")은 알림을 만든 시각부터 센다(03 1-1 "타이머 시작점", 06 NOTI-3d).
+    // 전달로 적지 않고 요청의 first_notified_at에만 남는다
+    request.startWaiting(shown.get(), renotifyAfter);
   }
 
   @Override

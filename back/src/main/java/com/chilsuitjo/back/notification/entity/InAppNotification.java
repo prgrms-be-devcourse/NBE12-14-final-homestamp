@@ -73,15 +73,18 @@ public class InAppNotification {
   private InAppNotification(
       UUID memberId,
       UUID roomRecordId,
+      InAppKind kind,
       InAppTopic topic,
+      UUID responseRequestId,
       TargetKind targetKind,
       UUID targetId,
       Instant createdAt,
       Instant expiresAt) {
     this.memberId = Objects.requireNonNull(memberId, "memberId");
     this.roomRecordId = roomRecordId;
-    this.topic = Objects.requireNonNull(topic, "topic");
-    this.kind = topic.kind();
+    this.kind = Objects.requireNonNull(kind, "kind");
+    this.topic = topic;
+    this.responseRequestId = responseRequestId;
     this.targetKind = targetKind;
     this.targetId = targetId;
     this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
@@ -91,7 +94,7 @@ public class InAppNotification {
     }
   }
 
-  /** 주제가 있는 알림(알려 줌·서비스 안내). 응답 필요 알림은 요청 → 통지 연결(NOTI-1)에서 더한다. */
+  /** 주제가 있는 알림(알려 줌·서비스 안내). */
   public static InAppNotification ofTopic(
       UUID memberId,
       UUID roomRecordId,
@@ -100,8 +103,43 @@ public class InAppNotification {
       UUID targetId,
       Instant createdAt,
       Instant expiresAt) {
+    Objects.requireNonNull(topic, "topic");
     return new InAppNotification(
-        memberId, roomRecordId, topic, targetKind, targetId, createdAt, expiresAt);
+        memberId,
+        roomRecordId,
+        topic.kind(),
+        topic,
+        null,
+        targetKind,
+        targetId,
+        createdAt,
+        expiresAt);
+  }
+
+  /**
+   * 응답 필요 알림(03 K "응답 필요", NOTI-1). 주제 없이 응답 요청이 무슨 알림인지 정한다(V16 {@code ck_in_app_topic_kind}). 이동할
+   * 대상은 그 요청의 대상이다(호실 기록 자체가 대상이면 그 호실 기록).
+   */
+  public static InAppNotification ofResponse(
+      UUID memberId,
+      UUID roomRecordId,
+      UUID responseRequestId,
+      TargetKind targetKind,
+      UUID targetId,
+      Instant createdAt,
+      Instant expiresAt) {
+    Objects.requireNonNull(roomRecordId, "roomRecordId");
+    Objects.requireNonNull(responseRequestId, "responseRequestId");
+    return new InAppNotification(
+        memberId,
+        roomRecordId,
+        InAppKind.RESPONSE,
+        null,
+        responseRequestId,
+        targetKind,
+        targetId,
+        createdAt,
+        expiresAt);
   }
 
   public boolean isRead() {
