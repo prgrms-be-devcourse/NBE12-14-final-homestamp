@@ -203,6 +203,38 @@ class InspectionLinkRecordTest {
   }
 
   @Test
+  void 혼자_잠근_점검은_함께_확인한_잠김과_나눠_적는다() {
+    // 06 INSP-1g, 08 [혼자 잠그기]: "단독 기록(상대 확인 없음)". 답이 없던 항목은 기다림이 아니라 확인 없음, 답한 항목은 그대로
+    List<InspectionForLink.Item> items =
+        List.of(
+            item(tile, "타일", "a", AckState.PENDING, PartySide.TENANT),
+            item(UUID.randomUUID(), "벽", "b", AckState.ACK, PartySide.TENANT));
+    InspectionForLink solo =
+        new InspectionForLink(
+            InspectionKind.MOVE_IN,
+            InspectionStatus.LOCKED,
+            PartySide.TENANT,
+            false,
+            LOCKED,
+            LockReason.SOLO,
+            CREATED,
+            null,
+            items,
+            List.of(line(ActionType.LOCK, PartySide.TENANT, null)));
+
+    LinkRecordResponse record =
+        InspectionLinkRecord.of(solo, noPhotos(items), SEOUL, PartySide.LANDLORD);
+
+    assertThat(record.statusLines()).containsExactly("잠김 · 3/10", "혼자 남긴 기록 · 상대 확인 없음");
+    assertThat(record.items())
+        .extracting(LinkRecordResponse.Item::statusLine)
+        .containsExactly("집주인 확인 없음", "집주인 확인 ✓");
+    assertThat(record.history())
+        .extracting(LinkRecordResponse.HistoryItem::label)
+        .containsExactly("혼자 남긴 기록으로 잠겼어요");
+  }
+
+  @Test
   void 경과는_항목_행동에_부위를_붙이고_문구를_정하지_않은_행동은_건너뛴다() {
     List<InspectionForLink.Item> items =
         List.of(item(tile, "타일", "a", AckState.ACK, PartySide.TENANT));
