@@ -31,7 +31,7 @@ const TOPIC_TITLE: Record<string, string> = {
   PHONE_VERIFICATION_RELEASED:
     "다른 계정이 이 번호를 인증해서 이 계정의 번호 인증이 풀렸어요",
   REPAIR_PHOTO_ADDED: "상대가 수리 건에 사진을 더했어요",
-  REQUEST_UNCONFIRMED: "확인 요청이 미확인으로 남았어요",
+  REQUEST_UNCONFIRMED: "확인 요청에 72시간 동안 답이 오지 않았어요",
   PRIVACY_POLICY_CHANGED: "개인정보 처리 안내가 바뀌었어요",
 }
 
@@ -42,7 +42,7 @@ export function noticeTitle(b: InAppNotificationBody): string {
   }
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
   if (known) return known
-  return b.kind === "SERVICE" ? "서비스 안내가 있어요" : "새 소식이 있어요"
+  return b.kind === "INFO" ? "새 소식이 있어요" : "서비스 안내가 있어요"
 }
 
 export function toNotice(b: InAppNotificationBody): Notice {

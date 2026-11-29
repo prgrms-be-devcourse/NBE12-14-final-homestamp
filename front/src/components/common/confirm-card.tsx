@@ -262,6 +262,7 @@ export function ConfirmCard({
                   <Button
                     size="sm"
                     variant="outline"
+                    aria-label={`${n.title} 기록 보기`}
                     onClick={() => onOpenNotice(n)}
                   >
                     기록 보기

@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { createHttpApi } from "../src/api/http-api"
-import { createHttpClient } from "../src/api/http-client"
+import { createHttpClient, type HttpRequest } from "../src/api/http-client"
+import { createHttpRecords } from "../src/api/http-records"
+import { ApiError } from "../src/api/errors"
+import { endpoints } from "../src/api/endpoints"
 import { isConnected } from "../src/api/connected"
 import {
   toNotices,
@@ -128,7 +131,11 @@ describe("확인 카드 서버 연결 전의 홈", () => {
     )
     expect(screen.queryByText("0")).toBeNull()
     expect(screen.getByText("수리 건에 확인할 일이 있어요")).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: "기록 보기" }))
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "수리 건에 확인할 일이 있어요 기록 보기",
+      }),
+    )
     expect(onOpenNotice).toHaveBeenCalledWith(notices[0])
   })
   test("연결되면 그대로 카드 수를 센다", () => {
@@ -142,5 +149,49 @@ describe("확인 카드 서버 연결 전의 홈", () => {
       />,
     )
     expect(screen.getByText("0")).toBeTruthy()
+  })
+})
+
+describe("모두 읽음과 알림 받기 실패", () => {
+  test("모두 읽음은 응답 필요 알림을 읽지 않는다(열어 볼 때만 읽음)", async () => {
+    const posted: string[] = []
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET")
+        return new Response(
+          JSON.stringify([
+            body({ id: "resp" }),
+            body({ id: "info", kind: "INFO", topic: "REPAIR_PHOTO_ADDED" }),
+            body({
+              id: "old",
+              kind: "INFO",
+              topic: "REPAIR_PHOTO_ADDED",
+              read: true,
+            }),
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      posted.push(url)
+      return new Response(null, { status: 204 })
+    })
+    vi.stubGlobal("fetch", fetch)
+    const api = createHttpApi(createHttpClient({ baseUrl: "" }))
+
+    await api.readAllNotifications({ accountId: "member-1" })
+
+    expect(posted).toEqual(["/api/me/notifications/info/read"])
+  })
+  test("알림을 받지 못해도 호실 받기는 실패하지 않는다", async () => {
+    const request = (async (_method: string, path: string) => {
+      if (path === endpoints.notifications)
+        throw new ApiError({ status: 500, code: "INTERNAL", detail: "x" })
+      if (path.startsWith("/api/rooms")) return { items: [], nextCursor: null }
+      if (path.startsWith("/api/invitations")) return []
+      throw new Error("unexpected " + path)
+    }) as HttpRequest
+    const records = createHttpRecords(request)
+    await expect(
+      records.load({ accountId: "member-1" }),
+    ).resolves.toBeUndefined()
+    expect(records.getSnapshot().notices).toEqual([])
   })
 })

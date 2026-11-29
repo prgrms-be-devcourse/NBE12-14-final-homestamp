@@ -48,11 +48,16 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
       })
     },
     // 명세에 '모두 읽음' API가 없어 한 건씩 읽음 처리합니다.
+    // 응답 필요 알림은 빼요: 그 알림의 읽음은 "회원이 알림을 열었다"(기다림 시작, 03 1-1)라 열어 볼 때만 보내요(#507)
     async readAllNotifications(s) {
       const list = await this.listNotifications(s)
-      await Promise.all(
-        list.filter((n) => !n.read).map((n) => this.readNotification(s, n.id)),
+      const results = await Promise.allSettled(
+        list
+          .filter((n) => !n.read && n.kind !== "RESPONSE")
+          .map((n) => this.readNotification(s, n.id)),
       )
+      const failed = results.find((r) => r.status === "rejected")
+      if (failed) throw failed.reason
     },
   }
 }
