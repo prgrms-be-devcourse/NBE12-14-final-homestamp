@@ -34,6 +34,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 /**
  * 06 4-3 {@code GET /api/regions/search}·{@code GET /api/regions}(ROOM-1). 코드표는 V2 시드(법정동코드 전체자료)를
  * 그대로 쓰고, 고를 수 없는 동만 테스트가 더한다. 다른 테스트도 같은 DB에 법정동을 넣으므로 목록 전체가 아니라 필요한 줄만 확인한다.
+ *
+ * <p>시·도 목록은 실제 코드표처럼 "앞 두 자리가 같으면 시·도 이름도 같다"에 기댄다. 같은 DB에 지역을 넣는 테스트도 이것을 지킨다. 이름이 다른 테스트 지역은 앞 두
+ * 자리를 따로 쓴다(97 초대시, 96 종료시, 95 테스트시, 99 테스트, 98은 이 클래스가 넣고 지우는 없어진도). 어기면 그 테스트가 이 클래스보다 먼저 돌 때만
+ * 시·도 목록에 같은 코드가 두 번 나온다.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -179,7 +183,11 @@ class RegionApiTest {
             .getResponse()
             .getContentAsString();
     List<String> codes = JsonPath.read(body, "$[*].code");
-    assertThat(codes).isSorted().doesNotHaveDuplicates().allMatch(c -> c.length() == 2);
+    assertThat(codes)
+        .as("앞 두 자리가 같은 지역은 시·도 이름이 같아야 한다(테스트 지역 포함)")
+        .isSorted()
+        .doesNotHaveDuplicates()
+        .allMatch(c -> c.length() == 2);
   }
 
   @Test
