@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest"
+import { beforeEach, expect, test, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { ApiError } from "../src/api/errors"
 import type { WithdrawPreview } from "../src/api/auth"
@@ -10,6 +10,7 @@ import {
   SHARED_KEEP_NOTE,
   SOLO_PURGE_NOTE,
   WITHDRAW_CONFIRM_MESSAGE,
+  WITHDRAW_NEEDS_PREVIEW_MESSAGE,
   WITHDRAW_NOT_READY_MESSAGE,
   WITHDRAW_PASSWORD_MISMATCH,
   WITHDRAW_PASSWORD_REQUIRED,
@@ -25,6 +26,8 @@ const preview = (p: Partial<WithdrawPreview> = {}): WithdrawPreview => ({
   openRepairs: 0,
   ...p,
 })
+// 앞 테스트의 주소가 남지 않게 해요(App 테스트가 /rooms로 가는지 봐요)
+beforeEach(() => window.history.replaceState(null, "", "/"))
 const section = () => screen.getByRole("region", { name: "탈퇴" })
 const impact = () =>
   within(section())
@@ -142,6 +145,7 @@ test("KEEP-4c: 비밀번호 없이는 확인으로 넘어가지 않는다", asyn
       onOpenRooms={() => undefined}
     />,
   )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
   fireEvent.click(within(section()).getByRole("button", { name: "탈퇴하기" }))
   expect((await within(section()).findByRole("alert")).textContent).toBe(
     WITHDRAW_PASSWORD_REQUIRED,
@@ -165,6 +169,7 @@ test("KEEP-4c: 틀린 비밀번호는 칸 오류로 알리고 그 칸을 비운�
       onOpenRooms={() => undefined}
     />,
   )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
   const input = within(section()).getByLabelText(
     "비밀번호 다시 입력",
   ) as HTMLInputElement
@@ -180,10 +185,11 @@ test("KEEP-4c: 틀린 비밀번호는 칸 오류로 알리고 그 칸을 비운�
   expect(onWithdraw).toHaveBeenCalledWith("wrong1234")
   expect(input.value).toBe("")
   expect(input.getAttribute("aria-invalid")).toBe("true")
+  expect(document.activeElement).toBe(input)
   expect(within(section()).queryByText(WITHDRAW_CONFIRM_MESSAGE)).toBeNull()
 })
 
-test("한 번 더 확인에서 취소하면 탈퇴하지 않는다", () => {
+test("한 번 더 확인에서 취소하면 탈퇴하지 않는다", async () => {
   const onWithdraw = vi.fn(async () => undefined)
   render(
     <WithdrawSection
@@ -192,12 +198,14 @@ test("한 번 더 확인에서 취소하면 탈퇴하지 않는다", () => {
       onOpenRooms={() => undefined}
     />,
   )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
   fireEvent.change(within(section()).getByLabelText("비밀번호 다시 입력"), {
     target: { value: "aaaa1111" },
   })
   fireEvent.click(within(section()).getByRole("button", { name: "탈퇴하기" }))
   fireEvent.click(within(section()).getByRole("button", { name: "취소" }))
   expect(within(section()).queryByText(WITHDRAW_CONFIRM_MESSAGE)).toBeNull()
+  expect(document.activeElement).toBe(withdrawButton())
   expect(onWithdraw).not.toHaveBeenCalled()
 })
 
@@ -234,4 +242,150 @@ test("내 계정 창에 탈퇴 칸이 있고, [내려받기]는 창을 닫고 �
   expect(screen.queryByRole("dialog", { name: "내 계정" })).toBeNull()
   // 06 5-1: /rooms = 내 호실 목록
   expect(window.location.pathname).toBe("/rooms")
+})
+
+const withdrawButton = () =>
+  within(section()).getByRole("button", {
+    name: "탈퇴하기",
+  }) as HTMLButtonElement
+const typePassword = (value: string) =>
+  fireEvent.change(within(section()).getByLabelText("비밀번호 다시 입력"), {
+    target: { value },
+  })
+
+test("안내를 불러오는 중이거나 못 불러왔으면 탈퇴할 수 없다(KEEP-4e)", async () => {
+  const load = vi
+    .fn<() => Promise<WithdrawPreview>>()
+    .mockRejectedValueOnce(new Error("연결이 끊겼어요."))
+  render(
+    <WithdrawSection
+      loadPreview={load}
+      onWithdraw={async () => undefined}
+      onOpenRooms={() => undefined}
+    />,
+  )
+  typePassword("aaaa1111")
+  expect(withdrawButton().disabled).toBe(true)
+  await within(section()).findByRole("button", { name: "다시 불러오기" })
+  expect(withdrawButton().disabled).toBe(true)
+  expect(
+    within(section()).getByText(WITHDRAW_NEEDS_PREVIEW_MESSAGE),
+  ).toBeTruthy()
+})
+
+test("확인하면 넣은 비밀번호로 탈퇴하고, 확인 영역에 상대 알림 안내와 포커스가 간다", async () => {
+  const onWithdraw = vi.fn(async () => undefined)
+  render(
+    <WithdrawSection
+      loadPreview={async () => preview()}
+      onWithdraw={onWithdraw}
+      onOpenRooms={() => undefined}
+    />,
+  )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
+  typePassword("aaaa1111")
+  fireEvent.click(withdrawButton())
+  expect(
+    within(section()).getByText(
+      "탈퇴하면 연결된 상대에게 서비스 안 알림이 가요.",
+    ),
+  ).toBeTruthy()
+  expect(document.activeElement).toBe(withdrawButton())
+  fireEvent.click(withdrawButton())
+  await vi.waitFor(() => expect(onWithdraw).toHaveBeenCalledWith("aaaa1111"))
+})
+
+test("비밀번호 오류가 아닌 실패는 칸 아래에 알리고 확인을 닫는다", async () => {
+  render(
+    <WithdrawSection
+      loadPreview={async () => preview()}
+      onWithdraw={async () => {
+        throw new Error("잠시 뒤 다시 해 주세요.")
+      }}
+      onOpenRooms={() => undefined}
+    />,
+  )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
+  typePassword("aaaa1111")
+  fireEvent.click(withdrawButton())
+  fireEvent.click(withdrawButton())
+  expect((await within(section()).findByRole("alert")).textContent).toContain(
+    "잠시 뒤 다시 해 주세요.",
+  )
+  expect(within(section()).queryByText(WITHDRAW_CONFIRM_MESSAGE)).toBeNull()
+  expect(
+    (within(section()).getByLabelText("비밀번호 다시 입력") as HTMLInputElement)
+      .value,
+  ).toBe("aaaa1111")
+})
+
+test("확인 중에 비밀번호를 고치면 확인이 풀린다", async () => {
+  render(
+    <WithdrawSection
+      loadPreview={async () => preview()}
+      onWithdraw={async () => undefined}
+      onOpenRooms={() => undefined}
+    />,
+  )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
+  typePassword("aaaa1111")
+  fireEvent.click(withdrawButton())
+  typePassword("aaaa11112")
+  expect(within(section()).queryByText(WITHDRAW_CONFIRM_MESSAGE)).toBeNull()
+})
+
+test("창의 다른 칸이 보내는 중이면 확인 단계의 버튼도 막는다", async () => {
+  const { rerender } = render(
+    <WithdrawSection
+      loadPreview={async () => preview()}
+      onWithdraw={async () => undefined}
+      onOpenRooms={() => undefined}
+    />,
+  )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
+  typePassword("aaaa1111")
+  fireEvent.click(withdrawButton())
+  rerender(
+    <WithdrawSection
+      loadPreview={async () => preview()}
+      onWithdraw={async () => undefined}
+      onOpenRooms={() => undefined}
+      disabled
+    />,
+  )
+  expect(withdrawButton().disabled).toBe(true)
+  expect(
+    (
+      within(section()).getByRole("button", {
+        name: "취소",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true)
+  expect(
+    (
+      within(section()).getByRole("button", {
+        name: "내려받기",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true)
+})
+
+test("탈퇴를 보내는 동안 바쁘다고 알린다", async () => {
+  let finish = () => {}
+  const onBusyChange = vi.fn()
+  render(
+    <WithdrawSection
+      loadPreview={async () => preview()}
+      onWithdraw={() => new Promise<void>((r) => (finish = r))}
+      onOpenRooms={() => undefined}
+      onBusyChange={onBusyChange}
+    />,
+  )
+  await within(section()).findByText(NO_ROOM_IMPACT_MESSAGE)
+  typePassword("aaaa1111")
+  fireEvent.click(withdrawButton())
+  fireEvent.click(withdrawButton())
+  expect(onBusyChange).toHaveBeenLastCalledWith(true)
+  finish()
+  await vi.waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false))
 })

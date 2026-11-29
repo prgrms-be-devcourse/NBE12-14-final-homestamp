@@ -12,6 +12,11 @@ export const PREVIEW_UNAVAILABLE_MESSAGE =
 export const NO_ROOM_IMPACT_MESSAGE = "탈퇴해도 영향받는 호실이 없어요."
 // [탈퇴하기]는 탈퇴 API(#432)가 머지된 뒤 연결해요. 그 전에는 버튼을 막아 둬요(#464)
 export const WITHDRAW_NOT_READY_MESSAGE = "탈퇴는 아직 준비 중이에요."
+export const WITHDRAW_NEEDS_PREVIEW_MESSAGE =
+  "탈퇴 전 안내를 불러온 뒤 탈퇴할 수 있어요."
+// 탈퇴하면 함께 쓴 호실의 상대에게 서비스 안 알림이 가요(06 KEEP-4b·4e, 03 6-4)
+export const WITHDRAW_NOTIFY_NOTE =
+  "탈퇴하면 연결된 상대에게 서비스 안 알림이 가요."
 export const WITHDRAW_CONFIRM_MESSAGE =
   "정말 탈퇴할까요? 탈퇴하면 되돌릴 수 없어요."
 export const WITHDRAW_PASSWORD_REQUIRED = "비밀번호를 넣어 주세요."

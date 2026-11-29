@@ -82,6 +82,8 @@ export function AccountPanel({
   onCancel: () => void
 }) {
   const [busy, setBusy] = useState<Busy>()
+  // 탈퇴를 보내는 동안에는 다른 칸도 막아요
+  const [withdrawing, setWithdrawing] = useState(false)
   const [error, setError] = useState("")
   const [done, setDone] = useState("")
   const [editing, setEditing] = useState<Editing>(null)
@@ -158,6 +160,7 @@ export function AccountPanel({
     })
 
   const pending = account.pendingAcknowledgements
+  const locked = busy !== undefined || withdrawing
   return (
     <FormDialog
       title="내 계정"
@@ -210,7 +213,7 @@ export function AccountPanel({
                 <Button
                   type="button"
                   className="flex-1"
-                  disabled={busy !== undefined}
+                  disabled={locked}
                   onClick={() => void saveName()}
                 >
                   {busy === "name" && <Loader2 className="animate-spin" />}
@@ -223,7 +226,7 @@ export function AccountPanel({
               type="button"
               variant="outline"
               className="w-full"
-              disabled={busy !== undefined}
+              disabled={locked}
               onClick={() => edit("name")}
             >
               이름 바꾸기
@@ -258,7 +261,7 @@ export function AccountPanel({
             type="button"
             variant="outline"
             className="w-full"
-            disabled={busy !== undefined}
+            disabled={locked}
             aria-describedby={
               account.smsEnabled ? "account-sms-off-note" : undefined
             }
@@ -319,7 +322,7 @@ export function AccountPanel({
                 <Button
                   type="button"
                   className="flex-1"
-                  disabled={busy !== undefined}
+                  disabled={locked}
                   onClick={() => void changePassword()}
                 >
                   {busy === "password" && <Loader2 className="animate-spin" />}
@@ -332,7 +335,7 @@ export function AccountPanel({
               type="button"
               variant="outline"
               className="w-full"
-              disabled={busy !== undefined}
+              disabled={locked}
               onClick={() => edit("password")}
             >
               비밀번호 바꾸기
@@ -368,7 +371,7 @@ export function AccountPanel({
           type="button"
           variant="outline"
           className="w-full"
-          disabled={busy !== undefined}
+          disabled={locked}
           onClick={() => void logout()}
         >
           {busy === "logout" ? (
@@ -383,6 +386,7 @@ export function AccountPanel({
           onWithdraw={onWithdraw}
           onOpenRooms={onOpenRooms}
           disabled={busy !== undefined}
+          onBusyChange={setWithdrawing}
         />
       </div>
     </FormDialog>

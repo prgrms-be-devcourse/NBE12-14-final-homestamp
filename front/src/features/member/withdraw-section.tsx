@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { ApiError, errorMessage } from "@/api/errors"
 import type { WithdrawPreview } from "@/api/auth"
@@ -11,6 +11,8 @@ import {
   SHARED_KEEP_NOTE,
   SOLO_PURGE_NOTE,
   WITHDRAW_CONFIRM_MESSAGE,
+  WITHDRAW_NEEDS_PREVIEW_MESSAGE,
+  WITHDRAW_NOTIFY_NOTE,
   WITHDRAW_NOT_READY_MESSAGE,
   WITHDRAW_PASSWORD_MISMATCH,
   WITHDRAW_PASSWORD_REQUIRED,
@@ -30,14 +32,17 @@ export function WithdrawSection({
   onWithdraw,
   onOpenRooms,
   disabled,
+  onBusyChange,
 }: {
   // 없으면 안내를 불러올 수 없다고 보여요(서버 창구 #461 머지 전 HTTP 모드)
   loadPreview?: () => Promise<WithdrawPreview>
   // 없으면 [탈퇴하기]를 막아 둬요(#432 머지 전). 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
   onWithdraw?: (password: string) => Promise<void>
   onOpenRooms: () => void
-  // 창의 다른 칸이 보내는 중일 때
+  // 창의 다른 칸이 보내는 중일 때. 이 칸의 버튼을 모두 막아요
   disabled?: boolean
+  // 탈퇴를 보내는 동안 창의 다른 칸을 막게 알려요
+  onBusyChange?: (busy: boolean) => void
 }) {
   const [preview, setPreview] = useState<Preview>(
     loadPreview ? { state: "loading" } : { state: "unavailable" },
@@ -48,6 +53,20 @@ export function WithdrawSection({
   const [error, setError] = useState("")
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const startRef = useRef<HTMLButtonElement>(null)
+  // 누른 버튼이 사라지거나(확인 영역 열기·닫기) 칸 오류가 나면, 다음 그림에서 포커스를 옮길 곳
+  const focusNext = useRef<"password" | "confirm" | "start">(undefined)
+  useEffect(() => {
+    const target = focusNext.current
+    if (!target) return
+    focusNext.current = undefined
+    const el = { password: passwordRef, confirm: confirmRef, start: startRef }[
+      target
+    ].current
+    el?.focus()
+  })
 
   useEffect(() => {
     if (!loadPreview) return
@@ -69,14 +88,17 @@ export function WithdrawSection({
     setError("")
     if (!password) {
       setFieldError(WITHDRAW_PASSWORD_REQUIRED)
+      focusNext.current = "password"
       return
     }
     setFieldError("")
     setConfirming(true)
+    focusNext.current = "confirm"
   }
   const withdraw = async () => {
     if (!onWithdraw) return
     setBusy(true)
+    onBusyChange?.(true)
     setError("")
     try {
       await onWithdraw(password)
@@ -86,15 +108,28 @@ export function WithdrawSection({
       if (e instanceof ApiError && e.code === "PASSWORD_MISMATCH") {
         setPassword("")
         setFieldError(WITHDRAW_PASSWORD_MISMATCH)
-      } else setError(errorMessage(e))
+        focusNext.current = "password"
+      } else {
+        setError(errorMessage(e))
+        focusNext.current = "start"
+      }
     } finally {
       setBusy(false)
+      onBusyChange?.(false)
     }
   }
 
   const lines =
     preview.state === "ready" ? withdrawPreviewLines(preview.value) : []
-  const ready = onWithdraw !== undefined
+  const connected = onWithdraw !== undefined
+  // 영향받는 호실·진행 중인 건을 보여 준 뒤에만 탈퇴할 수 있어요(06 KEEP-4e, 03 6-4)
+  const ready = connected && preview.state === "ready"
+  const locked = busy || disabled === true
+  const blockedNote = !connected
+    ? WITHDRAW_NOT_READY_MESSAGE
+    : !ready
+      ? WITHDRAW_NEEDS_PREVIEW_MESSAGE
+      : undefined
   return (
     <section aria-labelledby="account-withdraw" className="space-y-2">
       <h3 id="account-withdraw" className="font-medium">
@@ -139,7 +174,7 @@ export function WithdrawSection({
         type="button"
         variant="outline"
         className="w-full"
-        disabled={busy}
+        disabled={locked}
         onClick={onOpenRooms}
       >
         내려받기
@@ -147,11 +182,12 @@ export function WithdrawSection({
       <div className="field">
         <label htmlFor="account-withdraw-password">비밀번호 다시 입력</label>
         <Input
+          ref={passwordRef}
           id="account-withdraw-password"
           type="password"
           autoComplete="current-password"
           value={password}
-          disabled={!ready || busy}
+          disabled={!connected || locked}
           aria-invalid={fieldError ? true : undefined}
           aria-describedby={
             fieldError ? "account-withdraw-password-error" : undefined
@@ -177,28 +213,33 @@ export function WithdrawSection({
           {error}
         </p>
       )}
-      {!ready && (
+      {blockedNote && (
         <small id="account-withdraw-not-ready" className="muted">
-          {WITHDRAW_NOT_READY_MESSAGE}
+          {blockedNote}
         </small>
       )}
       {confirming ? (
         <div className="space-y-2">
           <p className="text-sm font-medium">{WITHDRAW_CONFIRM_MESSAGE}</p>
+          <p className="text-sm">{WITHDRAW_NOTIFY_NOTE}</p>
           <div className="flex gap-2">
             <Button
               type="button"
               variant="outline"
-              disabled={busy}
-              onClick={() => setConfirming(false)}
+              disabled={locked}
+              onClick={() => {
+                setConfirming(false)
+                focusNext.current = "start"
+              }}
             >
               취소
             </Button>
             <Button
               type="button"
               variant="destructive"
+              ref={confirmRef}
               className="flex-1"
-              disabled={busy}
+              disabled={locked}
               onClick={() => void withdraw()}
             >
               {busy && <Loader2 className="animate-spin" />}
@@ -210,8 +251,9 @@ export function WithdrawSection({
         <Button
           type="button"
           variant="destructive"
+          ref={startRef}
           className="w-full"
-          disabled={!ready || busy || disabled}
+          disabled={!ready || locked}
           aria-describedby={ready ? undefined : "account-withdraw-not-ready"}
           onClick={askConfirm}
         >
