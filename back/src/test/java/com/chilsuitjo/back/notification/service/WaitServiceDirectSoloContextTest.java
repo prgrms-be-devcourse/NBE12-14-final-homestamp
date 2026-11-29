@@ -122,12 +122,13 @@ class WaitServiceDirectSoloContextTest {
   }
 
   @Test
-  void 탈퇴한_자리는_남은_공유_중단_시각이_있어도_아직_열지_않는다() {
+  void 탈퇴한_자리는_남은_공유_중단_시각이_아니라_탈퇴로_시각_없이_연다() {
     UUID room = room();
     party(room, "TENANT", member(), "CONNECTED", null);
     party(room, "LANDLORD", member(), "WITHDRAWN", STOPPED);
 
-    assertThat(waits.canGoSoloDirectly(close(room))).isEqualTo(SoloCheck.notYet(null));
+    assertThat(waits.canGoSoloDirectly(close(room)))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.COUNTERPART_WITHDRAWN));
   }
 
   @Test
