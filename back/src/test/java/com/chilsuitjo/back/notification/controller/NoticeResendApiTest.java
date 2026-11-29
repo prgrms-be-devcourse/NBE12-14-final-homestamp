@@ -44,6 +44,10 @@ class NoticeResendApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PhoneHmacs phoneHmacs;
+  @Autowired private com.chilsuitjo.back.notification.service.NoticeWaitStart waitStart;
+  @Autowired private com.chilsuitjo.back.notification.repository.NoticeRepository notices;
+
+  @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
   private UUID room;
   private UUID tenant;
@@ -320,6 +324,85 @@ class NoticeResendApiTest {
         .andExpect(jsonPath("$.code").value("SHARING_STOPPED"));
     assertThat(resendsOf(failed)).isZero();
     assertThat(actions("RESEND_NOTICE")).isZero();
+  }
+
+  @Test
+  void 다시_보낸_문자가_닿으면_그때부터_기다림이_시작되고_원래_실패_통지는_근거가_아니다() throws Exception {
+    UUID request = request("END_REQUEST", "TENANT");
+    UUID failed = notice(request, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID resent = resentId(resend(failed, tenant, "w"));
+    // 실패한 통지만으로는 기다림이 없다(03 1-1 받지도 못한 사람을 미확인으로 몰지 않음)
+    assertThat(firstNotifiedAt(request)).isNull();
+
+    java.time.Instant at = java.time.Instant.parse("2026-11-30T03:00:00Z");
+    reach(resent, at);
+
+    assertThat(firstNotifiedAt(request)).isEqualTo(at);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT renotify_due_at FROM state.response_request WHERE id = ?",
+                java.sql.Timestamp.class,
+                request))
+        .isNotNull();
+  }
+
+  @Test
+  void 실패한_재통지를_다시_보내면_재통지로_닿고_처음_기다림_시작은_그대로다() throws Exception {
+    UUID request = request("AMOUNT_CONFIRM", "TENANT");
+    java.time.Instant first = java.time.Instant.parse("2026-11-28T01:00:00Z");
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = ?, renotify_due_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(first),
+        java.sql.Timestamp.from(first.plusSeconds(48 * 3600)),
+        request);
+    notice(request, landlordParty, null, "REQUEST", "SMS", "DELIVERED");
+    UUID renotify = notice(request, landlordParty, null, "RENOTIFY", "SMS", "FAILED");
+    UUID resent = resentId(resend(renotify, tenant, "rn"));
+    assertThat(
+            jdbc.queryForObject("SELECT kind FROM state.notice WHERE id = ?", String.class, resent))
+        .isEqualTo("RENOTIFY");
+
+    java.time.Instant at = java.time.Instant.parse("2026-11-30T05:00:00Z");
+    reach(resent, at);
+
+    // 재통지가 닿은 것으로 미확인 기한이 정해지고(03 1-4), 처음 기다림 시작은 바뀌지 않는다
+    assertThat(firstNotifiedAt(request)).isEqualTo(first);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT unconfirmed_due_at FROM state.response_request WHERE id = ?",
+                java.sql.Timestamp.class,
+                request))
+        .isNotNull();
+  }
+
+  private UUID resentId(ResultActions result) throws Exception {
+    String body = result.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    return UUID.fromString(body.replaceAll(".*\"noticeId\":\"([^\"]+)\".*", "$1"));
+  }
+
+  /** 전달 결과 조회가 하는 일(FirstRequestNoticeTest와 같음): 업체가 받은 뒤 닿았다. */
+  private void reach(UUID noticeId, java.time.Instant at) {
+    jdbc.update(
+        "UPDATE state.notice SET status = 'SENT', sent_at = ?, next_poll_at = ?,"
+            + " delivery_check_due_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(at.minusSeconds(60)),
+        java.sql.Timestamp.from(at),
+        java.sql.Timestamp.from(at.plusSeconds(3600)),
+        noticeId);
+    new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+        .executeWithoutResult(tx -> {
+          waitStart.lockRoomOf(noticeId);
+          waitStart.reached(notices.findById(noticeId).orElseThrow(), at);
+        });
+  }
+
+  private java.time.Instant firstNotifiedAt(UUID request) {
+    java.sql.Timestamp t =
+        jdbc.queryForObject(
+            "SELECT first_notified_at FROM state.response_request WHERE id = ?",
+            java.sql.Timestamp.class,
+            request);
+    return t == null ? null : t.toInstant();
   }
 
   // ---- 준비물 ----
