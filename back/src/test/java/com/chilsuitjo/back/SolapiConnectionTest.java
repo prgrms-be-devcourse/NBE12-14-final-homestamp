@@ -16,10 +16,12 @@ import com.chilsuitjo.back.notification.service.DeliveryPollClaimer;
 import com.chilsuitjo.back.notification.service.DeliveryResultPoller;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -65,6 +67,7 @@ class SolapiConnectionTest {
   @Autowired private OutboxRepository outboxRepository;
   @Autowired private NoticeRepository notices;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private Clock clock;
   @Autowired private PlatformTransactionManager transactionManager;
@@ -72,6 +75,7 @@ class SolapiConnectionTest {
   @Autowired private DeliveryPollSchedule schedule;
   @Autowired private NoticeWaitStart waitStart;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private SmsSendGate sendGate;
   @Autowired private ApplicationContext context;
 
   private final MockSolapi solapi = new MockSolapi();
@@ -239,6 +243,7 @@ class SolapiConnectionTest {
         outboxRepository,
         notices,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         gateway,
@@ -248,6 +253,7 @@ class SolapiConnectionTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         schedule,
+        sendGate,
         "solapi");
   }
 

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.chilsuitjo.back.action.service.ActionRequestContext;
+import com.chilsuitjo.back.link.service.TestLinkTokens;
 import com.chilsuitjo.back.notification.dto.DeliveryQuery;
 import com.chilsuitjo.back.notification.dto.Recipient;
 import com.chilsuitjo.back.notification.dto.SmsMessage;
@@ -21,10 +22,12 @@ import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.service.FakeSmsOptOuts;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -73,12 +76,14 @@ class SmsCancellationServiceTest {
 
   private static final Instant AT = Instant.parse("2026-11-26T01:00:00Z");
 
+  @Autowired private SmsSendGate sendGate;
   @Autowired private SmsCancellation cancellation;
   @Autowired private NoticeOutbox noticeOutbox;
   @Autowired private OutboxWorker worker;
   @Autowired private FakeSmsGateway gateway;
   @Autowired private InMemoryRecipientDirectory recipients;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
   @Autowired private ActionRequestContext requestContext;
   @Autowired private TransactionTemplate transaction;
@@ -474,6 +479,7 @@ class SmsCancellationServiceTest {
             outboxRepository,
             noticeRepository,
             inviteLinks,
+            linkAddresses,
             directory,
             new FakeSmsOptOuts(),
             never,
@@ -483,6 +489,7 @@ class SmsCancellationServiceTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "disabled");
 
     disabled.runOnce();
@@ -574,6 +581,7 @@ class SmsCancellationServiceTest {
             outboxRepository,
             noticeRepository,
             inviteLinks,
+            linkAddresses,
             recipients,
             new FakeSmsOptOuts(),
             blocking,
@@ -583,6 +591,7 @@ class SmsCancellationServiceTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "fake");
     CompletableFuture<Integer> running = CompletableFuture.supplyAsync(slowWorker::runOnce);
     assertThat(sending.await(30, TimeUnit.SECONDS)).isTrue();
@@ -710,7 +719,7 @@ class SmsCancellationServiceTest {
         roomId,
         partyId,
         member,
-        id.toString(),
+        TestLinkTokens.hash(id),
         invalidated ? java.sql.Timestamp.from(AT) : null,
         invalidated ? "REINVITED" : null);
     return id;
