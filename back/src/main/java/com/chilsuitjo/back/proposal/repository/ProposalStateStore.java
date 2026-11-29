@@ -175,7 +175,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       return;
     }
     for (PartyFacts party : List.of(room.mine(), room.counterpart())) {
-      if (party.presence() == PartyPresence.CONNECTED) {
+      if (party.presence() == PartyPresence.CONNECTED && party.memberId() != null) {
         inApp.notify(
             new InfoCommand(
                 party.memberId(),
