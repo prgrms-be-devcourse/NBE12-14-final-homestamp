@@ -104,10 +104,15 @@ public class Outbox {
     }
   }
 
-  /** 업체에 보내기 직전. 이 상태를 먼저 커밋해서 앱이 멈춰도 자동으로 두 번 보내지 않는다(04 4-2). */
-  public void markSending() {
+  /**
+   * 업체에 보내기 직전. 이 상태를 먼저 커밋해서 앱이 멈춰도 자동으로 두 번 보내지 않는다(04 4-2). {@code SENDING} 동안 {@code
+   * next_attempt_at}은 가져간 시각이다: 가져간 작업자가 멈춰 줄이 남았는지({@code SendingRecovery}) 이 시각으로 판단한다. 밀린 줄을 늦게
+   * 가져가도 원래 보낼 시각이 아니라 가져간 시각이라서, 방금 가져간 줄을 멈춘 줄로 오해하지 않는다.
+   */
+  public void markSending(Instant takenAt) {
     this.status = OutboxStatus.SENDING;
     this.attempts++;
+    this.nextAttemptAt = Objects.requireNonNull(takenAt, "takenAt");
   }
 
   public void markDone() {

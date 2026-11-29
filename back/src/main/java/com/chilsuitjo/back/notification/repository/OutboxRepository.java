@@ -32,6 +32,24 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   List<Outbox> lockDueSms(@Param("now") Instant now, @Param("limit") int limit);
 
   /**
+   * 가져간 지 오래된 {@code SENDING} 문자 줄을 잠가 가져온다(OPS-1, 04 4-2). {@code SENDING} 동안 {@code
+   * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}). {@code SKIP LOCKED}라 복구 둘이 겹쳐도 한 줄을 한
+   * 번만 맞춘다. 트랜잭션 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT * FROM state.outbox
+          WHERE status = 'SENDING' AND kind = 'SMS' AND next_attempt_at <= :takenBefore
+          ORDER BY next_attempt_at
+          LIMIT :limit
+          FOR UPDATE SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockStaleSending(
+      @Param("takenBefore") Instant takenBefore, @Param("limit") int limit);
+
+  /**
    * 중복 방지 키로 문자 줄을 잠근다(#100 U2 취소). {@code SKIP LOCKED}가 아니라 기다린다: 작업자가 가져가는 중이면 그 결과({@code
    * SENDING}이면 취소 안 함, 되돌아가면 {@code PENDING}이라 취소)를 보고 정해야 해서다. 상태로 거르지 않고, 여러 행은 ID 순서로 잠근다. 종류도
    * 함께 본다: 키 모양이 같아도 다른 종류의 작업(파일 삭제·감사 기록 등)은 문자 줄이 아니다.

@@ -123,12 +123,13 @@ public class OutboxWorker {
 
   private UUID claim() {
     return transaction.execute(status -> {
-      List<Outbox> rows = outbox.lockDueSms(clock.instant(), 1);
+      Instant now = clock.instant();
+      List<Outbox> rows = outbox.lockDueSms(now, 1);
       if (rows.isEmpty()) {
         return null;
       }
       Outbox row = rows.getFirst();
-      row.markSending();
+      row.markSending(now);
       return row.getId();
     });
   }
