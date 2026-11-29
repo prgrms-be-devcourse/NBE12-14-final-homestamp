@@ -68,8 +68,8 @@ public final class SoloRule {
       EnumSet.of(RequestKind.END_REQUEST, RequestKind.SETTLE_FINISH);
 
   /**
-   * 성립 시각 없이 돌려줄 수 있는 이유. 상대 없음·상대 탈퇴·초대 거절은 상대가 이 호실에서 행동할 수 없고, 연결 전은 그 이유를 여는 종류(거주 종료 요청·정산 끝내기)에 상대가
-   * 링크로 답할 기록이 없다.
+   * 성립 시각 없이 돌려줄 수 있는 이유. 상대 없음·상대 탈퇴·초대 거절은 상대가 이 호실에서 행동할 수 없고, 연결 전은 그 이유를 여는 종류(거주 종료 요청·정산
+   * 끝내기)에 상대가 링크로 답할 기록이 없다.
    */
   private static final Set<SoloReason> WITHOUT_SINCE =
       EnumSet.of(

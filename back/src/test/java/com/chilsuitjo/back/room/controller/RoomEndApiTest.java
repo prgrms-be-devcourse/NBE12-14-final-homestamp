@@ -42,7 +42,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class RoomEndApiTest {
 
-  private static final String REGION = "9799999902";
+  /** 시·도 이름이 "종료시"라 앞 두 자리를 따로 쓴다. 앞 두 자리가 같은 테스트 지역은 시·도 이름이 같아야 한다(RegionApiTest). */
+  private static final String REGION = "9699999902";
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
