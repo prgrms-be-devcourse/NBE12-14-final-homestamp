@@ -61,8 +61,8 @@ class SoloRuleTest {
   @ParameterizedTest
   @EnumSource(
       value = PartyPresence.class,
-      names = {"REJECTED", "WITHDRAWN"})
-  void 상대가_거절_탈퇴이면_거주_종료도_바로_열지_않는다(PartyPresence presence) {
+      names = {"REJECTED"})
+  void 상대가_거절이면_거주_종료도_바로_열지_않는다(PartyPresence presence) {
     assertThat(SoloRule.direct(parties(seat(presence, null)), RequestKind.END_REQUEST))
         .isEqualTo(SoloCheck.notYet(null));
   }
@@ -70,9 +70,9 @@ class SoloRuleTest {
   @ParameterizedTest
   @EnumSource(
       value = PartyPresence.class,
-      names = {"REJECTED", "WITHDRAWN"})
-  void 상대가_거절_탈퇴이면_정산_끝내기도_바로_열지_않는다(PartyPresence presence) {
-    // 거절은 #421 조건 5(정산 끝내기는 따로), 탈퇴는 접근 차단(KEEP-4) 전이라 그대로다
+      names = {"REJECTED"})
+  void 상대가_거절이면_정산_끝내기도_바로_열지_않는다(PartyPresence presence) {
+    // 거절은 #421 조건 5(정산 끝내기는 따로). 탈퇴는 다섯 종류 모두 연다(아래, #432 (가))
     assertThat(SoloRule.direct(parties(seat(presence, null)), RequestKind.SETTLE_FINISH))
         .isEqualTo(SoloCheck.notYet(null));
   }
@@ -151,21 +151,35 @@ class SoloRuleTest {
         .isEqualTo(SoloCheck.notYet(null));
   }
 
-  @Test
-  void 탈퇴는_접근_차단이_생기기_전까지_열지_않는다() {
-    // 탈퇴 뒤 토큰 폐기·링크 무효(03 탈퇴)를 만드는 KEEP-4가 아직 없다
-    SoloCheck check =
-        SoloRule.direct(parties(seat(PartyPresence.WITHDRAWN, null)), RequestKind.CLOSE_CONFIRM);
-
-    assertThat(check).isEqualTo(SoloCheck.notYet(null));
+  @ParameterizedTest
+  @EnumSource(
+      value = RequestKind.class,
+      names = {
+        "DEFECT_CONFIRM",
+        "CLOSE_CONFIRM",
+        "INSPECTION_CONFIRM",
+        "SETTLE_FINISH",
+        "END_REQUEST"
+      })
+  void 상대가_탈퇴했으면_다섯_종류_모두_시각_없이_바로_혼자_진행한다(RequestKind kind) {
+    // 03 6-4 "남은 사람은 혼자 진행 가능(③)". 수리 종료의 혼자 종료도 ③을 쓴다(03 1-1)
+    assertThat(SoloRule.direct(parties(seat(PartyPresence.WITHDRAWN, null)), kind))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.COUNTERPART_WITHDRAWN));
   }
 
   @Test
-  void 탈퇴한_상대의_남은_공유_중단_시각으로_열지_않는다() {
+  void 탈퇴한_상대의_남은_공유_중단_시각이_아니라_탈퇴로_연다() {
     SoloCheck check =
-        SoloRule.direct(parties(seat(PartyPresence.WITHDRAWN, STOPPED)), RequestKind.CLOSE_CONFIRM);
+        SoloRule.direct(
+            parties(seat(PartyPresence.WITHDRAWN, STOPPED)), RequestKind.DEFECT_CONFIRM);
 
-    assertThat(check).isEqualTo(SoloCheck.notYet(null));
+    assertThat(check).isEqualTo(SoloCheck.allowedBecause(SoloReason.COUNTERPART_WITHDRAWN));
+  }
+
+  @Test
+  void 상대가_탈퇴해도_혼자_진행이_없는_종류는_열지_않는다() {
+    assertThat(SoloRule.direct(parties(seat(PartyPresence.WITHDRAWN, null)), RequestKind.PROPOSAL))
+        .isEqualTo(SoloCheck.notYet(null));
   }
 
   @Test
@@ -190,7 +204,7 @@ class SoloRuleTest {
   @ParameterizedTest
   @EnumSource(
       value = SoloReason.class,
-      names = {"NO_COUNTERPART", "NOT_CONNECTED", "COUNTERPART_WITHDRAWN"},
+      names = {"NO_COUNTERPART", "NOT_CONNECTED", "COUNTERPART_WITHDRAWN", "INVITE_REJECTED"},
       mode = EnumSource.Mode.EXCLUDE)
   void 성립_시각_없이_돌려줄_수_없는_이유는_계약_위반이다(SoloReason reason) {
     assertThatThrownBy(() -> SoloRule.requireDirectContract(SoloCheck.allowedBecause(reason)))
@@ -202,7 +216,7 @@ class SoloRuleTest {
   @ParameterizedTest
   @EnumSource(
       value = SoloReason.class,
-      names = {"NO_COUNTERPART", "NOT_CONNECTED", "COUNTERPART_WITHDRAWN"})
+      names = {"NO_COUNTERPART", "NOT_CONNECTED", "COUNTERPART_WITHDRAWN", "INVITE_REJECTED"})
   void 상대가_행동할_수_없는_이유는_성립_시각이_없어도_된다(SoloReason reason) {
     assertThat(SoloRule.requireDirectContract(SoloCheck.allowedBecause(reason)).allowed()).isTrue();
   }
