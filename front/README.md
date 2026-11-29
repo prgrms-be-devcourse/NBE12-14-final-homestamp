@@ -39,6 +39,8 @@ HTTP 모드는 `src/api/connected.ts`의 **연결을 마친 API 목록**에 있�
 
 바뀐 약관을 확인하기 전이라 상태를 바꾸는 요청이 403(`TERMS_UPDATE_REQUIRED`)이면 `session`이 알리고 화면이 내 정보를 다시 받아 약관 확인 창(`src/features/member/terms-reconfirm-dialog.tsx`)을 엽니다(CONS-4a). 거절된 요청은 그 화면이 오류로 안내하고, 확인한 뒤에도 다시 보내지 않습니다(사람이 다시 누름). 로그인·새로고침 복원 직후 `GET /api/me`의 `pendingAcknowledgements`가 비어 있지 않을 때도 확인 창을 먼저 띄우고, [나중에]로 닫으면 보기만 할 수 있습니다. 내 계정 창에서 [다시 확인]으로 다시 엽니다. 확인 전에도 문자 끄기와 비밀번호 바꾸기는 됩니다(이름 바꾸기·문자 켜기는 403으로 확인 창이 열림). 문구는 가입 화면의 약관 요약·처리 안내를 그대로 쓰고(`src/features/member/terms-text.ts`), 옛 판·바뀐 점은 제공된 문구가 없어 보여 주지 않습니다. 목업에는 다시 확인할 문구가 없습니다.
 
+내 계정 창 아래의 탈퇴 칸(`src/features/member/withdraw-section.tsx`, 06 S-18·KEEP-4c·4e)은 #461 제안 계약(`GET /api/me/withdraw-preview` → `sharedRooms`·`counterparts`·`soloRooms`·`deletedOnBothWithdrawn`·`openRepairs`)으로 영향받는 호실·상대 수·진행 중인 수리 건을 보여 주고, 0인 줄은 숨깁니다. [내려받기]는 내 호실 목록(`/rooms`)으로 보내 호실마다 내려받게 합니다(S-19). 지금은 목업만 고정 값(`DEV_WITHDRAW_PREVIEW`, KEEP-4e 예시)을 주고, HTTP 모드는 #461이 머지된 뒤 연결해 그 전에는 "아직 불러올 수 없어요"를 보입니다. [탈퇴하기]는 비밀번호 다시 입력·한 번 더 확인·`PASSWORD_MISMATCH` 칸 오류까지 만들어 두었고, 탈퇴 API(#432)가 머지된 뒤 `onWithdraw`를 연결하기 전까지 막아 둡니다(#464).
+
 ### 기능별 상태 (2026-11-25 dev 기준)
 
 | 기능                                                                 | 목업                        | 백엔드(dev)                    | HTTP 연결                               |
