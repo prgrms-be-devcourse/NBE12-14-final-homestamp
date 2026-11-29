@@ -30,7 +30,7 @@ import org.hibernate.type.SqlTypes;
  *
  * <p>닫힌 이유({@code closedReason})·시각은 {@code CLOSED}일 때만 함께 채운다(V1 CHECK). 값은 {@link ClosedReason} 중
  * {@code SHARING_STOPPED}·{@code COUNTERPART_WITHDRAWN}·{@code SETTLED}·{@code
- * CLOSED_BY_BOTH}·{@code INVITE_REJECTED}(V18)만.
+ * CLOSED_BY_BOTH}·{@code INVITE_REJECTED}(#478 마이그레이션)만.
  */
 @Entity
 @Table(schema = "state", name = "correction_request")
