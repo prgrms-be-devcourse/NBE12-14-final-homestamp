@@ -42,7 +42,7 @@ public class PhoneVerificationSendService {
    * 인증번호를 만들어 문자로 보내고 인증 ID를 돌려준다.
    *
    * @return verify 주소의 {@code {id}}
-   * @throws BusinessException {@code SMS_SEND_FAILED}(업체가 실패로 답함), 그 밖에는 {@link
+   * @throws BusinessException {@code SMS_SEND_FAILED}(업체가 실패로 답했거나 요청이 나가지 않음), 그 밖에는 {@link
    *     PhoneVerificationService#issue}와 같다({@code RATE_LIMITED}·{@code DAILY_LIMIT}·{@code
    *     VALIDATION_FAILED})
    */
@@ -51,7 +51,8 @@ public class PhoneVerificationSendService {
     VerificationSendResult result = sender.send(issued.phone(), issued.code());
     switch (result) {
       case SENT -> {}
-      // 나가지 않음도 지금은 실패와 같이 답한다. 그 시도의 sms-total 되돌리기는 auth 후속(decisions 2026-11-29 문자 한도 ②)
+      // 나가지 않음도 지금은 실패와 같이 답한다.
+      // 그 시도의 sms-total 되돌리기는 auth 후속(decisions 2026-11-29 문자 한도 ②)
       case FAILED, NOT_SENT -> {
         verifications.forgetFailedSend(issued.verificationId());
         log.warn("인증 문자 발송 실패: 인증 ID {}, 목적 {}", issued.verificationId(), purpose);
