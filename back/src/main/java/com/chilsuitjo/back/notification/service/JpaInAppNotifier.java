@@ -29,13 +29,20 @@ public class JpaInAppNotifier implements InAppNotifier {
       ActiveRecipients recipients,
       Clock clock,
       @Value("${app.notification.ttl:30d}") Duration ttl) {
-    if (ttl == null || ttl.isNegative() || ttl.isZero() || ttl.getNano() % 1_000 != 0) {
-      throw new IllegalArgumentException("app.notification.ttl은 0보다 크고 마이크로초 단위여야 해요");
-    }
     this.notifications = notifications;
     this.recipients = recipients;
     this.clock = clock;
-    this.ttl = ttl;
+    this.ttl = requireTtl(ttl);
+  }
+
+  /**
+   * 알림 만료 설정({@code app.notification.ttl})을 확인한다. 응답 필요 알림({@link InAppResponseNotices})도 같은 값을 쓴다.
+   */
+  static Duration requireTtl(Duration ttl) {
+    if (ttl == null || ttl.isNegative() || ttl.isZero() || ttl.getNano() % 1_000 != 0) {
+      throw new IllegalArgumentException("app.notification.ttl은 0보다 크고 마이크로초 단위여야 해요");
+    }
+    return ttl;
   }
 
   @Override
