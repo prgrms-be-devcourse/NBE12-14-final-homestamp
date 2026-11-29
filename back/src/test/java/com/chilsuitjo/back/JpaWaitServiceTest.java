@@ -668,10 +668,11 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     SoloQuery query = new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
     RequestHandle request = open(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
     UUID first = sms(room, request.requestId(), landlord, "FAILED", null, AT);
-    UUID resent = sms(room, request.requestId(), landlord, "FAILED", first, LATER);
+    sms(room, request.requestId(), landlord, "FAILED", first, LATER);
 
     // 번호를 고쳐 새로 보낸 문자가 마지막이면 그 통지를 따른다
-    UUID fresh = sms(room, request.requestId(), landlord, "SENT", null, LATER.plusSeconds(120));
+    UUID fresh =
+        sms(room, request.requestId(), landlord, "REQUESTED", null, LATER.plusSeconds(120));
     assertThat(waits.canGoSolo(query).allowed()).isFalse();
     // 그 문자가 보내기 전 취소됐으면 다시 앞의 실패가 마지막이다
     jdbc.update("UPDATE state.notice SET status = 'CANCELLED' WHERE id = ?", fresh);
@@ -682,7 +683,6 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     started(request.requestId(), LATER.plusSeconds(300));
     entityManager.clear();
     assertThat(waits.canGoSolo(query).allowed()).isFalse();
-    assertThat(resent).isNotNull();
   }
 
   private UUID landlordParty(UUID room) {
