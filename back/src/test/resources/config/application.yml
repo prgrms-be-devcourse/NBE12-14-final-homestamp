@@ -11,6 +11,10 @@ app:
   delivery:
     poller:
       enabled: false
+  # 멈춘 문자 줄 맞추기(OPS-1)도 끈다. 다른 테스트가 일부러 남긴 SENDING 줄을 바꾸지 않게. SendingRecoveryTest가 직접 부른다
+  outbox:
+    recovery:
+      enabled: false
   # 다른 테스트가 넣은 만료 알림을 예약 정리가 지우지 않게 끈다(정리 테스트는 직접 부름)
   notification:
     cleanup:

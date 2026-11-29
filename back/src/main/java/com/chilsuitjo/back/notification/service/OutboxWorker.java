@@ -128,12 +128,13 @@ public class OutboxWorker {
 
   private UUID claim() {
     return transaction.execute(status -> {
-      List<Outbox> rows = outbox.lockDueSms(clock.instant(), 1);
+      Instant now = clock.instant();
+      List<Outbox> rows = outbox.lockDueSms(now, 1);
       if (rows.isEmpty()) {
         return null;
       }
       Outbox row = rows.getFirst();
-      row.markSending();
+      row.markSending(now);
       return row.getId();
     });
   }
@@ -153,16 +154,16 @@ public class OutboxWorker {
       }
       Optional<UUID> savedNoticeId = row.noticeId();
       if (savedNoticeId.isEmpty() || !("sms:" + savedNoticeId.get()).equals(row.getDedupeKey())) {
-        transaction.executeWithoutResult(
-            status -> outbox.findById(outboxId).ifPresent(Outbox::markFailed));
+        transaction.executeWithoutResult(status ->
+            outbox.findById(outboxId).filter(Outbox::isSending).ifPresent(Outbox::markFailed));
         log.error("문자 작업의 payload 또는 중복 방지 키가 올바르지 않음: outbox={}", outboxId);
         return;
       }
       notice = notices.findById(savedNoticeId.get());
       if (notice.isEmpty()) {
         // 호실이 지워져 통지도 함께 지워졌다(통지는 호실 CASCADE, 아웃박스는 FK 없음). 보낼 것이 없다.
-        transaction.executeWithoutResult(
-            status -> outbox.findById(outboxId).ifPresent(Outbox::markDone));
+        transaction.executeWithoutResult(status ->
+            outbox.findById(outboxId).filter(Outbox::isSending).ifPresent(Outbox::markDone));
         return;
       }
       if (notice.get().getLinkId() != null
@@ -264,8 +265,8 @@ public class OutboxWorker {
    * 못한다(#100).
    */
   private void skipWithoutPhone(UUID outboxId, UUID noticeId) {
-    transaction.executeWithoutResult(
-        status -> outbox.findById(outboxId).ifPresent(Outbox::markFailed));
+    transaction.executeWithoutResult(status ->
+        outbox.findById(outboxId).filter(Outbox::isSending).ifPresent(Outbox::markFailed));
     log.warn("보낼 번호가 없어 문자를 보내지 않음: notice={}", noticeId);
   }
 
@@ -275,8 +276,8 @@ public class OutboxWorker {
    * 거부)으로 둘지는 NOTI-1·#163에서 정한다. 로그에는 번호를 남기지 않는다.
    */
   private void skipOptedOut(UUID outboxId, UUID noticeId) {
-    transaction.executeWithoutResult(
-        status -> outbox.findById(outboxId).ifPresent(Outbox::markFailed));
+    transaction.executeWithoutResult(status ->
+        outbox.findById(outboxId).filter(Outbox::isSending).ifPresent(Outbox::markFailed));
     log.warn("받는 번호가 수신 거부라 문자를 보내지 않음: notice={}", noticeId);
   }
 
@@ -296,8 +297,8 @@ public class OutboxWorker {
 
   /** disabled에서 보내지 않고 끝낸다. 번호가 없을 때와 같은 끝(줄만 끝내고 통지는 그대로)이고, 로그로 이유를 구분한다. */
   private void skipWhileDisabled(UUID outboxId, UUID noticeId) {
-    transaction.executeWithoutResult(
-        status -> outbox.findById(outboxId).ifPresent(Outbox::markFailed));
+    transaction.executeWithoutResult(status ->
+        outbox.findById(outboxId).filter(Outbox::isSending).ifPresent(Outbox::markFailed));
     log.warn("문자 발송이 꺼져 있어(app.sms.mode=disabled) 보내지 않음: notice={}", noticeId);
   }
 
@@ -316,6 +317,11 @@ public class OutboxWorker {
     transaction.executeWithoutResult(status -> {
       Instant now = clock.instant();
       Outbox row = outbox.findById(outboxId).orElseThrow();
+      if (!row.isSending()) {
+        // 멈춘 줄 복구(SendingRecovery)가 이미 결과 모름으로 맞췄다. 되살리면(다시 시도) 자동으로 두 번 보내게 되고, 통지는 이미 앞으로 갔다
+        log.warn("이미 끝난 문자 줄의 결과는 적지 않음: outbox={}, status={}", outboxId, row.getStatus());
+        return;
+      }
       Notice notice = noticeId == null ? null : notices.findForUpdate(noticeId).orElse(null);
       switch (result.outcome()) {
         case SENT, UNKNOWN -> {
