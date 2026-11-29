@@ -166,6 +166,16 @@ public class Notice {
   }
 
   /**
+   * 밤 보류나 하루 한도로 보낼 시각을 미뤘다(05 {@code scheduled_for}). 보내기 전({@code REQUESTED})에만 적는다. 상태는 그대로라
+   * 실패·무응답이 아니다.
+   */
+  public void deferTo(Instant at) {
+    if (status == NoticeStatus.REQUESTED) {
+      this.scheduledFor = Objects.requireNonNull(at, "at");
+    }
+  }
+
+  /**
    * 보내기 전에 취소했다(#100 U2, 번호를 고쳐 다시 초대). 다른 전이처럼 발송 요청됨({@code REQUESTED})에서만 바뀌고, 그 밖이면 그대로 둔다.
    * 바뀌었는지를 돌려준다.
    *

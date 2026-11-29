@@ -1,0 +1,427 @@
+package com.chilsuitjo.back;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.chilsuitjo.back.notification.dto.Recipient;
+import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
+import com.chilsuitjo.back.notification.dto.SmsSendResult;
+import com.chilsuitjo.back.notification.repository.FakeSmsGateway;
+import com.chilsuitjo.back.notification.repository.NoticeRepository;
+import com.chilsuitjo.back.notification.repository.OutboxRepository;
+import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
+import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.NoticeOutbox;
+import com.chilsuitjo.back.notification.service.OutboxWorker;
+import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 밤 보류와 하루 문자 한도(06 0-1 {@code notice.quiet-hours}·{@code sms.daily.*}, NOTI-1b·9). 실제 작업자·DB로 본다.
+ * 시각은 작업자 시계를 지난 날짜로 고정하고, 이 테스트가 넣은 문자 줄만 그 시각으로 옮겨서 다른 테스트의 줄·하루 횟수와 섞이지 않게 한다(날짜마다 한도 줄이 따로 생김).
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest(
+    properties = {
+      "spring.datasource.hikari.connection-init-sql=SET search_path TO state, record, log, public",
+      "app.outbox.worker.enabled=false",
+      "app.sms.send-gate.enabled=true"
+    })
+@ActiveProfiles("test")
+class SmsSendGateTest {
+
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final AtomicInteger DAY = new AtomicInteger();
+
+  @TestConfiguration
+  static class RecipientsConfig {
+    @Bean
+    @Primary
+    InMemoryRecipientDirectory testRecipientDirectory() {
+      return new InMemoryRecipientDirectory();
+    }
+  }
+
+  @Autowired private NoticeOutbox noticeOutbox;
+  @Autowired private FakeSmsGateway gateway;
+  @Autowired private InMemoryRecipientDirectory recipients;
+  @Autowired private InviteLinks inviteLinks;
+  @Autowired private TransactionTemplate transaction;
+  @Autowired private JdbcTemplate jdbc;
+  @Autowired private OutboxRepository outboxRepository;
+  @Autowired private NoticeRepository noticeRepository;
+  @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private DeliveryPollSchedule deliveryPollSchedule;
+  @Autowired private SmsOptOuts smsOptOuts;
+  @Autowired private PhoneHmacs phoneHmacs;
+  @Autowired private SmsSendGate sendGate;
+
+  private UUID room;
+  private UUID party;
+  private String phone;
+  private LocalDate day;
+
+  @BeforeEach
+  void setUp() {
+    gateway.reset();
+    recipients.reset();
+    jdbc.update(
+        "INSERT INTO region (code, sido, dong) VALUES ('9999999998', '테스트', '아웃박스동')"
+            + " ON CONFLICT DO NOTHING");
+    room = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO room_record (id, region_code, alias, status, created_by_side, created_at, version)
+        VALUES (?, '9999999998', '한도 호실', 'LIVING', 'TENANT', CURRENT_TIMESTAMP, 0)
+        """,
+        room);
+    party = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO party (id, room_record_id, side, status, created_at, version)
+        VALUES (?, ?, 'LANDLORD', 'INVITED', CURRENT_TIMESTAMP, 0)
+        """,
+        party,
+        room);
+    phone = "010" + (10_000_000 + ThreadLocalRandom.current().nextInt(89_999_999));
+    recipients.seedRecipient(party, new Recipient.Invitee(phone));
+    // 테스트마다 다른 지난 날짜(2020년부터 3일씩): 서비스 전체 한도 줄(sms-total)이 테스트끼리 겹치지 않게. 실제 오늘보다 앞이어야
+    // 다른 테스트가 넣은 줄(보낼 시각 = 실제 시각)을 이 작업자가 꺼내지 않는다
+    day = LocalDate.of(2020, 1, 1).plusDays(DAY.incrementAndGet() * 3L);
+  }
+
+  /** 미뤄 둔 이 테스트의 줄을 끝낸다. 남기면 다른 테스트의 작업자(더 늦은 날짜로 고정)가 보낼 시각이 지난 줄로 먼저 꺼내 그 테스트의 셈을 흐린다. */
+  @AfterEach
+  void closeHeldRows() {
+    // 이 테스트의 날짜(그날과 다음 날)만 쓰는 하루 횟수 줄을 지운다. 지난 날짜라 다른 테스트·실제 발송과 겹치지 않고, 같은 컨테이너를 다시 써도 쌓이지 않는다
+    jdbc.update(
+        "DELETE FROM rate_counter WHERE window_date IN (?, ?)"
+            + " AND (counter_key = 'sms-total' OR counter_key = ?)",
+        day,
+        day.plusDays(1),
+        "sms:" + phoneHmacs.phoneHmac(phone));
+    jdbc.update(
+        "UPDATE outbox SET status = 'DONE' WHERE status = 'PENDING' AND dedupe_key IN"
+            + " (SELECT 'sms:' || id FROM notice WHERE room_record_id = ?)",
+        room);
+  }
+
+  @Test
+  void 밤에는_보내지_않고_아침_08시로_미루며_실패도_시도도_아니다() {
+    UUID notice = enqueueDueAt(kst(22, 0));
+
+    worker(kst(22, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    Map<String, Object> row = outbox(notice);
+    assertThat(row).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+    assertThat(time(row, "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+    assertThat(time(notice(notice), "scheduled_for")).isEqualTo(kstNext(8, 0));
+    // 밤에는 아무것도 세지 않는다
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
+
+    worker(kstNext(7, 59)).runOnce();
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+
+    worker(kstNext(8, 0)).runOnce();
+    assertThat(gateway.sentBatchIds()).contains(notice);
+    assertThat(notice(notice)).containsEntry("status", "SENT");
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day.plusDays(1))).isEqualTo(1);
+  }
+
+  @Test
+  void 자정_뒤에도_08시_전이면_그날_08시로_미룬다() {
+    UUID notice = enqueueDueAt(kst(3, 0));
+
+    worker(kst(3, 0)).runOnce();
+
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kst(8, 0));
+  }
+
+  @Test
+  void 받는_번호는_하루_다섯_통까지_보내고_여섯째는_다음_날_08시로_미룬다() {
+    for (int i = 0; i < 5; i++) {
+      enqueueDueAt(kst(10, 0));
+    }
+    UUID sixth = enqueueDueAt(kst(10, 1));
+
+    worker(kst(10, 5)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).hasSize(5).doesNotContain(sixth);
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(5);
+    // 받는 번호 한도에 닿은 통은 전체 한도에도 세지 않는다(둘을 함께 되돌림)
+    assertThat(count("sms-total", day)).isEqualTo(5);
+    assertThat(outbox(sixth)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+    assertThat(time(outbox(sixth), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(notice(sixth)).containsEntry("status", "REQUESTED");
+    assertThat(time(notice(sixth), "scheduled_for")).isEqualTo(kstNext(8, 0));
+
+    worker(kstNext(8, 0)).runOnce();
+    assertThat(gateway.sentBatchIds()).contains(sixth);
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day.plusDays(1))).isEqualTo(1);
+  }
+
+  @Test
+  void 서비스_전체_한도에_닿으면_미루고_받는_번호_횟수도_쓰지_않는다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 40)",
+        day);
+    UUID notice = enqueueDueAt(kst(12, 0));
+
+    worker(kst(12, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(count("sms-total", day)).isEqualTo(40);
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+  }
+
+  @Test
+  void 업체가_실패로_답하거나_결과를_몰라도_센_횟수는_되돌리지_않는다() {
+    gateway.respondWith(SmsSendResult.Outcome.UNKNOWN);
+    enqueueDueAt(kst(9, 0));
+    worker(kst(9, 0)).runOnce();
+    gateway.respondWith(SmsSendResult.Outcome.REJECTED);
+    enqueueDueAt(kst(9, 0));
+    worker(kst(9, 1)).runOnce();
+
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(2);
+  }
+
+  @Test
+  void 수신_거부_번호와_꺼진_발송은_한도를_쓰지_않는다() {
+    transaction.executeWithoutResult(status -> smsOptOuts.optOut(phone, kst(8, 0)));
+    UUID optedOut = enqueueDueAt(kst(9, 0));
+    worker(kst(9, 0)).runOnce();
+    assertThat(outbox(optedOut)).containsEntry("status", "FAILED");
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
+
+    UUID disabled = enqueueDueAt(kst(9, 0));
+    worker(kst(9, 1), "disabled").runOnce();
+    assertThat(outbox(disabled)).containsEntry("status", "FAILED");
+    assertThat(count("sms-total", day)).isZero();
+  }
+
+  @Test
+  void 한도로_며칠_미룬_문자는_처음_보내는_날_한_번_닿지_못해도_바로_최종_실패가_아니다() {
+    UUID held = enqueueDueAt(kst(9, 0));
+    UUID plain = enqueueDueAt(kst(9, 0));
+    // 둘 다 넣은 지 4일(> delivery.unknown-after 3일). held만 미룬 끝(scheduled_for)이 방금이다
+    jdbc.update(
+        "UPDATE outbox SET created_at = ? WHERE dedupe_key IN (?, ?)",
+        Timestamp.from(kst(9, 0).minus(Duration.ofDays(4))),
+        "sms:" + held,
+        "sms:" + plain);
+    // 통지는 넣을 때 보낼 예정 시각 = 넣은 시각이다. 둘 다 4일 전으로, held만 미룬 끝을 방금으로
+    jdbc.update(
+        "UPDATE notice SET scheduled_for = ?, created_at = ? WHERE id IN (?, ?)",
+        Timestamp.from(kst(9, 0).minus(Duration.ofDays(4))),
+        Timestamp.from(kst(9, 0).minus(Duration.ofDays(4))),
+        held,
+        plain);
+    jdbc.update(
+        "UPDATE notice SET scheduled_for = ? WHERE id = ?", Timestamp.from(kst(8, 0)), held);
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(outbox(held)).containsEntry("status", "PENDING");
+    assertThat(notice(held)).containsEntry("status", "REQUESTED");
+    assertThat(outbox(plain)).containsEntry("status", "FAILED");
+    assertThat(notice(plain)).containsEntry("status", "FAILED");
+  }
+
+  @Test
+  void 작업자_둘이_마지막_한_통을_함께_세면_하나만_보내고_하나는_미룬다() throws Exception {
+    String key = "sms:" + phoneHmacs.phoneHmac(phone);
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 4)", key, day);
+    UUID a = enqueueDueAt(kst(11, 0));
+    UUID b = enqueueDueAt(kst(11, 0));
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // 한도 줄을 쥐고 있다가 두 작업자가 모두 그 줄을 기다리는 것을 확인한 뒤 놓는다(실제 경합)
+    CompletableFuture<Void> holder =
+        CompletableFuture.runAsync(() ->
+            transaction.executeWithoutResult(status -> {
+              jdbc.queryForList(
+                  "SELECT count FROM rate_counter WHERE counter_key = ? AND window_date = ? FOR UPDATE",
+                  key,
+                  day);
+              Integer pid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+              holderPid = pid;
+              locked.countDown();
+              await(release);
+            }));
+    assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+    CompletableFuture<Integer> first =
+        CompletableFuture.supplyAsync(() -> worker(kst(11, 1), 1).runOnce());
+    CompletableFuture<Integer> second =
+        CompletableFuture.supplyAsync(() -> worker(kst(11, 1), 1).runOnce());
+    waitUntilBlocked(2);
+    release.countDown();
+    holder.get(10, TimeUnit.SECONDS);
+    first.get(10, TimeUnit.SECONDS);
+    second.get(10, TimeUnit.SECONDS);
+
+    assertThat(count(key, day)).isEqualTo(5);
+    assertThat(gateway.sentBatchIds()).containsAnyOf(a, b).hasSize(1);
+    List<String> statuses =
+        List.of(outbox(a).get("status").toString(), outbox(b).get("status").toString());
+    assertThat(statuses).containsExactlyInAnyOrder("DONE", "PENDING");
+  }
+
+  // ---- 돕는 것 ----
+
+  private volatile Integer holderPid;
+
+  private void waitUntilBlocked(int waiters) throws InterruptedException {
+    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < until) {
+      Integer blocked =
+          jdbc.queryForObject(
+              // 둘째 작업자는 첫째 뒤에 줄 서서 막는 쪽이 첫째로 보인다. 그래서 쥔 쪽이 아니라 한도 줄을 세다 막힌 연결 수를 센다
+              """
+              SELECT count(*) FROM pg_stat_activity
+              WHERE pid <> ? AND cardinality(pg_blocking_pids(pid)) > 0
+                AND query LIKE '%INSERT INTO state.rate_counter%'
+              """,
+              Integer.class, holderPid);
+      if (blocked != null && blocked >= waiters) {
+        return;
+      }
+      Thread.sleep(20);
+    }
+    throw new AssertionError(
+        "작업자 "
+            + waiters
+            + "개가 한도 줄을 기다리지 않았어요: "
+            + jdbc.queryForList(
+                "SELECT pid, state, wait_event_type, pg_blocking_pids(pid)::text AS b, left(query, 60) AS q"
+                    + " FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle'"));
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      latch.await(10, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /** 문자를 넣고 그 줄만 정한 시각에 꺼낼 수 있게 옮긴다. 통지 ID를 돌려준다. */
+  private UUID enqueueDueAt(Instant at) {
+    UUID notice =
+        transaction.execute(status ->
+            noticeOutbox.enqueueSms(
+                new SmsNoticeCommand(room, party, NoticeKind.REQUEST, null, null)));
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = ?, created_at = ? WHERE dedupe_key = ?",
+        Timestamp.from(at),
+        Timestamp.from(at),
+        "sms:" + notice);
+    jdbc.update(
+        "UPDATE notice SET scheduled_for = ?, created_at = ? WHERE id = ?",
+        Timestamp.from(at),
+        Timestamp.from(at),
+        notice);
+    return notice;
+  }
+
+  private OutboxWorker worker(Instant now) {
+    return worker(now, 50, "fake");
+  }
+
+  private OutboxWorker worker(Instant now, int batchSize) {
+    return worker(now, batchSize, "fake");
+  }
+
+  private OutboxWorker worker(Instant now, String smsMode) {
+    return worker(now, 50, smsMode);
+  }
+
+  private OutboxWorker worker(Instant now, int batchSize, String smsMode) {
+    return new OutboxWorker(
+        outboxRepository,
+        noticeRepository,
+        inviteLinks,
+        recipients,
+        smsOptOuts,
+        gateway,
+        Clock.fixed(now, ZoneOffset.UTC),
+        transactionManager,
+        batchSize,
+        List.of(Duration.ofMinutes(1)),
+        Duration.ofDays(3),
+        deliveryPollSchedule,
+        sendGate,
+        smsMode);
+  }
+
+  private Instant kst(int hour, int minute) {
+    return LocalDateTime.of(day, java.time.LocalTime.of(hour, minute)).atZone(SEOUL).toInstant();
+  }
+
+  private Instant kstNext(int hour, int minute) {
+    return LocalDateTime.of(day.plusDays(1), java.time.LocalTime.of(hour, minute))
+        .atZone(SEOUL)
+        .toInstant();
+  }
+
+  private Map<String, Object> outbox(UUID notice) {
+    return jdbc.queryForMap(
+        "SELECT status, attempts, next_attempt_at FROM outbox WHERE dedupe_key = ?",
+        "sms:" + notice);
+  }
+
+  private Map<String, Object> notice(UUID notice) {
+    return jdbc.queryForMap("SELECT status, scheduled_for FROM notice WHERE id = ?", notice);
+  }
+
+  private int count(String key, LocalDate window) {
+    List<Integer> rows =
+        jdbc.queryForList(
+            "SELECT count FROM rate_counter WHERE counter_key = ? AND window_date = ?",
+            Integer.class,
+            key,
+            window);
+    return rows.isEmpty() ? 0 : rows.getFirst();
+  }
+
+  private static Instant time(Map<String, Object> row, String column) {
+    return ((Timestamp) row.get(column)).toInstant();
+  }
+}

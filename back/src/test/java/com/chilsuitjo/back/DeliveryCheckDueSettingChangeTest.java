@@ -17,6 +17,7 @@ import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -62,6 +63,7 @@ class DeliveryCheckDueSettingChangeTest {
       new DeliveryPollSchedule(
           List.of(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15)));
 
+  @Autowired private SmsSendGate sendGate;
   @Autowired private NoticeRepository notices;
   @Autowired private OutboxRepository outbox;
   @Autowired private FakeSmsGateway gateway;
@@ -174,6 +176,7 @@ class DeliveryCheckDueSettingChangeTest {
             List.of(Duration.ofMinutes(1)),
             giveUpAfter,
             SCHEDULE,
+            sendGate,
             "fake")
         .runOnce();
     assertThat(status(id)).isEqualTo("SENT");

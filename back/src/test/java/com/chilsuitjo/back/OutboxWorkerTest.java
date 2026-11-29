@@ -30,6 +30,7 @@ import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -85,6 +86,7 @@ class OutboxWorkerTest {
     }
   }
 
+  @Autowired private SmsSendGate sendGate;
   @Autowired private NoticeOutbox noticeOutbox;
   @Autowired private OutboxWorker worker;
   @Autowired private FakeSmsGateway gateway;
@@ -254,6 +256,7 @@ class OutboxWorkerTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             configured,
+            sendGate,
             "fake");
 
     sender.runOnce();
@@ -490,6 +493,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         smsMode);
   }
 
@@ -508,6 +512,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 
@@ -525,6 +530,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 
@@ -682,6 +688,7 @@ class OutboxWorkerTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "fake");
     CompletableFuture<Integer> result = CompletableFuture.supplyAsync(blockedWorker::runOnce);
     try {
@@ -740,6 +747,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         giveUpAfter,
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 

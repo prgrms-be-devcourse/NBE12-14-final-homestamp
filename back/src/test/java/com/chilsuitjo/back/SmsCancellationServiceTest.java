@@ -25,6 +25,7 @@ import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -73,6 +74,7 @@ class SmsCancellationServiceTest {
 
   private static final Instant AT = Instant.parse("2026-11-26T01:00:00Z");
 
+  @Autowired private SmsSendGate sendGate;
   @Autowired private SmsCancellation cancellation;
   @Autowired private NoticeOutbox noticeOutbox;
   @Autowired private OutboxWorker worker;
@@ -483,6 +485,7 @@ class SmsCancellationServiceTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "disabled");
 
     disabled.runOnce();
@@ -583,6 +586,7 @@ class SmsCancellationServiceTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "fake");
     CompletableFuture<Integer> running = CompletableFuture.supplyAsync(slowWorker::runOnce);
     assertThat(sending.await(30, TimeUnit.SECONDS)).isTrue();

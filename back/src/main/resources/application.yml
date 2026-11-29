@@ -145,6 +145,14 @@ terms:
 sms:
   daily:
     total: 40
+    # 한 번호가 하루에 받는 문자(06 0-1). 아웃박스 문자만 센다(인증 문자는 total만)
+    recipient: 5
+
+# 문자를 보내지 않는 밤 시간(06 0-1 notice.quiet-hours, app.zone 기준). 인증 문자는 예외
+notice:
+  quiet-hours:
+    start: "21:00"
+    end: "08:00"
 
 # 대상별 사진 한도(06 0-1). 이름은 06 표와 같다. 정산 항목 한도는 그 기능을 만들 때 더한다
 photo:
