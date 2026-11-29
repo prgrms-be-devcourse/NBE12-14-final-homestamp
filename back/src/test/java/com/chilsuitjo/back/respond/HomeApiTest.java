@@ -154,6 +154,41 @@ class HomeApiTest {
   }
 
   @Test
+  void 호실이_21개여도_첫_쪽_밖_호실의_요청까지_담고_rooms는_첫_쪽_20개다() throws Exception {
+    // 가장 먼저 만든 호실(목록은 새것부터라 21번째)에 요청을 연다
+    register();
+    for (int i = 0; i < 20; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      room("LIVING", tenant, landlord);
+    }
+
+    home(landlord)
+        .andExpect(jsonPath("$.rooms.items", hasSize(20)))
+        .andExpect(jsonPath("$.rooms.nextCursor").exists())
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(room.toString()));
+  }
+
+  @Test
+  void 거주_종료_호실의_요청과_미확인_기한은_그대로_담긴다() throws Exception {
+    UUID caseId = register();
+    Instant due = clock.instant().plus(Duration.ofHours(24));
+    jdbc.update(
+        "UPDATE state.response_request SET status = 'UNCONFIRMED', unconfirmed_due_at = ?,"
+            + " solo_reason = 'UNCONFIRMED' WHERE repair_case_id = ?",
+        Timestamp.from(due),
+        caseId);
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].status").value("UNCONFIRMED"))
+        .andExpect(jsonPath("$.toAnswer[0].dueAt").exists());
+  }
+
+  @Test
   void 당사자가_아닌_호실의_요청은_보이지_않는다() throws Exception {
     register();
     UUID stranger = member();

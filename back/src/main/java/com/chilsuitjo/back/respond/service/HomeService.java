@@ -40,9 +40,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class HomeService {
 
-  /** {@code rooms} 첫 쪽 크기({@code GET /api/rooms} 기본과 같음). */
-  static final int ROOM_PAGE_SIZE = 20;
-
   private static final Comparator<HomeAnswer> ANSWER_ORDER =
       Comparator.comparing(HomeAnswer::openedAt)
           .thenComparing(a -> a.kind().name())
@@ -70,7 +67,8 @@ public class HomeService {
         }
         toAnswer.add(HomeAnswer.of(room.roomRecordId(), request));
       }
-      if (room.status() == RoomStatus.LIVING) {
+      // 공유 중단 제한이 살아 있으면 repair도 빈 목록이다(#370 B-2). 읽지 않고 건너뛴다
+      if (room.status() == RoomStatus.LIVING && !room.sharingStopped()) {
         repairs.stale(room.roomRecordId(), memberId).stream()
             .map(line -> HomeStale.of(room.roomRecordId(), line))
             .forEach(stale::add);
@@ -78,6 +76,7 @@ public class HomeService {
     }
     toAnswer.sort(ANSWER_ORDER);
     stale.sort(STALE_ORDER);
-    return new HomeView(toAnswer, stale, roomViews.list(memberId, null, ROOM_PAGE_SIZE));
+    return new HomeView(
+        toAnswer, stale, roomViews.list(memberId, null, RoomViewService.DEFAULT_SIZE));
   }
 }
