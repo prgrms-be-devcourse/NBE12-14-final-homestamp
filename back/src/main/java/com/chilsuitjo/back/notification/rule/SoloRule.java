@@ -20,8 +20,9 @@ import java.util.Set;
  *   <li>상대 공유 중단: 연다, 성립 시각 = {@code sharing_stopped_at}. 다시 공유하면 풀리고 또 그만둘 수 있어 시각을 둔다. 상대가 탈퇴했으면
  *       보지 않는다({@link RoomParties#counterpartSharingStoppedApplies()}). 정산 끝내기·거주 종료 요청과 수리
  *       종료({@code CLOSE_CONFIRM})에는 쓰지 않는다(03 1-1 ④. 수리 종료는 물을 상대가 처음부터 없을 때만, #113 ③')
- *   <li>상대 탈퇴: <b>아직 열지 않는다.</b> 03은 탈퇴 뒤 토큰 폐기·링크 무효로 상대가 행동할 수 없다고 정하지만, 탈퇴(KEEP-4)와 그 접근 차단이 아직
- *       없어 확인할 수 없다. KEEP-4가 접근 차단을 넣을 때 성립 시각 없이 연다
+ *   <li>상대 탈퇴: 연다, 성립 시각 없음({@link SoloReason#COUNTERPART_WITHDRAWN}, 다섯 종류 모두). 03 6-4 "남은 사람은 혼자
+ *       진행 가능(③)"이고, 수리 종료의 혼자 종료도 ③을 쓴다(03 1-1). 탈퇴는 그 회원의 토큰을 폐기하고 보낸 링크를 무효로 해(#432, #435) 상대가 이
+ *       호실에서 다시 행동하지 않아 "그 뒤 상대 행동"을 볼 대상이 없다. {@code WITHDRAWN} 자리는 탈퇴(#432)가 만들 때만 생긴다
  *   <li>수신 거부: 열지 않는다. {@code optedOut}의 출처가 정해지지 않았다(#100, {@code JpaCounterpartReader} "아직 채우지 않는
  *       칸"). 회원의 문자 끔({@code smsEnabled})은 수신 거부가 아니다(03 K)
  *   <li>연결 전({@code INVITED}): 거주 종료 요청과 정산 끝내기에서만 연다, 성립 시각 없음({@link SoloReason#NOT_CONNECTED}).
@@ -100,8 +101,9 @@ public final class SoloRule {
               BY_NOT_CONNECTED.contains(kind)
                   ? SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED)
                   : SoloCheck.notYet(null);
-          // 탈퇴는 접근 차단(KEEP-4) 전이라, 거절은 03 1-1의 이유가 아니라 열지 않는다(클래스 설명)
-          case WITHDRAWN, REJECTED -> SoloCheck.notYet(null);
+          case WITHDRAWN -> SoloCheck.allowedBecause(SoloReason.COUNTERPART_WITHDRAWN);
+          // 거절은 03 1-1의 이유가 아니라 열지 않는다(클래스 설명)
+          case REJECTED -> SoloCheck.notYet(null);
         };
     return requireDirectContract(check);
   }
