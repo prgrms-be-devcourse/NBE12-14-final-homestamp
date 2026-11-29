@@ -179,6 +179,26 @@ class SettlementDepositApiTest {
   }
 
   @Test
+  void 답_전에_내가_적은_금액을_바꾸면_같은_회차의_새_안이_기다린다() throws Exception {
+    UUID first = created(deposit(landlord, "d1", 10_000_000));
+    detail(landlord).andExpect(jsonPath("$.availableActions", hasItem("deposit-proposals")));
+
+    UUID replaced =
+        created(
+            postDeposit(
+                landlord, "d2", "{\"amount\":9900000,\"seenProposalId\":\"" + first + "\"}"));
+
+    Map<String, Object> row =
+        jdbc.queryForMap("SELECT * FROM record.proposal WHERE id = ?", replaced);
+    assertThat(row).containsEntry("replaces_id", first).containsEntry("round", 1);
+    detail(tenant)
+        .andExpect(jsonPath("$.depositStatus").value("PENDING"))
+        .andExpect(jsonPath("$.deposit.waiting.proposalId").value(replaced.toString()))
+        .andExpect(jsonPath("$.deposit.waiting.amount").value(9_900_000));
+    assertThat(request(PartySide.LANDLORD)).contains(RequestStatus.WAITING);
+  }
+
+  @Test
   void 같은_키로_다시_보내면_처음_안을_돌려준다() throws Exception {
     UUID first = created(deposit(landlord, "same", 10_000_000));
 

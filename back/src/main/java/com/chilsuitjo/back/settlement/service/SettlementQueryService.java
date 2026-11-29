@@ -121,8 +121,11 @@ public class SettlementQueryService {
       actions.add("transfers");
     }
     SettlementDetail.Deposit deposit = depositOf(row, gate, cutoff);
-    // 보증금 적기는 답 기다리는 금액이 없을 때만(돈 안건 장치: 기다리는 안이 있으면 INVALID_STATE)
-    if (row.getCurrentDepositProposalId() == null && gate.rejection(ActionType.PROPOSE).isEmpty()) {
+    // 보증금 적기는 답 기다리는 금액이 없거나 내가 적은 금액일 때([바꾸기])만. 상대가 적은 금액이 기다리면 INVALID_STATE(역제안 없음)
+    boolean depositOpen =
+        row.getCurrentDepositProposalId() == null
+            || (deposit.waiting() != null && deposit.waiting().proposedBySide() == viewer);
+    if (depositOpen && gate.rejection(ActionType.PROPOSE).isEmpty()) {
       actions.add("deposit-proposals");
     }
     // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions

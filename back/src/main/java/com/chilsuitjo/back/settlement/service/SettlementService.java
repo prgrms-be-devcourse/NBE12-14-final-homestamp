@@ -250,8 +250,9 @@ public class SettlementService {
    * 보증금 금액 적기(06 4-8 {@code deposit-proposals}, SET-1). 안은 돈 안건 장치의 보증금 안건이고({@code settlement →
    * proposal}), 상대는 그 안에 [맞아요]({@code POST /api/proposals/{id}/agree}) 또는 [아니에요 · 다른 금액]({@code
    * dispute} 뒤 다시 적기)으로 답한다. 금액이 없거나 1보다 작으면 {@code VALIDATION_FAILED}(pipeline 전), 없는 정산·당사자가 아니면
-   * {@code NOT_FOUND}, 기다리는 안이 있으면 {@code INVALID_STATE}, 정산 완료면 {@code SETTLED}다. 합의 뒤 다시 적으면 바꾸자는
-   * 안이고 합의는 상대가 동의할 때까지 그대로다(03 1-2).
+   * {@code NOT_FOUND}, 상대가 적은 금액이 답을 기다리면 {@code INVALID_STATE}, 본 안({@code seenProposalId})이 지금
+   * 기다리는 안과 다르면 {@code NOT_CURRENT_PROPOSAL}, 정산 완료면 {@code SETTLED}다. 내가 적은 금액이 답을 기다리면 [바꾸기]로 그
+   * 안을 바꾼다(같은 요청, MONEY-3f와 같음). 합의 뒤 다시 적으면 바꾸자는 안이고 합의는 상대가 동의할 때까지 그대로다(03 1-2).
    */
   public SettlementCreated proposeDeposit(
       UUID settlementId, UUID memberId, String idempotencyKey, DepositRequest request) {
@@ -269,7 +270,8 @@ public class SettlementService {
                 List.of(new MoneyLine(LineKind.DEPOSIT, null, request.amount())),
                 false,
                 false,
-                null));
+                null,
+                request.seenProposalId()));
     return new SettlementCreated(result.proposalId(), result.replayed());
   }
 
