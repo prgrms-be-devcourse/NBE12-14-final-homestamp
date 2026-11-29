@@ -6,6 +6,7 @@ import { canAccessRoom, sideOf } from "@/lib/workflows"
 import { createMockRepairCases } from "./repair-cases"
 import { createMockRoomParts } from "./parts"
 import { createMockRecords } from "./records"
+import { createMockAnswers } from "./answers"
 import { mockAvailableActions } from "./available-actions"
 import { mockDownloads } from "../downloads"
 import { mockPhotoUploads } from "../photo-uploads"
@@ -24,9 +25,11 @@ export function createMockApi(store: MockStore): HomeStampApi {
       const side = sideOf(r, accountId)
       return Boolean(r && side && side === n.to && canAccessRoom(r, side))
     }
+  const repairCases = createMockRepairCases(store)
   return {
     mode: "mock",
-    repairCases: createMockRepairCases(store),
+    repairCases,
+    answers: createMockAnswers(store, repairCases),
     parts: createMockRoomParts(store),
     records: createMockRecords(store),
     actions: mockAvailableActions,

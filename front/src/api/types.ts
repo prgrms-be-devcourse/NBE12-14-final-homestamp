@@ -5,6 +5,7 @@ import type { AvailableActionsApi } from "./available-actions"
 import type { DownloadsApi } from "./downloads"
 import type { RoomPartsApi } from "./parts"
 import type { PhotoUploadsApi } from "./photo-uploads"
+import type { AnswersApi } from "./answers"
 
 // 화면이 쓰는 API 모양. Mock과 HTTP가 같은 모양을 구현합니다.
 // 명세에 응답 본문 형식이 아직 정해지지 않은 곳은 화면 모델(data/demo의 타입)을 그대로 쓰고, 백엔드 연결 때 변환 함수만 바꿉니다.
@@ -51,4 +52,6 @@ export interface HomeStampApi {
   downloads: DownloadsApi
   // 사진 올리기(06 4-5 업로드 표, PHO-1): 고른 사진을 올리고 행동 본문에 넣을 업로드 표를 돌려줘요
   photoUploads: PhotoUploadsApi
+  // 확인 카드(03 1-4, 08 12장): 내가 답할 요청 목록과 고른 답 보내기
+  answers: AnswersApi
 }

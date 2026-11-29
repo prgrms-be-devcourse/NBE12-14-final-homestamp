@@ -41,6 +41,8 @@ import { isLinkViewPath } from "@/api/link-view"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
+import { HomeConfirmCard } from "@/components/common/confirm-card"
+import { clearAllDrafts } from "@/lib/answer-draft"
 import { repairStub } from "@/api/http-repair-view"
 import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
 import { errorMessage, shouldReload } from "@/api/errors"
@@ -279,6 +281,8 @@ export default function App() {
         // 로그아웃이 서버에서 끝났을 때만 로그인 화면으로 가요. 실패하면 오류를 내 계정 창에 알리고 로그인 상태를 지켜요
         onLogout={() =>
           auth.logout().then(() => {
+            // 확인 카드에서 고르고 보내지 않은 것은 로그아웃하면 지워요(03 1-4 "로그아웃하면 지움")
+            clearAllDrafts()
             replaceUrl(null, "", "/")
             setAccount(null)
             // 만료된 세션을 로그아웃하다 재발급이 401이면 세션 끝 안내가 함께 오지만, 사람이 고른 로그아웃이라 안내하지 않아요
@@ -1277,6 +1281,26 @@ function HomeStampApp({
                       repairs={repairs}
                       events={events}
                       notices={notices}
+                      answerSlot={
+                        accountId && (
+                          <HomeConfirmCard
+                            accountId={accountId}
+                            readOnly={readOnly}
+                            onOpenRecord={(c) => {
+                              setRoomId(c.roomId)
+                              if (
+                                c.kind === "DEFECT_CONFIRM" ||
+                                c.kind === "CLOSE_CONFIRM" ||
+                                c.kind === "PROGRESS_CHECK"
+                              )
+                                detail(c.targetId)
+                              else if (c.kind === "INSPECTION_CONFIRM")
+                                go("inspection")
+                              else go("timeline")
+                            }}
+                          />
+                        )
+                      }
                       moneyLeft={moneyLeft}
                       readOnly={readOnly}
                       nextStep={nextStep}
