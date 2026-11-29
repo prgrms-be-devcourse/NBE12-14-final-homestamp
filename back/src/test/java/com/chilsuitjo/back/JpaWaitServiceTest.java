@@ -623,6 +623,103 @@ class JpaWaitServiceTest extends SchemaTestSupport {
 
   // ---- 도우미 ----
 
+  @Test
+  void 다시_보낸_문자도_최종_실패하면_기다림_그대로_문자가_가지_않음으로_혼자_진행이_열린다() {
+    UUID room = room();
+    UUID landlord = landlordParty(room);
+    RequestTarget repair = repairCase(room);
+    SoloQuery query = new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    RequestHandle request = open(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    UUID first = sms(room, request.requestId(), landlord, "FAILED", null, AT);
+
+    // 처음 실패만으로는 열리지 않는다(번호를 고치거나 다시 보낼 수 있음)
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+
+    UUID resent = sms(room, request.requestId(), landlord, "REQUESTED", first, LATER);
+    assertThat(waits.canGoSolo(query).allowed()).isFalse(); // 다시 보낸 것이 아직 가는 중
+
+    Instant failedAt = LATER.plusSeconds(60);
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', failed_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(failedAt),
+        resent);
+    entityManager.clear(); // 테스트 트랜잭션 안이라 앞서 읽은 통지를 버린다
+    SoloCheck check = waits.canGoSolo(query);
+    assertThat(check.allowed()).isTrue();
+    assertThat(check.reason()).isEqualTo(SoloReason.SMS_UNDELIVERED);
+    assertThat(check.since()).isEqualTo(failedAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+    // 상대 미확인으로 바꾸지 않는다(NOTI-6a)
+    assertThat(requests.findById(request.requestId()).orElseThrow().getStatus())
+        .isEqualTo(RequestStatus.WAITING);
+    // 요청하지 않은 측에는 열리지 않는다
+    assertThat(
+            waits
+                .canGoSolo(
+                    new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.LANDLORD))
+                .allowed())
+        .isFalse();
+  }
+
+  @Test
+  void 문자가_가지_않음은_뒤에_새로_보낸_문자가_있거나_기다림이_시작됐으면_열리지_않는다() {
+    UUID room = room();
+    UUID landlord = landlordParty(room);
+    RequestTarget repair = repairCase(room);
+    SoloQuery query = new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    RequestHandle request = open(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    UUID first = sms(room, request.requestId(), landlord, "FAILED", null, AT);
+    UUID resent = sms(room, request.requestId(), landlord, "FAILED", first, LATER);
+
+    // 번호를 고쳐 새로 보낸 문자가 마지막이면 그 통지를 따른다
+    UUID fresh = sms(room, request.requestId(), landlord, "SENT", null, LATER.plusSeconds(120));
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+    // 그 문자가 보내기 전 취소됐으면 다시 앞의 실패가 마지막이다
+    jdbc.update("UPDATE state.notice SET status = 'CANCELLED' WHERE id = ?", fresh);
+    entityManager.clear();
+    assertThat(waits.canGoSolo(query).allowed()).isTrue();
+
+    // 서비스 안 알림 열람 등으로 기다림이 시작됐으면 받은 것이라 미확인 타이머를 따른다
+    started(request.requestId(), LATER.plusSeconds(300));
+    entityManager.clear();
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+    assertThat(resent).isNotNull();
+  }
+
+  private UUID landlordParty(UUID room) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.party (id, room_record_id, side, status, created_at, version)"
+            + " VALUES (?, ?, 'LANDLORD', 'INVITED', now(), 0)",
+        id,
+        room);
+    return id;
+  }
+
+  private UUID sms(
+      UUID room, UUID request, UUID party, String status, UUID resendOf, Instant createdAt) {
+    UUID id = UUID.randomUUID();
+    boolean failed = status.equals("FAILED");
+    boolean sent = status.equals("SENT");
+    jdbc.update(
+        "INSERT INTO state.notice (id, room_record_id, response_request_id, recipient_party_id,"
+            + " kind, channel, status, resend_of_notice_id, scheduled_for, sent_at, failed_at,"
+            + " next_poll_at, delivery_check_due_at, created_at, version)"
+            + " VALUES (?, ?, ?, ?, 'REQUEST', 'SMS', ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        id,
+        room,
+        request,
+        party,
+        status,
+        resendOf,
+        java.sql.Timestamp.from(createdAt),
+        sent ? java.sql.Timestamp.from(createdAt) : null,
+        failed ? java.sql.Timestamp.from(createdAt.plusSeconds(30)) : null,
+        sent ? java.sql.Timestamp.from(createdAt.plusSeconds(60)) : null,
+        sent ? java.sql.Timestamp.from(createdAt.plusSeconds(3 * 24 * 3600)) : null,
+        java.sql.Timestamp.from(createdAt));
+    return id;
+  }
+
   private RequestHandle open(UUID room, RequestKind kind, RequestTarget target, PartySide side) {
     return at(AT, () -> waits.open(command(room, kind, target, side)));
   }

@@ -14,10 +14,13 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.dto.SoloCheck;
 import com.chilsuitjo.back.notification.dto.SoloQuery;
+import com.chilsuitjo.back.notification.entity.Notice;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
+import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.CloseAllScope;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
@@ -73,6 +76,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   private final RoomGateReader rooms;
   private final NoticeOutbox outbox;
   private final InAppResponseNotices inApp;
+  private final NoticeRepository notices;
   private final Duration renotifyAfter;
   private final Duration unconfirmedAfter;
 
@@ -83,6 +87,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
       RoomGateReader rooms,
       NoticeOutbox outbox,
       InAppResponseNotices inApp,
+      NoticeRepository notices,
       @Value("${app.wait.renotify:48h}") Duration renotifyAfter,
       @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
     this.requests = requests;
@@ -91,6 +96,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
     this.rooms = rooms;
     this.outbox = outbox;
     this.inApp = inApp;
+    this.notices = notices;
     this.renotifyAfter = WaitDurations.require(renotifyAfter, "app.wait.renotify");
     this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
   }
@@ -339,6 +345,21 @@ public class JpaWaitService implements WaitService, WaitQuery {
       return r.getUnconfirmedDueAt() != null
           ? SoloCheck.allowedSince(reason, r.getUnconfirmedDueAt())
           : SoloCheck.allowedBecause(reason);
+    }
+    if (r.getStatus() == RequestStatus.WAITING) {
+      // 다시 보낸 문자도 최종 실패했으면 문자가 가지 않음(03 1-1 ⑤, NOTI-6a). 요청 상태는 기다림 그대로다(미확인으로 표시하지 않음)
+      Optional<Notice> last = notices.findLastSms(r.getId());
+      SoloCheck undelivered =
+          SoloRule.undelivered(
+              r.getKind(),
+              r.isWaitStarted(),
+              last.map(Notice::isResend).orElse(false),
+              last.filter(n -> n.getStatus() == NoticeStatus.FAILED)
+                  .map(Notice::getFailedAt)
+                  .orElse(null));
+      if (undelivered.allowed()) {
+        return undelivered;
+      }
     }
     return SoloCheck.notYet(r.getUnconfirmedDueAt());
   }
