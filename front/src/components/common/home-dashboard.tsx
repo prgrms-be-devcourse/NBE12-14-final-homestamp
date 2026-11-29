@@ -298,6 +298,8 @@ export interface HomeDashboardProps {
   onOpenNotice: (n: Notice) => void
   moneyNotice: (r: Repair) => ReactNode
   thumb?: (r: Repair) => ReactNode
+  // 맨 위 확인 카드(03 1-4, 08 12장). 주면 알림으로 만든 "내가 답할 일" 대신 이것을 그려요
+  answerSlot?: ReactNode
 }
 
 // 홈(S-03, 시안 B): 내가 답할 일 → 집 평면도 → 오래 멈춘 수리 · 수리비 정리 · 최근 수리 → 지금 보는 호실.
@@ -344,69 +346,71 @@ export function HomeDashboard(p: HomeDashboardProps) {
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,1fr)]">
       <div className="flex min-w-0 flex-col gap-5">
-        {/* 내가 답할 일: 주황 = 내 차례 */}
-        <section
-          aria-labelledby="home-answer"
-          className="flex min-w-0 flex-col gap-3 rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1.5px_var(--color-turn)]"
-        >
-          <div className="flex items-center gap-2.5">
-            <span
-              className={cn(
-                "inline-grid h-[34px] min-w-[34px] place-items-center rounded-full px-2 text-[17px] font-extrabold tabular-nums",
-                toAnswer.length ? "bg-turn text-white" : "bg-tag text-sub",
-              )}
-            >
-              {toAnswer.length}
-            </span>
-            <h2
-              id="home-answer"
-              className="m-0 text-lg font-extrabold text-ink"
-            >
-              내가 답할 일
-            </h2>
-          </div>
-          {toAnswer.length ? (
-            <div className="flex flex-col gap-2">
-              {toAnswer.slice(0, 5).map((n) => (
-                <button
-                  type="button"
-                  key={n.id}
-                  className="flex min-h-14 w-full items-center gap-3 rounded-[12px] bg-white p-3 text-left shadow-[inset_0_0_0_1px_var(--color-turn-line)] hover:bg-turn-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                  onClick={() => p.onOpenNotice(n)}
-                >
-                  <ToneDot tone="turn" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <strong className="text-[15px] font-bold text-ink [overflow-wrap:anywhere]">
-                      {n.title}
-                    </strong>
-                    <small className="text-[13px] text-sub">
-                      {rooms.find((r) => r.id === n.roomId)?.name ?? ""} · 내
-                      답을 기다려요
-                    </small>
-                  </span>
-                  <ChevronRight
-                    size={18}
-                    className="flex-none text-faint"
-                    aria-hidden
-                  />
-                </button>
-              ))}
-              {toAnswer.length > 5 && (
-                <Button
-                  variant="link"
-                  className={linkBtn}
-                  onClick={() => p.onGo("notifications")}
-                >
-                  {toAnswer.length}건 모두 보기
-                </Button>
-              )}
+        {/* 내가 답할 일: 주황 = 내 차례. 확인 카드가 있으면 그것을 맨 위에(08 12장 "휴대폰에서는 반드시 맨 위") */}
+        {p.answerSlot ?? (
+          <section
+            aria-labelledby="home-answer"
+            className="flex min-w-0 flex-col gap-3 rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1.5px_var(--color-turn)]"
+          >
+            <div className="flex items-center gap-2.5">
+              <span
+                className={cn(
+                  "inline-grid h-[34px] min-w-[34px] place-items-center rounded-full px-2 text-[17px] font-extrabold tabular-nums",
+                  toAnswer.length ? "bg-turn text-white" : "bg-tag text-sub",
+                )}
+              >
+                {toAnswer.length}
+              </span>
+              <h2
+                id="home-answer"
+                className="m-0 text-lg font-extrabold text-ink"
+              >
+                내가 답할 일
+              </h2>
             </div>
-          ) : (
-            <p className="m-0 text-sm text-sub">
-              지금 답할 일이 없어요. 상대가 확인을 요청하면 여기에 먼저 떠요.
-            </p>
-          )}
-        </section>
+            {toAnswer.length ? (
+              <div className="flex flex-col gap-2">
+                {toAnswer.slice(0, 5).map((n) => (
+                  <button
+                    type="button"
+                    key={n.id}
+                    className="flex min-h-14 w-full items-center gap-3 rounded-[12px] bg-white p-3 text-left shadow-[inset_0_0_0_1px_var(--color-turn-line)] hover:bg-turn-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    onClick={() => p.onOpenNotice(n)}
+                  >
+                    <ToneDot tone="turn" />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <strong className="text-[15px] font-bold text-ink [overflow-wrap:anywhere]">
+                        {n.title}
+                      </strong>
+                      <small className="text-[13px] text-sub">
+                        {rooms.find((r) => r.id === n.roomId)?.name ?? ""} · 내
+                        답을 기다려요
+                      </small>
+                    </span>
+                    <ChevronRight
+                      size={18}
+                      className="flex-none text-faint"
+                      aria-hidden
+                    />
+                  </button>
+                ))}
+                {toAnswer.length > 5 && (
+                  <Button
+                    variant="link"
+                    className={linkBtn}
+                    onClick={() => p.onGo("notifications")}
+                  >
+                    {toAnswer.length}건 모두 보기
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <p className="m-0 text-sm text-sub">
+                지금 답할 일이 없어요. 상대가 확인을 요청하면 여기에 먼저 떠요.
+              </p>
+            )}
+          </section>
+        )}
 
         {/* 휴대폰: 답할 일 바로 아래에 평면도 */}
         {planSection("m", "lg:hidden")}
