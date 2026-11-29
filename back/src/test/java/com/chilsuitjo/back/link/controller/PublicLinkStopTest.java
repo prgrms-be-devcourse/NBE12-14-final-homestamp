@@ -69,7 +69,7 @@ class PublicLinkStopTest {
   @BeforeEach
   void setUp() {
     jdbc.update(
-        "INSERT INTO state.region (code, sido, sigungu, dong) VALUES (?, '그만시', '그만구', '그만동')"
+        "INSERT INTO state.region (code, sido, sigungu, dong) VALUES (?, '초대시', '초대구', '그만동')"
             + " ON CONFLICT DO NOTHING",
         REGION);
     inviter = member(newPhone());
