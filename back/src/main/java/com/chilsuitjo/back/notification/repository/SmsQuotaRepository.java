@@ -34,4 +34,21 @@ public class SmsQuotaRepository {
             .executeUpdate()
         > 0;
   }
+
+  /**
+   * 문자 한도 줄 중 {@code before}보다 앞 날짜를 지운다(05 {@code rate_counter} "이틀 지나면 지움"). 문자 키({@code
+   * sms:}·{@code sms-member:}·{@code sms-total})만 지운다: 같은 표의 다른 키(사진 업로드 표, 초대 다시 보내기 8일 등)는 그 주인이
+   * 정리한다. 지운 줄 수.
+   */
+  public int deleteSmsBefore(LocalDate before) {
+    return entityManager
+        .createNativeQuery(
+            """
+            DELETE FROM state.rate_counter
+            WHERE window_date < :before
+              AND (counter_key = 'sms-total' OR counter_key LIKE 'sms:%' OR counter_key LIKE 'sms-member:%')
+            """)
+        .setParameter("before", before)
+        .executeUpdate();
+  }
 }

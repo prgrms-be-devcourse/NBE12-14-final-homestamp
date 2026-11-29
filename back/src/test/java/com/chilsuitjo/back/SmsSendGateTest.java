@@ -16,6 +16,7 @@ import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsQuotaCleanup;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -86,9 +87,11 @@ class SmsSendGateTest {
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private SmsSendGate sendGate;
+  @Autowired private SmsQuotaCleanup quotaCleanup;
 
   private UUID room;
   private UUID party;
+  private UUID sender;
   private String phone;
   private LocalDate day;
 
@@ -114,6 +117,20 @@ class SmsSendGateTest {
         """,
         party,
         room);
+    // 보낸 사람: 맞은편(세입자) 자리의 연결 회원
+    sender = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO member (id, status, sms_enabled, created_at, version)"
+            + " VALUES (?, 'ACTIVE', true, CURRENT_TIMESTAMP, 0)",
+        sender);
+    jdbc.update(
+        """
+        INSERT INTO party (id, room_record_id, side, member_id, status, connected_at, created_at, version)
+        VALUES (?, ?, 'TENANT', ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        UUID.randomUUID(),
+        room,
+        sender);
     phone = "010" + (10_000_000 + ThreadLocalRandom.current().nextInt(89_999_999));
     recipients.seedRecipient(party, new Recipient.Invitee(phone));
     // 테스트마다 다른 지난 날짜(2020년부터 3일씩): 서비스 전체 한도 줄(sms-total)이 테스트끼리 겹치지 않게. 실제 오늘보다 앞이어야
@@ -127,10 +144,11 @@ class SmsSendGateTest {
     // 이 테스트의 날짜(그날과 다음 날)만 쓰는 하루 횟수 줄을 지운다. 지난 날짜라 다른 테스트·실제 발송과 겹치지 않고, 같은 컨테이너를 다시 써도 쌓이지 않는다
     jdbc.update(
         "DELETE FROM rate_counter WHERE window_date IN (?, ?)"
-            + " AND (counter_key = 'sms-total' OR counter_key = ?)",
+            + " AND counter_key IN ('sms-total', ?, ?)",
         day,
         day.plusDays(1),
-        "sms:" + phoneHmacs.phoneHmac(phone));
+        "sms:" + phoneHmacs.phoneHmac(phone),
+        "sms-member:" + sender);
     jdbc.update(
         "UPDATE outbox SET status = 'DONE' WHERE status = 'PENDING' AND dedupe_key IN"
             + " (SELECT 'sms:' || id FROM notice WHERE room_record_id = ?)",
@@ -304,6 +322,74 @@ class SmsSendGateTest {
     assertThat(statuses).containsExactlyInAnyOrder("DONE", "PENDING");
   }
 
+  @Test
+  void 보낸_사람_계정의_하루_한도는_맞은편_자리_회원으로_센다() {
+    UUID notice = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(notice);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(1);
+  }
+
+  @Test
+  void 보낸_사람_계정이_하루_20통을_쓰면_미루고_받는_번호와_전체_횟수도_쓰지_않는다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+  }
+
+  @Test
+  void 재통지는_서버가_보내_보낸_사람_계정_한도에_세지_않는다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID renotify = enqueueDueAt(kst(10, 0), NoticeKind.RENOTIFY);
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(renotify);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(20);
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(1);
+    assertThat(count("sms-total", day)).isEqualTo(1);
+  }
+
+  @Test
+  void 정리는_어제보다_앞의_문자_한도_줄만_지우고_다른_키와_오늘_어제는_남긴다() {
+    LocalDate today = LocalDate.now(SEOUL);
+    String key = "sms:" + phoneHmacs.phoneHmac(phone);
+    String other = "upload:" + UUID.randomUUID();
+    for (LocalDate d : List.of(today, today.minusDays(1), today.minusDays(2))) {
+      jdbc.update(
+          "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 1), (?, ?, 1)"
+              + " ON CONFLICT DO NOTHING",
+          key,
+          d,
+          other,
+          d);
+    }
+
+    quotaCleanup.purge();
+
+    assertThat(count(key, today)).isEqualTo(1);
+    assertThat(count(key, today.minusDays(1))).isEqualTo(1);
+    assertThat(count(key, today.minusDays(2))).isZero();
+    assertThat(count(other, today.minusDays(2))).isEqualTo(1);
+    jdbc.update("DELETE FROM rate_counter WHERE counter_key IN (?, ?)", key, other);
+  }
+
   // ---- 돕는 것 ----
 
   private volatile Integer holderPid;
@@ -344,10 +430,13 @@ class SmsSendGateTest {
 
   /** 문자를 넣고 그 줄만 정한 시각에 꺼낼 수 있게 옮긴다. 통지 ID를 돌려준다. */
   private UUID enqueueDueAt(Instant at) {
+    return enqueueDueAt(at, NoticeKind.REQUEST);
+  }
+
+  private UUID enqueueDueAt(Instant at, NoticeKind kind) {
     UUID notice =
-        transaction.execute(status ->
-            noticeOutbox.enqueueSms(
-                new SmsNoticeCommand(room, party, NoticeKind.REQUEST, null, null)));
+        transaction.execute(
+            status -> noticeOutbox.enqueueSms(new SmsNoticeCommand(room, party, kind, null, null)));
     jdbc.update(
         "UPDATE outbox SET next_attempt_at = ?, created_at = ? WHERE dedupe_key = ?",
         Timestamp.from(at),

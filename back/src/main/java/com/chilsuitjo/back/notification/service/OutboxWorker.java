@@ -199,7 +199,7 @@ public class OutboxWorker {
     Instant now = clock.instant();
     Optional<Instant> holdUntil;
     try {
-      holdUntil = gate.quietUntil(now).or(() -> gate.takeQuota(phone.get(), now));
+      holdUntil = gate.quietUntil(now).or(() -> gate.takeQuota(notice.get(), phone.get(), now));
     } catch (RuntimeException e) {
       log.warn("문자 한도 확인 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
       finish(outboxId, null, SmsSendResult.retry());

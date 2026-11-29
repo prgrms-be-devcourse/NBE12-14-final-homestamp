@@ -21,11 +21,13 @@ import org.springframework.stereotype.Component;
 public class InAppNotificationCleanupPoller {
 
   private final InAppNotificationCleanup cleanup;
+  private final SmsQuotaCleanup smsQuota;
 
   @Scheduled(
       initialDelayString = "${app.notification.cleanup.initial-delay-ms:60000}",
       fixedDelayString = "${app.notification.cleanup.interval-ms:3600000}")
   void purge() {
     cleanup.purgeExpired();
+    smsQuota.purge();
   }
 }

@@ -1,12 +1,18 @@
 package com.chilsuitjo.back.notification.service;
 
+import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.dto.PartyFacts;
+import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.entity.Notice;
 import com.chilsuitjo.back.notification.repository.SmsQuotaRepository;
+import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.QuietHours;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,15 +28,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <ol>
  *   <li>밤 보류({@code notice.quiet-hours}): 보내지 않고 끝나는 시각으로 미룬다
- *   <li>하루 한도: 받는 번호({@code sms.daily.recipient})와 서비스 전체({@code sms.daily.total})를 한 트랜잭션에서 함께 센다.
- *       하나라도 닿으면 둘 다 되돌리고 다음 날 보류가 끝나는 시각으로 미룬다
+ *   <li>하루 한도: 받는 번호({@code sms.daily.recipient}), 보낸 사람 계정({@code sms.daily.member}), 서비스
+ *       전체({@code sms.daily.total})를 한 트랜잭션에서 함께 센다. 하나라도 닿으면 모두 되돌리고 다음 날 보류가 끝나는 시각으로 미룬다
+ *   <li>보낸 사람은 받는 자리의 맞은편 자리 회원이다(초대·요청은 사람이 한 행동). 재통지는 서버만 보내므로(03 K "한도") 계정 한도에 세지 않는다
  * </ol>
  *
  * <p>세는 단위는 업체를 부르는 한 번이다(모으기 전이라 아웃박스 한 줄 = 문자 한 통, NOTI-9d). 센 뒤 업체가 실패로 답하거나 결과를 몰라도 되돌리지 않는다(인증
  * 문자와 같은 원칙, decisions 2026-11-18). 그래서 업체에 닿지 못해 다시 시도하면 다시 센다.
  *
- * <p>아직 없는 것: 보낸 사람 계정 한도({@code sms.daily.member})와 그 서비스 안 알림, 전체 한도의 Slack 알림(지금은 숫자만 로그). 받는 번호
- * 한도에 닿은 사실은 보낸 쪽에 이유를 말하지 않는다(decisions 2026-11-13).
+ * <p>아직 없는 것: 계정 한도에 닿았을 때 보낸 사람에게 가는 서비스 안 알림(알림 주제를 더하는 V 파일이 K-11·#486과 번호를 맞춰야 함), 전체 한도의 Slack
+ * 알림(지금은 숫자만 로그). 받는 번호 한도에 닿은 사실은 보낸 쪽에 이유를 말하지 않는다(decisions 2026-11-13).
  *
  * <p>{@code app.sms.send-gate.enabled}는 테스트 클래스패스에서만 끈다: 테스트는 실제 시계와 같은 번호·같은 DB를 함께 써서, 켜 두면 밤에
  * 돌리거나 한 번호로 다섯 통을 넘기는 다른 테스트가 미뤄진다. 이 문을 보는 테스트는 켜고 시각을 정해 부른다. {@code prod}에서 끄면 시작하지 않는다.
@@ -42,21 +49,25 @@ public class SmsSendGate {
 
   private final SmsQuotaRepository quota;
   private final PhoneHmacs phoneHmacs;
+  private final CounterpartReader counterparts;
   private final TransactionTemplate transaction;
   private final QuietHours quietHours;
   private final ZoneId zone;
   private final int recipientLimit;
+  private final int memberLimit;
   private final int totalLimit;
   private final boolean enabled;
 
   public SmsSendGate(
       SmsQuotaRepository quota,
       PhoneHmacs phoneHmacs,
+      CounterpartReader counterparts,
       PlatformTransactionManager transactionManager,
       @Value("${app.zone}") ZoneId zone,
       @Value("${notice.quiet-hours.start}") LocalTime quietStart,
       @Value("${notice.quiet-hours.end}") LocalTime quietEnd,
       @Value("${sms.daily.recipient}") int recipientLimit,
+      @Value("${sms.daily.member}") int memberLimit,
       @Value("${sms.daily.total}") int totalLimit,
       @Value("${app.sms.send-gate.enabled:true}") boolean enabled,
       Environment environment) {
@@ -65,10 +76,12 @@ public class SmsSendGate {
     }
     this.quota = quota;
     this.phoneHmacs = phoneHmacs;
+    this.counterparts = counterparts;
     this.transaction = new TransactionTemplate(transactionManager);
     this.zone = zone;
     this.quietHours = new QuietHours(quietStart, quietEnd, zone);
     this.recipientLimit = recipientLimit;
+    this.memberLimit = memberLimit;
     this.totalLimit = totalLimit;
     this.enabled = enabled;
   }
@@ -83,19 +96,24 @@ public class SmsSendGate {
 
   /**
    * 이 문자 한 통을 오늘 한도에 센다. 셌으면 빈 값이고 바로 보내면 된다. 한도에 닿았으면 아무것도 세지 않고 보낼 시각을 돌려준다. 번호는 HMAC으로만 키에 쓴다.
-   * DB·HMAC 오류는 예외로 올린다(보내지 않고 다시 시도).
+   * 보낸 사람은 잠그지 않고 업체 호출 전에 짧게 읽는다. DB·HMAC·자리 조회 오류는 예외로 올린다(보내지 않고 다시 시도).
    */
-  Optional<Instant> takeQuota(String phone, Instant now) {
+  Optional<Instant> takeQuota(Notice notice, String phone, Instant now) {
     if (!enabled) {
       return Optional.empty();
     }
     LocalDate day = LocalDate.ofInstant(now, zone);
     String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
+    UUID sender = senderOf(notice);
     Limit hit =
         transaction.execute(status -> {
           if (!quota.tryCount(recipientKey, day, recipientLimit)) {
             status.setRollbackOnly();
             return Limit.RECIPIENT;
+          }
+          if (sender != null && !quota.tryCount("sms-member:" + sender, day, memberLimit)) {
+            status.setRollbackOnly();
+            return Limit.MEMBER;
           }
           if (!quota.tryCount("sms-total", day, totalLimit)) {
             status.setRollbackOnly();
@@ -113,8 +131,25 @@ public class SmsSendGate {
     return Optional.of(quietHours.nextDayStart(now));
   }
 
+  /**
+   * 계정 한도에 셀 회원. 재통지는 서버가 보내 빈 값이다(03 K "한도"). 그 밖의 문자는 받는 자리의 맞은편 자리 회원이 보낸 것이다: 초대는 초대한 측, 요청은
+   * 요청한 측이고 한 호실의 자리는 두 측뿐이다. 맞은편 자리에 회원이 없으면 계정 한도에 세지 않는다.
+   */
+  private UUID senderOf(Notice notice) {
+    if (notice.getKind() == NoticeKind.RENOTIFY) {
+      return null;
+    }
+    RoomParties parties = counterparts.read(notice.getRoomRecordId(), PartySide.TENANT);
+    PartyFacts other =
+        notice.getRecipientPartyId().equals(parties.mine().partyId())
+            ? parties.counterpart()
+            : parties.mine();
+    return other == null ? null : other.memberId();
+  }
+
   private enum Limit {
     RECIPIENT,
+    MEMBER,
     TOTAL
   }
 }
