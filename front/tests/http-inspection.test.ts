@@ -750,7 +750,12 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침�
   expect(isConnected("GET", endpoints.timeline(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.inspection(INSPECTION))).toBe(true)
   expect(isConnected("POST", endpoints.inspections(ROOM))).toBe(true)
-  for (const a of ["items", "request-confirm", "confirm-all"] as const)
+  for (const a of [
+    "items",
+    "request-confirm",
+    "confirm-all",
+    "lock-alone",
+  ] as const)
     expect(isConnected("POST", endpoints.inspectionAction(INSPECTION, a))).toBe(
       true,
     )
@@ -805,4 +810,74 @@ test("모두 확인 자리의 버튼은 기준 측과 상대 측에 맞게 나�
       false,
     ),
   ).toEqual({ noDefects: false, items: false })
+})
+
+test("혼자 잠그기: 서버가 준 lock-alone만 버튼이 되고, 본문 없이 점검 주소로 보낸다(06 4-7, #504)", async () => {
+  const detail = inspection({
+    mySide: "TENANT",
+    authorSide: "TENANT",
+    items: [item({ addedBy: "TENANT", availableActions: [] })],
+    availableActions: ["items", "lock-alone"],
+  })
+  expect(inspectionFromDetail(detail).session.server?.availableActions).toEqual(
+    ["items", "lock-alone"],
+  )
+  const { calls, request } = fakeServer({ started: true, detail })
+  const records = createHttpRecords(request)
+  await records.load(s)
+  await records.send(
+    s,
+    change(
+      post(
+        endpoints.inspectionAction(
+          inspectionIdIn(roomOf(records), "in"),
+          "lock-alone",
+        ),
+      ),
+    ),
+  )
+  expect(calls.filter((c) => c.method === "POST")).toEqual([
+    {
+      method: "POST",
+      path: `/api/inspections/${INSPECTION}/lock-alone`,
+      body: undefined,
+    },
+  ])
+})
+
+test("혼자 잠그기가 SOLO_NOT_ALLOWED로 거절되면 점검을 다시 받아 지금 버튼으로 그린다(#504)", async () => {
+  const opts: Parameters<typeof fakeServer>[0] = {
+    started: true,
+    detail: inspection({
+      mySide: "TENANT",
+      authorSide: "TENANT",
+      availableActions: ["items", "lock-alone"],
+    }),
+    fail: new ApiError({
+      status: 409,
+      code: "SOLO_NOT_ALLOWED",
+      detail: "아직 상대의 답을 기다리는 중이에요",
+    }),
+  }
+  const records = createHttpRecords(fakeServer(opts).request)
+  await records.load(s)
+  expect(roomOf(records).moveIn?.server?.availableActions).toContain(
+    "lock-alone",
+  )
+
+  // 그사이 상대가 연결돼 서버가 더는 lock-alone을 주지 않아요
+  opts.detail = inspection({
+    mySide: "TENANT",
+    authorSide: "TENANT",
+    availableActions: ["items"],
+  })
+  await expect(
+    records.send(
+      s,
+      change(post(endpoints.inspectionAction(INSPECTION, "lock-alone"))),
+    ),
+  ).rejects.toMatchObject({ code: "SOLO_NOT_ALLOWED" })
+  expect(roomOf(records).moveIn?.server?.availableActions).not.toContain(
+    "lock-alone",
+  )
 })
