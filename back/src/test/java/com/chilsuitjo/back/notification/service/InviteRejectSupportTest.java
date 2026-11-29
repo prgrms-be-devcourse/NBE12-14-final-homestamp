@@ -67,7 +67,7 @@ class InviteRejectSupportTest {
         .containsEntry("closed_reason", "INVITE_REJECTED");
     assertThat(((Timestamp) request(mine).get("closed_at")).toInstant()).isEqualTo(REJECTED_AT);
     assertThat(request(theirs)).containsEntry("status", "WAITING");
-    // 거절된 자리의 링크만 V16 CHECK의 새 이유로 닫히고, 무효 시각은 같은 행동 시각이다
+    // 거절된 자리의 링크만 V18 CHECK의 새 이유로 닫히고, 무효 시각은 같은 행동 시각이다
     assertThat(closedLinks).containsExactly(link);
     assertThat(linkReason(link)).isEqualTo("INVITE_REJECTED");
     assertThat(linkInvalidatedAt(link)).isEqualTo(REJECTED_AT);
@@ -134,7 +134,7 @@ class InviteRejectSupportTest {
   /** room의 거절 저장이 부를 순서 그대로. 초대한 측은 호실을 만든 측(세입자)이다. */
   @Test
   void 고친_내용도_거절_이유로_닫을_수_있고_모르는_이유는_막는다() {
-    // room의 거절 저장이 확인 전 고친 내용을 그 확인 요청과 함께 닫는다(#478 (나)). 이 PR은 V16 CHECK만 연다
+    // room의 거절 저장이 확인 전 고친 내용을 그 확인 요청과 함께 닫는다(#478 (나)). 이 PR은 V18 CHECK만 연다
     UUID room = room().id();
     String insert =
         """
