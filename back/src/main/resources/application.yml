@@ -84,7 +84,7 @@ app:
       initial-delay-ms: 5000
       interval-ms: 60000
       page-size: 100
-    # 미확인 작업자(K-11). 운영 꺼짐. 켤 종류는 지금 하자 확인·종료 확인만(#370 K-11 1차)
+    # 미확인 작업자(K-11). 운영 꺼짐. 켤 수 있는 종류는 하자 확인·종료 확인(#370 K-11 1차)과 점검 확인(#460, 자동 잠금)이고 기본값은 앞의 둘
     unconfirmed-worker:
       enabled: false
       kinds: DEFECT_CONFIRM,CLOSE_CONFIRM

@@ -1,21 +1,26 @@
 package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.action.dto.ActionBatch;
+import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.global.common.TargetKind;
+import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.repository.UnconfirmedStateStore;
 import com.chilsuitjo.back.notification.repository.UnconfirmedStateStore.UnconfirmedSkipped;
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.UnconfirmedKey;
 import com.chilsuitjo.back.notification.rule.UnconfirmedTransitions;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,7 +83,7 @@ public class UnconfirmedWorker {
               Limit.of(pageSize));
       for (ResponseRequest request : page) {
         try {
-          if (mark(request.getRoomRecordId(), request.getId(), request.getUnconfirmedDueAt())) {
+          if (mark(request)) {
             marked++;
           }
         } catch (RuntimeException e) {
@@ -94,20 +99,44 @@ public class UnconfirmedWorker {
     }
   }
 
-  private boolean mark(UUID roomRecordId, UUID requestId, Instant dueAt) {
+  private boolean mark(ResponseRequest request) {
+    UUID roomRecordId = request.getRoomRecordId();
+    UUID requestId = request.getId();
+    Instant dueAt = request.getUnconfirmedDueAt();
+    ActionTarget target = targetOf(request);
+    Map<String, Object> payload =
+        new UnconfirmedPayload(requestId, request.getKind(), request.getRequestedBySide()).toMap();
     try {
       pipeline.executeAll(
           ActionBatch.of(roomRecordId, Actor.server(), UnconfirmedKey.of(requestId, dueAt))
               .accessCheck(() -> store.check(roomRecordId, requestId, dueAt))
               .step(
-                  ActionType.MARK_UNCONFIRMED,
-                  done -> ActionTarget.of(TargetKind.RESPONSE_REQUEST, requestId),
-                  store,
-                  UnconfirmedTransitions.INSTANCE));
+                  ActionStep.of(
+                          ActionType.MARK_UNCONFIRMED,
+                          done -> target,
+                          store,
+                          UnconfirmedTransitions.INSTANCE)
+                      .withPayload(payload)));
       return true;
     } catch (UnconfirmedSkipped skipped) {
       log.debug("미확인 건너뜀: request={}, reason={}", requestId, skipped.reason());
       return false;
     }
+  }
+
+  /**
+   * 행동 대상. 점검 확인은 요청이 가리키는 점검이다: 점검 행동 흐름({@code findByTarget})에 들어가야 항목 재계산과 뒤따르는 {@code LOCK}이
+   * 이어진다(decisions 2026-11-28, #460).
+   *
+   * <p>하자 확인·종료 확인은 #499 그대로 응답 요청을 대상으로 둔다. 수리 건 재계산({@code RepairQueryService.visibleActions})은
+   * 행동 종류를 거르지 않아, 수리 건을 대상으로 두면 {@code RepairTransitions}가 모르는 행동이 되어 공유 중단 뒤 다시 계산이 실패한다.
+   * 2026-11-28 결정의 "대상은 기록"을 수리 종류에도 맞추려면 repair가 이 행동을 읽게 한 뒤 바꾼다.
+   */
+  private static ActionTarget targetOf(ResponseRequest request) {
+    if (request.getKind() == RequestKind.INSPECTION_CONFIRM) {
+      RequestTarget record = request.target();
+      return ActionTarget.of(record.kind(), record.id());
+    }
+    return ActionTarget.of(TargetKind.RESPONSE_REQUEST, request.getId());
   }
 }
