@@ -2,10 +2,12 @@ package com.chilsuitjo.back.member.repository;
 
 import com.chilsuitjo.back.member.entity.Member;
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -40,6 +42,15 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
   Optional<String> lockPasswordHashForShare(@Param("id") UUID id);
 
   /**
+   * 활동 중인 회원이면 그 행을 공유 잠금하고 ID를 돌려준다({@code FOR SHARE}). 탈퇴의 쓰기 잠금과 서로 기다린다. 탈퇴했거나 없으면 비어 있다(#424,
+   * #432와 같은 이름·모양·SQL).
+   */
+  @Query(
+      value = "SELECT id FROM state.member WHERE id = :id AND status = 'ACTIVE' FOR SHARE",
+      nativeQuery = true)
+  Optional<UUID> lockActiveForShare(@Param("id") UUID id);
+
+  /**
    * 회원 행을 쓰기 잠금하고 읽는다({@code FOR UPDATE}, 트랜잭션이 끝날 때 풀림). 같은 회원의 약관 다시 확인이 동시에 와도 확인 기록이 두 줄이 되지 않게
    * 다시 확인 트랜잭션에서 부른다(CONS-4). 탈퇴 확인 기록 삭제 함수({@code record.purge_member_acknowledgements})도 같은 행을
    * 잠근다.
@@ -50,4 +61,55 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
 
   /** 이 번호를 인증한 회원({@code ux_member_phone}이라 많아야 하나). */
   Optional<Member> findByPhone(String phone);
+
+  /** 번호는 있는데 번호 HMAC이 비어 있는 회원 행(#462 채우기). {@code afterId}보다 큰 ID부터 ID 순으로 {@code limit}개. */
+  @Query(
+      value =
+          """
+          SELECT id, phone FROM state.member
+          WHERE phone IS NOT NULL AND phone_hmac IS NULL AND id > :afterId
+          ORDER BY id LIMIT :limit
+          """,
+      nativeQuery = true)
+  List<PhoneRow> findPhonesWithoutHmac(@Param("afterId") UUID afterId, @Param("limit") int limit);
+
+  /** 채울 행의 ID와 그때 읽은 번호(네이티브 쿼리 결과 모양. 밖으로는 {@code member/dto}의 {@code PhoneToFill}로 낸다). */
+  interface PhoneRow {
+    UUID getId();
+
+    String getPhone();
+  }
+
+  /**
+   * 그 행의 번호가 읽은 때와 같고 HMAC이 아직 비어 있을 때만 채운다(#462). 그사이 번호가 바뀌었거나(해제·탈퇴) 누가 먼저 채웠으면 0줄이다. {@code
+   * version}은 올리지 않는다: 채우기 전에 이 행을 읽은 트랜잭션이 행 전체를 다시 쓰면 HMAC이 다시 비지만, 다음 채우기가 다시 채운다(사용자 요청이 버전 충돌로
+   * 실패하지 않게).
+   */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value =
+          """
+          UPDATE state.member SET phone_hmac = :phoneHmac
+          WHERE id = :id AND phone = :phone AND phone_hmac IS NULL
+          """,
+      nativeQuery = true)
+  int fillPhoneHmac(
+      @Param("id") UUID id, @Param("phone") String phone, @Param("phoneHmac") String phoneHmac);
+
+  /** 이 번호 HMAC으로 인증한 활동 회원이 있는가(#83 Q2). 탈퇴하면 번호와 HMAC을 지우므로 걸리지 않는다. */
+  @Query(
+      value =
+          """
+          SELECT EXISTS (SELECT 1 FROM state.member
+                         WHERE phone_hmac = :phoneHmac AND status = 'ACTIVE')
+          """,
+      nativeQuery = true)
+  boolean existsActiveByPhoneHmac(@Param("phoneHmac") String phoneHmac);
+
+  /** 번호는 있는데 번호 HMAC이 아직 비어 있는 행이 있는가(#462, 채우기 전·이전 앱이 쓴 행). */
+  @Query(
+      value =
+          "SELECT EXISTS (SELECT 1 FROM state.member WHERE phone IS NOT NULL AND phone_hmac IS NULL)",
+      nativeQuery = true)
+  boolean existsPhoneWithoutHmac();
 }

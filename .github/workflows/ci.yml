@@ -93,13 +93,19 @@ jobs:
           if signature.search(os.environ.get("PR_BODY") or ""):
               print("::error::PR 본문에 AI 도구 서명이 있어요. 지워 주세요")
               found = True
+          # 이미 dev에 들어가 고칠 수 없는 커밋만 전체 해시로 하나씩 뺀다(dev 이력을 다시 쓰지 않으려고). 새로 더하지 않는다.
+          # 1b2f993 (#1, 2026-11-12): 이 검사(#22, 2026-11-13)가 생기기 전에 병합됐다. dev → main 릴리스 PR이 처음부터 검사해 걸렸다(#482)
+          exempt = {"1b2f99307eda1f4a01e30aec7222246619074aae"}
           # 스쿼시 병합 때 커밋 메시지가 본문으로 합쳐지므로 커밋도 본다
           log = subprocess.run(
-              ["git", "log", "--format=%B", f"{os.environ['BASE_SHA']}..{os.environ['HEAD_SHA']}"],
+              ["git", "log", "--format=%H%x00%B%x01", f"{os.environ['BASE_SHA']}..{os.environ['HEAD_SHA']}"],
               capture_output=True, text=True, check=True,
           ).stdout
-          if signature.search(log):
-              print("::error::커밋 메시지에 AI 도구 서명이 있어요. 커밋을 고쳐 주세요")
+          for entry in log.split("\x01"):
+              sha, _, body = entry.strip().partition("\x00")
+              if not sha or sha in exempt or not signature.search(body):
+                  continue
+              print(f"::error::커밋 {sha[:7]} 메시지에 AI 도구 서명이 있어요. 커밋을 고쳐 주세요")
               found = True
           sys.exit(1 if found else 0)
           PY
@@ -173,6 +179,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.back == 'true'
     runs-on: ubuntu-24.04
+    # 정상은 job 전체 3~5분(2026-11-28 성공 실행 2분 45초~4분 49초). 끝나지 않는 job이 기본 360분까지 러너를 잡지 않게(#476)
+    # 정상의 6배쯤인 30분에서 끊는다
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: back
@@ -186,6 +195,9 @@ jobs:
       # 캐시에 없는 의존성은 Maven Central 대신 미러에서 받는다(러너 공유 IP의 429 막기, #372)
       - name: CI Maven 미러
         run: mkdir -p ~/.gradle/init.d && cp ../.github/gradle/ci-mirror.init.gradle ~/.gradle/init.d/
+      # 메모리 부족을 볼 때 러너 크기를 추정하지 않으려고 남긴다(#476)
+      - name: 러너 자원
+        run: nproc && free -m
       # Gradle을 한 번만 띄운다(따로 돌리면 JVM·설정 읽기를 두 번 함, #335)
       # Migration 통합 테스트는 back-migration이 따로 돌린다
       - name: 서식·테스트·커버리지 (Spotless, Testcontainers postgres:18.6, JaCoCo)
@@ -289,10 +301,23 @@ jobs:
           node-version: '22'
       - run: node --test scripts/hooks/hooks.test.mjs
 
-  # 규칙 세트의 "통과 필수"는 이것 하나. 건너뛴 job(skipped)은 통과로 본다
+  # 승인 해시: deploy.tf의 승인 해시가 Git의 배포 스크립트와 같은지. 몇 초라 경로와 상관없이 언제나 돈다
+  # (스크립트만, 해시만, 검사 자체만 바뀐 PR도 같은 검사를 받는다. 배포-자동화 "코드 배포")
+  deploy-hash:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 검사 시험(가짜 저장소)
+        run: bash .github/scripts/test/check-deploy-hash-test.sh
+      - name: 승인 해시 = Git 원본
+        run: bash .github/scripts/check-deploy-hash.sh
+
+  # 규칙 세트의 "통과 필수"는 이것 하나. 건너뛴 job(skipped)은 통과로 보되, 언제나 도는 job(ALWAYS)은 success만 통과
   ci-result:
     if: always()
-    needs: [changes, conventions, decision-record, gitleaks, back, back-image, back-migration, front, hooks]
+    needs: [changes, conventions, decision-record, gitleaks, back, back-image, back-migration, front, hooks, deploy-hash]
     runs-on: ubuntu-24.04
     steps:
       - env:
@@ -301,11 +326,13 @@ jobs:
           python3 - <<'PY'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
-          bad = []
+          ALWAYS = {"deploy-hash"}
+          bad = [name for name in ALWAYS if name not in needs]
           for name, need in needs.items():
               result = need["result"]
               print(f"{name}: {result}")
-              if result not in ("success", "skipped"):
+              allowed = ("success",) if name in ALWAYS else ("success", "skipped")
+              if result not in allowed:
                   bad.append(name)
           if bad:
               print("::error::실패한 검사: " + ", ".join(bad))

@@ -41,8 +41,9 @@ public class InspectionController {
    * 입주·퇴거 점검 시작(INSP-1a·2·3). 처음 성공과 다시 온 요청 모두 201과 만든 점검 ID를 돌려준다. 다시 온 요청이면 {@code
    * Idempotent-Replayed: true}를 붙인다(06 4-0). 입주일보다 늦게 시작한 입주 점검에는 {@code late}가 붙는다(INSP-2a).
    *
-   * <p><b>현재 구현 범위의 한계</b>(06과 다른 점): 퇴거 점검을 시작해도 정산은 아직 열지 않는다({@code OPEN_SETTLEMENT}, 정산 API가
-   * 들어올 때 잇는다). 퇴거 점검 마침({@code finish})은 거주 종료(ROOM-9)와 함께 따로 만든다.
+   * <p>퇴거 점검을 시작하면 같은 요청에서 정산이 열린다({@code OPEN_SETTLEMENT}, 이미 있으면 그대로, #320).
+   *
+   * <p><b>현재 구현 범위의 한계</b>(06과 다른 점): 퇴거 점검 마침({@code finish})은 거주 종료(ROOM-9)와 함께 따로 만든다.
    */
   @PostMapping("/api/rooms/{roomId}/inspections")
   public ResponseEntity<CreatedResponse> start(
@@ -122,6 +123,20 @@ public class InspectionController {
       @RequestHeader("Idempotency-Key") String idempotencyKey,
       @Valid @RequestBody ConfirmAllRequest request) {
     InspectionStatusChanged changed = inspections.confirmAll(id, memberId, idempotencyKey, request);
+    return withReplayed(changed.replayed())
+        .body(new InspectionStatusResponse(changed.id(), changed.status()));
+  }
+
+  /**
+   * 혼자 잠그기(06 4-7, INSP-1g). 본문 없음. 상대 사정으로 혼자 진행할 수 있을 때만(지금은 상대 없음) 확인 요청 중인 입주 점검을 "단독
+   * 기록"({@code SOLO})으로 잠근다. 처음 성공과 다시 온 요청 모두 200과 점검의 상태다.
+   */
+  @PostMapping("/api/inspections/{id}/lock-alone")
+  public ResponseEntity<InspectionStatusResponse> lockAlone(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey) {
+    InspectionStatusChanged changed = inspections.lockAlone(id, memberId, idempotencyKey);
     return withReplayed(changed.replayed())
         .body(new InspectionStatusResponse(changed.id(), changed.status()));
   }

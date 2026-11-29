@@ -148,6 +148,28 @@ public class RepairQueryService {
   }
 
   /**
+   * 이 회원이 볼 수 있는 수리 건인지 확인하고 그 호실의 권한을 돌려준다. 없는 수리 건, 그 호실 당사자가 아님, 공유를 그만둔 뒤 상대가 등록해 보이지 않는 건은
+   * {@code NOT_FOUND}다(상세와 같은 판단, ROOM-2a). 수리 건에 딸린 다른 도메인 기록(지불)을 만들기 전에 부른다. 잠그지 않고 읽는다.
+   */
+  @Transactional(readOnly = true)
+  public RoomAccess requireVisible(UUID repairCaseId, UUID memberId) {
+    UUID roomRecordId =
+        cases
+            .findRoomRecordIdById(repairCaseId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    RoomAccess me = access.require(roomRecordId, memberId);
+    RepairCase row =
+        cases
+            .findByIdAndRoomRecordId(repairCaseId, roomRecordId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    RepairState state = store.current(row);
+    if (state.hiddenFromCounterpartKnown() && me.side() != state.registeredBy()) {
+      throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+    return me;
+  }
+
+  /**
    * 수리 건 상세(06 4-6, S-12). 없는 ID, 그 호실 당사자가 아님, 상대가 볼 수 없는 기록(공유를 그만둔 뒤 등록, 03 불변식 18)은 모두 {@code
    * NOT_FOUND}다(있는지도 알 수 없게, ROOM-2a).
    *
@@ -405,14 +427,14 @@ public class RepairQueryService {
     return List.copyOf(result);
   }
 
-  /** 보이는 응답 상태. */
-  private record Shown(CorrectionStatus status, AckState answer, String reason, Instant at) {}
+  /** 보이는 응답 상태. 링크 열람({@link JpaRepairLinkQuery})도 같은 값을 쓴다. */
+  record Shown(CorrectionStatus status, AckState answer, String reason, Instant at) {}
 
   /**
    * 보는 사람에게 보이는 응답. 고정되지 않았으면 지금 값이다. 고정됐으면 그 시각까지의 응답과 보는 사람 자신의 응답 중 마지막이고, 그 뒤 상대가 남긴 응답이 있을 때만
    * 다시 계산한다(맞아요 → 확인됨, 보류·이견 → 거절, 없음 → 기다림).
    */
-  private static Shown shownAnswer(CorrectionView view, PartySide viewer, Instant asOf) {
+  static Shown shownAnswer(CorrectionView view, PartySide viewer, Instant asOf) {
     Shown now = new Shown(view.status(), view.answer(), view.answerReason(), view.answeredAt());
     if (asOf == null) {
       return now;
@@ -569,9 +591,10 @@ public class RepairQueryService {
    * 같은 규칙({@link RepairTransitions})으로 다시 계산하면 그때의 상태가 나온다(REP-10).
    *
    * <p>내용의 고친 내용에 대한 응답({@code RESPOND_CORRECTION})도 함께 읽는다. 대상이 고친 내용이지만 맞아요가 내용의 새 판을 만들어서, 빼면
-   * 보이는 판 번호가 뒤처진다. 순서는 호실의 행동 번호({@code room_seq})다.
+   * 보이는 판 번호가 뒤처진다. 순서는 호실의 행동 번호({@code room_seq})다. 링크 열람({@link JpaRepairLinkQuery})도 같은 기준으로 다시
+   * 계산한다.
    */
-  private List<ActionEntry> visibleActions(RepairCase row, RepairSight sight) {
+  List<ActionEntry> visibleActions(RepairCase row, RepairSight sight) {
     List<ActionEntry> all =
         new ArrayList<>(actionReader.findByTarget(ActionTarget.repairCase(row.getId())));
     for (CorrectionView correction :

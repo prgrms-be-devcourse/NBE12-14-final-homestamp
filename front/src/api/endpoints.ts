@@ -9,7 +9,12 @@ export const endpoints = {
   login: "/api/auth/login",
   refresh: "/api/auth/refresh",
   logout: "/api/auth/logout",
+  // 비밀번호 재설정(ACC-5b, RESET 인증 표)
+  resetPassword: "/api/auth/reset-password",
+  // 내 정보 보기·수정(이름·문자 설정, ACC-4·6)
   me: "/api/me",
+  // 비밀번호 변경(ACC-4a)
+  password: "/api/me/password",
   // 바뀐 약관·확인 항목 다시 확인(CONS-4)
   agreements: "/api/me/agreements",
   // 4-2 홈·알림
@@ -31,11 +36,16 @@ export const endpoints = {
   room: (rid: string) => `/api/rooms/${id(rid)}`,
   // 부위 목록·부위 더하기(ROOM-3)
   roomParts: (rid: string) => `/api/rooms/${id(rid)}/parts`,
+  // 부위 숨기기·다시 보이기·설비·가전 켜고 끔(ROOM-3a·3b·3d)
+  roomPart: (rid: string, pid: string, verb: "hide" | "show" | "toggle") =>
+    `/api/rooms/${id(rid)}/parts/${id(pid)}/${verb}`,
   timeline: (rid: string) => `/api/rooms/${id(rid)}/timeline`,
   // 내려받기 목록(기록.json 내용 + 사진 묶음, DL-1)
   roomDownload: (rid: string) => `/api/rooms/${id(rid)}/download`,
   invite: (rid: string) => `/api/rooms/${id(rid)}/invite`,
   invitations: "/api/invitations",
+  // 가입 전 링크 열람(S-16, LINK-1). 토큰은 주소에 두지 않고 본문으로 보내요(06 LINK-2b)
+  linkView: "/api/public/links/view",
   connect: (pid: string) => `/api/invitations/${id(pid)}/connect`,
   rejectInvitation: (pid: string) => `/api/invitations/${id(pid)}/reject`,
   roomInfo: (rid: string) => `/api/rooms/${id(rid)}/info`,

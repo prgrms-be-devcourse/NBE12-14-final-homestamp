@@ -116,6 +116,7 @@ function fakeServer(opts: {
       return opts.detail ?? settlement()
     }
     if (path === endpoints.notifications) return []
+    if (path === endpoints.invitations) return []
     throw new Error(`모르는 주소: ${path}`)
   }) as HttpRequest
   return { calls, request }
