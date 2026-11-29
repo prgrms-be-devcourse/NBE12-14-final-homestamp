@@ -112,6 +112,61 @@ class OrphanCheckOutboxTest {
   }
 
   @Test
+  void 확인_중에_같은_사진을_다시_등록하면_확인이_끝난_뒤_줄이_다시_대기가_된다() throws Exception {
+    PhotoFiles file = files("d");
+    checks.schedule(List.of(file), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> sweep =
+          pool.submit(() ->
+              transaction.executeWithoutResult(status -> {
+                List<DueCheck> got = mine(checks.lockDue(NOW, 100));
+                locked.countDown();
+                await(release);
+                got.forEach(c -> checks.markDone(c.checkId()));
+              }));
+      assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // 재등록은 복사 전에 확인 줄을 다시 잡는다. 확인 작업이 그 줄을 쥔 동안 기다린다(04 5-1)
+      Future<?> reschedule =
+          pool.submit(() -> checks.schedule(List.of(file), NOW, NOW.plusSeconds(3600)));
+      Thread.sleep(300);
+      assertThat(reschedule.isDone()).isFalse();
+
+      release.countDown();
+      sweep.get(10, TimeUnit.SECONDS);
+      reschedule.get(10, TimeUnit.SECONDS);
+      // 확인이 DONE으로 끝난 뒤 재등록이 다시 대기로 되돌리고 시각을 뒤로 민다
+      assertThat(status(file)).isEqualTo("PENDING");
+      assertThat(due()).isEmpty();
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void 확인_작업이_되돌아가면_줄은_대기로_남아_다음에_다시_꺼낸다() {
+    PhotoFiles file = files("e");
+    checks.schedule(List.of(file), NOW.minusSeconds(7200), NOW.minusSeconds(60));
+
+    // 파일 지우기가 실패해 확인 트랜잭션이 되돌아간 경우
+    assertThatThrownBy(() ->
+            transaction.executeWithoutResult(status -> {
+              mine(checks.lockDue(NOW, 100)).forEach(c -> checks.markDone(c.checkId()));
+              throw new IllegalStateException("파일 지우기 실패");
+            }))
+        .isInstanceOf(IllegalStateException.class);
+
+    assertThat(status(file)).isEqualTo("PENDING");
+    assertThat(due()).extracting(DueCheck::files).containsExactly(file);
+    assertThatThrownBy(() -> checks.markDone(UUID.randomUUID()))
+        .isInstanceOf(IllegalTransactionStateException.class);
+  }
+
+  @Test
   void 키가_어긋나거나_망가진_줄은_꺼내지_않고_트랜잭션_밖이나_잘못된_수는_거절한다() {
     String key = "orphan-check:" + prefix + "broken/original.jpg";
     jdbc.update(
