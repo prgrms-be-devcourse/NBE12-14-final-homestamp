@@ -165,7 +165,8 @@ class ProdDisabledContextTest {
 
   @Test
   void 문자가_꺼져도_초대와_번호_고치기는_되고_번호는_읽지만_문자는_보내지_않는다() throws Exception {
-    // NOTI-8 (ㄱ), #83: 초대 링크 발급이 초대 번호를 읽어도 disabled에서 500이 되지 않는다. 읽기와 보내기는 다른 일이다
+    // NOTI-8 (ㄱ), #83: 읽기와 보내기는 다른 일이다. 지금 발급은 아직 번호를 읽지 않아(HMAC은 NOTI-8 다음 PR) 이 테스트는 resolve를 직접
+    // 불러 disabled에서도 실제 조회가 되는지 본다. 발급이 resolve를 부르게 되면 같은 테스트가 "disabled 초대가 500이 되지 않음"을 지킨다
     jdbc.update(
         "INSERT INTO state.region (code, sido, dong) VALUES ('9999999996', '테스트', '꺼짐초대동')"
             + " ON CONFLICT DO NOTHING");
