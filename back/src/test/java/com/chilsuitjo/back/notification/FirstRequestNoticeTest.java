@@ -1,0 +1,339 @@
+package com.chilsuitjo.back.notification;
+
+import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.service.ActionRequestContext;
+import com.chilsuitjo.back.action.service.RequestContextTestSupport;
+import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
+import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
+import com.chilsuitjo.back.notification.dto.RequestHandle;
+import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.entity.Notice;
+import com.chilsuitjo.back.notification.repository.NoticeRepository;
+import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.NoticeWaitStart;
+import com.chilsuitjo.back.notification.service.WaitService;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * SV-04: 연결된 상대에게 열린 새 요청의 첫 통지. 실제 API·pipeline·DB 응답 요청({@code JpaWaitService})·아웃박스로 본다. 설정은
+ * {@code RepairWaitJpaFlowTest}와 같아 컨텍스트를 같이 쓴다.
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest(properties = "test.notification.wait-service=jpa")
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class FirstRequestNoticeTest {
+
+  @Autowired private MockMvc mvc;
+  @Autowired private JdbcTemplate jdbc;
+  @Autowired private NoticeRepository notices;
+  @Autowired private NoticeWaitStart waitStart;
+  @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private WaitService waitService;
+  @Autowired private ActionRequestContext requestContext;
+
+  private UUID room;
+  private UUID tenant;
+  private UUID landlord;
+  private UUID landlordParty;
+  private UUID part;
+
+  @BeforeEach
+  void setUp() {
+    jdbc.update(
+        "INSERT INTO state.region (code, sido, dong) VALUES ('9999999999', '테스트', '테스트동')"
+            + " ON CONFLICT DO NOTHING");
+    room = insertRoom();
+    tenant = member(true);
+    landlord = member(true);
+    part = part();
+    seat(PartySide.TENANT, tenant, "CONNECTED");
+    landlordParty = seat(PartySide.LANDLORD, landlord, "CONNECTED");
+  }
+
+  @Test
+  void 하자를_등록하면_연결된_집주인에게만_요청_문자_통지가_하나_생기고_닿기_전에는_기다림이_시작되지_않는다() throws Exception {
+    UUID caseId =
+        register("reg-1")
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString()
+            .transform(FirstRequestNoticeTest::idOf);
+
+    Map<String, Object> request = request(caseId, "DEFECT_CONFIRM");
+    List<Map<String, Object>> rows = roomNotices();
+    assertThat(rows)
+        .singleElement()
+        .satisfies(row ->
+            assertThat(row)
+                .containsEntry("kind", "REQUEST")
+                .containsEntry("channel", "SMS")
+                .containsEntry("status", "REQUESTED")
+                .containsEntry("recipient_party_id", landlordParty)
+                .containsEntry("response_request_id", request.get("id"))
+                .containsEntry("link_id", null));
+    assertThat(outboxOf((UUID) rows.getFirst().get("id"))).isEqualTo(1);
+    assertThat(request.get("first_notified_at")).isNull();
+
+    // 전달 결과 조회가 하는 일: 통지가 닿으면 그 시각부터 기다림이 시작된다
+    Instant at = Instant.parse("2026-11-29T01:00:00Z");
+    UUID noticeId = (UUID) rows.getFirst().get("id");
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status -> {
+          waitStart.lockRoomOf(noticeId);
+          Notice notice = notices.findById(noticeId).orElseThrow();
+          assertThat(waitStart.reached(notice, at)).isTrue();
+        });
+    assertThat(request(caseId, "DEFECT_CONFIRM").get("first_notified_at")).isNotNull();
+  }
+
+  @Test
+  void 같은_키로_다시_보내도_통지는_하나다() throws Exception {
+    register("reg-same").andExpect(status().isCreated());
+    register("reg-same").andExpect(status().is2xxSuccessful());
+
+    assertThat(roomNotices()).hasSize(1);
+  }
+
+  @Test
+  void 이미_열린_요청에_묶이면_새_통지가_없다() throws Exception {
+    UUID caseId = idOf(register("reg-2").andReturn().getResponse().getContentAsString());
+    assertThat(roomNotices()).hasSize(1);
+
+    RequestHandle again =
+        openWithin(
+            RequestKind.DEFECT_CONFIRM,
+            RequestTarget.of(TargetKind.REPAIR_CASE, caseId),
+            PartySide.TENANT);
+
+    assertThat(again.created()).isFalse();
+    assertThat(again.requestId()).isEqualTo(request(caseId, "DEFECT_CONFIRM").get("id"));
+    assertThat(roomNotices()).hasSize(1);
+  }
+
+  @Test
+  void 공유를_그만둔_세입자에게도_거주_종료_요청은_통지한다() {
+    UUID tenantParty =
+        jdbc.queryForObject(
+            "SELECT id FROM state.party WHERE room_record_id = ? AND side = 'TENANT'",
+            UUID.class,
+            room);
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = CURRENT_TIMESTAMP"
+            + " WHERE id = ?",
+        tenantParty);
+
+    // 그만둔 사람도 거주 종료 요청에는 답한다(03 B, 1-1 ④ 예외)
+    RequestHandle opened =
+        openWithin(RequestKind.END_REQUEST, RequestTarget.roomRecord(room), PartySide.LANDLORD);
+
+    assertThat(opened.created()).isTrue();
+    assertThat(roomNotices())
+        .singleElement()
+        .satisfies(row ->
+            assertThat(row)
+                .containsEntry("recipient_party_id", tenantParty)
+                .containsEntry("response_request_id", opened.requestId()));
+  }
+
+  @Test
+  void 문자를_끈_집주인에게는_문자_통지를_넣지_않고_요청만_연다() throws Exception {
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+
+    UUID caseId = idOf(register("reg-3").andReturn().getResponse().getContentAsString());
+
+    assertThat(request(caseId, "DEFECT_CONFIRM")).containsEntry("status", "WAITING");
+    assertThat(roomNotices()).isEmpty();
+  }
+
+  @Test
+  void 공유를_그만둔_집주인에게는_요청이_열려도_통지하지_않는다() throws Exception {
+    UUID caseId = idOf(register("reg-4").andReturn().getResponse().getContentAsString());
+    act(caseId, tenant, "start").andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = CURRENT_TIMESTAMP"
+            + " WHERE id = ?",
+        landlordParty);
+    int before = roomNotices().size();
+
+    // 종료 요청은 상대 공유 중단을 보지 않고 연다(#314 D 답 7244148719). 통지만이라도 그만둔 사람에게 가지 않는다
+    act(caseId, tenant, "request-close").andExpect(status().isOk());
+
+    assertThat(request(caseId, "CLOSE_CONFIRM")).containsEntry("status", "WAITING");
+    assertThat(roomNotices()).hasSize(before);
+  }
+
+  @Test
+  void 초대만_한_자리에는_이_경로가_통지를_넣지_않는다() throws Exception {
+    jdbc.update(
+        "UPDATE state.party SET status = 'INVITED', member_id = NULL, connected_at = NULL,"
+            + " invite_phone = '01012345678' WHERE id = ?",
+        landlordParty);
+
+    register("reg-5").andExpect(status().isCreated());
+
+    assertThat(roomNotices()).isEmpty();
+  }
+
+  @Test
+  void 통지를_넣다_실패하면_요청과_원인_행동도_함께_되돌아간다() throws Exception {
+    jdbc.execute(
+        "CREATE OR REPLACE FUNCTION state.sv04_fail_notice() RETURNS trigger AS $$ BEGIN"
+            + " IF NEW.room_record_id = '"
+            + room
+            + "' THEN RAISE EXCEPTION 'sv04 test'; END IF;"
+            + " RETURN NEW; END $$ LANGUAGE plpgsql");
+    String trigger = "sv04_fail_" + room.toString().replace("-", "");
+    jdbc.execute(
+        "CREATE TRIGGER "
+            + trigger
+            + " BEFORE INSERT ON state.notice FOR EACH ROW"
+            + " EXECUTE FUNCTION state.sv04_fail_notice()");
+    try {
+      register("reg-6").andExpect(status().is5xxServerError());
+    } finally {
+      jdbc.execute("DROP TRIGGER " + trigger + " ON state.notice");
+    }
+
+    assertThat(count("state.repair_case")).isZero();
+    assertThat(count("state.response_request")).isZero();
+    assertThat(count("record.action")).isZero();
+    assertThat(roomNotices()).isEmpty();
+  }
+
+  private ResultActions register(String key) throws Exception {
+    return mvc.perform(
+        post("/api/rooms/{id}/repair-cases", room)
+            .with(loginAs(tenant))
+            .header("Idempotency-Key", key + "-" + room)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                "{\"roomPartId\":\""
+                    + part
+                    + "\",\"title\":\"천장 누수\",\"description\":\"비 오면 물이 떨어져요\","
+                    + "\"uploadTickets\":[\""
+                    + UUID.randomUUID()
+                    + "\"]}"));
+  }
+
+  private ResultActions act(UUID caseId, UUID memberId, String action) throws Exception {
+    return mvc.perform(
+        post("/api/repair-cases/{id}/" + action, caseId)
+            .with(loginAs(memberId))
+            .header("Idempotency-Key", action + "-" + UUID.randomUUID()));
+  }
+
+  /** 도메인 save 안에서 부르는 것처럼 행동 시각을 둔 트랜잭션에서 요청을 연다. */
+  private RequestHandle openWithin(RequestKind kind, RequestTarget target, PartySide side) {
+    return new TransactionTemplate(transactionManager)
+        .execute(status ->
+            RequestContextTestSupport.within(
+                requestContext,
+                Instant.parse("2026-11-29T00:00:00Z"),
+                () -> waitService.open(new OpenRequestCommand(room, kind, target, side))));
+  }
+
+  private static UUID idOf(String body) {
+    return UUID.fromString(body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+  }
+
+  private Map<String, Object> request(UUID caseId, String kind) {
+    return jdbc.queryForMap(
+        "SELECT id, status, first_notified_at FROM state.response_request"
+            + " WHERE repair_case_id = ? AND kind = ?",
+        caseId,
+        kind);
+  }
+
+  private List<Map<String, Object>> roomNotices() {
+    return jdbc.queryForList(
+        "SELECT id, kind, channel, status, recipient_party_id, response_request_id, link_id"
+            + " FROM state.notice WHERE room_record_id = ? ORDER BY created_at",
+        room);
+  }
+
+  private int outboxOf(UUID noticeId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.outbox WHERE dedupe_key = ?", Integer.class, "sms:" + noticeId);
+  }
+
+  private int count(String table) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM " + table + " WHERE room_record_id = ?", Integer.class, room);
+  }
+
+  private UUID insertRoom() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_record
+          (id, region_code, alias, status, created_by_side, created_at, version)
+        VALUES (?, '9999999999', '테스트 호실', 'LIVING', 'TENANT', CURRENT_TIMESTAMP, 0)
+        """,
+        id);
+    return id;
+  }
+
+  private UUID member(boolean smsEnabled) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.member (id, status, sms_enabled, created_at, version)"
+            + " VALUES (?, 'ACTIVE', ?, CURRENT_TIMESTAMP, 0)",
+        id,
+        smsEnabled);
+    return id;
+  }
+
+  private UUID seat(PartySide side, UUID memberId, String status) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.party
+          (id, room_record_id, side, member_id, status, connected_at, created_at, version)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        side.name(),
+        memberId,
+        status);
+    return id;
+  }
+
+  private UUID part() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        SELECT ?, ?, t.id, t.zone, t.name, t.sort_order, CURRENT_TIMESTAMP, 0
+        FROM state.part_template t WHERE t.zone = '방' AND t.name = '천장'
+        """,
+        id,
+        room);
+    return id;
+  }
+}

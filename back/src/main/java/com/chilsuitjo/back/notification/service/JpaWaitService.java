@@ -6,14 +6,19 @@ import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
+import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RequestHandle;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
+import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.dto.SoloCheck;
 import com.chilsuitjo.back.notification.dto.SoloQuery;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.CloseAllScope;
+import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
@@ -64,6 +69,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   private final CounterpartReader counterparts;
   private final ActionRequestContext requestContext;
   private final RoomGateReader rooms;
+  private final NoticeOutbox outbox;
   private final Duration renotifyAfter;
   private final Duration unconfirmedAfter;
 
@@ -72,12 +78,14 @@ public class JpaWaitService implements WaitService, WaitQuery {
       CounterpartReader counterparts,
       ActionRequestContext requestContext,
       RoomGateReader rooms,
+      NoticeOutbox outbox,
       @Value("${app.wait.renotify:48h}") Duration renotifyAfter,
       @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
     this.requests = requests;
     this.counterparts = counterparts;
     this.requestContext = requestContext;
     this.rooms = rooms;
+    this.outbox = outbox;
     this.renotifyAfter = WaitDurations.require(renotifyAfter, "app.wait.renotify");
     this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
   }
@@ -105,7 +113,47 @@ public class JpaWaitService implements WaitService, WaitQuery {
                 command.target(),
                 command.requestedBySide(),
                 requestContext.at()));
+    notifyConnectedCounterpart(command, created.getId());
     return new RequestHandle(created.getId(), true);
+  }
+
+  /**
+   * 연결된 상대에게 새 요청의 첫 통지(요청 통지 {@code REQUEST} 문자)를 넣는다(SV-04, 03 1-1 "타이머 시작점", 06 NOTI-1·NOTI-2).
+   * 요청과 같은 트랜잭션이라 원인 행동이 되돌아가면 통지도 남지 않는다. 문자는 아웃박스 작업자가 보내고(운영 {@code disabled}면 보내지 않음), 닿거나 열리면
+   * {@link NoticeWaitStart}가 기다림을 시작한다. 넣기만 해서는 기다림이 시작되지 않는다. 이미 열린 요청에 묶일 때({@code
+   * created=false})는 새 통지가 없다.
+   *
+   * <p>넣지 않는 경우:
+   *
+   * <ul>
+   *   <li>상대가 연결된 회원이 아님. 초대한 자리는 초대 경로({@link InviteRequestLinker})가 통지를 맡고, 번호만 있거나 없는 자리는 받을 사람이
+   *       없다
+   *   <li>상대 공유 중단이 살아 있음(03 B "그만둔 사람에게는 새 확인 요청을 만들지 않는다"). 그만둔 사람도 답하는 거주 종료 요청만 보낸다
+   *   <li>상대가 문자를 껐거나 수신 거부. 서비스 안 알림으로 통지하는 것(03 1-1 "문자를 끈 회원")은 #473 뒤에 더한다. 그 전까지는 지금처럼 기다림이
+   *       시작되지 않는다
+   *   <li>고친 내용 확인. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4)을 아직 보지 않아 이번에는 넣지 않는다
+   * </ul>
+   */
+  private void notifyConnectedCounterpart(OpenRequestCommand command, UUID requestId) {
+    if (command.kind() == RequestKind.CORRECTION_CONFIRM) {
+      return;
+    }
+    RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
+    PartyFacts recipient = parties.counterpart();
+    if (recipient.presence() != PartyPresence.CONNECTED || recipient.partyId() == null) {
+      return;
+    }
+    if (parties.counterpartSharingStoppedApplies() && command.kind() != RequestKind.END_REQUEST) {
+      return;
+    }
+    if (!recipient.smsEnabled() || recipient.optedOut()) {
+      return;
+    }
+    // 통지는 (요청, 호실) 복합 외래 키로 요청을 가리킨다. 엔티티 종류별로 삽입을 모아도 요청이 먼저 들어가게 내보낸다(InviteRequestLinker와 같음)
+    requests.flush();
+    outbox.enqueueSms(
+        new SmsNoticeCommand(
+            command.roomRecordId(), recipient.partyId(), NoticeKind.REQUEST, requestId, null));
   }
 
   @Override
