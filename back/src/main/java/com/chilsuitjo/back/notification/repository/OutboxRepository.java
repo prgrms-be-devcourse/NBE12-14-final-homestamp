@@ -39,6 +39,21 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   List<Outbox> lockDueSms(@Param("now") Instant now, @Param("limit") int limit);
 
   /**
+   * 이 통지가 응답 요청에 걸린 요청·재통지 문자인데 그 요청이 이미 기다림({@code WAITING})이 아닌가(#677 1번). 초대 문자({@code
+   * INVITE}·{@code SETTLEMENT_INVITE})는 요청이 닫혀도 초대 자체라 보지 않는다.
+   */
+  @Query(
+      value =
+          """
+          SELECT EXISTS (
+            SELECT 1 FROM state.notice n
+            JOIN state.response_request r ON r.id = n.response_request_id
+            WHERE n.id = :noticeId AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.status <> 'WAITING')
+          """,
+      nativeQuery = true)
+  boolean isRequestClosed(@Param("noticeId") UUID noticeId);
+
+  /**
    * 이 통지가 문자 모으기(03 1-4 "문자 모으기", 04 4-2, NOTI-1) 대상인가: 응답 요청에 걸린 요청·재통지 문자이고 링크를 담지 않으며(초대·가입 전
    * 상대의 기록마다 링크는 하나씩 보냄) 정산 끝내기가 아니다(03 6-6 7번 "정산 끝내기는 묶지 않고 언제나 자기 문자"). 받는 사람이 연결된 회원인지는 작업자가
    * 번호를 읽을 때 본다.
@@ -56,9 +71,10 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   boolean isCollectable(@Param("noticeId") UUID noticeId);
 
   /**
-   * 모을 수 있는 다른 대기 줄을 잠가 가져온다: 같은 호실·같은 받는 자리이고, {@link #isCollectable}과 같은 조건의 발송 요청됨 통지이며, 보낼 시각이
-   * {@code dueBy} 이전인 줄. {@code SKIP LOCKED}라 다른 작업자가 잡은 줄은 건너뛴다(그 줄은 그 작업자가 따로 보냄, 같은 통지를 두 번 보내지
-   * 않음). 트랜잭션 안에서만 부른다.
+   * 모을 수 있는 다른 대기 줄을 잠가 가져온다: 같은 호실·같은 받는 자리이고, {@link #isCollectable}과 같은 조건의 발송 요청됨 통지이며, 요청이 아직
+   * 기다림이고(닫힌 요청의 줄은 자기 차례에 보내기 전 취소로 끝남), 보낼 시각이 {@code dueBy} 이전인 줄(아직 때가 안 된 줄 포함). 줄과 통지를 함께 잠그되
+   * {@code SKIP LOCKED}라 기다리지 않는다(통지 → 줄 순서로 잠그는 취소와 서로 막히지 않음). 다른 작업자가 잡은 줄은 건너뛴다(그 줄은 그 작업자가 따로
+   * 보냄, 같은 통지를 두 번 보내지 않음). 트랜잭션 안에서만 부른다.
    */
   @Query(
       value =
@@ -72,9 +88,10 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
             AND n.room_record_id = :roomRecordId AND n.recipient_party_id = :recipientPartyId
             AND n.id <> :leadNoticeId AND n.status = 'REQUESTED' AND n.channel = 'SMS'
             AND n.link_id IS NULL AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.kind <> 'SETTLE_FINISH'
+            AND r.status = 'WAITING'
           ORDER BY o.next_attempt_at, o.id
           LIMIT :limit
-          FOR UPDATE OF o SKIP LOCKED
+          FOR UPDATE OF o, n SKIP LOCKED
           """,
       nativeQuery = true)
   List<Outbox> lockCollectable(
