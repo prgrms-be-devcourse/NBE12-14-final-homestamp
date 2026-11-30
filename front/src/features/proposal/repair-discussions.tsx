@@ -195,9 +195,10 @@ export function CostAgreement({
       status: "합의 대기",
       by: role,
     } as Proposal
-    // 수리비 제안 본문에는 사유를 넣지 않아요(06 4-6: reason은 정산 항목에만). 역제안도 같은 주소예요(disputeReason)
+    // 수리비 제안 본문에는 사유를 넣지 않아요(06 4-6: reason은 정산 항목에만). 역제안은 서버에 없고
+    // 이견은 `/dispute`라 이견 사유도 보내지 않아요(서버 모드에선 다른 안 칸이 숨겨져요)
     return run(
-      post(endpoints.proposals(r.id), proposalBody(l, { ...seen, ...counter })),
+      post(endpoints.proposals(r.id), proposalBody(l, seen)),
       `${counter ? `부담 이견 + 다른 안 제안 ·${counter.disputeReason} · ` : "부담 제안 · "}${proposalText(preview)}`,
       (x) => makeProposal(x, role, l, reason, counter),
     )
@@ -546,12 +547,10 @@ export function CostAgreement({
             status: "합의 대기",
             by: role,
           } as Proposal
-          // 역제안은 따로 주소가 없고 제안 API에 이견 사유(disputeReason)를 함께 보내요(06 4-6, decisions 2026-11-29)
+          // 역제안은 서버에 없어요(상대 안이 기다리는 중엔 proposals가 INVALID_STATE, 이견은 `/dispute`, 06 4-6·decisions 2026-11-29).
+          // 서버 모드에선 이 칸이 숨겨져 닿지 않고, 이견 사유는 제안 본문에 넣지 않아요
           return run(
-            post(
-              endpoints.proposals(r.id),
-              proposalBody(l, { ...seen, disputeReason: reason }),
-            ),
+            post(endpoints.proposals(r.id), proposalBody(l, seen)),
             `부담 이견 + 다른 안 · ${reason} · ${proposalText(preview)}`,
             (x) => makeProposal(x, role, l, "", { disputeReason: reason }),
           )

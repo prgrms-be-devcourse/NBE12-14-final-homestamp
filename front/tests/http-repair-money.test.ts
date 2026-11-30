@@ -290,12 +290,14 @@ describe("지불·부담 제안 본문은 06 4-6 모양이에요", () => {
     expect(proposalBody([])).toEqual({ lines: [], noCost: true })
   })
 
-  test("역제안은 같은 본문에 이견 사유", () => {
+  test("제안 본문에는 서버 ProposalRequest에 없는 이견 사유를 넣지 않아요(이견은 /dispute)", () => {
     expect(
-      proposalBody([{ side: "임대인", amount: 1000 }], {
-        disputeReason: "영수증이 빠졌어요",
-      }),
-    ).toMatchObject({ disputeReason: "영수증이 빠졌어요" })
+      Object.keys(
+        proposalBody([{ side: "임대인", amount: 1000 }], {
+          seenProposalId: "p1",
+        }),
+      ).sort(),
+    ).toEqual(["lines", "noCost", "seenProposalId"])
   })
 
   test("지불: 받는 사람이 낸 사람의 상대면 COUNTERPART, 업체 이름은 보내지 않아요", () => {

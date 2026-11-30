@@ -7,10 +7,11 @@ type Payee = NonNullable<Payment["payee"]>
 const SIDE = { 임차인: "TENANT", 임대인: "LANDLORD" } as const
 
 // 부담 안 줄 → `{kind, thirdPartyLabel, amount}`. 0원 줄은 보내지 않아요(합은 같아요).
-// 줄이 없으면 비용 없음(noCost, 줄 합계 0원은 서버가 거절해요)
+// 줄이 없으면 비용 없음(noCost, 줄 합계 0원은 서버가 거절해요).
+// 이견 사유는 넣지 않아요. 서버에 역제안이 없고(상대 안이 기다리는 중엔 proposals가 INVALID_STATE), 이견은 `/dispute`로 보내요
 export function proposalBody(
   lines: readonly BurdenLine[],
-  extra: { seenProposalId?: string; disputeReason?: string } = {},
+  extra: { seenProposalId?: string } = {},
 ) {
   const paying = lines.filter((l) => l.amount > 0)
   return {
@@ -21,9 +22,6 @@ export function proposalBody(
     })),
     noCost: paying.length === 0,
     ...(extra.seenProposalId ? { seenProposalId: extra.seenProposalId } : {}),
-    ...(extra.disputeReason !== undefined
-      ? { disputeReason: extra.disputeReason }
-      : {}),
   }
 }
 
