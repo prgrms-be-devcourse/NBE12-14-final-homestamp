@@ -13,11 +13,13 @@ import org.springframework.core.env.Environment;
  * {@code lock_timeout}·{@code statement_timeout}을 건다. 걸리면 {@code GlobalExceptionHandler}가 {@code
  * 503 TRY_AGAIN}으로 바꾼다.
  *
- * <p><b>왜 코드로 거나</b>: prod의 {@code SsmProdSettingsGuard}는 SSM 세 값(url·username·password) 밖의 {@code
- * spring.datasource.*}를 어느 출처에서도 받지 않는다. 그래서 {@code
- * spring.datasource.hikari.data-source-properties.options}로 두면 운영이 시작하지 않는다. 값은 {@code app.db.*}에서
- * 읽고, 앱이 만든 {@link HikariDataSource}에 풀이 시작하기 전 PgJDBC {@code options}로 붙인다. JDBC URL·DB 역할({@code
- * ALTER ROLE})에는 걸지 않는다(#570 D 의견: URL을 같이 쓰는 곳·사람이 읽는 계정에까지 걸리지 않게).
+ * <p><b>왜 코드로, 왜 연결 초기 SQL로 거나</b>: prod의 {@code SsmProdSettingsGuard}는 SSM 세
+ * 값(url·username·password) 밖의 {@code spring.datasource.*}를 어느 출처에서도 받지 않아, {@code
+ * spring.datasource.hikari.*}로 두면 운영이 시작하지 않는다. 또 prod 기동 테스트({@code ProdStartupIntegrationTest})는
+ * 앱 풀의 PgJDBC 연결 속성({@code data-source-properties})이 비어 있어야 한다고 고정한다(연결 설정으로 URL 검사를 우회하지 못하게). 그래서
+ * 값은 {@code app.db.*}에서 읽고, 앱이 만든 {@link HikariDataSource}에 풀이 시작하기 전 Hikari 연결 초기 SQL({@code
+ * connectionInitSql}, 새 연결마다 한 번)로 붙인다. 연결 속성·JDBC URL·DB 역할({@code ALTER ROLE})에는 걸지 않는다(#570 D
+ * 의견: URL을 같이 쓰는 곳·사람이 읽는 계정에까지 걸리지 않게).
  *
  * <p><b>마이그레이션에는 걸리지 않는다</b>: 운영 마이그레이션({@code MigrationMode})은 Spring 컨텍스트 없이 Hikari를 따로 만든다. 인덱스
  * 만들기 같은 문장은 오래 걸릴 수 있어 {@code statement_timeout}을 걸면 안 된다. local·test에서 앱이 시작하며 돌리는 Flyway는 앱 연결
@@ -29,9 +31,6 @@ public class DbTimeouts {
   static final String LOCK_TIMEOUT = "app.db.lock-timeout";
   static final String STATEMENT_TIMEOUT = "app.db.statement-timeout";
 
-  /** PgJDBC가 연결을 열 때 서버에 넘기는 시작 옵션(`-c 설정=값`). */
-  static final String OPTIONS = "options";
-
   /**
    * 앱 {@link HikariDataSource}에 제한을 붙인다. {@code BeanPostProcessor}라 다른 빈보다 먼저 만들어지도록 정적 메서드로 둔다.
    *
@@ -40,40 +39,49 @@ public class DbTimeouts {
   @Bean
   static BeanPostProcessor dbTimeoutsPostProcessor(Environment environment) {
     Binder binder = Binder.get(environment);
-    String options =
-        options(
+    String initSql =
+        initSql(
             binder.bind(LOCK_TIMEOUT, Duration.class).orElse(null),
             binder.bind(STATEMENT_TIMEOUT, Duration.class).orElse(null));
     return new BeanPostProcessor() {
       @Override
       public Object postProcessBeforeInitialization(Object bean, String beanName) {
         if (bean instanceof HikariDataSource dataSource) {
-          apply(dataSource, options);
+          apply(dataSource, initSql);
         }
         return bean;
       }
     };
   }
 
-  /** 시작 옵션 글자. 밀리초로 넘겨 단위 해석이 서버마다 달라지지 않게 한다. */
-  static String options(Duration lockTimeout, Duration statementTimeout) {
+  /**
+   * 새 연결마다 한 번 도는 SQL. 문장 하나로 두 설정을 세션 값으로 건다({@code set_config(…, false)}). 밀리초로 넘겨 단위 해석이 서버마다
+   * 달라지지 않게 한다.
+   */
+  static String initSql(Duration lockTimeout, Duration statementTimeout) {
     requirePositive(LOCK_TIMEOUT, lockTimeout);
     requirePositive(STATEMENT_TIMEOUT, statementTimeout);
     if (lockTimeout.compareTo(statementTimeout) > 0) {
       throw new IllegalStateException(LOCK_TIMEOUT + "는 " + STATEMENT_TIMEOUT + "보다 길 수 없다");
     }
-    return "-c lock_timeout="
+    return "SELECT set_config('lock_timeout', '"
         + lockTimeout.toMillis()
-        + " -c statement_timeout="
-        + statementTimeout.toMillis();
+        + "', false), set_config('statement_timeout', '"
+        + statementTimeout.toMillis()
+        + "', false)";
   }
 
-  /** 이미 다른 {@code options}가 있으면 뒤에 붙인다(같은 설정이면 뒤 값이 이긴다). 풀이 시작하기 전에만 부른다. */
-  static void apply(HikariDataSource dataSource, String options) {
-    Object existing = dataSource.getDataSourceProperties().get(OPTIONS);
-    dataSource.addDataSourceProperty(
-        OPTIONS,
-        existing == null || existing.toString().isBlank() ? options : existing + " " + options);
+  /**
+   * 풀이 시작하기 전에만 부른다. 다른 연결 초기 SQL이 이미 있으면 하나를 조용히 덮지 않게 기동을 멈춘다(두 설정을 한 곳에서만 정함).
+   *
+   * @throws IllegalStateException 연결 초기 SQL이 이미 있을 때
+   */
+  static void apply(HikariDataSource dataSource, String initSql) {
+    String existing = dataSource.getConnectionInitSql();
+    if (existing != null && !existing.isBlank()) {
+      throw new IllegalStateException("앱 연결 풀에 다른 연결 초기 SQL이 이미 있다. DB 시간 제한과 함께 두지 않는다");
+    }
+    dataSource.setConnectionInitSql(initSql);
   }
 
   private static void requirePositive(String key, Duration value) {
