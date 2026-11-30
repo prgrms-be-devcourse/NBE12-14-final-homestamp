@@ -42,6 +42,8 @@ const TOPIC_TITLE: Record<string, string> = {
   // 내 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘어요(06 NOTI-9b, #540). 하루 한 번, 계정 알림이에요
   SMS_DAILY_LIMIT_REACHED:
     "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요",
+  // 이 계정의 비밀번호가 바뀌었어요(03 L, 06 ACC-4a·5b, #606). 내가 하지 않은 변경을 알아채게 하는 계정 알림이에요
+  PASSWORD_CHANGED: "비밀번호가 바뀌었어요",
 }
 
 export function noticeTitle(b: InAppNotificationBody): string {
