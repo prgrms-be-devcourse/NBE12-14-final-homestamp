@@ -233,7 +233,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     }
 
     /**
-     * 안건 종류마다 제안 행을 만든다. 정산 항목·보증금은 정산 작업(SET-1·2)에서 더한다.
+     * 안건 종류마다 제안 행을 만든다. 정산 항목은 정산 작업(SET-2)에서 더한다.
      *
      * @param replacesId [바꾸기]로 바꾼 내 안. 새 제안이면 null
      */
@@ -247,7 +247,15 @@ public class ProposalStateStore implements StateStore<ProposalState> {
           yield Proposal.forRepairCase(
               roomRecordId, agenda.targetId(), side, null, replacesId, round, noCost, at);
         }
-        case SETTLEMENT_ITEM, DEPOSIT ->
+        case DEPOSIT -> {
+          int round =
+              replacesId != null
+                  ? roundOf(replacesId)
+                  : proposals.maxRoundOfDeposit(roomRecordId, agenda.targetId()) + 1;
+          yield Proposal.forDeposit(
+              roomRecordId, agenda.targetId(), side, null, replacesId, round, at);
+        }
+        case SETTLEMENT_ITEM ->
             throw new IllegalStateException("아직 이 안건의 제안은 만들 수 없어요: " + agenda.kind());
       };
     }
