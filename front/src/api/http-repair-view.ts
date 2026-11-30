@@ -1,16 +1,25 @@
 import type {
   Ack,
+  BurdenLine,
   CauseClaim,
   FactCorrection,
   Money,
+  Payment,
   PhotoServerState,
   ProgressNote,
+  Proposal,
   Repair,
+  RepairMoneyServerState,
   RepairStatus,
   RepairWait,
   Role,
 } from "@/data/demo"
-import type { CorrectionAction, PhotoAction, RepairAction } from "./actions"
+import type {
+  CorrectionAction,
+  PaymentAction,
+  PhotoAction,
+  RepairAction,
+} from "./actions"
 import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
@@ -74,6 +83,55 @@ interface ServerCorrection {
   availableActions: string[]
 }
 
+// 수리비 칸(06 4-6 money, #545). status 말고는 #545 전 서버에는 없어요(그때는 수리비·지불 버튼을 그리지 않아요)
+type PayerKind = "TENANT" | "LANDLORD" | "THIRD_PARTY"
+type PayeeKind = "VENDOR" | "COUNTERPART" | "THIRD_PARTY"
+type LineKind = "TENANT" | "LANDLORD" | "THIRD_PARTY"
+// null인 칸은 응답에서 빠질 수 있어요(?: … | null로 받아요)
+export interface ServerPayment {
+  id: string
+  payer: { kind: PayerKind; label?: string | null }
+  payee: { kind: PayeeKind; label?: string | null }
+  amount: number
+  paidOn: string
+  evidenceKind?: string | null
+  recordedBySide: ServerSide
+  // 금액 응답의 seenVersionNo로 돌려보내는 판 번호
+  versionNo: number
+  response: "PENDING" | "ACK" | "NEED_MORE" | "DISPUTE"
+  confirmedAmount?: number | null
+  createdAt: string
+  // 증빙 사진(단계 EVIDENCE)
+  photos?: ServerPhotoCard[]
+  availableActions?: string[]
+}
+export interface ServerProposalLine {
+  kind: LineKind
+  thirdPartyLabel?: string | null
+  amount: number
+}
+interface ServerProposalBase {
+  proposalId: string
+  lines?: ServerProposalLine[]
+  noCost?: boolean
+  proposedBySide: ServerSide
+  proposedAt: string
+}
+export interface ServerMoney {
+  status: string
+  confirmedTotal?: number
+  payments?: ServerPayment[]
+  // 지금 합의. 합의 뒤 바꾸자는 안이면 agreed와 waiting이 함께 와요
+  agreed?: ServerProposalBase | null
+  // 답을 기다리는 안. 상대 안이면 agree·dispute, 내 안이면 withdraw
+  waiting?:
+    | (ServerProposalBase & { round?: number; availableActions?: string[] })
+    | null
+  // agreed·waiting이 둘 다 없을 때만 오는 마지막 안(이견·거둠·금액 바뀜 뒤)
+  last?: ServerProposalBase | null
+  availableActions?: string[]
+}
+
 export interface RepairCaseDetailBody {
   id: string
   roomRecordId: string
@@ -94,7 +152,7 @@ export interface RepairCaseDetailBody {
     description: string | null
   }
   defect: { ack: AckState; nextRerequestAt: string | null }
-  money: { status: string }
+  money: ServerMoney
   photos: ServerPhotoCard[]
   causeNotes: ServerCauseNote[]
   progressNotes: ServerProgressNote[]
@@ -178,6 +236,7 @@ export const photoIdsOf = (b: RepairCaseDetailBody) => [
       }),
       ...(b.progressNotes ?? []).flatMap((n) => n.photos),
       ...(b.corrections ?? []).flatMap((c) => c.photos),
+      ...(b.money.payments ?? []).flatMap((p) => p.photos ?? []),
     ]
       .filter((c) => !c.erased)
       .map((c) => c.id),
@@ -203,6 +262,134 @@ const MONEY: Record<string, Money> = {
   AGREED: "합의됨",
   DISPUTE: "이견",
   NO_COST: "비용 없음",
+}
+
+const only = <A extends string>(
+  list: readonly A[],
+  names?: readonly string[],
+) =>
+  (names ?? []).filter((n): n is A => (list as readonly string[]).includes(n))
+
+// 지불의 낸 사람·받는 사람(06 4-6 payments) → 화면 값. 받는 사람의 상대 당사자(COUNTERPART)는 낸 사람의 상대예요
+// (제3자가 낸 돈이면 기록한 측의 상대로 봐요)
+function payerOf(p: ServerPayment): NonNullable<Payment["payer"]> {
+  if (p.payer.kind === "THIRD_PARTY") return "제3자"
+  return toRole(p.payer.kind)
+}
+function payeeOf(p: ServerPayment): NonNullable<Payment["payee"]> {
+  if (p.payee.kind === "VENDOR") return "업체"
+  if (p.payee.kind === "THIRD_PARTY") return "제3자"
+  return p.payer.kind === "THIRD_PARTY"
+    ? otherRole(p.recordedBySide)
+    : otherRole(p.payer.kind)
+}
+// 지불의 금액 응답(보류·이견)은 서버가 사유·시각을 아직 주지 않아 종류만 남겨요(MONEY-2)
+const PAYMENT_DISPUTE: Partial<
+  Record<ServerPayment["response"], "보류" | "이견">
+> = { NEED_MORE: "보류", DISPUTE: "이견" }
+function paymentsOf(
+  list: readonly ServerPayment[],
+  urls: PhotoUrls,
+): Payment[] {
+  return list.map((p) => {
+    const kind = PAYMENT_DISPUTE[p.response]
+    return {
+      id: p.id,
+      by: toRole(p.recordedBySide),
+      payer: payerOf(p),
+      payee: payeeOf(p),
+      ...(p.payer.label ? { payerLabel: p.payer.label } : {}),
+      ...(p.payee.label ? { payeeLabel: p.payee.label } : {}),
+      amount: p.amount,
+      confirmed: p.response === "ACK",
+      version: p.versionNo,
+      paidOn: p.paidOn,
+      at: p.createdAt,
+      ...(p.evidenceKind ? { evidence: p.evidenceKind } : {}),
+      photos: [...(p.photos ?? [])].sort(bySort).map((c) => photoSrc(c, urls)),
+      ...(kind
+        ? {
+            disputes: [
+              { by: otherRole(p.recordedBySide), reason: "", at: "", kind },
+            ],
+          }
+        : {}),
+      availableActions: only<PaymentAction>(["respond"], p.availableActions),
+    }
+  })
+}
+
+// 부담 안의 줄(06 4-6 lines) → 화면의 줄(금액만, 비율 없음)
+const LINE_SIDE: Record<LineKind, BurdenLine["side"]> = {
+  TENANT: "임차인",
+  LANDLORD: "임대인",
+  THIRD_PARTY: "제3자",
+}
+function proposalOf(
+  p: ServerProposalBase,
+  status: Money,
+  round?: number,
+): Proposal {
+  const lines: BurdenLine[] = p.noCost
+    ? []
+    : (p.lines ?? []).map((l) => ({
+        side: LINE_SIDE[l.kind] ?? "제3자",
+        ...(l.thirdPartyLabel ? { label: l.thirdPartyLabel } : {}),
+        amount: l.amount,
+      }))
+  const paying = lines.filter((l) => l.amount > 0)
+  const one = paying.length === 1 ? paying[0].side : undefined
+  return {
+    by: toRole(p.proposedBySide),
+    at: p.proposedAt,
+    lines,
+    amount: lines.reduce((s, l) => s + l.amount, 0),
+    payer: one && one !== "제3자" ? one : "나눠서",
+    status: p.noCost && status === "합의됨" ? "비용 없음" : status,
+    ...(round ? { round } : {}),
+  }
+}
+// 수리비 칸 → 화면의 지금 안(proposal)·바꾸자는 안(changeProposal)·지불·서버 버튼.
+// 합의와 기다리는 안이 함께 오면 "지금 합의 · 바꾸자는 안"이에요. 둘 다 없으면 마지막 안을 돈 상태 그대로 보여요.
+// #545 전 서버(payments·availableActions 없음)면 아무것도 붙이지 않아요(버튼 없음)
+function moneyOf(
+  m: ServerMoney,
+  urls: PhotoUrls,
+): Pick<
+  Repair,
+  "proposal" | "changeProposal" | "proposalHistory" | "payments" | "moneyServer"
+> {
+  if (!m.availableActions) return {}
+  const status = MONEY[m.status] ?? "미정"
+  const agreed = m.agreed
+    ? proposalOf(m.agreed, m.agreed.noCost ? "비용 없음" : "합의됨")
+    : undefined
+  const waiting = m.waiting
+    ? proposalOf(m.waiting, agreed ? "합의 대기" : status, m.waiting.round)
+    : undefined
+  // 마지막 안은 이견이면 그 안을 지금 안처럼 보여요. 미정(거둠·금액 바뀜 뒤)이면 지금 안은 없고 이전 제안으로만 보여요.
+  // 거둠인지 금액이 바뀌어 닫혔는지 응답으로 가를 수 없어 "닫힘"으로 보여요(누가 거둔 것처럼 보이지 않게)
+  const last = m.last ? proposalOf(m.last, status) : undefined
+  const lastShown = last && status !== "미정" ? last : undefined
+  const moneyServer: RepairMoneyServerState = {
+    actions: only(["payments", "proposals"], m.availableActions),
+    ...(m.waiting ? { proposalId: m.waiting.proposalId } : {}),
+    proposalActions: only(
+      ["agree", "dispute", "withdraw"],
+      m.waiting?.availableActions,
+    ),
+    confirmedTotal: m.confirmedTotal ?? 0,
+  }
+  const proposal = agreed ?? waiting ?? lastShown
+  return {
+    ...(proposal ? { proposal } : {}),
+    ...(last && !lastShown
+      ? { proposalHistory: [{ ...last, closed: true }] }
+      : {}),
+    ...(agreed && waiting ? { changeProposal: waiting } : {}),
+    payments: paymentsOf(m.payments ?? [], urls),
+    moneyServer,
+  }
 }
 
 // 열린 응답 요청 하나(06 4-6 목록 waiting, 백엔드 RepairCaseList.Waiting). 금액 확인은 서버가 빼서 오지 않아요
@@ -572,6 +759,7 @@ export function repairFromDetail(
     causes: causesOf(b.causeNotes, urls),
     corrections: correctionsOf(b, zone, urls),
     progressNotes: progressNotesOf(b.progressNotes, urls),
+    ...moneyOf(b.money, urls),
     photos: photos.before,
     ...beforePhotoStateOf(cards.before, b.mySide),
     ...(photos.after.length ? { afterPhotos: photos.after } : {}),

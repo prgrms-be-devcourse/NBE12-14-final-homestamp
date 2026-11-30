@@ -438,8 +438,8 @@ export function createHttpRecords(
     // 사진도 같아요: 서버 사진 ID를 받기 전 자리표로 연결된 사진 행동을 보내지 않아요(#543)
     if (isPhotoPlaceholder(path) && isConnected("POST", path))
       return photoNotLoaded()
-    // 돈 안건의 안 ID를 화면이 모르면(수리 건 부담 제안은 아직 서버 안 ID를 받지 않아요, #545) 자리표(proposalIdOf)로 보내지 않아요.
-    // 정산 보증금·항목의 안은 서버 ID로 보내요(http-settlement-view)
+    // 돈 안건의 안 ID를 화면이 모르면 자리표(proposalIdOf)로 보내지 않아요.
+    // 수리 건 부담(http-repair-view moneyServer)·정산 보증금·항목(http-settlement-view)의 안은 서버 ID로 보내요
     if (PROPOSAL_PLACEHOLDER.test(path)) return notConnected()
     return undefined
   }
