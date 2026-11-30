@@ -1,0 +1,272 @@
+package com.chilsuitjo.back.notification.controller;
+
+import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.chilsuitjo.back.TestcontainersConfiguration;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+/**
+ * 회원 문자 링크 열기({@code POST /api/me/notices/{id}/open}, 06 NOTI-3c, #533)를 실제 API·DB로 본다. 받는 자리의 지금
+ * 회원만 열고, 처음 열 때만 열람이 되어 기다림이 시작되며, 문자 설정은 바뀌지 않는다.
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest(properties = "test.notification.wait-service=jpa")
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class MemberNoticeOpenApiTest {
+
+  private static final String REGION = "9999999995";
+
+  @Autowired private MockMvc mvc;
+  @Autowired private JdbcTemplate jdbc;
+
+  private final Instant sentAt = Instant.now().truncatedTo(ChronoUnit.MICROS).minusSeconds(600);
+  private UUID room;
+  private UUID tenant;
+  private UUID landlord;
+  private UUID landlordParty;
+
+  @BeforeEach
+  void setUp() {
+    jdbc.update(
+        "INSERT INTO state.region (code, sido, dong) VALUES (?, '테스트', '회원링크동') ON CONFLICT DO NOTHING",
+        REGION);
+    room = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.room_record (id, region_code, alias, status, created_by_side, created_at,"
+            + " version) VALUES (?, ?, '회원 링크 호실', 'LIVING', 'TENANT', CURRENT_TIMESTAMP, 0)",
+        room,
+        REGION);
+    tenant = member();
+    landlord = member();
+    seat("TENANT", tenant);
+    landlordParty = seat("LANDLORD", landlord);
+  }
+
+  @Test
+  void 받는_회원이_처음_열면_열어_봤어요가_되고_기다림이_시작되며_다시_열어도_같다() throws Exception {
+    UUID request = request("WAITING");
+    UUID notice = smsNotice(request, landlordParty, "SENT", null);
+
+    open(notice, landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.roomRecordId").value(room.toString()))
+        .andExpect(jsonPath("$.target.kind").value("ROOM_RECORD"))
+        .andExpect(jsonPath("$.target.id").value(room.toString()));
+
+    Map<String, Object> first = notice(notice);
+    assertThat(first.get("status")).isEqualTo("VIEWED");
+    assertThat(first.get("viewed_at")).isNotNull();
+    Timestamp started = waitStartedAt(request);
+    assertThat(started).isNotNull();
+
+    // 다시 열면 시각·응답이 그대로다
+    open(notice, landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.roomRecordId").value(room.toString()));
+    assertThat(notice(notice).get("viewed_at")).isEqualTo(first.get("viewed_at"));
+    assertThat(waitStartedAt(request)).isEqualTo(started);
+    // 여는 것으로 문자 설정을 바꾸지 않는다(NOTI-8b)
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT sms_enabled FROM state.member WHERE id = ?", Boolean.class, landlord))
+        .isTrue();
+  }
+
+  @Test
+  void 받는_사람이_아니거나_없는_통지거나_회원_문자가_아니면_NOT_FOUND이고_아무것도_바꾸지_않는다() throws Exception {
+    UUID request = request("WAITING");
+    UUID notice = smsNotice(request, landlordParty, "SENT", null);
+
+    open(notice, tenant).andExpect(status().isNotFound());
+    open(notice, member()).andExpect(status().isNotFound());
+    open(UUID.randomUUID(), landlord).andExpect(status().isNotFound());
+    assertThat(notice(notice).get("status")).isEqualTo("SENT");
+
+    // 서비스 안 알림 통지, 보내기 전 취소한 문자
+    UUID inApp = inAppNotice(request, landlordParty);
+    open(inApp, landlord).andExpect(status().isNotFound());
+    UUID cancelled = smsNotice(request, landlordParty, "CANCELLED", null);
+    open(cancelled, landlord).andExpect(status().isNotFound());
+    assertThat(waitStartedAt(request)).isNull();
+  }
+
+  @Test
+  void 받는_자리를_떠났으면_NOT_FOUND다() throws Exception {
+    UUID request = request("WAITING");
+    UUID notice = smsNotice(request, landlordParty, "SENT", null);
+    jdbc.update(
+        "UPDATE state.party SET status = 'EMPTY', member_id = NULL, connected_at = NULL WHERE id = ?",
+        landlordParty);
+
+    open(notice, landlord).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void 답한_요청이면_열람을_적지_않고_상세를_알려_준다() throws Exception {
+    UUID request = request("ANSWERED");
+    UUID notice = smsNotice(request, landlordParty, "SENT", null);
+
+    open(notice, landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.roomRecordId").value(room.toString()));
+
+    assertThat(notice(notice).get("status")).isEqualTo("SENT");
+    assertThat(notice(notice).get("viewed_at")).isNull();
+  }
+
+  @Test
+  void 최종_실패한_문자는_늦게_열어도_열람으로_바꾸지_않는다() throws Exception {
+    UUID request = request("WAITING");
+    UUID notice = smsNotice(request, landlordParty, "FAILED", null);
+
+    open(notice, landlord).andExpect(status().isOk());
+
+    assertThat(notice(notice).get("status")).isEqualTo("FAILED");
+    assertThat(waitStartedAt(request)).isNull();
+  }
+
+  @Test
+  void 재통지_문자를_열면_미확인_기한을_적는다() throws Exception {
+    UUID request = request("WAITING");
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = ?, renotify_due_at = ? WHERE id = ?",
+        Timestamp.from(sentAt.minusSeconds(3 * 86400)),
+        Timestamp.from(sentAt.minusSeconds(60)),
+        request);
+    UUID renotice = smsNotice(request, landlordParty, "SENT", null);
+    jdbc.update("UPDATE state.notice SET kind = 'RENOTIFY' WHERE id = ?", renotice);
+
+    open(renotice, landlord).andExpect(status().isOk());
+
+    assertThat(notice(renotice).get("status")).isEqualTo("VIEWED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT unconfirmed_due_at FROM state.response_request WHERE id = ?",
+                Timestamp.class,
+                request))
+        .isNotNull();
+  }
+
+  @Test
+  void 로그인하지_않으면_401이다() throws Exception {
+    UUID notice = smsNotice(request("WAITING"), landlordParty, "SENT", null);
+
+    mvc.perform(post("/api/me/notices/{id}/open", notice)).andExpect(status().isUnauthorized());
+    assertThat(notice(notice).get("status")).isEqualTo("SENT");
+  }
+
+  // ---- 준비물 ----
+
+  private ResultActions open(UUID notice, UUID who) throws Exception {
+    return mvc.perform(post("/api/me/notices/{id}/open", notice).with(loginAs(who)));
+  }
+
+  private UUID member() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.member (id, status, sms_enabled, created_at, version)"
+            + " VALUES (?, 'ACTIVE', true, CURRENT_TIMESTAMP, 0)",
+        id);
+    return id;
+  }
+
+  private UUID seat(String side, UUID memberId) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.party (id, room_record_id, side, member_id, status, connected_at, created_at, version)
+        VALUES (?, ?, ?, ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        side,
+        memberId);
+    return id;
+  }
+
+  private UUID request(String status) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.response_request (id, room_record_id, kind, requested_by_side, status,
+          created_at, version)
+        VALUES (?, ?, 'CORRECTION_CONFIRM', 'TENANT', ?, ?, 0)
+        """,
+        id,
+        room,
+        status,
+        Timestamp.from(sentAt.minusSeconds(60)));
+    return id;
+  }
+
+  private UUID smsNotice(UUID request, UUID party, String status, UUID linkId) {
+    UUID id = UUID.randomUUID();
+    boolean sent = !status.equals("CANCELLED") && !status.equals("REQUESTED");
+    jdbc.update(
+        """
+        INSERT INTO state.notice (id, room_record_id, response_request_id, recipient_party_id,
+          kind, channel, status, link_id, sent_at, failed_at, provider_message_id,
+          batch_lead_id, delivery_check_due_at, created_at, version)
+        VALUES (?, ?, ?, ?, 'REQUEST', 'SMS', ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        """,
+        id,
+        room,
+        request,
+        party,
+        status,
+        linkId,
+        sent ? Timestamp.from(sentAt) : null,
+        status.equals("FAILED") ? Timestamp.from(sentAt.plusSeconds(60)) : null,
+        sent ? "fake-" + id : null,
+        sent ? id : null,
+        sent && !status.equals("FAILED") ? Timestamp.from(sentAt.plusSeconds(3 * 86400)) : null,
+        Timestamp.from(sentAt.minusSeconds(1)));
+    return id;
+  }
+
+  private UUID inAppNotice(UUID request, UUID party) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.notice (id, room_record_id, response_request_id, recipient_party_id,
+          kind, channel, status, created_at, version)
+        VALUES (?, ?, ?, ?, 'REQUEST', 'IN_APP', 'REQUESTED', ?, 0)
+        """,
+        id,
+        room,
+        request,
+        party,
+        Timestamp.from(sentAt));
+    return id;
+  }
+
+  private Map<String, Object> notice(UUID id) {
+    return jdbc.queryForMap("SELECT status, viewed_at FROM state.notice WHERE id = ?", id);
+  }
+
+  private Timestamp waitStartedAt(UUID request) {
+    return jdbc.queryForObject(
+        "SELECT first_notified_at FROM state.response_request WHERE id = ?",
+        Timestamp.class,
+        request);
+  }
+}

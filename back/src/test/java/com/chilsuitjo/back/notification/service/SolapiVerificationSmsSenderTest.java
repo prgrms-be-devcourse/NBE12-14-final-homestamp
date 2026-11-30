@@ -74,6 +74,14 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
+  void 연결하지_못하면_나가지_않은_것이_확실해_NOT_SENT다() {
+    SolapiVerificationSmsSender sender = sender(Duration.ofSeconds(2));
+    solapi.close(); // 그 주소에 아무도 없다: 연결 거부
+
+    assertThat(sender.send(PHONE, CODE)).isEqualTo(VerificationSendResult.NOT_SENT);
+  }
+
+  @Test
   void 호출_한도와_등록_실패는_받지_않은_것이_확실해_FAILED다() {
     solapi.reply(SEND, 429, "{\"errorCode\":\"TooManyRequests\"}");
     solapi.reply(

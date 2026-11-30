@@ -109,6 +109,13 @@ public class Notice {
   @Column(name = "scheduled_for")
   private Instant scheduledFor;
 
+  /**
+   * 이 통지가 다시 보낸 통지면 최종 실패한 원래 통지(06 NOTI-6, V25). 다시 보낸 통지는 다시 보내지 않는다(통지마다 한 번, 그것도 실패하면 "문자가 가지
+   * 않음"). 만든 뒤 바뀌지 않는다.
+   */
+  @Column(name = "resend_of_notice_id", updatable = false)
+  private UUID resendOfNoticeId;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 
@@ -132,6 +139,44 @@ public class Notice {
     this.status = NoticeStatus.REQUESTED;
     this.scheduledFor = scheduledFor;
     this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
+  }
+
+  /**
+   * 최종 실패한 문자 통지를 다시 보내는 새 통지(06 NOTI-6b, 03 K "최종 실패 → 발송 요청됨"은 같은 요청의 새 통지). 받는 자리·요청·링크·종류는 원래
+   * 통지와 같고 발송 요청됨에서 시작한다. 다시 보낼 수 있는지는 부르는 쪽이 본다({@link #isResendable}).
+   */
+  public static Notice resendOf(Notice failed, Instant now) {
+    if (!failed.isResendable()) {
+      throw new IllegalStateException("다시 보낼 수 없는 통지예요: " + failed.getId());
+    }
+    Notice next =
+        new Notice(
+            failed.roomRecordId,
+            failed.responseRequestId,
+            failed.linkId,
+            failed.recipientPartyId,
+            failed.kind,
+            NoticeChannel.SMS,
+            now,
+            now);
+    next.resendOfNoticeId = Objects.requireNonNull(failed.id, "failed.id");
+    return next;
+  }
+
+  /** 다시 보낸 통지인가. */
+  public boolean isResend() {
+    return resendOfNoticeId != null;
+  }
+
+  /**
+   * 통지 자체로 다시 보낼 수 있나: 응답 요청에 걸린 문자 통지가 최종 실패했고 이 통지가 다시 보낸 통지가 아니다. 이미 다시 보냈는지·요청과 받는 사람이 지금도 맞는지는
+   * 부르는 쪽이 본다. 보내기 전 취소({@code CANCELLED})는 대상이 아니다(03 K).
+   */
+  public boolean isResendable() {
+    return channel == NoticeChannel.SMS
+        && status == NoticeStatus.FAILED
+        && responseRequestId != null
+        && resendOfNoticeId == null;
   }
 
   /**

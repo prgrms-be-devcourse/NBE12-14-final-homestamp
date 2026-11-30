@@ -164,7 +164,8 @@ public class SituationStateStore {
           RequestTarget.of(TargetKind.PROGRESS_NOTE, noteId), RequestKind.SITUATION_CHECK, side);
       notes
           .findById(noteId)
-          .ifPresent(note -> repairs.answerProgressCheck(note.getRepairCaseId(), side));
+          .ifPresent(note ->
+              repairs.answerProgressCheck(command.roomRecordId(), note.getRepairCaseId(), side));
       return SavedState.unchanged();
     }
   }
