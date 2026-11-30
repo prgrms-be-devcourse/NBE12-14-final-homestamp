@@ -117,6 +117,22 @@ class InvitationAnswerApiTest {
   }
 
   @Test
+  void LINK_1g_연결하면_초대한_쪽에만_알림이_하나_생기고_다시_보내도_늘지_않는다() throws Exception {
+    // 실제 포트(ConnectionFollowUp, #614)까지 부른다. 부른 순서·되돌림은 InvitationConnectFollowUpTest
+    UUID room = room("LIVING");
+    UUID seat = invitedSeat(room, phone);
+    String key = key();
+
+    connect(seat, me, key, "v1").andExpect(status().isOk());
+    connect(seat, me, key, "v1").andExpect(header().string("Idempotent-Replayed", "true"));
+    connect(seat, me, key(), "v1")
+        .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
+
+    assertThat(connectedNotices(inviter, room)).isEqualTo(1);
+    assertThat(connectedNotices(me, room)).isZero();
+  }
+
+  @Test
   void 이미_연결했으면_다른_키로는_INVALID_STATE다() throws Exception {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
@@ -565,6 +581,15 @@ class InvitationAnswerApiTest {
                 Object.class,
                 room))
         .isNull();
+  }
+
+  private int connectedNotices(UUID memberId, UUID room) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.in_app_notification"
+            + " WHERE member_id = ? AND room_record_id = ? AND topic = 'COUNTERPART_CONNECTED'",
+        Integer.class,
+        memberId,
+        room);
   }
 
   private List<Map<String, Object>> actions(UUID room) {

@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.action.rule;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
@@ -214,14 +215,23 @@ class ActionVisibilityTest {
   }
 
   @Test
-  void 상대가_탈퇴하면_공유_중단_제한은_풀고_남은_중단_시각은_탈퇴자_행동에_쓴다() {
+  void 상대가_탈퇴하면_공유_중단_제한은_풀고_넘겨받은_탈퇴_기준_시각을_쓴다() {
     Instant mine = T0;
     Instant theirs = T0.plusSeconds(30);
 
-    assertThat(ActionVisibility.cutoff(mine, theirs, false)).isEqualTo(new Cutoff(mine, null));
-    assertThat(ActionVisibility.cutoff(mine, theirs, true)).isEqualTo(new Cutoff(null, mine));
-    assertThat(ActionVisibility.cutoff(null, theirs, true)).isEqualTo(new Cutoff(null, theirs));
-    assertThat(ActionVisibility.cutoff(null, null, false)).isEqualTo(Cutoff.NONE);
+    assertThat(ActionVisibility.cutoff(mine, theirs, false, null))
+        .isEqualTo(new Cutoff(mine, null));
+    // 탈퇴 기준 시각은 부르는 쪽이 RoomParties.departedCutoff()로 넘긴다(탈퇴자 자신의 중단 시각, (라))
+    assertThat(ActionVisibility.cutoff(mine, theirs, true, theirs))
+        .isEqualTo(new Cutoff(null, theirs));
+    assertThat(ActionVisibility.cutoff(mine, null, true, null)).isEqualTo(Cutoff.NONE);
+    assertThat(ActionVisibility.cutoff(null, null, false, null)).isEqualTo(Cutoff.NONE);
+  }
+
+  @Test
+  void 상대가_탈퇴하지_않았는데_탈퇴_기준_시각을_넘기면_거절한다() {
+    assertThatThrownBy(() -> ActionVisibility.cutoff(T0, null, false, T0))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

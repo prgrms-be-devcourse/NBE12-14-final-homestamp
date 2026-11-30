@@ -457,6 +457,8 @@ describe("서버 초대 연결", () => {
       />,
     )
     expect(screen.getByText(/반곡동 정\*윤님의 호실/)).toBeTruthy()
+    // 연결하면 초대한 쪽에 알림이 가요(03 L "연결 확인", LINK-1g, #532)
+    expect(screen.getByText("연결하면 정*윤 님에게 알림이 가요.")).toBeTruthy()
     expect(screen.queryByText("같은 집에 대해 내가 만든 기록")).toBeNull()
     fireEvent.click(submitButton(/동의하고 연결하기/))
     const [request] = act.mock.calls[0] as [ApiRequest]
@@ -466,6 +468,43 @@ describe("서버 초대 연결", () => {
     })
     await vi.waitFor(() => expect(onConnected).toHaveBeenCalled())
     expect(onConnected.mock.calls[0][0].id).toBe("room-9")
+  })
+})
+
+describe("연결 확인 화면의 알림 안내", () => {
+  const renderConnect = (shared: Room, phone: string) =>
+    inDialog(
+      <ConnectForm
+        sharedRoom={shared}
+        role="임차인"
+        account={{ ...account, phone }}
+        guest
+        db={createDemo()}
+        myRooms={[]}
+        act={vi.fn()}
+        onConnected={() => {}}
+        onRejectToOwn={() => {}}
+        onReject={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+
+  test("가린 이름이 없으면 초대한 분에게 간다고 보인다", () => {
+    const shared = withAccountPhone(
+      [roomFromInvitation(invitation({ inviterName: null }))],
+      account.phone,
+    )[0]
+    renderConnect(shared, account.phone)
+    expect(screen.getByText("연결하면 초대한 분에게 알림이 가요.")).toBeTruthy()
+  })
+
+  test("번호가 달라 연결할 수 없으면 알림 안내도 없다", () => {
+    const shared = withAccountPhone(
+      [roomFromInvitation(invitation())],
+      account.phone,
+    )[0]
+    renderConnect(shared, "01099998888")
+    expect(screen.queryByText(/에게 알림이 가요/)).toBeNull()
   })
 })
 
