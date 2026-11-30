@@ -152,7 +152,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 ## 사진 파일 삭제 (`S3_DELETE`, #618)
 
-개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C 확인 전).
+개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C가 #622 리뷰에서 확인).
 
 **배포 전 설정 검사** (시작 단계)
 - 사진 지우기는 설정 없이 열려 있다. 그래서 `prod`에서 `app.photo-erase.worker.enabled`가 정확히 `true`가 아니면 앱이 시작하지 않는다(`S3DeleteWorkerGuard`, 오류 "사진 파일 삭제 작업자 … 꺼져 있어 시작하지 않는다"). 블루/그린 상태 확인을 통과하지 못해 새 판은 트래픽을 받지 않고 이전 판이 그대로 받는다
@@ -161,6 +161,8 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 - local·test는 막지 않는다. 버킷이 있는데 꺼져 있으면 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`만 남는다
 
 **실행 중 장애 대응** (시작한 뒤)
+- **저장소 장애 때 스스로 쉼**: 사진 저장소 삭제가 실패하면 그 판을 멈추고, 그 앱의 작업자는 다시 시도 간격(1분부터 두 배, 1시간 상한)만큼 판 전체를 건너뛴다(warn 로그 "사진 파일 삭제를 잠시 쉼"). 한 번 성공하면 처음부터 센다. 판 간격(60초)이 첫 쉼과 같아 실제로 판을 거르는 것은 두 번째 실패부터다. 공용 스케줄러가 판마다 S3 제한 시간(호출당 30초)을 기다려 문자 작업이 막히지 않게 하는 것이다. 앱을 다시 띄우면 바로 다시 시도한다. 사람이 할 일은 없고, 오래 이어지면 `overdue` 경보로 드러난다
+- **느린 저장소**: S3가 느리지만 성공하면 한 판은 50줄을 다 채우지 않고 새 줄을 꺼내는 시간 예산(`app.photo-erase.worker.run-budget`, 10초)이 지나면 멈춘다. 예산은 판의 최대 실행 시간이 아니다: 이미 꺼낸 줄은 S3 호출과 결과 저장까지 마쳐서, 한 판은 예산 + 줄 하나(호출 두 번, 호출당 제한 30초)까지 걸린다. 남은 줄은 대기 그대로 다음 판(1분 뒤)이 꺼낸다
 - **긴급 중단**: `prod`는 작업자가 꺼진 채로 시작하지 않으므로 끄지 않고 멈춘다. `app.photo-erase.worker.paused: true`를 넣은 판을 배포한다(`enabled: true`는 그대로). 멈춘 동안 줄은 `PENDING`으로 남고(가져가지 않음, 시도 수도 늘지 않음) error 로그 "사진 파일 삭제 작업자가 멈춰 있음"과 지표 `homestamp.photo.erase.worker.off = 1`이 남는다. 이미 가져간 줄은 그 시도를 끝낸다(지운 파일은 되돌릴 수 없음, 버전 관리 꺼짐). 다시 켜려면 `paused`를 빼고 배포한다. 이전 판으로 되돌리기(블루/그린)도 같은 효과지만 그 판의 작업자 설정을 따른다
 - 배포 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`, `homestamp.photo.erase.failed = 0`
 

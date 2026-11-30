@@ -55,7 +55,8 @@ class NativeQueryColumnAddTest {
 
   @Test
   void 아웃박스_작업자_쿼리는_열이_더해져도_깨지지_않는다() throws Exception {
-    for (String method : List.of("lockDueSms", "findStaleSending", "lockDueOrphanChecks")) {
+    for (String method :
+        List.of("lockDueSms", "findStaleSending", "lockDueOrphanChecks", "lockDueS3Deletes")) {
       survivesColumnAdd(sql(OutboxRepository.class, method));
     }
   }
