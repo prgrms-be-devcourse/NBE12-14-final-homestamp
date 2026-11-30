@@ -2,6 +2,7 @@ package com.chilsuitjo.back.notification.repository;
 
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import java.time.Instant;
 import java.util.Collection;
@@ -52,5 +53,24 @@ public interface ResponseRequestRepository
       @Param("afterId") UUID afterId,
       @Param("renotify") NoticeKind renotify,
       @Param("evidence") Collection<NoticeKind> evidence,
+      Limit limit);
+
+  /**
+   * 미확인 작업자(K-11)가 볼 후보: 기다림이고 미확인 기한이 지났고 켠 종류인 요청. 잠그지 않는다(작업자가 호실을 잠근 뒤 다시 본다). 기한·ID 순서이고
+   * {@code (afterDue, afterId)} 뒤부터 읽는다. 인덱스는 V1 {@code ix_response_request_unconfirmed}(기다림만).
+   */
+  @Query(
+      """
+      SELECT r FROM ResponseRequest r
+      WHERE r.status = :status AND r.unconfirmedDueAt <= :now AND r.kind IN :kinds
+        AND (r.unconfirmedDueAt > :afterDue OR (r.unconfirmedDueAt = :afterDue AND r.id > :afterId))
+      ORDER BY r.unconfirmedDueAt, r.id
+      """)
+  List<ResponseRequest> findUnconfirmedDue(
+      @Param("status") RequestStatus status,
+      @Param("now") Instant now,
+      @Param("kinds") Collection<RequestKind> kinds,
+      @Param("afterDue") Instant afterDue,
+      @Param("afterId") UUID afterId,
       Limit limit);
 }
