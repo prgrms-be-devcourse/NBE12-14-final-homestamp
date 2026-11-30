@@ -50,6 +50,12 @@ export const CONNECTED_APIS: readonly {
   // 호실 기록 내려받기 목록과 사진 주소 받기(06 4장·4-5, DL-1·S-19, #321)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
+  // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543). 버튼은 사진 카드의 availableActions로만 그려요.
+  // 지우기(erase, PHO-5)는 서버가 생기면 더해요. 점검 사진은 HTTP에서 아직 사진을 받지 않아 보내지 않아요
+  {
+    method: "POST",
+    path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong)$/,
+  },
   // 사진 올리기: 업로드 표 받기(06 4-5, PHO-1, #365). S3에는 화면이 presigned POST로 직접 올려요
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/upload-tickets$/ },
   // 입주 점검 시작·상세·확인 요청·항목 응답·남은 항목 모두 확인·보충·혼자 잠그기(06 4-7, INSP-1, #357·#504).
@@ -98,6 +104,12 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/me$/ },
   { method: "POST", path: /^\/api\/me\/password$/ },
   { method: "POST", path: /^\/api\/auth\/reset-password$/ },
+  // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
+  // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
+  { method: "GET", path: /^\/api\/me\/notifications$/ },
+  { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
+  // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
+  { method: "GET", path: /^\/api\/me\/home$/ },
   // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303). 문자 그만 받기(`links/stop`)는 서버에 아직 없어요
   { method: "POST", path: /^\/api\/public\/links\/view$/ },
 ]
