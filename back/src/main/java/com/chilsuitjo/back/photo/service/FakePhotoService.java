@@ -58,6 +58,10 @@ public class FakePhotoService implements PhotoService {
     this.clock = clock;
   }
 
+  /** 가짜는 파일이 없어 미리 할 일이 없다. 검사는 {@link #attach}가 한다. */
+  @Override
+  public void prepare(UUID roomRecordId, UUID memberId, List<String> uploadTickets) {}
+
   /**
    * 업로드 표 목록 순서대로 사진 카드를 만든다. 같은 대상에 이미 사진이 있으면 그 뒤로 순서를 이어 붙인다. 한도({@code quota})와 한 번에 1~10장 장수는
    * 검사하지 않는다(실제 검사는 #112).

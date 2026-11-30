@@ -40,6 +40,20 @@ public interface PhotoService {
   List<PhotoDigest> attach(PhotoAttachCommand command);
 
   /**
+   * {@link #attach}가 쓸 사진 파일을 <b>트랜잭션 전에 미리</b> 검사·복사한다(#275). 그래야 S3를 부르는 동안 호실 잠금과 DB 연결을 쥐지 않는다.
+   * 부르는 쪽 서비스가 pipeline의 트랜잭션 전 준비로 넘기고, 같은 요청의 {@code save} 안에서 같은 업로드 표 목록으로 {@code attach}를 부른다.
+   *
+   * <pre>{@code
+   * pipeline.create(command, store.registering(..., request.uploadTickets()), rules,
+   *     () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
+   * }</pre>
+   *
+   * <p>거절하지 않고 결과만 적어 둔다. 거절은 {@code attach}가 지금과 같은 순서로 한다. 준비하지 않은 표는 {@code attach}가 트랜잭션 안에서
+   * 예전처럼 검사·복사한다(결과는 같고 잠금만 오래 쥔다). 트랜잭션 안에서 부르면 {@link IllegalStateException}.
+   */
+  void prepare(UUID roomRecordId, UUID memberId, List<String> uploadTickets);
+
+  /**
    * 대상들에 붙었고 아직 상대에게 보이지 않은 사진({@link PhotoAttachCommand#released()}가 false였던 사진)을 {@code at}부터
    * 상대에게 보이게 한다(#295). 점검 확인 요청({@code REQUEST_INSPECTION_CONFIRM})의 {@code StateStore.save} 안에서, 그
    * 행동과 같은 트랜잭션으로 부른다. 이미 보이는 사진은 그대로 둔다.

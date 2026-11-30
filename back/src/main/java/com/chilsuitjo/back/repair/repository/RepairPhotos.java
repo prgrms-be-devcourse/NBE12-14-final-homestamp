@@ -120,6 +120,11 @@ public class RepairPhotos implements RepairPhotoScope {
         uploadTickets);
   }
 
+  /** 붙일 사진 파일을 트랜잭션 전에 준비한다(#275, {@link PhotoService#prepare}). 고친 내용 다시 요청의 근거 사진에 쓴다. */
+  public void prepare(UUID roomRecordId, UUID memberId, List<String> uploadTickets) {
+    photos.prepare(roomRecordId, memberId, uploadTickets);
+  }
+
   /**
    * 업로드 표를 다시 보낸 고친 내용의 근거 사진으로 붙인다({@code Correctable.attachEvidence}). 고친 내용 행은 먼저 DB에 내보내 있어야
    * 한다. 그 밖에는 {@link #attach}와 같다.

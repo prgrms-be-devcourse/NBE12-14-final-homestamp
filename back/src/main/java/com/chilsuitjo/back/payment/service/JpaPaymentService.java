@@ -20,6 +20,7 @@ import com.chilsuitjo.back.payment.rule.PayeeKind;
 import com.chilsuitjo.back.payment.rule.PayerKind;
 import com.chilsuitjo.back.payment.rule.PaymentState;
 import com.chilsuitjo.back.payment.rule.PaymentTransitions;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,7 @@ public class JpaPaymentService implements PaymentService {
   private final PaymentStateStore store;
   private final PaymentTransitions rules;
   private final PaymentRepository payments;
+  private final PhotoService photos;
 
   /**
    * {@inheritDoc}
@@ -77,7 +79,8 @@ public class JpaPaymentService implements PaymentService {
                 null,
                 payload),
             store.recording(repairCaseId, req),
-            rules);
+            rules,
+            () -> photos.prepare(access.roomRecordId(), access.memberId(), req.uploadTickets()));
     return new PaymentRecordResult(result.action().target().id(), result.action().replayed());
   }
 

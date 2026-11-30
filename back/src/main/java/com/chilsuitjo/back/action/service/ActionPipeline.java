@@ -37,7 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Transitions}만 채운다. 기준은 docs/rules/09-프로젝트-구조.md 3-1.
  *
  * <pre>
- * 1 잠금 + RoomGate 읽기(newRoom이면 건너뜀) → 현재 접근 검증(설정된 경우) → 2 멱등(같은 키면 처음 결과를 돌려주고 끝)
+ * 0 트랜잭션 전 준비(설정된 경우, 잠금 없이) → 1 잠금 + RoomGate 읽기(newRoom이면 건너뜀) → 현재 접근 검증(설정된 경우) → 2 멱등(같은 키면 처음 결과를 돌려주고 끝)
  * → 처음 실행 검사(설정된 경우, 재생에서는 부르지 않음)
  * 단계마다: 3 호실 단위 거절 → 4 대상 정하기 → 5 load → (when이 거짓이면 건너뜀) → 6 apply → 7 save → 8 기록 → 9 딸린 행동 기록
  * </pre>
@@ -86,11 +86,40 @@ public class ActionPipeline {
     return new PipelineResult<>((S) outcome.lastState(), outcome.result().first());
   }
 
+  /**
+   * 행동 하나짜리에 트랜잭션 전 준비를 붙인 것({@link ActionBatch#beforeTransaction}). 업로드 표가 있는 행동이 사진 파일을 미리 준비할 때
+   * 쓴다(#275).
+   */
+  @SuppressWarnings("unchecked")
+  public <S> PipelineResult<S> execute(
+      ActionCommand command,
+      StateStore<S> store,
+      Transitions<S> rules,
+      Runnable beforeTransaction) {
+    Outcome outcome =
+        runInBoundary(
+            ActionBatch.single(command, store, rules).beforeTransaction(beforeTransaction));
+    return new PipelineResult<>((S) outcome.lastState(), outcome.result().first());
+  }
+
   /** 새 기록을 만드는 행동 하나짜리({@code REGISTER} 등). 대상은 {@code save}가 돌려주고, 결과의 대상이 새 기록이다. */
   @SuppressWarnings("unchecked")
   public <S> PipelineResult<S> create(
       ActionCommand command, StateStore<S> store, Transitions<S> rules) {
     Outcome outcome = runInBoundary(ActionBatch.singleCreating(command, store, rules));
+    return new PipelineResult<>((S) outcome.lastState(), outcome.result().first());
+  }
+
+  /** {@link #create}에 트랜잭션 전 준비를 붙인 것({@link ActionBatch#beforeTransaction}, #275). */
+  @SuppressWarnings("unchecked")
+  public <S> PipelineResult<S> create(
+      ActionCommand command,
+      StateStore<S> store,
+      Transitions<S> rules,
+      Runnable beforeTransaction) {
+    Outcome outcome =
+        runInBoundary(
+            ActionBatch.singleCreating(command, store, rules).beforeTransaction(beforeTransaction));
     return new PipelineResult<>((S) outcome.lastState(), outcome.result().first());
   }
 
@@ -102,6 +131,7 @@ public class ActionPipeline {
       throw new IllegalStateException(
           "pipeline 바깥에 트랜잭션을 두지 않아요(09 3-1 트랜잭션 경계). 서비스의 @Transactional을 빼 주세요");
     }
+    batch.runPreparations(); // 0: 잠금·연결을 쥐기 전에 바깥 작업(S3 등)을 끝낸다
     try {
       return Objects.requireNonNull(transaction.execute(status -> run(batch)));
     } catch (DataIntegrityViolationException conflict) {

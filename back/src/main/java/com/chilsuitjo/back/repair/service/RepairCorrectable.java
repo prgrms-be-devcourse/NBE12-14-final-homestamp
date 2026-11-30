@@ -181,6 +181,12 @@ public class RepairCorrectable implements Correctable {
     return photos.attachToCorrection(command, targetId, correctionRequestId, uploadTickets);
   }
 
+  /** 근거 사진 파일을 트랜잭션 전에 준비한다(#275, {@link RepairPhotos#prepare}). */
+  @Override
+  public void prepareEvidence(UUID roomRecordId, UUID memberId, List<String> uploadTickets) {
+    photos.prepare(roomRecordId, memberId, uploadTickets);
+  }
+
   /** 새 판을 지금 판 다음 번호로 저장한다. 시각은 행동 시각이다. */
   private RepairContent save(
       RepairCase row, RepairContent current, Map<String, Object> fields, PartySide bySide) {
