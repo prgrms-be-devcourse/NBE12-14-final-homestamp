@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.action.dto.ActionBatch;
+import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.rule.ActionType;
@@ -16,6 +17,7 @@ import com.chilsuitjo.back.notification.rule.UnconfirmedTransitions;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,7 +80,7 @@ public class UnconfirmedWorker {
               Limit.of(pageSize));
       for (ResponseRequest request : page) {
         try {
-          if (mark(request.getRoomRecordId(), request.getId(), request.getUnconfirmedDueAt())) {
+          if (mark(request)) {
             marked++;
           }
         } catch (RuntimeException e) {
@@ -94,16 +96,33 @@ public class UnconfirmedWorker {
     }
   }
 
-  private boolean mark(UUID roomRecordId, UUID requestId, Instant dueAt) {
+  /**
+   * 요청 하나를 미확인으로 만든다. 행동 payload는 {@code responseRequestId}·{@code kind}·{@code
+   * requestedBySide}다(decisions 2026-11-28): 행동은 나중에 채울 수 없어서, 경과·내려받기가 행동만 보고 종류와 요청한 쪽을 읽게 한다.
+   * 종류와 요청한 쪽은 요청을 만든 뒤 바뀌지 않아 잠그기 전 읽은 값을 쓴다.
+   */
+  private boolean mark(ResponseRequest request) {
+    UUID roomRecordId = request.getRoomRecordId();
+    UUID requestId = request.getId();
+    Instant dueAt = request.getUnconfirmedDueAt();
     try {
       pipeline.executeAll(
           ActionBatch.of(roomRecordId, Actor.server(), UnconfirmedKey.of(requestId, dueAt))
               .accessCheck(() -> store.check(roomRecordId, requestId, dueAt))
               .step(
-                  ActionType.MARK_UNCONFIRMED,
-                  done -> ActionTarget.of(TargetKind.RESPONSE_REQUEST, requestId),
-                  store,
-                  UnconfirmedTransitions.INSTANCE));
+                  ActionStep.of(
+                          ActionType.MARK_UNCONFIRMED,
+                          done -> ActionTarget.of(TargetKind.RESPONSE_REQUEST, requestId),
+                          store,
+                          UnconfirmedTransitions.INSTANCE)
+                      .withPayload(
+                          Map.of(
+                              "responseRequestId",
+                              requestId.toString(),
+                              "kind",
+                              request.getKind().name(),
+                              "requestedBySide",
+                              request.getRequestedBySide().name()))));
       return true;
     } catch (UnconfirmedSkipped skipped) {
       log.debug("미확인 건너뜀: request={}, reason={}", requestId, skipped.reason());
