@@ -54,7 +54,22 @@ public final class SmsHoldCommand {
     return run(args, System.out, System.err);
   }
 
+  /**
+   * 운영 입구. 인자는 명령 <b>하나만</b> 받는다. {@code --spring.datasource.url=…}·{@code
+   * --spring.config.location=…} 같은 인자가 섞이면 다른 DB의 보류를 다루고도 0으로 끝나 운영자가 운영 보류를 다룬 줄 알게 되므로, DB에 붙기
+   * 전에 종료 2로 거절한다(#652와 같은 규칙). DB는 앱과 같은 설정(prod는 SSM)에서만 읽는다.
+   */
   static int run(String[] args, PrintStream out, PrintStream err) {
+    if (args.length != 1) {
+      err.println(
+          "인자는 명령 하나만 받아요: " + STATUS + ", " + START + ", " + RELEASE + "=<보류 ID> (다른 인자 없이)");
+      return 2;
+    }
+    return compute(args, new String[0], out, err);
+  }
+
+  /** 시험만 DB 연결 인자를 더한다({@code extraArgs}). 운영 입구({@link #run})는 늘 빈 배열이다. */
+  static int compute(String[] args, String[] extraArgs, PrintStream out, PrintStream err) {
     List<String> commands = Arrays.stream(args).filter(a -> a.startsWith(PREFIX)).toList();
     // 아는 명령 정확히 하나만. 잘못 친 이름(--sms-hold-stat)·띄어 쓴 해제(--sms-hold-release <ID>)·섞인 모르는 인자는 DB에 붙기 전에
     // 멈춘다
@@ -75,7 +90,7 @@ public final class SmsHoldCommand {
         return 2;
       }
     }
-    String[] springArgs = Arrays.stream(args).filter(a -> a != command).toArray(String[]::new);
+    String[] springArgs = extraArgs;
     try (ConfigurableApplicationContext context =
         new SpringApplicationBuilder(Db.class)
             .web(WebApplicationType.NONE)

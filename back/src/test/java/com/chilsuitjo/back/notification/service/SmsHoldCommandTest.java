@@ -44,9 +44,9 @@ class SmsHoldCommandTest {
     } catch (java.sql.SQLException e) {
       throw new IllegalStateException(e);
     }
-    return SmsHoldCommand.run(
+    return SmsHoldCommand.compute(
+        new String[] {command},
         new String[] {
-          command,
           "--spring.datasource.url=" + db.getJdbcUrl(),
           "--spring.datasource.username=" + db.getUsername(),
           "--spring.datasource.password=" + db.getPassword()
@@ -103,7 +103,13 @@ class SmsHoldCommandTest {
             new String[] {"--sms-hold-stat"},
             new String[] {SmsHoldCommand.RELEASE, UUID.randomUUID().toString()},
             new String[] {SmsHoldCommand.START, "--sms-hold-foo"},
-            new String[] {"--sms-hold-releasex=" + UUID.randomUUID()})) {
+            new String[] {"--sms-hold-releasex=" + UUID.randomUUID()},
+            // 명령 밖 인자: 다른 DB·설정을 가리키면 운영 보류를 다룬 줄 알게 된다
+            new String[] {
+              SmsHoldCommand.STATUS, "--spring.datasource.url=jdbc:postgresql://x/other"
+            },
+            new String[] {SmsHoldCommand.START, "--spring.config.location=/tmp/x.yml"},
+            new String[] {})) {
       assertThat(
               SmsHoldCommand.run(
                   args,
@@ -128,9 +134,9 @@ class SmsHoldCommandTest {
   void DB에_닿지_못하면_실패로_끝나고_보류는_그대로다() {
     run(SmsHoldCommand.START);
     int code =
-        SmsHoldCommand.run(
+        SmsHoldCommand.compute(
+            new String[] {SmsHoldCommand.RELEASE + "=" + UUID.randomUUID()},
             new String[] {
-              SmsHoldCommand.RELEASE + "=" + UUID.randomUUID(),
               "--spring.datasource.url=jdbc:postgresql://127.0.0.1:1/none",
               "--spring.datasource.hikari.initialization-fail-timeout=1"
             },

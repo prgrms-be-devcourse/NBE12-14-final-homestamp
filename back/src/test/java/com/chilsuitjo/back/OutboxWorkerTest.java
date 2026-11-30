@@ -218,7 +218,8 @@ class OutboxWorkerTest {
       assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
       assertThat(gateway.sentBatchIds()).isEmpty();
 
-      jdbc.update("UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
+      jdbc.update(
+          "UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
       worker.runOnce();
 
       assertThat(notice(noticeId).get("status")).isEqualTo("SENT");
@@ -517,7 +518,8 @@ class OutboxWorkerTest {
         .isTrue();
 
     // 설정을 고치고 운영자가 보류를 푼 뒤 업체가 한 번 닿지 못해도(RETRY) 3일이 지난 줄이라고 바로 최종 실패가 되지 않는다
-    jdbc.update("UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
+    jdbc.update(
+        "UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
     gateway.respondWith(SmsSendResult.Outcome.RETRY);
     jdbc.update(
         "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP WHERE dedupe_key = ?",
