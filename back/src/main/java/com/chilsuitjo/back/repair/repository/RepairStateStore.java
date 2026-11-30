@@ -268,10 +268,28 @@ public class RepairStateStore {
     if (room.mySharingStoppedApplies()) {
       return SituationOpening.SHARING_STOPPED;
     }
-    if (sharingCutoff(room) != null || !canOpen(room, roomRecordId, RequestKind.SITUATION_CHECK)) {
+    // 상대가 탈퇴했으면 답할 사람이 없어 요청이 생기지 않는다(#590). 켜 두면 답 없는 "확인 기다림"이 남아 막는다(#569)
+    if (sharingCutoff(room) != null
+        || room.counterpart().withdrawn()
+        || !canOpen(room, roomRecordId, RequestKind.SITUATION_CHECK)) {
       return SituationOpening.BLOCKED;
     }
     return SituationOpening.OPEN;
+  }
+
+  /**
+   * 이 측이 지금 진행 상황을 물을 수 있나(06 REP-6b, #569). 호실 단계({@link #canOpen}) 위에 D 공통 판단({@code
+   * WaitService.canAsk}: 양쪽 공유 중단 제한·받을 자리)을 더한다. [진행 상황 묻기]는 남기는 사실이 없는 순수한 물음이라, 물을 수 없으면 행동 자체를
+   * 막고 버튼도 뺀다(#314 B 답 3번). 상대가 연결되지 않았거나(초대만·없음) 탈퇴했으면 답할 사람이 없어 묻지 않는다. 상세의 버튼과 실제 묻기가 같은 판단을
+   * 쓴다(06 4-0).
+   */
+  public boolean canAskProgress(RepairCase row, PartySide side) {
+    if (side == null) {
+      return false;
+    }
+    UUID roomRecordId = row.getRoomRecordId();
+    return canOpen(parties.read(roomRecordId, side), roomRecordId, RequestKind.PROGRESS_CHECK)
+        && waits.canAsk(roomRecordId, RequestKind.PROGRESS_CHECK, side);
   }
 
   /**
@@ -648,13 +666,19 @@ public class RepairStateStore {
       row(command).changeProgress(next.status(), next.closedBy());
       PartySide side = command.actor().side();
       switch (command.type()) {
-        case REQUEST_CLOSE ->
+        case REQUEST_CLOSE -> {
+          // 상대가 공유를 그만둔 동안에는 "종료 요청됨"(종료 확인 대기)으로 남기고 확인 요청만 열지 않는다(#314 (iii), B 답 2번, #569).
+          // 상대가 다시 공유하면 03 1-4 "그 판에 요청이 없었으면 만든다"로 열린다. 상대 탈퇴는 open이 거른다(#590).
+          // 상대가 없거나 초대만 했으면 지금처럼 열어 두어, 초대 때 InviteRequestLinker가 통지를 붙인다(#558)
+          if (!parties.read(command.roomRecordId(), side).counterpartSharingStoppedApplies()) {
             waits.open(
                 new OpenRequestCommand(
                     command.roomRecordId(),
                     RequestKind.CLOSE_CONFIRM,
                     closeRequest(command),
                     side));
+          }
+        }
         case CONFIRM_CLOSE -> {
           waits.answered(closeRequest(command), RequestKind.CLOSE_CONFIRM, side);
           // 처리 완료(양측 확인)가 되면 내용의 확인 전 고친 내용과 그 확인 요청을 닫는다(06 REP-7l). 지불 고친 내용은 그대로다
@@ -776,9 +800,17 @@ public class RepairStateStore {
 
   private final class AskingProgress implements StateStore<RepairState> {
 
+    /**
+     * 물을 수 있는지는 행동하는 측 기준이라 이때 채운다({@link #canAskProgress}). 같은 키로 다시 온 요청은 측을 모르는 채 지나므로 채우지 않는다.
+     */
     @Override
     public RepairState load(ActionCommand command) {
-      return RepairStateStore.this.load(command);
+      RepairState state = RepairStateStore.this.load(command);
+      PartySide side = command.actor().side();
+      if (side == null) {
+        return state;
+      }
+      return state.withCanOpenProgressCheck(canAskProgress(row(command), side));
     }
 
     /**
