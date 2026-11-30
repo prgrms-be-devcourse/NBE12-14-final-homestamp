@@ -343,6 +343,21 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 업체_접점에서_운영_문자_범위_밖으로_막히면_센_세_키를_모두_되돌리고_취소한다() {
+    String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(count(recipientKey, day)).isZero();
+    assertThat(count("sms-member:" + sender, day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+    assertThat(outbox(notice)).containsEntry("status", "CANCELLED");
+    assertThat(notice(notice)).containsEntry("status", "CANCELLED");
+  }
+
+  @Test
   void 업체가_우리_설정_탓으로_받지_않으면_센_세_키를_모두_되돌린다() {
     // #623 A 답: 설정 오류(HELD)는 인증·권한 단계 거절이라 접수되지 않았다. 세면 설정을 고칠 때까지 한도가 바닥난다
     String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);

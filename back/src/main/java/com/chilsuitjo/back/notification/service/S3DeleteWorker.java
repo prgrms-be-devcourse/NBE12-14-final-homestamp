@@ -1,0 +1,155 @@
+package com.chilsuitjo.back.notification.service;
+
+import com.chilsuitjo.back.notification.service.S3DeleteOutbox.DueDelete;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 사진 파일 삭제 작업자(06 PHO-5b, {@link S3DeleteOutbox}). 한 번 돌 때:
+ *
+ * <ol>
+ *   <li>한 트랜잭션: 시각이 된 줄 하나를 잠가 꺼내고({@code SKIP LOCKED}) 지우는 중으로 적어 커밋한다
+ *   <li>트랜잭션 밖: 줄마다 원본·썸네일을 지운다({@link ErasedPhotoFiles})
+ *   <li>새 트랜잭션: 다 지웠으면 끝남, 실패했으면 대기로 되돌려 다음 시각을 정한다. {@code batch-size}만큼 되풀이한다
+ * </ol>
+ *
+ * <p>다시 시도 간격은 {@code app.photo-erase.worker.retry}에서 두 배씩 늘려 {@code retry-max}에서 멈춘다(제안값, #554).
+ * 포기하지 않는다. 3단계 전에 앱이 멈추거나 DB가 실패하면 줄은 지우는 중으로 남고 {@code app.outbox.recovery.stale-after} 뒤 다시 꺼내
+ * 다시 지운다. 로그에는 줄 ID와 오류 종류만 남긴다(키에는 호실 ID가 있다).
+ *
+ * <p>사진 저장소 구현이 없으면(사진 버킷이 없는 local·test) 아무것도 하지 않는다. 켜는 것은 {@link S3DeletePoller}의 설정이다.
+ */
+@Service
+public class S3DeleteWorker {
+
+  private static final Logger log = LoggerFactory.getLogger(S3DeleteWorker.class);
+
+  private final S3DeleteOutbox deletes;
+  private final ObjectProvider<ErasedPhotoFiles> files;
+  private final TransactionTemplate transaction;
+  private final Clock clock;
+  private final int batchSize;
+  private final Duration retry;
+  private final Duration retryMax;
+
+  S3DeleteWorker(
+      S3DeleteOutbox deletes,
+      ObjectProvider<ErasedPhotoFiles> files,
+      PlatformTransactionManager transactionManager,
+      Clock clock,
+      @Value("${app.photo-erase.worker.batch-size:50}") int batchSize,
+      @Value("${app.photo-erase.worker.retry:1m}") Duration retry,
+      @Value("${app.photo-erase.worker.retry-max:1h}") Duration retryMax) {
+    if (batchSize < 1) {
+      throw new IllegalArgumentException("app.photo-erase.worker.batch-size는 1 이상이어야 해요");
+    }
+    if (retry == null || retry.compareTo(Duration.ofSeconds(1)) < 0) {
+      throw new IllegalArgumentException("app.photo-erase.worker.retry는 1초 이상이어야 해요");
+    }
+    if (retryMax == null || retryMax.compareTo(retry) < 0) {
+      throw new IllegalArgumentException("app.photo-erase.worker.retry-max는 retry 이상이어야 해요");
+    }
+    this.deletes = deletes;
+    this.files = files;
+    this.transaction = new TransactionTemplate(transactionManager);
+    this.clock = clock;
+    this.batchSize = batchSize;
+    this.retry = retry;
+    this.retryMax = retryMax;
+  }
+
+  /** 결과 수. */
+  public record Result(int deleted, int retried) {}
+
+  /** 한 번 돈다. 사진 저장소 구현이 없으면 아무것도 하지 않는다. */
+  public Result runOnce() {
+    ErasedPhotoFiles store = files.getIfAvailable();
+    if (store == null) {
+      return new Result(0, 0);
+    }
+    return runOnce(store, clock::instant);
+  }
+
+  /**
+   * 한 줄씩 꺼내 지운다. 줄마다 시각을 새로 읽고 꺼냄·끝냄을 따로 커밋해서, 한 줄이 지우는 중으로 머무는 시간은 그 줄의 S3 호출 두 번뿐이다(배치 전체가 {@code
+   * stale-after}를 넘겨 다른 작업자가 같은 줄을 다시 가져가지 않게).
+   *
+   * <p>S3 삭제가 실패하면 그 줄을 다시 시도로 돌리고 이번 판을 멈춘다. 저장소 장애(응답 없음·권한 회수)면 줄마다 제한 시간을 기다려 같은 스케줄러를 쓰는
+   * 문자·재통지·미확인 타이머를 오래 막기 때문이다(#622 C·B 리뷰). 한 사진만의 오류였다면 남은 줄은 다음 판에 이어 간다. 지울 키를 몰라 {@code
+   * FAILED}로 둔 줄은 그 줄만의 일이라 이어 간다({@link S3DeleteOutbox#lockDue}).
+   */
+  Result runOnce(ErasedPhotoFiles store, Supplier<Instant> now) {
+    int deleted = 0;
+    int retried = 0;
+    for (int i = 0; i < batchSize; i++) {
+      Instant takenAt = now.get();
+      Optional<DueDelete> next =
+          transaction.execute(status ->
+              deletes.lockDue(takenAt, 1).stream()
+                  .map(due -> deletes.claim(due, takenAt))
+                  .flatMap(Optional::stream)
+                  .findFirst());
+      if (next == null || next.isEmpty()) {
+        break;
+      }
+      DueDelete due = next.get();
+      try {
+        if (erase(store, due, now)) {
+          deleted++;
+        } else {
+          retried++;
+          break;
+        }
+      } catch (RuntimeException e) {
+        // 끝냄·다시 시도를 적지 못했다(DB). 줄은 지우는 중으로 남아 stale-after 뒤 다시 지운다. 다음 줄은 이어 간다
+        log.error(
+            "사진 파일 삭제 줄의 결과를 적지 못함(지우는 중으로 남음): outbox={}, error={}",
+            due.deleteId(),
+            e.getClass().getSimpleName());
+      }
+    }
+    return new Result(deleted, retried);
+  }
+
+  /** 두 키를 지우고 결과를 적는다. 다 지웠으면 참, 다시 시도로 돌렸으면 거짓. */
+  private boolean erase(ErasedPhotoFiles store, DueDelete due, Supplier<Instant> now) {
+    try {
+      store.delete(due.originalKey(), due.thumbKey());
+    } catch (RuntimeException e) {
+      Instant nextAt = now.get().plus(delay(due.attempts()));
+      Boolean kept = transaction.execute(status -> deletes.retryLater(due, nextAt));
+      log.warn(
+          "사진 파일을 지우지 못해 다시 시도함: outbox={}, attempts={}, error={}, kept={}",
+          due.deleteId(),
+          due.attempts(),
+          e.getClass().getSimpleName(),
+          kept);
+      return false;
+    }
+    Boolean done = transaction.execute(status -> deletes.markDone(due));
+    if (!Boolean.TRUE.equals(done)) {
+      // 다른 작업자가 오래된 줄로 보고 다시 가져갔다. 그쪽이 다시 지우고 끝낸다
+      log.warn("사진 파일은 지웠지만 줄이 바뀌어 끝냄을 적지 않음: outbox={}", due.deleteId());
+    }
+    return true;
+  }
+
+  /** 이번까지 시도한 횟수로 정한 다음 간격: retry × 2^(시도−1), retry-max에서 멈춘다. */
+  Duration delay(int attempts) {
+    Duration next = retry;
+    for (int i = 1; i < attempts && next.compareTo(retryMax) < 0; i++) {
+      next = next.multipliedBy(2);
+    }
+    return next.compareTo(retryMax) > 0 ? retryMax : next;
+  }
+}

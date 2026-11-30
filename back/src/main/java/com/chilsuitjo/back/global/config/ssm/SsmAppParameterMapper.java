@@ -50,7 +50,9 @@ final class SsmAppParameterMapper {
       Map.ofEntries(
           Map.entry("app.sms.solapi.api-key", "SecureString"),
           Map.entry("app.sms.solapi.api-secret", "SecureString"),
-          Map.entry("app.sms.solapi.sender", "SecureString"));
+          Map.entry("app.sms.solapi.sender", "SecureString"),
+          // 운영 문자 허용 목록(#588, team-only): 번호 원문이 아니라 번호 HMAC을 쉼표로 나눈 값
+          Map.entry("app.sms.solapi.allowlist", "SecureString"));
 
   private static final Set<String> VERIFICATION_KEYS =
       Set.of("app.keys.verify-code", "app.keys.verify-ticket", "app.keys.phone-hmac");
