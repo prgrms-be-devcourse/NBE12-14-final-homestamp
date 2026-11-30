@@ -42,7 +42,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class RoomEndApiTest {
 
-  private static final String REGION = "9799999902";
+  /** 시·도 이름이 "종료시"라 앞 두 자리를 따로 쓴다. 앞 두 자리가 같은 테스트 지역은 시·도 이름이 같아야 한다(RegionApiTest). */
+  private static final String REGION = "9699999902";
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -295,21 +296,41 @@ class RoomEndApiTest {
   }
 
   @Test
-  void 세입자_자리가_거절_탈퇴이면_INVALID_STATE다() throws Exception {
-    // 거절은 03 1-1의 혼자 진행 이유가 아니고, 탈퇴는 KEEP-4 접근 차단 전이라 열지 않는다
-    for (String seatStatus : new String[] {"REJECTED", "WITHDRAWN"}) {
-      UUID room = room("LIVING");
-      seat(room, "TENANT", null, seatStatus);
-      seat(room, "LANDLORD", landlord, "CONNECTED");
+  void 세입자_자리가_거절이면_INVALID_STATE다() throws Exception {
+    // 거절은 03 1-1의 혼자 진행 이유가 아니라 열지 않는다(거절을 이유로 여는 것은 #478)
+    UUID room = room("LIVING");
+    seat(room, "TENANT", null, "REJECTED");
+    seat(room, "LANDLORD", landlord, "CONNECTED");
 
-      moveOut(room, landlord, key())
-          .andExpect(status().isConflict())
-          .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
+    moveOut(room, landlord, key())
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
-      assertThat(actions(room)).as(seatStatus).isEmpty();
-      assertThat(roomRow(room).get("status")).isEqualTo("LIVING");
-      assertThat(jdbc.queryForObject(countEndRequests(), Integer.class, room)).isZero();
-    }
+    assertThat(actions(room)).isEmpty();
+    assertThat(roomRow(room).get("status")).isEqualTo("LIVING");
+    assertThat(jdbc.queryForObject(countEndRequests(), Integer.class, room)).isZero();
+  }
+
+  @Test
+  void 세입자가_탈퇴했으면_집주인_측도_바로_거주_종료이고_탈퇴를_이유로_남긴다() throws Exception {
+    // 03 6-4 "남은 사람은 혼자 진행(③ 상대 탈퇴)", "탈퇴를 거주 종료로 보지 않는다": 탈퇴만으로 끝나지 않고 집주인이 [이사함]을 눌러야 끝난다.
+    // 세입자의 동의·확인(CONFIRM_END)으로 남지 않고, 집주인이 혼자 남긴 거주 종료다(#432 (가))
+    UUID room = room("LIVING");
+    seat(room, "TENANT", null, "WITHDRAWN");
+    seat(room, "LANDLORD", landlord, "CONNECTED");
+    assertThat(roomRow(room).get("status")).isEqualTo("LIVING");
+
+    moveOut(room, landlord, key())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("ENDED"))
+        .andExpect(jsonPath("$.endRequested").value(false));
+
+    List<Map<String, Object>> actions = actions(room);
+    assertThat(actions).extracting(a -> a.get("type")).containsExactly("MOVE_OUT");
+    assertThat(actions.getFirst().get("actor_side")).isEqualTo("LANDLORD");
+    assertThat(actions.getFirst().get("solo_reason")).isEqualTo("COUNTERPART_WITHDRAWN");
+    assertThat(roomRow(room).get("status")).isEqualTo("ENDED");
+    assertThat(jdbc.queryForObject(countEndRequests(), Integer.class, room)).isZero();
   }
 
   // ---- 세입자 측 답 ----

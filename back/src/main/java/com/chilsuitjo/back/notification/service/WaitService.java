@@ -90,8 +90,8 @@ public interface WaitService {
 
   /**
    * 호실의 요청 중 이 종류들을 이유에 맞게 모두 닫고 닫은 개수를 돌려준다. 지금 받는 이유는 상대 탈퇴(열린 요청 모두, 양방향, 모든 종류)와 거주 종료(하자 확인·진행
-   * 상황 묻기·상황 변화 확인은 열린 것, 종료 확인은 기다림만)이고, 공유 중단·정산 완료는 #113에서 범위를 정하기 전이라 {@code
-   * UnsupportedOperationException}이다({@code CloseAllScope}).
+   * 상황 묻기·상황 변화 확인은 열린 것, 종료 확인은 기다림만), 정산 완료(열린 요청 모두, 모든 종류, 06 SET-5f)이고, 공유 중단은 #113에서 범위를 정하기
+   * 전이라 {@code UnsupportedOperationException}이다({@code CloseAllScope}).
    */
   int closeAll(UUID roomRecordId, ClosedReason reason, Set<RequestKind> kinds);
 
@@ -107,6 +107,23 @@ public interface WaitService {
    * </ul>
    */
   int closeAll(UUID roomRecordId, ClosedReason reason, Set<RequestKind> kinds, Instant at);
+
+  /**
+   * 호실에서 {@code requestedBySide}가 요청한 열린 요청(기다림·미확인)을 모든 종류 닫고 닫은 개수를 돌려준다. 한 방향 닫기라 반대 측이 요청한 것과
+   * 이미 답했거나 닫힌 요청, 통지·전달·열람 사실은 그대로다. 지금 받는 이유는 초대 거절({@code INVITE_REJECTED}, #392)뿐이고 그 밖은 {@code
+   * IllegalArgumentException}이다.
+   *
+   * <ul>
+   *   <li>초대 거절({@code REJECT_INVITE})을 저장하는 room의 {@code save} 안, 호실을 잠근 트랜잭션에서 부른다({@code
+   *       MANDATORY}). 닫힌 시각은 그 행동 시각({@code ActionRequestContext.at()})이다. 거절이 되돌아가면 닫기도 함께 되돌아간다
+   *   <li>{@code requestedBySide}는 초대한 측(거절한 자리의 반대 측)이다
+   *   <li>이 함수는 응답 요청만 닫는다. 확인 전 고친 내용 행({@code correction_request})은 같은 {@code save}에서 correction의
+   *       {@code CorrectionCloser.closeAllInRoom(호실, INVITE_REJECTED)}이 닫는다. 빠지면 고친 내용이 기다림으로 남아,
+   *       다시 연결된 뒤 같은 칸을 고칠 수 없다(기다림 부분 UNIQUE)
+   *   <li>같은 거절을 같은 키로 다시 보내면 pipeline이 저장을 다시 하지 않는다. 다시 불려도 이미 닫힌 요청은 세지 않아 0이다
+   * </ul>
+   */
+  int closeRequestedBy(UUID roomRecordId, PartySide requestedBySide, ClosedReason reason);
 
   /**
    * 지금 호실 단계에서 이 종류의 요청을 열 수 있나(03 K "거주 종료 뒤", decisions 2026-11-18 다시 공유 규칙). 도메인 {@code load}가

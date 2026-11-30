@@ -171,6 +171,9 @@ public class FakePhotoService implements PhotoService {
           roomPhotos(roomRecordId, target).stream()
               .filter(photo -> photo.releasedAt() != null && !photo.card().hiddenOnLink())
               .map(Stored::card)
+              .sorted(
+                  Comparator.comparing(
+                      card -> card.erased() == null && card.markedWrongAt() != null))
               .map(card ->
                   new LinkPhoto(
                       card.id(),
@@ -179,7 +182,8 @@ public class FakePhotoService implements PhotoService {
                       card.erased() == null ? fakeUrl(card.id(), "thumb", expiresAt) : null,
                       card.erased() == null ? fakeUrl(card.id(), "original", expiresAt) : null,
                       card.erased() == null ? expiresAt : null,
-                      card.erased()))
+                      card.erased(),
+                      card.erased() == null ? card.markedWrongAt() : null))
               .toList();
       result.put(target, links);
     }

@@ -73,6 +73,14 @@ app:
   # 거주 종료 뒤 정산 자동 마감까지(06 0-1 settlement.autoclose-after). 거주 종료 때 room_record.autoclose_due_at으로 저장한다
   settlement:
     autoclose-after: 90d
+  # 정산 완료 뒤 삭제까지(06 0-1 retention.after-settled 1y). 정산 완료 때 room_record.delete_due_at으로 저장한다
+  retention:
+    after-settled: 365d
+  # [아직 안 끝났어요] 뒤 정산 끝내기 다시 요청 간격(06 0-1 settle.finish.reask.interval)
+  settle:
+    finish:
+      reask:
+        interval: 7d
   # 기다림 기한(06 0-1). 기한은 생길 때 시각으로 저장해서 값을 바꿔도 이미 정한 기한은 그대로다
   wait:
     renotify: 48h
@@ -89,7 +97,8 @@ app:
     # 전달 결과 조회 일정: 보내고 첫 조회, 보내고 두 번째 조회, 그 뒤 조회 간격(06 0-1)
     poll: 1m,5m,15m
     # 전달 결과 조회 작업자(04 4-2). 기본은 꺼 둔다(실제 문자 업체 연동 전 가짜 발송기로 뜻하지 않게 돌지 않게).
-    # 서비스를 열 때는 꼭 켠다(예: 환경 변수 APP_DELIVERY_POLLER_ENABLED=true). 꺼져 있으면 보낸 문자가 전달됨으로 바뀌지 않고 켜질 때 경고가 남는다
+    # 서비스를 열 때는 꼭 켠다. 운영 값은 아래 prod 구역에서 바꿔 새 이미지로 배포한다(배포 스크립트는 프로필·시간대 말고 환경 변수를 넘기지 않고,
+    # SSM은 이 키를 받지 않는다. 04 6장). 꺼져 있으면 보낸 문자가 전달됨으로 바뀌지 않고 켜질 때 경고가 남는다
     poller:
       # 초기 제안값(#124 리뷰). 실제 업체 연동 때 업체 호출부터 DB 결과 저장까지 포함해 다시 검증한다. 실제 SMS 조회 클라이언트의 타임아웃은 이 값보다 짧아야 한다(04 4-2).
       protect-for: 2m
@@ -145,6 +154,18 @@ terms:
 sms:
   daily:
     total: 40
+    # 한 번호가 하루에 받는 문자(06 0-1). 아웃박스 문자만 센다(인증 문자는 total만)
+    recipient: 5
+    # 한 계정이 하루에 보내는 문자(06 0-1). 사람이 한 행동이 만든 문자만 센다(서버 재통지·안내는 빼고, 03 K "한도")
+    member: 20
+    # 인증 문자 몫(06 0-1). 아웃박스 문자는 total에서 이만큼 뺀 데까지만 쓴다(인증 문자는 total까지). 0 이상 total 미만
+    verify-reserve: 10
+
+# 문자를 보내지 않는 밤 시간(06 0-1 notice.quiet-hours, app.zone 기준). 인증 문자는 예외
+notice:
+  quiet-hours:
+    start: "21:00"
+    end: "08:00"
 
 # 대상별 사진 한도(06 0-1). 이름은 06 표와 같다. 정산 항목 한도는 그 기능을 만들 때 더한다
 photo:
@@ -214,6 +235,12 @@ app:
   # 문자는 보내지 않고 정해 둔 결과를 돌려준다(가짜, SmsMode). prod가 함께 켜지면 쓰지 않는다
   sms:
     mode: fake
+    # 솔라피 시간 제한(NOTI-11, mode=solapi일 때만 씀). 연결 2초 안에 못 하면 보내지 않은 것(다시 시도). 응답 3초는 요청 전체 제한이라
+    # 연결 시간을 포함하고, 지나면 받았는지 모르는 것(다시 보내지 않음). 그래서 인증 문자는 늦어도 3초 남짓에 끝난다(06 ACC-1j 5초 안).
+    # 주소·키·발신번호는 여기 두지 않는다(prod는 아래, 키는 SSM)
+    solapi:
+      connect-timeout: 2s
+      response-timeout: 3s
   # Vite 개발 서버
   origin: http://localhost:5173
 
@@ -224,9 +251,16 @@ spring:
   config:
     activate:
       on-profile: prod
+# 운영 문자 스위치는 여기 한 곳에서 정한다: app.sms.mode, app.outbox.worker.enabled, app.delivery.poller.enabled, app.wait.renotify-worker.enabled(재통지 작업자).
+# SSM은 이 키들을 받지 않고(SsmAppParameterMapper가 무시) 배포 스크립트도 환경 변수로 넘기지 않으므로, 바꾸려면 이 파일을 고친 새 이미지로
+# 다시 배포한다(실행 중 바뀌지 않음). 솔라피 비밀값만 SSM이다
 app:
   sms:
     mode: disabled
+    # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM
+    # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
+    solapi:
+      base-url: https://api.solapi.com
 
 ---
 # local 전용: 가짜 인증 문자의 인증번호를 로그에 남겨 화면에서 가입을 이어 간다(#248). test·prod가 함께 켜지면 남기지 않는다.

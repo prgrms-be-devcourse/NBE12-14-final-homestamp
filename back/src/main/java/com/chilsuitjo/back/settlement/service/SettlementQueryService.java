@@ -18,16 +18,22 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.proposal.dto.ProposalBrief;
+import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.entity.Settlement;
 import com.chilsuitjo.back.settlement.entity.SettlementTransfer;
 import com.chilsuitjo.back.settlement.entity.SettlementTransferVersion;
 import com.chilsuitjo.back.settlement.repository.SettlementRepository;
+import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferVersionRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.SettlementState;
+import com.chilsuitjo.back.settlement.rule.SettlementTransitions;
 import com.chilsuitjo.back.settlement.rule.TransferDirection;
 import com.chilsuitjo.back.settlement.rule.TransferTransitions;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -56,7 +62,11 @@ public class SettlementQueryService {
   private final CounterpartReader parties;
   private final WaitQuery waits;
   private final CorrectionReader correctionReader;
+  private final SettlementStateStore settlementStore;
+  private final SettlementTransitions rules;
+  private final Clock clock;
   private final ActionReader actions;
+  private final ProposalService proposals;
 
   /**
    * 정산 화면(06 4-8 {@code GET /api/settlements/{id}}). 없는 정산·당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a).
@@ -110,18 +120,87 @@ public class SettlementQueryService {
     if (gate.rejection(ActionType.RECORD_TRANSFER).isEmpty()) {
       actions.add("transfers");
     }
+    SettlementDetail.Deposit deposit = depositOf(row, gate, cutoff);
+    // 보증금 적기는 답 기다리는 금액이 없거나 내가 적은 금액일 때([바꾸기])만. 상대가 적은 금액이 기다리면 INVALID_STATE(역제안 없음)
+    boolean depositOpen =
+        row.getCurrentDepositProposalId() == null
+            || (deposit.waiting() != null && deposit.waiting().proposedBySide() == viewer);
+    if (depositOpen && gate.rejection(ActionType.PROPOSE).isEmpty()) {
+      actions.add("deposit-proposals");
+    }
+    // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions
+    SettlementState state = settlementStore.current(row, viewer);
+    if (gate.rejection(ActionType.PROPOSE_FINISH).isEmpty()
+        && rules.proposeBlocked(state, viewer, clock.instant()) == null) {
+      actions.add("finish");
+    }
+    if (gate.rejection(ActionType.CONFIRM_FINISH).isEmpty()
+        && SettlementTransitions.canAnswer(state, viewer)) {
+      actions.add("finish-confirm");
+      actions.add("finish-not-yet");
+    }
+    if (gate.rejection(ActionType.FINISH_ALONE).isEmpty()
+        && SettlementTransitions.aloneBlocked(state, viewer) == null) {
+      actions.add("finish-alone");
+    }
     return new SettlementDetail(
         row.getId(),
         row.getRoomRecordId(),
         viewer,
         row.getDepositStatus(),
+        deposit,
         row.getSnapshotNo(),
         row.getCreatedAt(),
+        state.settled(),
+        state.finishRequestedBy(),
         unanswered,
         List.copyOf(views),
         confirmedTotal(views, TransferDirection.REFUND),
         confirmedTotal(views, TransferDirection.EXTRA),
         List.copyOf(actions));
+  }
+
+  /**
+   * 보증금 칸(SET-1). 금액은 head가 가리키는 안에서 읽는다({@code settlement → proposal}). 공유를 그만둔 뒤에는 그 시각 뒤에 상대가 적은
+   * 금액을 보이지 않는다(불변식 18). 그 시각 뒤의 상대 답으로 바뀐 상태·합의를 그 시각으로 되돌리지는 않는다(보증금 상태 칸과 같은 한계).
+   */
+  private SettlementDetail.Deposit depositOf(Settlement row, RoomGate gate, Instant cutoff) {
+    PartySide viewer = gate.side();
+    Long agreed =
+        row.getAgreedDepositProposalId() == null
+            ? null
+            : proposals
+                .brief(row.getRoomRecordId(), row.getAgreedDepositProposalId())
+                .map(ProposalBrief::total)
+                .orElseThrow(() ->
+                    new IllegalStateException(
+                        "합의한 보증금 안이 없어요: " + row.getAgreedDepositProposalId()));
+    SettlementDetail.DepositWaiting waiting = null;
+    if (row.getCurrentDepositProposalId() != null) {
+      ProposalBrief brief =
+          proposals
+              .brief(row.getRoomRecordId(), row.getCurrentDepositProposalId())
+              .orElseThrow(() ->
+                  new IllegalStateException(
+                      "기다리는 보증금 안이 없어요: " + row.getCurrentDepositProposalId()));
+      boolean shown =
+          brief.proposedBy() == viewer || cutoff == null || !brief.createdAt().isAfter(cutoff);
+      if (shown) {
+        List<String> answers = new ArrayList<>();
+        if (brief.proposedBy() != viewer && gate.rejection(ActionType.AGREE).isEmpty()) {
+          answers.add("agree");
+          answers.add("dispute");
+        }
+        waiting =
+            new SettlementDetail.DepositWaiting(
+                brief.id(),
+                brief.total(),
+                brief.proposedBy(),
+                brief.createdAt(),
+                List.copyOf(answers));
+      }
+    }
+    return new SettlementDetail.Deposit(agreed, waiting);
   }
 
   private SettlementDetail.Transfer view(

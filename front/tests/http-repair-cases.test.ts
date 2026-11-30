@@ -308,7 +308,10 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     uploadedBy: "TENANT",
     sortOrder: 0,
     createdAt: "2026-11-25T16:30:00Z",
+    hiddenOnLink: false,
+    markedWrongAt: null,
     erased: null,
+    availableActions: [],
     ...patch,
   })
 

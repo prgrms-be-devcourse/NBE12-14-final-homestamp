@@ -1,6 +1,8 @@
 package com.chilsuitjo.back.notification.service;
 
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,12 +22,25 @@ import org.springframework.stereotype.Component;
     matchIfMissing = true)
 public class InAppNotificationCleanupPoller {
 
+  private static final Logger log = LoggerFactory.getLogger(InAppNotificationCleanupPoller.class);
+
   private final InAppNotificationCleanup cleanup;
+  private final SmsQuotaCleanup smsQuota;
 
   @Scheduled(
       initialDelayString = "${app.notification.cleanup.initial-delay-ms:60000}",
       fixedDelayString = "${app.notification.cleanup.interval-ms:3600000}")
   void purge() {
-    cleanup.purgeExpired();
+    // 서로 따로: 한쪽이 실패해도 다른 정리는 돈다
+    try {
+      cleanup.purgeExpired();
+    } catch (RuntimeException e) {
+      log.error("서비스 안 알림 정리 실패: error={}", e.getClass().getName());
+    }
+    try {
+      smsQuota.purge();
+    } catch (RuntimeException e) {
+      log.error("지난 문자 한도 줄 정리 실패: error={}", e.getClass().getName());
+    }
   }
 }
