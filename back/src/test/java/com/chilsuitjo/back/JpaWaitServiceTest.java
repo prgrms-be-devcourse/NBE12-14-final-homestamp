@@ -712,6 +712,14 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     // 상대 미확인으로 바꾸지 않는다(NOTI-6a)
     assertThat(requests.findById(request.requestId()).orElseThrow().getStatus())
         .isEqualTo(RequestStatus.WAITING);
+    // 운영 원인(확인됐든 아니든)의 실패는 근거가 아니다(#588). 요청은 기다림 그대로
+    for (String cause : java.util.List.of("OPERATIONAL", "OPERATIONAL_SUSPECTED")) {
+      jdbc.update("UPDATE state.notice SET failure_cause = ? WHERE id = ?", cause, resent);
+      entityManager.clear();
+      assertThat(waits.canGoSolo(query).allowed()).as(cause).isFalse();
+    }
+    jdbc.update("UPDATE state.notice SET failure_cause = NULL WHERE id = ?", resent);
+    entityManager.clear();
     // 요청하지 않은 측에는 열리지 않는다
     assertThat(
             waits

@@ -35,11 +35,12 @@ import org.springframework.stereotype.Component;
  *       결과가 없어 고치지 않으면 다시 시도 기한(3일)이 지나 결국 실패가 된다(A에 전달한 미정)
  * </ul>
  *
- * <p>결과 조회: 메시지 ID가 있는 문자만 업체에 묻는다. 4000이면 {@code DELIVERED}, 3000을 뺀 3xxx면 원인과 상관없이 {@code
- * FAILED}(보내지 못한 사실, 받는 사람 탓이 아닌 코드는 error 로그), 공식 표의 발송불가 2xxx({@link #PLATFORM_REJECTED_CODES})도
- * {@code FAILED}, 2000(발송대기: 잔액·한도로 보류)·3000·표에 없는 2xxx·1xxx와 찾지 못한 것과 메시지 ID가 없는 것은 {@code
- * NONE}(04 4-2, {@link DeliveryOutcome}). 업체가 돌려준 사용자 정의 칸의 묶음 ID가 묻는 묶음과 다르면 그 결과를 쓰지 않는다(다른 문자의
- * 결과로 기다림을 시작하지 않게).
+ * <p>결과 조회: 메시지 ID가 있는 문자만 업체에 묻는다. 4000이면 {@code DELIVERED}, 3000을 뺀 3xxx와 공식 표의 발송불가 2xxx({@link
+ * #PLATFORM_REJECTED_CODES})는 실패다(보내지 못한 사실, 받는 사람 탓이 아닌 코드는 error 로그). 실패는 원인에 따라 {@link #failed}로
+ * 나눈다: 확인된 운영 원인 {@code FAILED_OPERATIONAL}, 확인되지 않은 운영 원인 {@code FAILED_OPERATIONAL_SUSPECTED}, 그
+ * 밖 {@code FAILED}(#588, 통지의 {@code failure_cause}로 남아 다시 보내기 횟수와 "문자가 가지 않음"에 쓰임). 2000(발송대기:
+ * 잔액·한도로 보류)·3000·표에 없는 2xxx·1xxx와 찾지 못한 것과 메시지 ID가 없는 것은 {@code NONE}(04 4-2, {@link
+ * DeliveryOutcome}). 업체가 돌려준 사용자 정의 칸의 묶음 ID가 묻는 묶음과 다르면 그 결과를 쓰지 않는다(다른 문자의 결과로 기다림을 시작하지 않게).
  */
 @Component
 @ConditionalOnProperty(name = "app.sms.mode", havingValue = "solapi")
@@ -145,7 +146,10 @@ public class SolapiSmsGateway implements SmsGateway {
     return results;
   }
 
-  /** 운영 원인 실패를 묶음별로 센다(번호·ID 없음). 실패는 더 묻지 않아 문자마다 한 번이다. */
+  /**
+   * 운영 원인 실패를 묶음별로 센다(번호·ID 없음). 조회한 때 세므로, 결과를 적기 전에 작업자가 바뀌거나 저장이 실패해 다음 판에 다시 물으면 같은 문자를 한 번 더 셀
+   * 수 있다(경보는 "1이라도 늘면 본다"라 영향 없음).
+   */
   private DeliveryOutcome counted(DeliveryOutcome outcome) {
     if (outcome == DeliveryOutcome.FAILED_OPERATIONAL) {
       meters.counter(OPERATIONAL_FAILED, "cause", "operational").increment();
@@ -171,15 +175,15 @@ public class SolapiSmsGateway implements SmsGateway {
     }
     if (code != null && code.length() == 4 && code.startsWith("3") && !"3000".equals(code)) {
       // 공식 처리 가이드: 3xxx는 발송 실패(환급 대상)다. 보내지 못했다는 사실이라 원인과 상관없이 실패로 적는다. 다만 발신번호·업체
-      // 서버·알 수 없는 상태처럼 받는 사람 탓이 아닌 원인은 운영자가 알아야 해서 따로 남긴다(통지에는 원인 칸이 없음, A에 전달)
+      // 서버·알 수 없는 상태처럼 받는 사람 탓이 아닌 원인은 운영자가 알아야 해서 따로 남긴다. 원인 나누기는 {@link #failed}(#588)
       if (OPERATIONAL_RESULT_CODES.contains(code)) {
         log.error("솔라피 발송 실패의 원인이 받는 사람이 아님(설정·업체 확인): code={}", code);
       }
       return failed(code);
     }
     if (PLATFORM_REJECTED_CODES.contains(code)) {
-      // 결과 조회가 실패를 알 뿐이다. 다시 보내기·혼자 진행은 이 결과로 정하지 않는다(통지에는 원인 칸이 없음, A에 전달). 실패가 되면 더
-      // 묻지 않아 이 로그는 문자마다 한 번이다
+      // 원인 나누기는 {@link #failed}(#588). 실패가 기록되면 더 묻지 않아 이 로그는 보통 문자마다 한 번이다(기록 전에 작업자가 바뀌면 다시 셀 수
+      // 있음)
       if (!RECIPIENT_REJECTED_CODES.contains(code)) {
         log.error("솔라피가 이통사 전달 전 발송불가로 끝냄(계정·발신번호·형식 확인): code={}", code);
       }
