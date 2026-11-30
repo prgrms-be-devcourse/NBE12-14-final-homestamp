@@ -2,10 +2,14 @@ package com.chilsuitjo.back.proposal.rule;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.rule.Transitions;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -40,6 +44,33 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       case WITHDRAW -> withdraw(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
+  }
+
+  /**
+   * 지금 안과 당사자 측을 기준으로 가능한 행동. 호실 단위 거절은 호출자가 {@code RoomGate}로 확인한다. 제안의 줄과 이견 사유는 실제 요청에서 검사한다.
+   */
+  public List<ActionType> available(ProposalState now, PartySide side) {
+    if (now.head() == null || side == null) {
+      return List.of();
+    }
+
+    List<ActionType> result = new ArrayList<>();
+    ProposalState.Waiting waiting = now.waiting();
+    UUID currentId = waiting == null ? null : waiting.id();
+    if (proposeRejection(now, side, currentId) == null) {
+      result.add(ActionType.PROPOSE);
+    }
+    if (waiting != null && isCounterpart(waiting, side)) {
+      if (hasMatchingSum(
+          waiting.noCost() || waiting.exclude(), waiting.total(), now.head().requiredTotal())) {
+        result.add(ActionType.AGREE);
+      }
+      result.add(ActionType.DISPUTE_PROPOSAL);
+    }
+    if (waiting != null && withdrawRejection(now.head(), waiting, side) == null) {
+      result.add(ActionType.WITHDRAW);
+    }
+    return List.copyOf(result);
   }
 
   /**
@@ -145,26 +176,33 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new IllegalStateException(
           "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
     }
-    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다
-    if (now.head().status() == AgendaStatus.EXCLUDED) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
+    ErrorCode rejection = proposeRejection(now, action.actorSide(), draft.seenProposalId());
+    if (rejection != null) {
+      throw new BusinessException(rejection);
     }
     ProposalState.Waiting waiting = now.waiting();
-    UUID currentId = waiting == null ? null : waiting.id();
-    if (!Objects.equals(draft.seenProposalId(), currentId)) {
-      throw new BusinessException(ErrorCode.NOT_CURRENT_PROPOSAL);
-    }
-    if (waiting != null && waiting.proposedBy() != action.actorSide()) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
-    }
     AgendaState head = now.head();
     requireSum(draft.noCost(), draft.total(), head.requiredTotal());
     if (waiting != null) {
       return new ProposalState(
-          withoutWaiting(head, head.status()), null, draft.replacing(currentId));
+          withoutWaiting(head, head.status()), null, draft.replacing(waiting.id()));
     }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.PENDING;
     return new ProposalState(withoutWaiting(head, status), null, draft);
+  }
+
+  private static ErrorCode proposeRejection(
+      ProposalState now, PartySide side, UUID seenProposalId) {
+    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다.
+    if (now.head().status() == AgendaStatus.EXCLUDED) {
+      return ErrorCode.INVALID_STATE;
+    }
+    ProposalState.Waiting waiting = now.waiting();
+    UUID currentId = waiting == null ? null : waiting.id();
+    if (!Objects.equals(seenProposalId, currentId)) {
+      return ErrorCode.NOT_CURRENT_PROPOSAL;
+    }
+    return waiting != null && isCounterpart(waiting, side) ? ErrorCode.INVALID_STATE : null;
   }
 
   /**
@@ -228,15 +266,24 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    */
   private static ProposalState withdraw(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = currentWaiting(now, action);
-    if (waiting.proposedBy() != action.actorSide()) {
-      throw new BusinessException(ErrorCode.NOT_COUNTERPART_SIDE);
-    }
     AgendaState head = now.head();
-    if (head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM && head.agreedProposalId() == null) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
+    ErrorCode rejection = withdrawRejection(head, waiting, action.actorSide());
+    if (rejection != null) {
+      throw new BusinessException(rejection);
     }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
     return new ProposalState(withoutWaiting(head, status), null);
+  }
+
+  private static ErrorCode withdrawRejection(
+      AgendaState head, ProposalState.Waiting waiting, PartySide side) {
+    if (isCounterpart(waiting, side)) {
+      return ErrorCode.NOT_COUNTERPART_SIDE;
+    }
+    if (head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM && head.agreedProposalId() == null) {
+      return ErrorCode.INVALID_STATE;
+    }
+    return null;
   }
 
   /**
@@ -250,9 +297,13 @@ public class ProposalTransitions implements Transitions<ProposalState> {
 
   /** 나눈 금액의 합이 기준 금액과 같은지(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. */
   private static void requireSum(boolean noCost, long total, Long required) {
-    if (!noCost && required != null && total != required) {
+    if (!hasMatchingSum(noCost, total, required)) {
       throw new BusinessException(ErrorCode.SUM_MISMATCH);
     }
+  }
+
+  private static boolean hasMatchingSum(boolean skipSumCheck, long total, Long required) {
+    return skipSumCheck || required == null || total == required;
   }
 
   /** 기다리는 안을 비우고 상태를 바꾼 head. 합의·기준 금액은 그대로다. */
@@ -272,10 +323,14 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    */
   private static ProposalState.Waiting counterpartsWaiting(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = currentWaiting(now, action);
-    if (waiting.proposedBy() == action.actorSide()) {
+    if (!isCounterpart(waiting, action.actorSide())) {
       throw new BusinessException(ErrorCode.OWN_PROPOSAL);
     }
     return waiting;
+  }
+
+  private static boolean isCounterpart(ProposalState.Waiting waiting, PartySide side) {
+    return waiting.proposedBy() != side;
   }
 
   /** 행동의 대상 제안이 지금 기다리는 안이면 그 요약. 아니면(기다리는 안이 없는 미정·이견 포함) {@code NOT_CURRENT_PROPOSAL}. */
