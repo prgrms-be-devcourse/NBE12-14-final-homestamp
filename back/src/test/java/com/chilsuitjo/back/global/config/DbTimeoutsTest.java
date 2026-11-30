@@ -36,17 +36,23 @@ class DbTimeoutsTest {
   }
 
   @Test
-  void 연결_속성은_건드리지_않고_다른_초기_SQL이_있으면_기동하지_않는다() {
+  void 연결_속성은_건드리지_않고_다른_초기_SQL이_있으면_그_뒤에_잇는다() {
     try (HikariDataSource empty = new HikariDataSource();
-        HikariDataSource existing = new HikariDataSource()) {
+        HikariDataSource existing = new HikariDataSource();
+        HikariDataSource withSemicolon = new HikariDataSource()) {
       DbTimeouts.apply(empty, "SELECT 1");
-      existing.setConnectionInitSql("SET search_path = public");
+      existing.setConnectionInitSql("SET search_path TO state, public");
+      DbTimeouts.apply(existing, "SELECT 1");
+      withSemicolon.setConnectionInitSql("SET search_path TO state;  ");
+      DbTimeouts.apply(withSemicolon, "SELECT 1");
 
       assertThat(empty.getConnectionInitSql()).isEqualTo("SELECT 1");
       // prod 기동 테스트가 고정하는 "연결 속성 없음"을 지킨다
       assertThat(empty.getDataSourceProperties()).isEmpty();
-      assertThatThrownBy(() -> DbTimeouts.apply(existing, "SELECT 1"))
-          .isInstanceOf(IllegalStateException.class);
+      assertThat(existing.getConnectionInitSql())
+          .isEqualTo("SET search_path TO state, public; SELECT 1");
+      assertThat(withSemicolon.getConnectionInitSql())
+          .isEqualTo("SET search_path TO state; SELECT 1");
     }
   }
 }

@@ -72,16 +72,21 @@ public class DbTimeouts {
   }
 
   /**
-   * 풀이 시작하기 전에만 부른다. 다른 연결 초기 SQL이 이미 있으면 하나를 조용히 덮지 않게 기동을 멈춘다(두 설정을 한 곳에서만 정함).
-   *
-   * @throws IllegalStateException 연결 초기 SQL이 이미 있을 때
+   * 풀이 시작하기 전에만 부른다. 다른 연결 초기 SQL이 이미 있으면 덮지 않고 그 뒤에 잇는다(그것을 먼저 실행). 테스트 여럿이 {@code
+   * spring.datasource.hikari.connection-init-sql}로 {@code search_path}를 정하고, PgJDBC는 {@code ;}로 이은
+   * 여러 문장을 차례로 실행한다. prod는 가드가 그 설정을 막아 늘 이 SQL 하나다.
    */
   static void apply(HikariDataSource dataSource, String initSql) {
     String existing = dataSource.getConnectionInitSql();
-    if (existing != null && !existing.isBlank()) {
-      throw new IllegalStateException("앱 연결 풀에 다른 연결 초기 SQL이 이미 있다. DB 시간 제한과 함께 두지 않는다");
+    if (existing == null || existing.isBlank()) {
+      dataSource.setConnectionInitSql(initSql);
+      return;
     }
-    dataSource.setConnectionInitSql(initSql);
+    String trimmed = existing.strip();
+    dataSource.setConnectionInitSql(
+        (trimmed.endsWith(";") ? trimmed.substring(0, trimmed.length() - 1) : trimmed)
+            + "; "
+            + initSql);
   }
 
   private static void requirePositive(String key, Duration value) {
