@@ -179,6 +179,10 @@ public class JpaProposalService implements ProposalService {
                 entry -> entry.type() == ActionType.AGREE && agreedId.equals(entry.target().id()));
   }
 
+  /**
+   * 현재 head 조회는 보이는 마지막 {@code AGREE}를, {@code asOf} 재생 조회는 기준 금액 변경으로 풀린 마지막 합의를 돌려준다. 두 결과가 같은
+   * 전제는 합의 해제가 {@code rebase}에서만 생기고, 재생에는 보이는 지불 ACK 지점이 전달된다는 것이다.
+   */
   private ProposalCard previousAgreement(AgendaAsSeen shown, VisibleAgenda visible, Instant asOf) {
     if (asOf != null) {
       return card(visible.byId().get(shown.previousAgreedId()));
