@@ -178,6 +178,16 @@ class TermsGateApiTest {
   }
 
   @Test
+  void CONS_4b_확인_전에도_회원_문자_링크_열기는_막지_않는다() throws Exception {
+    UUID memberId = memberWithOldVersions();
+
+    // 막히지 않으면 통지를 찾는 데까지 간다(없는 통지라 NOT_FOUND, TERMS_UPDATE_REQUIRED가 아님)
+    mvc.perform(post("/api/me/notices/{id}/open", UUID.randomUUID()).with(loginAs(memberId)))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
+  }
+
+  @Test
   void 확인_전에도_문자_끄기는_되고_이름_바꾸기는_막힌다() throws Exception {
     UUID memberId = memberWithOldVersions();
 

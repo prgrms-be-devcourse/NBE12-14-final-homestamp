@@ -35,7 +35,19 @@ public enum InAppTopic {
    * 회원에게 가는 호실 알림이고 대상 기록은 없다. 번호를 비운 그만 받기({@code CLEARED})와 같은 트랜잭션에 저장한다. 거절된 자리·초대한 측 탈퇴({@code
    * CLEARED_QUIET})와 번호를 비우지 않은 경우에는 만들지 않는다(V24).
    */
-  COUNTERPART_OPTED_OUT(InAppKind.INFO, true);
+  COUNTERPART_OPTED_OUT(InAppKind.INFO, true),
+
+  /**
+   * 내가 보낸 확인 요청에 상대가 답하지 않아 미확인이 됐다(03 1-1 "미확인", K-11). 호실 알림이고 대상은 그 요청의 대상이다. 미확인 처리({@code
+   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V26).
+   */
+  REQUEST_UNCONFIRMED(InAppKind.INFO, true),
+
+  /**
+   * 보낸 사람 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘다(03 K "한도", 06 NOTI-9b "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요").
+   * 그 회원에게 가는 계정 알림이고 하루에 한 번이다. 어느 호실·누구에게 가는 문자인지는 담지 않는다(V27).
+   */
+  SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false);
 
   private final InAppKind kind;
   private final boolean roomScoped;
