@@ -130,10 +130,13 @@ class S3DeleteWorkerTest {
         transaction.execute(
             s -> deletes.claim(deletes.lockDue(later, 1).getFirst(), later).orElseThrow());
 
-    assertThat(transaction.execute(s -> deletes.markDone(old))).isFalse();
-    assertThat(transaction.execute(s -> deletes.retryLater(old, NOW.plusSeconds(60)))).isFalse();
+    Boolean oldDone = transaction.execute(s -> deletes.markDone(old));
+    Boolean oldRetry = transaction.execute(s -> deletes.retryLater(old, NOW.plusSeconds(60)));
+    assertThat(oldDone).isFalse();
+    assertThat(oldRetry).isFalse();
     assertThat(row()).containsEntry("status", "SENDING").containsEntry("attempts", 2);
-    assertThat(transaction.execute(s -> deletes.markDone(current))).isTrue();
+    Boolean currentDone = transaction.execute(s -> deletes.markDone(current));
+    assertThat(currentDone).isTrue();
     assertThat(row()).containsEntry("status", "DONE");
   }
 
