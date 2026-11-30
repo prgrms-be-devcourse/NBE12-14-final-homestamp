@@ -82,7 +82,7 @@ public class Payment {
     this.roomRecordId = roomRecordId;
     this.repairCaseId = repairCaseId;
     this.currentVersionId = currentVersionId;
-    this.confirmStrength = hasEvidence ? ConfirmStrength.EVIDENCE : ConfirmStrength.ONE_SIDE;
+    this.confirmStrength = ConfirmStrength.of(hasEvidence, false);
     this.response = PaymentResponse.PENDING;
     this.createdAt = createdAt;
   }
@@ -106,7 +106,7 @@ public class Payment {
    */
   public void confirmCurrent() {
     this.confirmedVersionId = currentVersionId;
-    this.confirmStrength = ConfirmStrength.BOTH;
+    this.confirmStrength = ConfirmStrength.of(confirmStrength == ConfirmStrength.EVIDENCE, true);
     this.response = PaymentResponse.ACK;
   }
 }

@@ -4,5 +4,13 @@ package com.chilsuitjo.back.payment.rule;
 public enum ConfirmStrength {
   ONE_SIDE,
   EVIDENCE,
-  BOTH
+  BOTH;
+
+  /** 증빙 유무와 상대 확인 여부로 확인 강도를 정한다(05 2-5). */
+  public static ConfirmStrength of(boolean hasEvidence, boolean acked) {
+    if (acked) {
+      return BOTH;
+    }
+    return hasEvidence ? EVIDENCE : ONE_SIDE;
+  }
 }

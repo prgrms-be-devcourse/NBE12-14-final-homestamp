@@ -252,10 +252,7 @@ public class PaymentReader {
             : PaymentResponse.valueOf(answer.payloadAs(AnswerPayload.class).answer().name());
 
     ConfirmStrength strength =
-        cards.isEmpty() ? ConfirmStrength.ONE_SIDE : ConfirmStrength.EVIDENCE;
-    if (response == PaymentResponse.ACK) {
-      strength = ConfirmStrength.BOTH;
-    }
+        ConfirmStrength.of(!cards.isEmpty(), response == PaymentResponse.ACK);
 
     PaymentState current =
         PaymentState.forResponding(
