@@ -33,6 +33,30 @@ class SmsModeGuardSolapiTest {
   }
 
   @Test
+  void prod에서_업무_문자를_보내는데_전달_결과_조회가_꺼져_있으면_시작하지_않는다() {
+    MockEnvironment off = solapi("prod").withProperty("app.outbox.worker.enabled", "true");
+    assertThatThrownBy(() -> SmsModeGuard.check(off))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("app.delivery.poller.enabled");
+    assertThatThrownBy(
+            () -> SmsModeGuard.check(off.withProperty("app.delivery.poller.enabled", "yes")))
+        .hasMessageContaining("app.delivery.poller.enabled");
+
+    assertThat(SmsModeGuard.check(off.withProperty("app.delivery.poller.enabled", "true")))
+        .isEqualTo(SmsMode.SOLAPI);
+  }
+
+  @Test
+  void 인증_문자만_보내는_단계와_local은_전달_결과_조회_없이도_시작한다() {
+    assertThat(
+            SmsModeGuard.check(solapi("prod").withProperty("app.outbox.worker.enabled", "false")))
+        .isEqualTo(SmsMode.SOLAPI);
+    assertThat(
+            SmsModeGuard.check(solapi("local").withProperty("app.outbox.worker.enabled", "true")))
+        .isEqualTo(SmsMode.SOLAPI);
+  }
+
+  @Test
   void 키_비밀_발신번호가_비면_그_이름만_말하고_멈춘다() {
     for (String key :
         new String[] {
