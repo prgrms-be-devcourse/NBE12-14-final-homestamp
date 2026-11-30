@@ -8,9 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.room.service.ShownOnWithdrawal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,18 +29,20 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 탈퇴 때 수리 건의 보인 시각 채우기({@link RepairWithdrawalService#markShownOnWithdrawal}, #561·#569)를 진짜 DB와
- * pipeline으로 본다. 수리 건은 API로 등록해 {@code first_shown_at}이 실제 등록 규칙대로 비거나 채워지게 한다.
+ * 탈퇴 때 수리 건의 공개 시각 채우기({@link RepairShownOnWithdrawal}, #561·#569·#580)를 진짜 DB와 pipeline으로 본다. 수리
+ * 건은 API로 등록해 {@code first_shown_at}이 실제 등록 규칙대로 비거나 채워지게 한다. 탈퇴 흐름({@code
+ * RoomWithdrawalService.leave})은 상대가 지금 공유를 그만둔 호실에서만 부르므로 그 경우만 본다.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-class RepairWithdrawalServiceTest {
+class RepairShownOnWithdrawalTest {
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
-  @Autowired private RepairWithdrawalService service;
+  @Autowired private RepairShownOnWithdrawal service;
+  @Autowired private List<ShownOnWithdrawal> all;
   @Autowired private PlatformTransactionManager transactionManager;
 
   private UUID room;
@@ -60,6 +64,11 @@ class RepairWithdrawalServiceTest {
   }
 
   @Test
+  void 탈퇴_흐름이_부르는_구현으로_등록된다() {
+    assertThat(all).contains(service);
+  }
+
+  @Test
   void 상대가_그만둔_동안_탈퇴자가_등록한_건만_탈퇴_시각으로_채운다() throws Exception {
     UUID before = register(tenant, "중단 전");
     Instant shownBefore = firstShownAt(before);
@@ -69,9 +78,8 @@ class RepairWithdrawalServiceTest {
     assertThat(firstShownAt(during)).isNull();
     Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
 
-    int marked = inTransaction(() -> service.markShownOnWithdrawal(room, PartySide.TENANT, at));
+    mark(at);
 
-    assertThat(marked).isEqualTo(1);
     assertThat(firstShownAt(during)).isEqualTo(at);
     // 이미 보인 건은 처음 시각 그대로, 상대 측 건은 건드리지 않는다
     assertThat(firstShownAt(before)).isEqualTo(shownBefore);
@@ -86,51 +94,45 @@ class RepairWithdrawalServiceTest {
     UUID ownStop = register(tenant, "내가 그만둔 뒤");
     Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
 
-    int marked = inTransaction(() -> service.markShownOnWithdrawal(room, PartySide.TENANT, at));
+    mark(at);
 
-    assertThat(marked).isEqualTo(1);
     assertThat(firstShownAt(during)).isEqualTo(at);
     assertThat(firstShownAt(ownStop)).isNull();
   }
 
   @Test
-  void 상대가_그만두지_않았으면_보인_적_없는_건도_그대로_둔다() throws Exception {
-    // 탈퇴자 자신이 그만둔 뒤 남긴 건(나만 보는 기록)은 (라)대로 지우는 쪽이라 채우지 않는다
-    stopSharing(PartySide.TENANT);
-    UUID own = register(tenant, "내가 그만둔 뒤");
-
-    int marked =
-        inTransaction(() -> service.markShownOnWithdrawal(room, PartySide.TENANT, Instant.now()));
-
-    assertThat(marked).isZero();
-    assertThat(firstShownAt(own)).isNull();
-  }
-
-  @Test
-  void 상대가_이미_탈퇴했으면_아무것도_하지_않는다() throws Exception {
+  void 상대가_그만두기_전에_등록했는데_비어_있는_건도_채운다() throws Exception {
+    // 다른 채우는 길에 빈틈이 있어 이미 보인 건이 비어 있어도 지우지 않는다(ShownOnWithdrawal "애매하면 남긴다")
+    UUID before = register(tenant, "중단 전");
+    jdbc.update("UPDATE state.repair_case SET first_shown_at = NULL WHERE id = ?", before);
     stopSharing(PartySide.LANDLORD);
-    UUID during = register(tenant, "상대 중단 중");
-    jdbc.update(
-        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
-        room);
+    Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
 
-    int marked =
-        inTransaction(() -> service.markShownOnWithdrawal(room, PartySide.TENANT, Instant.now()));
+    mark(at);
 
-    assertThat(marked).isZero();
-    assertThat(firstShownAt(during)).isNull();
+    assertThat(firstShownAt(before)).isEqualTo(at);
   }
 
   @Test
   void 탈퇴_트랜잭션_밖에서_부르면_거절한다() {
-    assertThatThrownBy(() -> service.markShownOnWithdrawal(room, PartySide.TENANT, Instant.now()))
+    assertThatThrownBy(
+            () -> service.markShownOnWithdrawal(room, PartySide.TENANT, null, Instant.now()))
         .isInstanceOf(IllegalTransactionStateException.class);
   }
 
   // ---- 준비물 ----
 
-  private <T> T inTransaction(java.util.function.Supplier<T> work) {
-    return new TransactionTemplate(transactionManager).execute(status -> work.get());
+  /** 탈퇴 흐름처럼 탈퇴하는 세입자의 지금 공유 중단 시각을 함께 넘겨 트랜잭션 안에서 부른다. */
+  private void mark(Instant at) {
+    Timestamp stopped =
+        jdbc.queryForObject(
+            "SELECT sharing_stopped_at FROM state.party WHERE room_record_id = ? AND side = 'TENANT'",
+            Timestamp.class,
+            room);
+    Instant withdrawerStoppedAt = stopped == null ? null : stopped.toInstant();
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status ->
+            service.markShownOnWithdrawal(room, PartySide.TENANT, withdrawerStoppedAt, at));
   }
 
   /** 이 측이 지금 공유를 그만둔다. 앞에서 남긴 기록은 모두 이 시각 전이다. */
