@@ -38,6 +38,9 @@ public final class RepairCandidates {
    *     없음이면 빈 목록
    * @param confirmedPayments 상대가 확인한 지불(같이 확인한 판의 금액)
    * @param anyPayment 확인 전 지불까지 포함해 지불 기록이 하나라도 있는지({@code PaymentService.hasMoney})
+   * @throws IllegalArgumentException 비용 없음인데 상대 당사자에게 준 돈 말고 확인된 지불의 합이 0이 아니면. 비용 없음은 그 합(기준 금액,
+   *     {@code PaymentService.confirmedTotal})이 0일 때만 제안·동의되고, 지불이 확인되면 합의가 풀리므로({@code
+   *     ProposalTransitions.fits}) 이 상태는 연결 코드의 버그다(#508)
    */
   public record RepairMoney(
       UUID repairCaseId,
@@ -57,6 +60,20 @@ public final class RepairCandidates {
       if (!anyPayment && !confirmedPayments.isEmpty()) {
         throw new IllegalArgumentException("확인된 지불이 있으면 지불 기록이 있어요");
       }
+      if (status == AgendaStatus.NO_COST && requiredTotal(confirmedPayments) != 0) {
+        throw new IllegalArgumentException("비용 없음인데 확인된 지불이 있어요: " + repairCaseId);
+      }
+    }
+
+    /** 수리비 나누기 기준 금액과 같은 합: 받는 사람이 상대 당사자인 지불은 당사자끼리 주고받은 돈이라 뺀다. */
+    private static long requiredTotal(List<ConfirmedPayment> payments) {
+      long sum = 0;
+      for (ConfirmedPayment payment : payments) {
+        if (payment.payee() != PayeeKind.COUNTERPART) {
+          sum = Math.addExact(sum, payment.amount());
+        }
+      }
+      return sum;
     }
   }
 

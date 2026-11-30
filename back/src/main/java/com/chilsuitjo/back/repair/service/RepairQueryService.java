@@ -65,6 +65,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -192,8 +193,11 @@ public class RepairQueryService {
    *
    * <p>사진({@code photos})은 수리 건에 붙은 사진이다(하자 등록·보충). 보이는 범위(공유 중단 뒤 고정, 지운 사진 흔적)는 사진 창구가 03 3-1대로
    * 거른다({@code PhotoService.cards}, #175).
+   *
+   * <p>한 응답이 한 시점을 읽도록 읽기 전용 {@code REPEATABLE_READ}로 읽는다: 지불 [맞아요]와 그에 딸린 부담안 바꿈(rebase)이 조회 도중
+   * 커밋돼도 확인된 합계·부담 상태·버튼이 서로 다른 시점을 보이지 않는다.
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public RepairCaseDetail detail(UUID repairCaseId, UUID memberId) {
     UUID roomRecordId =
         cases
