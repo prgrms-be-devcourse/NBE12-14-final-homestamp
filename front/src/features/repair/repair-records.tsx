@@ -30,6 +30,13 @@ import {
   withdrawCorrection,
 } from "@/lib/repair-rules"
 import { pendingValue } from "@/lib/corrections"
+import {
+  acceptAllRequest,
+  editRequest,
+  respondRequest,
+  resubmitRequest,
+} from "@/features/repair/correction-requests"
+import { API_MODE } from "@/config"
 import { versionOf } from "@/lib/versions"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import type { CorrectionAction } from "@/api/actions"
@@ -43,6 +50,10 @@ import {
   uploaderOf,
 } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
+
+// 부위 고치기는 서버가 부위 ID(roomPartId)를 받는데, 고치기 창은 아직 호실 부위 목록(ID)에서 고르지 않아요.
+// 저장된 것처럼 보였다 사라지지 않게 HTTP 모드에서는 부위 칸을 숨기고 제목·설명만 고쳐요(#345)
+const EDIT_ZONE = API_MODE !== "http"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -100,6 +111,7 @@ export function RepairCorrections({
     onAction(request, text, update)
   }
   const list = r.corrections || []
+  const shownZone = String(pendingValue(list, "부위") ?? r.zone)
   const openEdit = () => {
     const [z, p] = String(pendingValue(list, "부위") ?? r.zone).split(" · ")
     setZone(partGroups[z] ? z : "기타")
@@ -129,18 +141,12 @@ export function RepairCorrections({
       onRespond={(c, answer, reason) =>
         answer === "ACK"
           ? run(
-              post(endpoints.correctionAction(c.id, "respond"), {
-                answer: "ACK",
-                seenVersionNo: versionOf(r),
-              }),
+              respondRequest(c.id, "ACK", versionOf(r)),
               `고친 내용 확인(${c.field}) · 본 모습 ${versionOf(r)}번`,
               (x) => answerCorrection(x, role, c.id, true),
             )
           : run(
-              post(endpoints.correctionAction(c.id, "respond"), {
-                answer,
-                reason,
-              }),
+              respondRequest(c.id, answer, versionOf(r), reason),
               `고친 내용 ${answer === "NEED_MORE" ? "보충 요청" : "이견"}(${c.field}) · ${reason}`,
               (x) =>
                 answerCorrection(
@@ -155,7 +161,7 @@ export function RepairCorrections({
       }
       onResubmit={(c, data) =>
         run(
-          post(endpoints.correctionAction(c.id, "resubmit"), data),
+          resubmitRequest(c.id, data),
           `고친 내용 사진 더해서 다시 요청(${c.field})${data.text ? ` · ${data.text}` : ""}${data.photos.length ? ` · 사진 ${data.photos.length}장` : ""}`,
           (x) => resubmitRepairCorrection(x, role, c.id, data),
         )
@@ -169,10 +175,7 @@ export function RepairCorrections({
       }
       onAcceptAll={() =>
         run(
-          post(endpoints.acceptAllCorrections, {
-            target: { kind: "repair", id: r.id },
-            seenVersionNo: versionOf(r),
-          }),
+          acceptAllRequest(r.id, list, role, versionOf(r)),
           "고친 내용 모두 확인",
           (x) => acceptAllCorrections(x, role),
         )
@@ -198,21 +201,18 @@ export function RepairCorrections({
             zone === "기타" ? String(f.get("customZone") || "").trim() : zone
           const p =
             part === "기타" ? String(f.get("customPart") || "").trim() : part
-          if (!z || !p) return "구역과 부위를 입력해 주세요."
+          if (EDIT_ZONE && (!z || !p)) return "구역과 부위를 입력해 주세요."
           const next = {
             title: String(f.get("title") || ""),
             description: String(f.get("description") || ""),
-            zone: `${z} · ${p}`,
+            zone: EDIT_ZONE ? `${z} · ${p}` : shownZone,
           }
+          const reason = String(f.get("reason") || "")
           return run(
-            post(endpoints.corrections, {
-              target: { kind: "repair", id: r.id },
-              fields: next,
-              reason: String(f.get("reason") || ""),
-            }),
+            editRequest(r, list, next, reason, next.zone !== shownZone),
             stamped ? "고친 내용 남김 · 상대 확인 전" : "고쳤어요",
             (x) => {
-              requestRepairEdits(x, role, next, String(f.get("reason") || ""))
+              requestRepairEdits(x, role, next, reason)
             },
           )
         }}
@@ -236,38 +236,40 @@ export function RepairCorrections({
             maxLength={2000}
           />
         </div>
-        <div className="form-grid">
-          <div className="field">
-            <label>구역</label>
-            <Choice
-              label="구역"
-              value={zone}
-              values={Object.keys(partGroups)}
-              onChange={(v) => {
-                setZone(v)
-                setPart(partGroups[v][0])
-              }}
-            />
+        {EDIT_ZONE && (
+          <div className="form-grid">
+            <div className="field">
+              <label>구역</label>
+              <Choice
+                label="구역"
+                value={zone}
+                values={Object.keys(partGroups)}
+                onChange={(v) => {
+                  setZone(v)
+                  setPart(partGroups[v][0])
+                }}
+              />
+            </div>
+            <div className="field">
+              <label>부위</label>
+              <Choice
+                label="부위"
+                value={part}
+                values={Array.from(
+                  new Set([...(partGroups[zone] || []), "기타"]),
+                )}
+                onChange={setPart}
+              />
+            </div>
           </div>
-          <div className="field">
-            <label>부위</label>
-            <Choice
-              label="부위"
-              value={part}
-              values={Array.from(
-                new Set([...(partGroups[zone] || []), "기타"]),
-              )}
-              onChange={setPart}
-            />
-          </div>
-        </div>
-        {zone === "기타" && (
+        )}
+        {EDIT_ZONE && zone === "기타" && (
           <div className="field">
             <label htmlFor="fix-zone">구역 이름 · 필수</label>
             <Input id="fix-zone" name="customZone" required />
           </div>
         )}
-        {part === "기타" && (
+        {EDIT_ZONE && part === "기타" && (
           <div className="field">
             <label htmlFor="fix-part">부위 이름 · 필수</label>
             <Input id="fix-part" name="customPart" required />
