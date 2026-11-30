@@ -24,8 +24,10 @@ import java.util.Set;
  *   <li>상대 탈퇴: 연다, 성립 시각 없음({@link SoloReason#COUNTERPART_WITHDRAWN}, 다섯 종류 모두). 03 6-4 "남은 사람은 혼자
  *       진행 가능(③)"이고, 수리 종료의 혼자 종료도 ③을 쓴다(03 1-1). 탈퇴는 그 회원의 토큰을 폐기하고 보낸 링크를 무효로 해(#432, #435) 상대가 이
  *       호실에서 다시 행동하지 않아 "그 뒤 상대 행동"을 볼 대상이 없다. {@code WITHDRAWN} 자리는 탈퇴(#432)가 만들 때만 생긴다
- *   <li>수신 거부: 열지 않는다. {@code optedOut}의 출처가 정해지지 않았다(#100, {@code JpaCounterpartReader} "아직 채우지 않는
- *       칸"). 회원의 문자 끔({@code smsEnabled})은 수신 거부가 아니다(03 K)
+ *   <li>수신 거부({@code optedOut}: 링크에서 문자를 그만 받아 번호를 비운 초대됨 자리, #568): 연다, 성립 시각 없음({@link
+ *       SoloReason#OPTED_OUT}, 03 1-1 ②, #83 7258751441). 번호가 비어 다시 초대하기 전에는 알릴 길이 없다. 수리 종료({@code
+ *       CLOSE_CONFIRM})에는 쓰지 않는다(물을 상대가 처음부터 없을 때만, #113 ③'). 거주 종료 요청·정산 끝내기는 연결 전 이유가 먼저다. 회원의 문자
+ *       끔({@code smsEnabled})은 수신 거부가 아니다(03 K). 기다리는 요청이 있을 때의 판단({@code canGoSolo})은 따로다
  *   <li>연결 전({@code INVITED}): 거주 종료 요청과 정산 끝내기에서만 연다, 성립 시각 없음({@link SoloReason#NOT_CONNECTED}).
  *       03 A "이사함 기록"(세입자 측이 없거나 연결 전이면 바로 거주 종료)이고, 03 1-4가 연결 전 상대를 기다리는 것은 링크로 볼 수 있는 기록뿐이라서다.
  *       시각을 두지 않는 까닭: 거주 종료 요청은 연결 전 상대가 링크로 답할 기록이 없어 "그 뒤 상대 행동"을 확인할 대상이 없고, 연결은 호실을 잠그고 연결됨으로
@@ -71,15 +73,19 @@ public final class SoloRule {
       EnumSet.of(RequestKind.END_REQUEST, RequestKind.SETTLE_FINISH);
 
   /**
-   * 성립 시각 없이 돌려줄 수 있는 이유. 상대 없음·상대 탈퇴·초대 거절은 상대가 이 호실에서 행동할 수 없고, 연결 전은 그 이유를 여는 종류(거주 종료 요청·정산
-   * 끝내기)에 상대가 링크로 답할 기록이 없다.
+   * 성립 시각 없이 돌려줄 수 있는 이유. 상대 없음·상대 탈퇴·초대 거절은 상대가 이 호실에서 행동할 수 없고, 수신 거부는 번호를 비워 다시 초대하기 전에는 연결 전
+   * 자리에 닿을 길이 없으며(다시 초대하면 번호가 생겨 이 이유가 풀림), 연결 전은 그 이유를 여는 종류(거주 종료 요청·정산 끝내기)에 상대가 링크로 답할 기록이 없다.
    */
   private static final Set<SoloReason> WITHOUT_SINCE =
       EnumSet.of(
           SoloReason.NO_COUNTERPART,
           SoloReason.NOT_CONNECTED,
           SoloReason.COUNTERPART_WITHDRAWN,
-          SoloReason.INVITE_REJECTED);
+          SoloReason.INVITE_REJECTED,
+          SoloReason.OPTED_OUT);
+
+  /** 수신 거부(03 1-1 ②)를 쓰지 않는 종류. 수리 종료는 물을 상대가 처음부터 없을 때만 혼자 종료한다(#113 ③', #83). */
+  private static final Set<RequestKind> NOT_BY_OPTED_OUT = EnumSet.of(RequestKind.CLOSE_CONFIRM);
 
   private SoloRule() {}
 
@@ -138,7 +144,9 @@ public final class SoloRule {
           case INVITED ->
               BY_NOT_CONNECTED.contains(kind)
                   ? SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED)
-                  : SoloCheck.notYet(null);
+                  : counterpart.optedOut() && !NOT_BY_OPTED_OUT.contains(kind)
+                      ? SoloCheck.allowedBecause(SoloReason.OPTED_OUT)
+                      : SoloCheck.notYet(null);
           case WITHDRAWN -> SoloCheck.allowedBecause(SoloReason.COUNTERPART_WITHDRAWN);
           // 거절은 room의 거절 저장이 요청 닫기·링크 무효를 부른 뒤 연다(클래스 설명)
           case REJECTED -> SoloCheck.notYet(null);
