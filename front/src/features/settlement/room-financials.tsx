@@ -173,7 +173,7 @@ export function RoomFinancials({
     s?.server?.proposalId ? { seenProposalId: s.server.proposalId } : {}
   const item = allItems.find((s) => s.id === itemId)
   const total = settlementTotal(room.deposit ?? 0, items)
-  // 서버 정산은 아직 보증금·정산 항목을 주지 않아(06 4-8 지금 응답) 계산 금액을 알 수 없어요.
+  // 서버 정산은 아직 세 칸 계산을 주지 않아(#487) 계산 금액을 알 수 없어요.
   // 0원 기준 값이 실제 금액처럼 보이지 않게 계산 금액·차액을 숨기고, 송금 창도 미리 채우지 않아요(#453 리뷰)
   const totalKnown = !server
   // 송금 합계는 상대가 확인한 송금만(SET-4b, 03 J, 08 10장). 확인 전 송금은 따로 보여요.
@@ -337,7 +337,8 @@ export function RoomFinancials({
       onAction(
         post(endpoints.settlementAction(sid, "deposit-proposals"), {
           amount,
-          ...(offer && offer.by === role ? { seenProposalId: offer.id } : {}),
+          // 화면이 본 답 기다리는 보증금 안(누가 적었든, 06 4-8). 없었으면 빼요
+          ...(offer ? { seenProposalId: offer.id } : {}),
         }),
         `보증금 금액 제안 · ${won(amount)}${reason ? ` · ${reason}` : ""}`,
         (d) => {
