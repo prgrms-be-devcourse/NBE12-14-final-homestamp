@@ -57,9 +57,16 @@ public enum InAppTopic {
   PHOTO_ERASED(InAppKind.INFO, true, true),
 
   /**
+   * 처리방침 새 판이 나왔다(06 CONS-4c, 03 6-2 "처리방침은 알리기만 한다"). 계정 알림이라 호실·대상·요청 ID가 없고 묶지 않는다. 원인 행동이 서비스
+   * 안에 없어(판은 배포로 바뀜) 로그인·재발급이 커밋된 뒤 따로 연 트랜잭션에서 "알린 판 기록"과 함께 저장한다. 실패하면 그 둘만 되돌아가고 인증은
+   * 성공한다(decisions 2026-11-29, #332, V29).
+   */
+  PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false),
+
+  /**
    * 함께 쓰던 상대가 탈퇴했다(03 6-4 "상대가 탈퇴한 뒤 남은 사람", 06 KEEP-4b). 그 호실에 연결된 남은 회원에게 가는 호실 알림이고 대상 기록은 없다.
    * 닫힌 요청 건수·이름은 담지 않는다(#116, #370 Q11). 탈퇴 저장과 같은 트랜잭션에 저장한다({@code CounterpartWithdrawalNotices},
-   * V29).
+   * V30).
    */
   COUNTERPART_WITHDRAWN(InAppKind.INFO, true);
 

@@ -14,7 +14,8 @@ import org.springframework.stereotype.Component;
  * 페이지에 있고, 서버는 판 글자만 안다. 정식 약관 전문이 준비되기 전까지는 모두 {@code v1}이고, 실제 문구가 바뀌면 새 판({@code YYYY-MM-DD})으로
  * 바꾼다.
  *
- * <p>처리방침 판은 여기 두지 않는다. 처리방침은 확인 대상이 아니고 바뀌면 알리기만 하는데(03 6-2), 그 알림은 #116의 공통 계약을 따른다.
+ * <p>처리방침 판은 여기 두지 않는다. 처리방침은 확인 대상이 아니고 바뀌면 알리기만 한다(03 6-2). 판과 알림은 {@link PrivacyPolicyNotices}가
+ * 맡는다(CONS-4c).
  *
  * @param age14 만 14세 확인({@code AGE_14_CONFIRMED})
  * @param terms 이용약관({@code TERMS_AGREED})
