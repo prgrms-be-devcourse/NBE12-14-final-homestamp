@@ -41,9 +41,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 공유를 그만둔 뒤 보이는 행동만으로 다시 계산한 부담 상태({@code ProposalService.statusAsSeen}, decisions 2026-11-27)가
- * 바꾸기·철회를 넣어도 지금 head와 같은 답을 내는지 본다. 모든 행동이 보이면 다시 계산한 상태는 head의 {@code money_status}와 같아야 한다(03
- * 6-6 9번 "상태도 그 시각까지로 다시 계산").
+ * 공유를 그만둔 뒤 보이는 행동과 지불 ACK로 다시 계산한 부담 상태({@code ProposalService.agendaAsSeen}, decisions
+ * 2026-11-27)가 바꾸기·철회를 넣어도 지금 head와 같은 답을 내는지 본다. 모든 행동이 보이면 다시 계산한 상태는 head의 {@code money_status}와
+ * 같아야 한다(03 6-6 9번 "상태도 그 시각까지로 다시 계산").
  *
  * <p>기대값: 06 MONEY-3b·3e·3f·3g, 03 1-2 "바꾸기"·"철회"·"합의 대기", decisions 2026-11-29. {@code
  * agendaAsSeen}에는 보이는 지불 ACK의 합계도 넘겨, 기준 금액이 바뀔 때 합의와 기다리는 안을 복원하는지 본다.
@@ -341,8 +341,7 @@ class ProposalStatusAsSeenTest {
   }
 
   private AgendaStatus statusAsSeen(BiPredicate<PartySide, Instant> sees) {
-    return new TransactionTemplate(transactionManager)
-        .execute(tx -> proposals.statusAsSeen(f.room, f.agenda(), sees));
+    return agendaAsSeen(f, sees).head().status();
   }
 
   /** 이 테스트에서 지금까지 확인된 지불의 합. */

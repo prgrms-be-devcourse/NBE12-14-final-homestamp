@@ -93,20 +93,6 @@ public class JpaProposalService implements ProposalService {
           ActionType.WITHDRAW,
           "withdraw");
 
-  /**
-   * {@inheritDoc}
-   *
-   * <p>{@code ProposalStateStore}가 잠근 뒤 만드는 상태를 행동마다 똑같이 만든다: 제안이면 그 안의 합계·비용 없음과 본 안을 {@code
-   * Draft}로 넘기고, 저장 때처럼 head의 기다리는 안을 그 안으로 채운다. 본 안은 제안 행의 {@code replaces_id}다: 바꾸기면 바꾼 안, 새 제안이면
-   * 없다. 새 제안 앞에 기다리는 안이 남아 있으면 행동이 없는 일(금액이 바뀌어 닫힘)로 끝난 것이라 비우고 쌓는다. 기준 금액은 null로 둬 합계 검사를 건너뛴다(그때
-   * 이미 통과한 행동이다). 부르는 쪽의 읽기 트랜잭션 안에서 돈다(클래스 설명대로 여기에는 두지 않음).
-   */
-  @Override
-  public AgendaStatus statusAsSeen(
-      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
-    return agendaAsSeen(roomRecordId, agenda, sees, List.of()).head().status();
-  }
-
   @Override
   @Transactional(readOnly = true, propagation = Propagation.MANDATORY)
   public AgendaAsSeen agendaAsSeen(
