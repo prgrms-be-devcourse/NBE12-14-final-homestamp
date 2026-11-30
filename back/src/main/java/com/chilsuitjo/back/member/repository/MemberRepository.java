@@ -26,9 +26,18 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
   /**
    * 대소문자를 가리지 않고 이 이메일의 회원을 찾는다(로그인, 06 ACC-2). {@code ux_member_email_lower}라 많아야 하나다. 탈퇴한 회원은
    * 이메일이 null이라 걸리지 않는다.
+   *
+   * <p>열은 {@link Member}가 매핑하는 것을 이름으로 모두 적는다({@code SELECT *} 금지, #625). 같은 연결에서 몇 번 쓰면 PgJDBC가 서버
+   * 준비문으로 바꾸는데, {@code *}이면 Migration이 열을 더한 뒤 결과 모양이 달라져 이미 떠 있는 앱의 로그인이 {@code cached plan must
+   * not change result type}으로 한 번 실패한다. 엔티티에 칸을 더하면 여기에도 더한다(빠지면 Hibernate가 읽기에 실패).
    */
   @Query(
-      value = "SELECT * FROM state.member WHERE lower(email) = lower(:email)",
+      value =
+          """
+          SELECT id, email, password_hash, display_name, phone, phone_hmac, phone_verified_at,
+                 sms_enabled, status, withdrawn_at, created_at, version
+          FROM state.member WHERE lower(email) = lower(:email)
+          """,
       nativeQuery = true)
   Optional<Member> findByEmailIgnoringCase(@Param("email") String email);
 
