@@ -192,19 +192,40 @@ class PaymentScenarioTest {
   }
 
   /**
-   * 공유를 그만둔 동안 상대가 남기고 탈퇴했으면 그 지불은 나에게 보이지 않는다(03 6-4, 불변식 18). 탈퇴로 내 공유 중단 제한이 풀려 내가 다시 기록할 수
-   * 있어도(06 CONS-3p) 그 지불은 중복 후보에 들지 않고, 답하려 하면 없는 기록과 같은 404다(ROOM-2a).
+   * 내가 공유를 그만둔 동안 상대가 남기고 탈퇴했으면 그 지불은 공동 기록이라 나에게 보이고, 같은 지불을 다시 남기면 중복으로 안내한다(decisions 2026-11-30
+   * (라)).
    */
   @Test
-  void 공유를_그만둔_동안_탈퇴한_상대가_남긴_지불은_중복으로_세지_않고_답할_수도_없다() throws Exception {
+  void 내가_공유를_그만둔_동안_탈퇴한_상대가_남긴_지불은_보여서_중복으로_센다() throws Exception {
     jdbc.update(
         "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = clock_timestamp()"
             + " WHERE room_record_id = ? AND side = 'TENANT'",
         room);
-    UUID hidden = idOf(record(landlord, "l1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
+    UUID theirs = idOf(record(landlord, "l1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
     jdbc.update(
         "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL"
             + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("DUPLICATE_PAYMENT"))
+        .andExpect(jsonPath("$.duplicateOf").value(theirs.toString()));
+    assertThat(countPayments()).isEqualTo(1);
+  }
+
+  /**
+   * 탈퇴한 상대가 자기가 공유를 그만둔 뒤 남긴 지불은 나에게 보이지 않는다(03 6-4, 불변식 18). 그 지불은 중복 후보에 들지 않고, 답하려 하면 없는 기록과 같은
+   * 404다(ROOM-2a). 그만둔 사람은 지불을 남길 수 없으므로 중단 시각을 지불 앞으로 옮겨 만든다.
+   */
+  @Test
+  void 탈퇴한_상대가_자기가_그만둔_뒤_남긴_지불은_중복으로_세지_않고_답할_수도_없다() throws Exception {
+    UUID hidden = idOf(record(landlord, "l1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL, sharing_stopped_at ="
+            + " (SELECT created_at - interval '1 second' FROM state.payment WHERE id = ?)"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        hidden,
         room);
 
     record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false)

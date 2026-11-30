@@ -129,8 +129,8 @@ public class PaymentStateStore {
 
   /**
    * 이 측이 이 시각에 남긴 지불이 보는 사람에게 보이나. 내 기록은 늘 보인다. 상대 기록은 제한이 살아 있는 공유 중단 시각({@code shared}) 뒤면 보이지
-   * 않고, 상대가 탈퇴했으면 남아 있는 공유 중단 시각({@code departed}) 뒤에 그 측이 남긴 것도 보이지 않는다({@code RepairSight.sees}와
-   * 같음).
+   * 않고, 상대가 탈퇴했으면 탈퇴 기준 시각({@code departed}, 탈퇴자 자신의 공유 중단 시각) 뒤에 그 측이 남긴 것도 보이지 않는다({@code
+   * RepairSight.sees}와 같음).
    */
   static boolean sees(Cutoff cutoff, PartySide viewer, PartySide side, Instant at) {
     if (side == viewer) {
@@ -147,7 +147,8 @@ public class PaymentStateStore {
     return ActionVisibility.cutoff(
         room.mine().sharingStoppedAt(),
         room.counterpart().sharingStoppedAt(),
-        room.counterpart().withdrawn());
+        room.counterpart().withdrawn(),
+        room.departedCutoff());
   }
 
   /**
