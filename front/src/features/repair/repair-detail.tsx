@@ -19,6 +19,7 @@ import { StatusTag, TurnBadge } from "@/components/common/home-dashboard"
 import { Stamp } from "@/components/common/stamp"
 import { repairSummary } from "@/features/repair/repair-summary"
 import { cn } from "cn"
+import { moneyLabel } from "@/lib/activity"
 import { myTurn } from "@/lib/turn"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
@@ -46,7 +47,7 @@ const STEP_WORD: Record<Repair["status"], string> = {
   "처리 완료": "수리 끝",
 }
 const moneyTone = (r: Repair): StatusTone => {
-  const m = r.proposal?.status || "미정"
+  const m = moneyLabel(r)
   // 정하기 전·답 기다림은 노랑, 이견은 색 없이
   return m === "합의됨" || m === "비용 없음"
     ? "done"
@@ -363,7 +364,7 @@ export function RepairDetail(p: RepairDetailProps) {
             <span className={rowLabel}>수리비</span>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
               <StatusTag raw tone={moneyTone(r)}>
-                {statusText(r.proposal?.status || "미정")}
+                {statusText(moneyLabel(r))}
               </StatusTag>
               <small className="text-[13px] text-sub">
                 수리 진행과 따로 정해져요

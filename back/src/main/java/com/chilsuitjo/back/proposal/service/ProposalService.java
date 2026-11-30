@@ -1,15 +1,20 @@
 package com.chilsuitjo.back.proposal.service;
 
+import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
+import com.chilsuitjo.back.proposal.rule.ProposalState;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import java.util.function.Supplier;
 
 /**
  * 돈 안건 장치의 입구(03 G-1 "백엔드: 돈 안건"). 제안·동의·이견·다른 안·거둠을 수리비 부담·정산 항목·보증금이 같이 쓴다. 안건마다 다른 것은 head가 어디에
@@ -163,4 +168,27 @@ public interface ProposalService {
    * @return 요약. 없는 제안이거나 다른 호실의 제안이면 비어 있다
    */
   Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId);
+
+  /**
+   * 안건 하나의 제안 요약 모두, 낸 순서대로(바꾸기·빼기 안 포함). 읽기만 한다. head가 아무 안도 가리키지 않을 때(이견 뒤, 정산 완료로 닫힌 뒤) 안건 주인이
+   * 마지막 안을 화면에 보일 때 부른다(정산 항목, SET-2).
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   * @return 요약 목록. 제안이 없거나 다른 호실의 안건이면 비어 있다
+   */
+  List<ProposalBrief> briefs(UUID roomRecordId, AgendaRef agenda);
+
+  /**
+   * 같은 요청의 앞 단계가 만든 안건에 첫 제안을 내는 단계({@code PROPOSE}). 정산 항목 넣기처럼 안건 행과 첫 제안을 한 요청·한 트랜잭션으로 남길 때
+   * 쓴다(06 SET-2). 모양은 부를 때 {@link #propose}와 같이 본다({@code VALIDATION_FAILED}·{@code
+   * REASON_REQUIRED} 등, pipeline 전).
+   *
+   * @param kind 안건 종류
+   * @param targetId 앞 단계가 만든 안건 대상 ID. 이 단계가 처음 읽을 때 한 번 부른다
+   * @param cmd 금액 줄·빼기·사유
+   * @return {@code ActionBatch}에 넣을 단계
+   */
+  ActionStep<ProposalState> proposeStep(
+      AgendaKind kind, Supplier<UUID> targetId, ProposalCommand cmd);
 }

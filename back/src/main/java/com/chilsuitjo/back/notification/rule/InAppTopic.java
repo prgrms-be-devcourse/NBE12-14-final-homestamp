@@ -31,10 +31,18 @@ public enum InAppTopic {
   REPAIR_TOTAL_CHANGED(InAppKind.INFO, true),
 
   /**
+   * 초대받은 사람이 링크에서 문자 그만 받기를 눌러 초대 번호가 비었다(06 NOTI-8a, 03 K "상대가 문자를 그만 받기로 했어요", #83). 그 링크를 발급한
+   * 회원에게 가는 호실 알림이고 대상 기록은 없다. 번호를 비운 그만 받기({@code CLEARED})와 같은 트랜잭션에 저장한다. 거절된 자리·초대한 측 탈퇴({@code
+   * CLEARED_QUIET})와 번호를 비우지 않은 경우에는 만들지 않는다(V24).
+   */
+  COUNTERPART_OPTED_OUT(InAppKind.INFO, true),
+
+  /**
    * 보낸 사람 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘다(03 K "한도", 06 NOTI-9b "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요").
    * 그 회원에게 가는 계정 알림이고 하루에 한 번이다. 어느 호실·누구에게 가는 문자인지는 담지 않는다.
    */
   SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false);
+
 
   private final InAppKind kind;
   private final boolean roomScoped;

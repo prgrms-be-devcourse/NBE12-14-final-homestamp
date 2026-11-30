@@ -230,11 +230,13 @@ public class SmsSendGate {
   }
 
   /**
-   * 계정 한도에 셀 회원. 재통지와 안내({@code INFO})는 서버가 보내 빈 값이다(03 K "한도", 사람이 한 행동이 만든 문자만 센다). 그 밖의 문자는 받는
-   * 자리의 맞은편 자리 회원이 보낸 것이다: 초대는 초대한 측, 요청은 요청한 측이고 한 호실의 자리는 두 측뿐이다. 맞은편 자리에 회원이 없으면 계정 한도에 세지 않는다.
+   * 계정 한도에 셀 회원. 재통지와 안내({@code INFO})는 서버가 보내 빈 값이다(03 K "한도", 사람이 한 행동이 만든 문자만 센다). 다시 보낸 통지는
+   * 재통지를 다시 보낸 것이어도 보낸 측이 누른 문자라 센다(06 NOTI-6b). 그 밖의 문자는 받는 자리의 맞은편 자리 회원이 보낸 것이다: 초대는 초대한 측, 요청은
+   * 요청한 측이고 한 호실의 자리는 두 측뿐이다. 맞은편 자리에 회원이 없으면 계정 한도에 세지 않는다.
    */
   private UUID senderOf(Notice notice) {
-    if (notice.getKind() == NoticeKind.RENOTIFY || notice.getKind() == NoticeKind.INFO) {
+    if (!notice.isResend()
+        && (notice.getKind() == NoticeKind.RENOTIFY || notice.getKind() == NoticeKind.INFO)) {
       return null;
     }
     RoomParties parties = counterparts.read(notice.getRoomRecordId(), PartySide.TENANT);

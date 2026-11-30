@@ -80,6 +80,28 @@ class JpaSmsOptOutsTest {
   }
 
   @Test
+  void HMAC으로_넣으면_번호로_찾을_수_있고_두_번째는_false다() {
+    String phone = randomPhone();
+    String hmac = phoneHmacs.phoneHmac(phone);
+    inserted.add(hmac);
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+    assertThat((Boolean) tx.execute(status -> optOuts.optOutHmac(hmac, AT))).isTrue();
+    assertThat((Boolean) tx.execute(status -> optOuts.optOutHmac(hmac, AT))).isFalse();
+    assertThat(optOuts.isOptedOut(phone)).isTrue();
+  }
+
+  @Test
+  void HMAC_모양이_아니면_IllegalArgumentException이다() {
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+    assertThatThrownBy(() -> tx.execute(status -> optOuts.optOutHmac("ABC", AT)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> tx.execute(status -> optOuts.optOutHmac(null, AT)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   void 행이_없으면_false다() {
     assertThat(optOuts.isOptedOut(randomPhone())).isFalse();
   }
