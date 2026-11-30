@@ -88,13 +88,14 @@ server {
     include /etc/nginx/snippets/api-common.conf;
   }
   # 탈퇴(/api/me/withdraw)는 잡지 않는다: 로그인 뒤 경로이고, 회원별 하루 비밀번호 확인 한도(#608, 변경과 합산)가 막는다(04 3-2)
-  # 링크 열기와 문자 그만 받기는 한 영역을 같이 쓴다(합산): 둘 다 로그인 없이 토큰이 있는지 알려 주므로 stop으로 view 제한을 돌아가지 못하게
   location = /api/public/links/view {
     limit_req zone=homestamp_link_view burst=5 nodelay;
     include /etc/nginx/snippets/api-common.conf;
   }
+  # 문자 그만 받기는 열람과 따로 센다(받는 사람의 권리라 열람 때문에 막히지 않게). 토큰이 있는지 알아보는 용도는 이 영역의 제한이 막고,
+  # 같은 링크의 두 번째 그만 받기는 앱이 바뀌는 것 없이 답한다
   location = /api/public/links/stop {
-    limit_req zone=homestamp_link_view burst=5 nodelay;
+    limit_req zone=homestamp_link_stop burst=2 nodelay;
     include /etc/nginx/snippets/api-common.conf;
   }
 

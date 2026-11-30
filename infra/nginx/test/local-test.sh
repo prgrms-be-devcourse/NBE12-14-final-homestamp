@@ -268,11 +268,10 @@ check "제한: 로그인 10r/m burst 5 → 6번 통과 뒤 429" test "$(codes a 
 check "제한: 인증 문자 5r/m burst 2 → 3번 통과 뒤 429" test "$(codes a 5 POST /api/auth/phone-verifications)" = "$(expect 3 2)"
 check "제한: 비밀번호 변경 5r/m burst 2 → 3번 통과 뒤 429" test "$(codes a 5 POST /api/me/password)" = "$(expect 3 2)"
 check "제한: 공개 링크 조회 20r/m burst 5 → 6번 통과 뒤 429" test "$(codes a 8 POST /api/public/links/view)" = "$(expect 6 2)"
-check "제한: 문자 그만 받기는 링크 조회와 같은 영역(조회로 다 쓴 뒤 429)" test "$(code_of a POST /api/public/links/stop)" = "429"
+check "제한: 문자 그만 받기는 링크 조회와 따로(조회로 다 쓴 뒤에도 그만 받기 5r/m burst 2 → 3번 통과 뒤 429)" test "$(codes a 5 POST /api/public/links/stop)" = "$(expect 3 2)"
 check "제한: 비밀번호 재설정 5r/m burst 2 → 3번 통과 뒤 429(바로 위에서 비밀번호 변경 영역을 다 썼어도 따로 셈)" test "$(codes a 5 POST /api/auth/reset-password)" = "$(expect 3 2)"
 check "제한 밖: 탈퇴(/api/me/withdraw)는 nginx가 세지 않음(#608 회원별 한도)" test "$(codes a 6 POST /api/me/withdraw)" = "$(expect 6 0)"
-link_b="$(codes b 3 POST /api/public/links/view) $(codes b 4 POST /api/public/links/stop)"
-check "제한: 조회 3번 + 그만 받기 4번 = 합쳐 6번 통과 뒤 429" test "$link_b" = "$(expect 6 1)"
+check "제한: 그만 받기를 다 써도 링크 조회는 따로(b: 그만 받기 3번 뒤 조회 6번 통과)" test "$(codes b 3 POST /api/public/links/stop) $(codes b 7 POST /api/public/links/view)" = "$(expect 9 1)"
 check "제한: 막힌 요청은 앱에 닿지 않음(통과한 6번만 green에 기록)" test "$(docker logs "$P-green" 2>&1 | grep -c 'probe=login')" = "6"
 
 # 6-2. 429 응답: 앱 RATE_LIMITED와 같은 Problem Details, Retry-After, 기존 보안 헤더·no-store
@@ -280,7 +279,7 @@ rl="$(ca "${L[@]}" -X POST -D - "https://$DOMAIN:$S/api/auth/login")"
 check "429: problem+json + code RATE_LIMITED + status 429" has_all "$rl" '^HTTP/[0-9.]+ 429' '^content-type: application/problem\+json' '"code":"RATE_LIMITED"' '"status":429' '"detail":"잠시 뒤에 다시 해 주세요"'
 check "429: 보안 헤더·no-store 한 번·Referrer-Policy" bash -c "test \"\$(grep -ci '^cache-control: no-store' <<<\"\$1\")-\$(grep -ci '^cache-control:' <<<\"\$1\")-\$(grep -ci '^x-content-type-options: nosniff' <<<\"\$1\")\" = 1-1-1 && grep -qi '^referrer-policy: strict-origin' <<<\"\$1\" && grep -qi '^content-security-policy' <<<\"\$1\"" _ "$rl"
 check "429: 밖의 요청에는 X-Homestamp-Upstream 없음" bash -c "! grep -qi '^x-homestamp-upstream:' <<<\"\$1\"" _ "$rl"
-for pair in /api/auth/login:6 /api/auth/phone-verifications:12 /api/me/password:12 /api/auth/reset-password:12 /api/public/links/view:3 /api/public/links/stop:3; do
+for pair in /api/auth/login:6 /api/auth/phone-verifications:12 /api/me/password:12 /api/auth/reset-password:12 /api/public/links/view:3 /api/public/links/stop:12; do
   rh="$(ca "${L[@]}" -X POST -D - -o /dev/null "https://$DOMAIN:$S${pair%%:*}")"
   check "429: ${pair%%:*} Retry-After ${pair##*:}" grep -qiE "^retry-after: ${pair##*:}"$'\r'"?$" <<<"$rh"
 done
