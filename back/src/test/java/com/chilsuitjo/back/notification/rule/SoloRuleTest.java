@@ -206,6 +206,8 @@ class SoloRuleTest {
         .isEqualTo(SoloCheck.notYet(null));
     assertThat(SoloRule.direct(parties(optedOut()), RequestKind.END_REQUEST))
         .isEqualTo(SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED));
+    assertThat(SoloRule.direct(parties(optedOut()), RequestKind.SETTLE_FINISH))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED));
     assertThat(SoloRule.direct(parties(optedOut()), RequestKind.CORRECTION_CONFIRM))
         .isEqualTo(SoloCheck.notYet(null));
   }
