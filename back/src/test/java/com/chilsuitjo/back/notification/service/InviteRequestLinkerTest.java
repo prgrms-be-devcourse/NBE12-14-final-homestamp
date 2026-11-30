@@ -418,6 +418,37 @@ class InviteRequestLinkerTest {
   }
 
   @Test
+  void 초대_거절로_닫힌_수리_요청은_다시_초대하면_새로_연다() {
+    Room room = room();
+    UUID rejected = repairCase(room.id());
+    UUID old = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.response_request (id, room_record_id, kind, repair_case_id,"
+            + " requested_by_side, status, closed_reason, closed_at, created_at, version)"
+            + " VALUES (?, ?, 'DEFECT_CONFIRM', ?, 'TENANT', 'CLOSED', 'INVITE_REJECTED',"
+            + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)",
+        old,
+        room.id(),
+        rejected);
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(new RepairAwaitingConfirm(rejected, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)));
+
+    invite(room, null);
+
+    // 거절로 닫힌 요청은 그대로 두고 새 행을 연다(decisions 2026-11-28)
+    assertThat(requestCount(room.id())).isEqualTo(2);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.response_request WHERE repair_case_id = ?"
+                    + " AND status = 'WAITING' AND id <> ?",
+                Integer.class,
+                rejected,
+                old))
+        .isEqualTo(1);
+  }
+
+  @Test
   void 같은_수리_건이_두_번_오면_초대를_보내지_않는다() {
     Room room = room();
     UUID repair = repairCase(room.id());

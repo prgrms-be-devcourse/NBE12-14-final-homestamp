@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.notification.service;
 
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.AwaitingConfirm;
@@ -197,13 +198,15 @@ public class InviteRequestLinker {
   private record Awaited(RequestKind kind, RequestTarget target, PartySide baseSide) {}
 
   /**
-   * 이 수리 건에 같은 종류의 요청이 이미 있었고 지금 기다리는 중이 아닌가(답함·닫힘·거둠·미확인). 그러면 초대 때 새로 열지도 통지하지도 않는다(#370 SV-05
-   * "요청이 한 번도 없었던 기록만"). 미확인 요청은 열린 채 그대로 두고 늦게 답할 수 있다. 기다리는 중이면 점검처럼 통지를 보완한다.
+   * 이 기록에 같은 종류의 요청을 이미 물었는지. 마지막 요청이 기다리는 중이면 그 요청에 통지를 보완하고, 초대 거절로 닫혔으면(번호가 잘못 갔다는 뜻, decisions
+   * 2026-11-28 #392·#436) 묻지 않은 것으로 보고 새로 연다. 답함·미확인·거둠·다른 이유로 닫힌 요청은 다시 열지 않는다.
    */
   private boolean askedBefore(RequestKind kind, RequestTarget target) {
     return requests
         .findLatest(kind, target)
-        .map(r -> r.getStatus() != RequestStatus.WAITING)
+        .map(r ->
+            r.getStatus() != RequestStatus.WAITING
+                && r.getClosedReason() != ClosedReason.INVITE_REJECTED)
         .orElse(false);
   }
 
