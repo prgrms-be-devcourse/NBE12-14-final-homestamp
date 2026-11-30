@@ -99,12 +99,15 @@ public class InspectionStateStore {
    *
    * <ol>
    *   <li>확인 요청 중인 입주 점검이 아니면 없음(상태 규칙은 {@code InspectionTransitions}가 다시 막는다)
-   *   <li>그 점검에 기다리는({@code WAITING}) 확인 요청이 어느 방향이든 남아 있으면 없음. 그 사유의 닫기 규칙이 빠졌다는 뜻이라 되돌릴 수 없는 잠금보다
-   *       기다리는 쪽이 안전하다(decisions 2026-11-28)
-   *   <li>이 측이 요청한 열린(미확인) 요청이 있으면 {@code canGoSolo}, 없으면 {@code canGoSoloDirectly}(대신하는 요청은 {@code
-   *       INSPECTION_CONFIRM}). 어떤 이유가 열리는지는 {@code SoloRule}이 정하고 여기서 다시 거르지 않는다(03 1-1 "함수 하나")
+   *   <li>상대가 요청한 기다리는({@code WAITING}) 확인 요청이 그 점검에 남아 있으면 없음. 이 측이 답할 요청이라 혼자 진행 이유가 아니고, 되돌릴 수
+   *       없는 잠금보다 기다리는 쪽이 안전하다(decisions 2026-11-28)
+   *   <li>이 측이 요청한 열린 요청(기다림·미확인)이 있으면 {@code canGoSolo}, 없으면 {@code canGoSoloDirectly}(대신하는 요청은
+   *       {@code INSPECTION_CONFIRM}). 기다리는 내 요청은 {@code canGoSolo}가 수신 거부(②)·문자가 가지 않음(⑤)일 때만 열고
+   *       요청은 기다림 그대로다(#83 (가) 7267644597). 탈퇴·공유 중단·거절처럼 요청을 닫는 사유는 닫기가 빠져 기다림이 남았으면 열리지 않아 위
+   *       안전장치가 그대로다. 어떤 이유가 열리는지는 {@code SoloRule}이 정하고 여기서 다시 거르지 않는다(03 1-1 "함수 하나")
    *   <li>이유가 성립한 시각({@code SoloCheck.since})이 있으면 그 뒤 이 측에게 보이는 상대의 이 점검(항목 포함) 행동이 없어야 한다(03 1-4
-   *       "그 뒤로 이 건에 상대 행동이 없으면"). 보이는 범위는 상세와 같이 공유 중단 시각으로 고정한다. 서버 행동은 상대 행동이 아니다
+   *       "그 뒤로 이 건에 상대 행동이 없으면"). 보이는 범위는 상세와 같이 공유 중단 시각으로 고정한다. 서버 행동은 상대 행동이 아니다. 문자가 가지 않음은 다시
+   *       보낸 통지의 실패 시각이 있어 이 검사를 받고, 수신 거부는 시각이 없어 받지 않는다(지금 번호를 비운 초대됨인지만 봄)
    * </ol>
    */
   private Optional<SoloReason> lockAloneReason(Inspection row, PartySide side) {
@@ -122,7 +125,9 @@ public class InspectionStateStore {
           .filter(view -> target.equals(view.target()))
           .forEach(open::add);
     }
-    if (open.stream().anyMatch(view -> view.status() == RequestStatus.WAITING)) {
+    if (open.stream()
+        .anyMatch(
+            view -> view.status() == RequestStatus.WAITING && view.requestedBySide() != side)) {
       return Optional.empty();
     }
     SoloQuery query = new SoloQuery(room, RequestKind.INSPECTION_CONFIRM, target, side);

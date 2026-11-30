@@ -21,8 +21,8 @@ import java.time.LocalDate;
  * @param late 입주일보다 늦게 시작한 입주 점검인가(06 INSP-2a, {@code inspection.late}). 시작이 정하고 그 뒤로 바뀌지 않는다. 퇴거
  *     점검은 늘 거짓이다. 재계산에서 입주일을 모르면 null
  * @param canLockAlone 행동하는 측이 지금 [혼자 잠그기]를 할 수 있는지(03 H "잠기는 조건", 06 4-7 {@code lock-alone}, #392).
- *     그 점검에 기다리는 확인 요청이 없고 {@code WaitService.canGoSolo}·{@code canGoSoloDirectly}가 허용했는지를 혼자 잠그기
- *     저장 방법이 채운다. 그 밖의 요청과 재계산이면 null이고, 그때는 검사하지 않는다(기록된 행동은 그때 서버가 이미 확인했다)
+ *     그 점검에 상대가 요청한 기다리는 확인 요청이 없고 {@code WaitService.canGoSolo}·{@code canGoSoloDirectly}가 허용했는지를
+ *     혼자 잠그기 저장 방법이 채운다. 그 밖의 요청과 재계산이면 null이고, 그때는 검사하지 않는다(기록된 행동은 그때 서버가 이미 확인했다)
  */
 public record InspectionState(
     InspectionKind kind,
