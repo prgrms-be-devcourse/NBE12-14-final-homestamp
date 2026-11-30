@@ -29,7 +29,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 번만 쓰게 한다.
  *
  * <p>문자 보내기는 {@link PhoneVerificationSendService}가 맡는다(04 4-2): {@link #issue}가 인증 행을 커밋한 뒤
- * notification의 {@code VerificationSmsSender}를 부르고, 업체가 실패로 답하면 {@link #forgetFailedSend}를 부른다.
+ * notification의 {@code VerificationSmsSender}를 부르고, 업체가 실패로 답하면 {@link #forgetFailedSend}를, 요청이 나가지
+ * 않은 것이 확실하면 {@link #forgetUnsentSend}를 부른다.
  */
 @Service
 @RequiredArgsConstructor
@@ -119,19 +120,29 @@ public class PhoneVerificationService {
             keys.codeHash(id, code),
             issuedAt,
             issuedAt.plus(settings.codeTtl())));
-    return new IssuedCode(id, phone, code);
+    return new IssuedCode(id, phone, code, today);
   }
 
   /**
-   * 솔라피가 실패로 답한 발송의 행을 지운다(06 ACC-1j, 05). 하루 횟수·다시 받기 간격에 세지 않게 되고, {@code sms-total}은 되돌리지 않는다.
-   * 다시 받기였다면 이전 번호는 이미 만료돼 있다.
+   * 솔라피가 실패로 답한 발송의 행을 지운다(06 ACC-1j, 05). 하루 횟수·다시 받기 간격에 세지 않게 되고, {@code sms-total}은 되돌리지
+   * 않는다(업체에 닿은 요청이라 업체 하루 한도를 넘지 않게, decisions 2026-11-29 문자 한도 ②). 다시 받기였다면 이전 번호는 이미 만료돼 있다.
    */
   @Transactional
   public void forgetFailedSend(UUID verificationId) {
-    verifications
-        .findById(verificationId)
-        .filter(v -> v.getVerifiedAt() == null)
-        .ifPresent(verifications::delete);
+    verifications.deleteUnverified(verificationId);
+  }
+
+  /**
+   * 요청이 업체로 나가지 않은 것이 확실한 발송의 행을 지우고, 그 시도가 {@link #issue}에서 센 {@code sms-total} 한 칸을 되돌린다(06
+   * ACC-1j, decisions 2026-11-29 문자 한도 ②). 되돌리는 줄은 지금 날짜가 아니라 센 날짜({@link IssuedCode#countedOn})다.
+   * 같은 트랜잭션에서 행을 실제로 지웠을 때만 되돌려서, 같은 시도로 두 번 불려도 한 번만 되돌린다. 하루 횟수·다시 받기 간격은 {@link
+   * #forgetFailedSend}와 같다.
+   */
+  @Transactional
+  public void forgetUnsentSend(IssuedCode issued) {
+    if (verifications.deleteUnverified(issued.verificationId()) == 1) {
+      verifications.giveBackSmsTotal(issued.countedOn());
+    }
   }
 
   /**
