@@ -94,6 +94,14 @@ class PhoneHmacPrintCommandTest {
                 new PrintStream(err, true, StandardCharsets.UTF_8)))
         .isEqualTo(2);
     assertThat(err()).contains("하나만 받아요");
+    // 다른 일회성 명령과 섞어도(#639 --sms-hold-*) 번호를 읽기 전에 거절한다
+    assertThat(
+            PhoneHmacPrintCommand.execute(
+                new String[] {PhoneHmacPrintCommand.ARGUMENT, "--sms-hold-status"},
+                null,
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8)))
+        .isEqualTo(2);
   }
 
   @Test
