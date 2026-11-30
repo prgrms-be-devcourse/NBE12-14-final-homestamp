@@ -2,7 +2,9 @@ package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.CounterpartWithdrawalNotices;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
 import com.chilsuitjo.back.notification.service.WaitService;
@@ -32,8 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 창구({@code ActionRequestContext})가 열려 있지 않다. 그래서 열린 요청 닫기·발급 링크 무효·보내지 않은 문자 취소는 D가 둔 시각을 받는
  * 입구(#435)를 탈퇴 시각으로 부른다({@link #leave}).
  *
- * <p><b>잠금 순서</b>(#424 D 제안): 호실(ID 순) → 회원 행 → 리프레시 토큰. 연결처럼 호실을 먼저 잠그는 흐름과 같은 방향이다. 그래서 두 단계로
- * 나눈다.
+ * <p><b>잠금 순서</b>(#424 D 제안): 호실(ID 순) → 탈퇴자 회원 행(쓰기) → 남은 회원 행({@code FOR SHARE}, {@link #leave}의
+ * 상대 탈퇴 알림) → 리프레시 토큰. 연결처럼 호실을 먼저 잠그는 흐름과 같은 방향이다. 그래서 두 단계로 나눈다.
  *
  * <ol>
  *   <li>{@link #lockRoomsOf}: 회원을 잠그기 전에 자리 목록을 읽고 그 호실을 ID 순으로 잠근다
@@ -54,6 +56,7 @@ public class RoomWithdrawalService {
   private final InviteLinks inviteLinks;
   private final SmsCancellation smsCancellation;
   private final List<ShownOnWithdrawal> shownOnWithdrawal;
+  private final CounterpartWithdrawalNotices withdrawalNotices;
 
   /**
    * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다. 범위는 탈퇴 전 안내와 같은 {@link
@@ -81,9 +84,13 @@ public class RoomWithdrawalService {
    *   <li>열린 확인 요청을 양방향·모든 종류 닫는다({@code COUNTERPART_WITHDRAWN})
    *   <li>이 회원이 그 호실에서 발급한 초대·정산 초대 링크를 무효로 한다({@code ISSUER_WITHDRAWN})
    *   <li>2가 돌려준 링크가 담긴 보내지 않은({@code PENDING}) 문자를 취소한다
+   *   <li>남은 사람에게 상대 탈퇴 서비스 안 알림을 남긴다({@link CounterpartWithdrawalNotices}, 06 KEEP-4b, #601).
+   *       받을지(연결된 회원인지·탈퇴 중인지)는 알림 쪽이 본다. 이때 남은 회원 행을 {@code FOR SHARE}로 잠근다({@code
+   *       ActiveRecipients.holdActive}): 잠금 순서는 호실 → 탈퇴자 회원 행(쓰기, 부르는 쪽) → 남은 회원 행이다. 같은 호실의 두 사람이
+   *       동시에 탈퇴해도 호실 잠금에서 차례가 정해지고, 뒤에 온 쪽은 남은 사람이 이미 탈퇴함이라 알림을 만들지 않는다
    * </ol>
    *
-   * <p>셋 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
+   * <p>넷 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
    *
    * <p><b>임시 막음(#314)</b>: 잠근 호실의 어느 자리에든 공유를 그만둔 시각({@code sharing_stopped_at})이 있으면 아무것도 바꾸지 않고
    * {@link IllegalStateException}을 던져 탈퇴 전체를 되돌린다. 그 호실은 탈퇴자가 중단 동안 남긴 행동을 상태 행에서도 빼야 하는데(03 6-4,
@@ -133,8 +140,18 @@ public class RoomWithdrawalService {
       List<UUID> links =
           inviteLinks.invalidateIssuedBy(roomId, memberId, LinkInvalidReason.ISSUER_WITHDRAWN, at);
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
+      withdrawalNotices.counterpartWithdrew(roomId, withdrawerSide(seats.get(roomId), memberId));
     }
     return true;
+  }
+
+  /** 이 호실에서 탈퇴하는 회원의 자리. {@link #leave}는 그 회원이 앉아 있는 호실만 돌므로 늘 있다. */
+  private static PartySide withdrawerSide(List<Party> ofRoom, UUID memberId) {
+    return ofRoom.stream()
+        .filter(party -> memberId.equals(party.getMemberId()))
+        .findFirst()
+        .orElseThrow()
+        .getSide();
   }
 
   /**

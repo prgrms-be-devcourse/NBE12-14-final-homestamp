@@ -70,6 +70,12 @@ app:
       interval-ms: 3600000
       batch-size: 500
       max-batches: 20
+  # 만료된 인증 행·리프레시 토큰을 지우는 정리의 묶음(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
+  # 예약 실행(켜질 때 + 일정 간격)은 global/scheduler가 연결한다
+  auth:
+    cleanup:
+      batch-size: 500
+      max-batches: 20
   notice:
     send:
       retry: 1m,5m,15m
@@ -149,6 +155,8 @@ auth:
 verify:
   code:
     ttl: 5m
+    # 만료 뒤 이만큼 지나고 오늘(app.zone) 하루 횟수 창 밖인 인증 행을 지운다(05 "하루 뒤 정리", #587)
+    retention: 1d
   attempts:
     max: 5
   daily:
@@ -290,6 +298,8 @@ app:
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
       base-url: https://api.solapi.com
+      # 운영 문자 범위(#588): solapi일 때만 본다. team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만
+      recipients: team-only
 
 ---
 # local 전용: 가짜 인증 문자의 인증번호를 로그에 남겨 화면에서 가입을 이어 간다(#248). test·prod가 함께 켜지면 남기지 않는다.
