@@ -10,6 +10,7 @@ import {
   type Role,
   type Settlement,
 } from "@/data/demo"
+import { moneyLabel } from "@/lib/activity"
 import { moneyGap } from "@/lib/repair-rules"
 
 // 퇴거 정산(시나리오 4의 5·8단계): 열린 수리 건을 먼저 보여 주고, 합의된 부담과 순지출의 차이를 정산 후보로 넣습니다.
@@ -59,7 +60,7 @@ export function RepairCandidates({
             <div className="actions mb-2" key={r.id}>
               <strong>{r.title}</strong>
               <Status>{r.status}</Status>
-              <Status>돈 · {r.proposal?.status || "미정"}</Status>
+              <Status>돈 · {moneyLabel(r)}</Status>
               <Button size="sm" variant="ghost" onClick={() => onOpen(r.id)}>
                 보기
               </Button>
