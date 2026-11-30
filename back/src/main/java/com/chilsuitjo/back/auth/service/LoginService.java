@@ -7,6 +7,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.security.ConditionalOnLoginTokenKeys;
 import com.chilsuitjo.back.member.dto.LoginCheck;
 import com.chilsuitjo.back.member.service.MemberLoginService;
+import com.chilsuitjo.back.member.service.PrivacyPolicyNotices;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,9 +28,10 @@ public class LoginService {
   private final MemberLoginService members;
   private final AuthTokenService tokens;
   private final TransactionTemplate transaction;
+  private final PrivacyPolicyNotices privacyPolicyNotices;
 
   /**
-   * 맞는 회원이면 새 묶음의 토큰을 준다(ACC-2a).
+   * 맞는 회원이면 새 묶음의 토큰을 준다(ACC-2a). 토큰을 준 트랜잭션이 커밋된 뒤 처리방침 변경 알림을 확인한다(CONS-4c, 실패해도 로그인은 성공).
    *
    * @throws BusinessException {@code LOGIN_FAILED}(없는 이메일·틀린 비밀번호·탈퇴한 회원, 확인 뒤 비밀번호가 바뀜 모두 같음,
    *     ACC-2d)
@@ -39,7 +41,9 @@ public class LoginService {
         members
             .authenticate(request.email(), request.password())
             .orElseThrow(() -> new BusinessException(ErrorCode.LOGIN_FAILED));
-    return issue(check);
+    IssuedTokens issued = issue(check);
+    privacyPolicyNotices.notifyIfChanged(check.memberId());
+    return issued;
   }
 
   /**
