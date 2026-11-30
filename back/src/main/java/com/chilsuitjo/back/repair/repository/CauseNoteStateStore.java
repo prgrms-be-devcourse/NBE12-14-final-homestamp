@@ -226,7 +226,7 @@ public class CauseNoteStateStore {
      */
     @Override
     public SavedState save(ActionCommand command, CauseNoteState next) {
-      repairs.answerProgressCheck(repairCaseId, command.actor().side());
+      repairs.answerProgressCheck(command.roomRecordId(), repairCaseId, command.actor().side());
       CauseNote note =
           notes.saveAndFlush(
               new CauseNote(
@@ -274,8 +274,9 @@ public class CauseNoteStateStore {
     public SavedState save(ActionCommand command, CauseNoteState next) {
       notes
           .findById(command.target().id())
-          .ifPresent(
-              note -> repairs.answerProgressCheck(note.getRepairCaseId(), command.actor().side()));
+          .ifPresent(note ->
+              repairs.answerProgressCheck(
+                  command.roomRecordId(), note.getRepairCaseId(), command.actor().side()));
       return SavedState.unchanged();
     }
   }

@@ -44,9 +44,15 @@ public enum InAppTopic {
   REQUEST_UNCONFIRMED(InAppKind.INFO, true),
 
   /**
+   * 보낸 사람 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘다(03 K "한도", 06 NOTI-9b "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요").
+   * 그 회원에게 가는 계정 알림이고 하루에 한 번이다. 어느 호실·누구에게 가는 문자인지는 담지 않는다(V27).
+   */
+  SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false),
+
+  /**
    * 처리방침 새 판이 나왔다(06 CONS-4c, 03 6-2 "처리방침은 알리기만 한다"). 계정 알림이라 호실·대상·요청 ID가 없고 묶지 않는다. 원인 행동이 서비스
    * 안에 없어(판은 배포로 바뀜) 로그인·재발급이 커밋된 뒤 따로 연 트랜잭션에서 "알린 판 기록"과 함께 저장한다. 실패하면 그 둘만 되돌아가고 인증은
-   * 성공한다(decisions 2026-11-29, #332).
+   * 성공한다(decisions 2026-11-29, #332, V28).
    */
   PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false);
 
