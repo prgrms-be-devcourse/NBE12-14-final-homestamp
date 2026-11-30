@@ -347,7 +347,8 @@ test("버튼은 서버가 준 것만 꺼내고, 읽기만 하는 화면이면 �
   ).toEqual([])
 })
 
-test("연결한 정산 API만 서버로 보낸다(보증금·항목·초대·송금 고치기는 연결 전)", () => {
+// 송금 고치기는 고치기 주소(POST /api/corrections)가 수리 건 고치기로 연결됐지만(#345), 정산 화면에 아직 버튼이 없어요
+test("연결한 정산 API만 서버로 보낸다(보증금·항목·초대는 연결 전)", () => {
   expect(isConnected("POST", endpoints.openSettlement(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.openSettlement(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.settlement(SETTLEMENT))).toBe(true)
@@ -366,5 +367,4 @@ test("연결한 정산 API만 서버로 보낸다(보증금·항목·초대·송
       false,
     )
   expect(isConnected("POST", endpoints.transferRespond("t"))).toBe(true)
-  expect(isConnected("POST", endpoints.corrections)).toBe(false)
 })

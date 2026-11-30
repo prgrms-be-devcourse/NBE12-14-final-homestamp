@@ -68,6 +68,14 @@ public class JpaMemberQueryService implements MemberQueryService {
   }
 
   @Override
+  public boolean isActive(UUID memberId) {
+    return members
+        .findById(memberId)
+        .map(member -> member.getStatus() == MemberStatus.ACTIVE)
+        .orElse(false);
+  }
+
+  @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public boolean holdActive(UUID memberId) {
     return members.lockActiveForShare(memberId).isPresent();

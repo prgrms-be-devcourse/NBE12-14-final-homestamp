@@ -30,6 +30,12 @@ public interface MemberQueryService {
   Optional<String> verifiedPhone(UUID memberId);
 
   /**
+   * 활동 중인 회원인지. 탈퇴했거나 없는 회원이면 거짓이다(남은 액세스 토큰으로 온 요청을 {@code LOGIN_REQUIRED}로 돌려보낼 때, 06 4-1). 잠그지
+   * 않고 읽는다.
+   */
+  boolean isActive(UUID memberId);
+
+  /**
    * 회원 행을 공유 잠금하고({@code FOR SHARE}, 트랜잭션이 끝날 때 풀림) 활동 중인지 본다. 탈퇴가 진행 중이면(회원 행 쓰기 잠금) 그 탈퇴가 끝날 때까지
    * 기다렸다가 거짓이다. 연결(06 ROOM-5a)이 호실을 잠근 뒤 부른다: 탈퇴가 자리 목록을 읽은 뒤 같은 회원의 연결이 끼어들어 탈퇴한 회원의 연결된 자리가 남는 일을
    * 막는다(#424). 잠금 순서는 호실 → 회원 행이라 탈퇴(호실 → 회원 행)와 같다. 부르는 쪽 트랜잭션 안에서만 부른다.

@@ -10,8 +10,10 @@ import com.chilsuitjo.back.global.common.LinkInvalidReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.AwaitingConfirm;
+import com.chilsuitjo.back.notification.dto.RepairAwaitingConfirm;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.repository.NoticeRepository;
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +37,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * inspection의 실제 구현 {@code JpaInspectionsAwaitingConfirm}보다 앞선다, #317). 실제 구현과 잇는 것은 {@code
  * RoomInviteApiTest}가 본다.
  */
-@Import({TestcontainersConfiguration.class, InviteRequestLinkerTest.Inspections.class})
+@Import({
+  TestcontainersConfiguration.class,
+  InviteRequestLinkerTest.Inspections.class,
+  InviteRequestLinkerTest.Repairs.class
+})
 @SpringBootTest(properties = "test.notification.wait-service=jpa")
 @ActiveProfiles("test")
 class InviteRequestLinkerTest {
@@ -48,6 +54,22 @@ class InviteRequestLinkerTest {
     @Bean
     @Primary
     InspectionsAwaitingConfirm inspectionsAwaitingConfirm() {
+      return room -> BY_ROOM.getOrDefault(room, List.of());
+    }
+  }
+
+  /**
+   * 호실마다 초대 때 확인 요청을 열 수리 건. 테스트 전용 대역이다({@code @Primary}로 repair의 실제 구현 {@code
+   * JpaRepairsAwaitingConfirm}보다 앞선다, #370 SV-05). 실제 구현과 잇는 것은 {@code RepairInviteRequestApiTest}가
+   * 본다.
+   */
+  @TestConfiguration
+  static class Repairs {
+    static final Map<UUID, List<RepairAwaitingConfirm>> BY_ROOM = new ConcurrentHashMap<>();
+
+    @Bean
+    @Primary
+    RepairsAwaitingConfirm repairsAwaitingConfirm() {
       return room -> BY_ROOM.getOrDefault(room, List.of());
     }
   }
@@ -325,11 +347,142 @@ class InviteRequestLinkerTest {
   }
 
   @Test
+  void 같은_수리_건을_초대하면_초대_문자_한_통에_하자_확인이_붙는다() {
+    Room room = room();
+    UUID repair = repairCase(room.id());
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(new RepairAwaitingConfirm(repair, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)));
+
+    UUID notice = invite(room, RequestTarget.of(TargetKind.REPAIR_CASE, repair));
+
+    Map<String, Object> invite = notices(room.id()).getFirst();
+    assertThat(notices(room.id())).hasSize(1);
+    assertThat(invite).containsEntry("id", notice).containsEntry("kind", "INVITE");
+    Map<String, Object> request = request((UUID) invite.get("response_request_id"));
+    assertThat(request)
+        .containsEntry("kind", "DEFECT_CONFIRM")
+        .containsEntry("repair_case_id", repair)
+        .containsEntry("requested_by_side", "TENANT")
+        .containsEntry("status", "WAITING");
+    assertThat(request.get("first_notified_at")).isNull();
+
+    // 다시 초대해도 요청은 늘지 않고 같은 요청에 통지를 보완한다
+    invite(room, RequestTarget.of(TargetKind.REPAIR_CASE, repair));
+    assertThat(requestCount(room.id())).isEqualTo(1);
+    assertThat(notices(room.id()))
+        .extracting(n -> n.get("response_request_id"))
+        .containsOnly(invite.get("response_request_id"));
+  }
+
+  @Test
+  void 호실_초대면_혼자_끝낸_수리_건의_종료_확인을_그_건_링크로_따로_넣는다() {
+    Room room = room();
+    UUID repair = repairCase(room.id());
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(new RepairAwaitingConfirm(repair, RequestKind.CLOSE_CONFIRM, PartySide.TENANT)));
+
+    invite(room, null);
+
+    List<Map<String, Object>> rows = notices(room.id());
+    assertThat(rows).extracting(r -> r.get("kind")).containsExactlyInAnyOrder("INVITE", "REQUEST");
+    Map<String, Object> sent = byKind(rows, "REQUEST");
+    assertThat(request((UUID) sent.get("response_request_id")))
+        .containsEntry("kind", "CLOSE_CONFIRM")
+        .containsEntry("repair_case_id", repair);
+    assertThat(sent.get("link_id")).isNotEqualTo(byKind(rows, "INVITE").get("link_id"));
+  }
+
+  @Test
+  void 받는_자리가_요청할_수리_건과_이미_닫힌_요청이_있던_수리_건은_열지_않는다() {
+    Room room = room();
+    UUID own = repairCase(room.id());
+    UUID closed = repairCase(room.id());
+    jdbc.update(
+        "INSERT INTO state.response_request (id, room_record_id, kind, repair_case_id,"
+            + " requested_by_side, status, closed_reason, closed_at, created_at, version)"
+            + " VALUES (?, ?, 'DEFECT_CONFIRM', ?, 'TENANT', 'CLOSED', 'SHARING_STOPPED',"
+            + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)",
+        UUID.randomUUID(),
+        room.id(),
+        closed);
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(
+            new RepairAwaitingConfirm(own, RequestKind.DEFECT_CONFIRM, PartySide.LANDLORD),
+            new RepairAwaitingConfirm(closed, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)));
+
+    invite(room, null);
+
+    assertThat(notices(room.id()))
+        .singleElement()
+        .satisfies(n -> assertThat(n.get("kind")).isEqualTo("INVITE"));
+    // 닫힌 요청 하나만 남고 새로 열리지 않았다
+    assertThat(requestCount(room.id())).isEqualTo(1);
+  }
+
+  @Test
+  void 초대_거절로_닫힌_수리_요청은_다시_초대하면_새로_연다() {
+    Room room = room();
+    UUID rejected = repairCase(room.id());
+    UUID old = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.response_request (id, room_record_id, kind, repair_case_id,"
+            + " requested_by_side, status, closed_reason, closed_at, created_at, version)"
+            + " VALUES (?, ?, 'DEFECT_CONFIRM', ?, 'TENANT', 'CLOSED', 'INVITE_REJECTED',"
+            + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)",
+        old,
+        room.id(),
+        rejected);
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(new RepairAwaitingConfirm(rejected, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)));
+
+    invite(room, null);
+
+    // 거절로 닫힌 요청은 그대로 두고 새 행을 연다(decisions 2026-11-28)
+    assertThat(requestCount(room.id())).isEqualTo(2);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.response_request WHERE repair_case_id = ?"
+                    + " AND status = 'WAITING' AND id <> ?",
+                Integer.class,
+                rejected,
+                old))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void 같은_수리_건이_두_번_오면_초대를_보내지_않는다() {
+    Room room = room();
+    UUID repair = repairCase(room.id());
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(
+            new RepairAwaitingConfirm(repair, RequestKind.DEFECT_CONFIRM, PartySide.TENANT),
+            new RepairAwaitingConfirm(repair, RequestKind.CLOSE_CONFIRM, PartySide.TENANT)));
+
+    assertThatThrownBy(() -> invite(room, null)).isInstanceOf(IllegalStateException.class);
+    assertThat(notices(room.id())).isEmpty();
+    assertThat(requestCount(room.id())).isZero();
+  }
+
+  @Test
+  void 수리_건_확인은_하자_확인과_종료_확인만_받는다() {
+    assertThatThrownBy(() ->
+            new RepairAwaitingConfirm(
+                UUID.randomUUID(), RequestKind.PROGRESS_CHECK, PartySide.TENANT))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   void 점검_읽기_포트가_없으면_초대를_보내지_않고_예외다() {
     InviteRequestLinker withoutPort =
         new InviteRequestLinker(
             new org.springframework.beans.factory.support.StaticListableBeanFactory()
                 .getBeanProvider(InspectionsAwaitingConfirm.class),
+            null,
             null,
             null,
             null,
@@ -478,6 +631,36 @@ class InviteRequestLinkerTest {
         id,
         room,
         kind);
+    return id;
+  }
+
+  private UUID repairCase(UUID room) {
+    UUID id = UUID.randomUUID();
+    UUID content = UUID.randomUUID();
+    UUID part = UUID.randomUUID();
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(tx -> {
+          jdbc.update(
+              "INSERT INTO state.room_part (id, room_record_id, zone, name, sort_order, created_at, version)"
+                  + " VALUES (?, ?, '방', '천장', 0, CURRENT_TIMESTAMP, 0)",
+              part,
+              room);
+          jdbc.update(
+              "INSERT INTO state.repair_case (id, room_record_id, current_content_id, status, defect_ack,"
+                  + " money_status, created_by_side, created_at, version)"
+                  + " VALUES (?, ?, ?, 'NOT_STARTED', 'PENDING', 'UNDECIDED', 'TENANT', CURRENT_TIMESTAMP, 0)",
+              id,
+              room,
+              content);
+          jdbc.update(
+              "INSERT INTO record.repair_content (id, room_record_id, repair_case_id, no, room_part_id,"
+                  + " title, created_by_side, created_at)"
+                  + " VALUES (?, ?, ?, 1, ?, '천장 누수', 'TENANT', CURRENT_TIMESTAMP)",
+              content,
+              room,
+              id,
+              part);
+        });
     return id;
   }
 
