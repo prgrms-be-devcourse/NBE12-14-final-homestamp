@@ -173,7 +173,7 @@ public class JpaPhotoService implements PhotoService {
         counts.countVisible(
             uploader.roomRecordId(),
             uploader.side(),
-            uploader.sharingStoppedAt(),
+            uploader.counterpartCutoff(),
             quota.countedTargets());
     if ((long) visible + command.uploadTickets().size() > quota.max()) {
       throw new BusinessException(ErrorCode.PHOTO_LIMIT);
@@ -433,8 +433,9 @@ public class JpaPhotoService implements PhotoService {
    * 않으므로 부르는 쪽이 보는 사람에게 보이는 대상만 넘긴다({@code InspectionQueryService}는 {@code InspectionSight}로 항목을 거른
    * 뒤 부른다).
    *
-   * <p>{@code availableActions}는 PHO-3·9의 변경 요청과 같은 규칙으로 계산한다. 공유 중단 때는 이미 보던 상대 사진의 상태도 그 시각으로
-   * 고정한다(03 6-6 9번).
+   * <p>{@code availableActions}는 PHO-3·9의 변경 요청과 같은 규칙으로 계산한다. 기준 시각({@code
+   * RoomAccess.counterpartCutoff})이 있으면 이미 보던 상대 사진의 상태도 그 시각으로 고정한다(03 6-6 9번). 상대가 탈퇴했으면 탈퇴자 자신의
+   * 공유 중단 시각까지의 표시다(decisions 2026-11-30 (라), 경과에서 그 뒤 탈퇴자의 행동이 빠지는 것과 같음).
    */
   @Override
   @Transactional(readOnly = true)
@@ -448,7 +449,7 @@ public class JpaPhotoService implements PhotoService {
                     stored.photo().getUploadedBySide(),
                     stored.state().getReleasedAt(),
                     viewer.side(),
-                    viewer.sharingStoppedAt()))
+                    viewer.counterpartCutoff()))
             .toList();
     Map<UUID, PhotoPresentation> asOf = counterpartPresentations(viewer, visible);
     RoomGate gate =
@@ -464,7 +465,7 @@ public class JpaPhotoService implements PhotoService {
   /** 상대 사진의 표시 해제도 기준 시각에 맞게 복원할 수 있도록 행동을 한 번에 읽는다. */
   private Map<UUID, PhotoPresentation> counterpartPresentations(
       RoomAccess viewer, List<Stored> visible) {
-    Instant cutoff = viewer.sharingStoppedAt();
+    Instant cutoff = viewer.counterpartCutoff();
     if (cutoff == null) {
       return Map.of();
     }

@@ -325,7 +325,7 @@ class FakePhotoServiceTest {
         null);
   }
 
-  private RoomAccess viewer(PartySide side, Instant stoppedAt) {
+  private RoomAccess viewer(PartySide side, Instant counterpartCutoff) {
     return new RoomAccess(
         tenant.roomRecordId(),
         UUID.randomUUID(),
@@ -335,7 +335,7 @@ class FakePhotoServiceTest {
         tenant.roomStatus(),
         null,
         tenant.counterpartStatus(),
-        stoppedAt);
+        counterpartCutoff);
   }
 
   private PhotoAttachCommand command(List<String> tickets) {
