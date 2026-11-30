@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # deploy.yml이 부른다: 배포 전용 SSM 문서(homestamp-deploy 또는 homestamp-deploy-front)를 앱 EC2 한 대에 보내고, 끝날 때까지 기다려 결과를 돌려준다.
 # 입력(환경변수): DIGEST(sha256:<64자>), INSTANCE_ID(i-…), DOCUMENT_NAME, AWS_REGION.
+#   back만: PREVIOUS_ROLLBACK(safe|unsafe, 기본값 없음), safe면 ROLLBACK_BASIS(판단 근거인 이 저장소 이슈·PR·댓글 주소). front는 둘 다 받지 않는다
 #   선택: COMPONENT(back 기본 | front: 안내 문장과 문서 실행 제한만 다름), POLL_LIMIT(초, 기본 back 2700·front 900
 #         = 문서 실행 제한 2400·600 + 전달 60 + 여유), POLL_INTERVAL(기본 10)
-# 종료 코드: 0 성공·변경 없음 | 2 입력 | 서버 명령의 코드 그대로(deploy.sh 2~17·deploy-front.sh 2~24·129·130·143, 문서 20·21)
+# 종료 코드: 0 성공·변경 없음 | 2 입력 | 서버 명령의 코드 그대로(deploy.sh 2~18·deploy-front.sh 2~24·129·130·143, 문서 20·21)
 #            30 보내기 실패(권한 거부 등) | 40 서버 실행 시간 초과 | 41 전달 실패(EC2 꺼짐·SSM 연결 없음) | 42 취소됨
 #            43 기다리다 그만둠(서버 명령은 계속) | 44 결과를 조회하지 못함(서버 명령은 계속)
 # 비밀값을 다루지 않는다. 서버 출력(deploy.sh 단계 문장, Migration·GRANT 출력 끝부분)만 보여 준다.
@@ -27,6 +28,22 @@ case "$component" in
   front) status_cmd="deploy-front.sh --status"; doc_limit=600 ;;
   *) fail 2 "COMPONENT는 back 또는 front입니다" ;;
 esac
+# 이전 판 되돌리기 판단(04 8장): 백엔드는 배포마다 꼭 정한다. safe는 근거(검증 기록) 주소가 있어야 하고, 요약에 남긴다
+rollback="${PREVIOUS_ROLLBACK:-}"
+basis="${ROLLBACK_BASIS:-}"
+parameters="Digest=$DIGEST"
+if [[ $component == back ]]; then
+  [[ $rollback == safe || $rollback == unsafe ]] || fail 2 "previous_rollback은 safe 또는 unsafe입니다(기본값 없음, 런북 배포-블루그린 \"이전 판 되돌리기 판단\")"
+  if [[ $rollback == safe ]]; then
+    [[ $basis =~ ^https://github\.com/${GITHUB_REPOSITORY:-[^/]+/[^/]+}/(issues|pull)/[0-9]+(#issuecomment-[0-9]+)?$ ]] ||
+      fail 2 "previous_rollback=safe에는 rollback_basis(이 저장소의 이슈·PR·댓글 주소)가 필요합니다"
+  else
+    [[ -z $basis ]] || fail 2 "rollback_basis는 previous_rollback=safe일 때만 씁니다"
+  fi
+  parameters="Digest=$DIGEST,PreviousRollback=$rollback"
+else
+  [[ -z $rollback && -z $basis ]] || fail 2 "front 배포에는 previous_rollback·rollback_basis를 쓰지 않습니다"
+fi
 limit="${POLL_LIMIT:-$((doc_limit + 300))}"
 [[ $limit =~ ^[1-9][0-9]{0,4}$ ]] || fail 2 "POLL_LIMIT 형식이 아닙니다"
 interval="${POLL_INTERVAL:-10}"
@@ -44,11 +61,12 @@ trap on_cancel INT TERM
 trap 'rm -f "$errf"' EXIT
 
 summary "### 배포($component)" "- 실행: ${GITHUB_RUN_ID:-local}" "- 이미지 digest: \`$DIGEST\`"
+if [[ $component == back ]]; then summary "- 이전 판 되돌리기: \`$rollback\`${basis:+ (근거 $basis)}"; fi
 
 # 전달 제한 60초: EC2가 꺼져 있으면 기다리지 않고 실패(04 8장 "CD는 EC2가 꺼져 있으면 중단")
 if ! command_id="$(aws ssm send-command --region "$AWS_REGION" \
   --document-name "$DOCUMENT_NAME" --instance-ids "$INSTANCE_ID" \
-  --parameters "Digest=$DIGEST" --timeout-seconds 60 \
+  --parameters "$parameters" --timeout-seconds 60 \
   --comment "homestamp deploy $component run ${GITHUB_RUN_ID:-local}" \
   --query 'Command.CommandId' --output text)"; then
   command_id=""
@@ -119,7 +137,8 @@ case "$status" in
       esac
     fi
     case "$code" in
-      17) fail 17 "되돌리기를 확인하지 못했습니다. 두 앱이 떠 있고 트래픽이 새 슬롯일 수 있습니다. **운영자 확인 필요**(런북 \"손으로 되돌리기\"). 다시 배포하지 마세요" ;;
+      18) fail 18 "전환 뒤 확인 실패: 이전 판이 되돌리기 대상이 아니라(unsafe 또는 점검 중) 되돌리지 않고 API 점검(503)으로 뒀습니다. 두 앱은 멈춤, 화면은 그대로. **고친 이미지로 다시 배포**하세요(런북 배포-블루그린 \"API 점검\")" ;;
+      17) fail 17 "되돌리기(또는 API 점검 전환)를 확인하지 못했습니다. 두 앱이 떠 있고 트래픽이 새 슬롯일 수 있습니다. **운영자 확인 필요**(런북 \"손으로 되돌리기\"). 다시 배포하지 마세요" ;;
       16) fail 16 "전환 뒤 확인 실패: 이전 슬롯으로 되돌렸거나(이전 앱 있음) 새 앱을 그대로 뒀습니다(첫 배포). 기록의 rolled_back을 확인하세요" ;;
       11 | 12) fail "$code" "$([[ $code == 11 ]] && echo '--migrate' || echo '--apply-grants') 실패·시간 초과: 새 앱은 시작하지 않았습니다. 원인을 본 뒤 사람이 다시 배포합니다(자동 재시도 없음)" ;;
       3) fail 3 "다른 배포가 서버에서 진행 중입니다. 끝난 뒤 다시 실행하세요" ;;

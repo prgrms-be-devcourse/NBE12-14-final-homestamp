@@ -220,6 +220,22 @@ dh="$(curl "${C[@]}" -D - -o /dev/null "https://$DOMAIN:$S/api/x")"
 check "앱 꺼짐: 503에도 보안 헤더" has_all "$dh" '^x-content-type-options: nosniff' '^referrer-policy:' '^cache-control: no-store'
 docker start "$P-green" >/dev/null
 
+# API 점검(deploy.sh 18): 아무 앱도 듣지 않는 주소로 바꾸면 /api/ 전체가 nginx의 503 problem+json이고(502 등 다른 오류 아님),
+# 127.0.0.1에서 온 요청에는 연결하려던 점검 주소가 X-Homestamp-Upstream으로 붙는다(배포 스크립트가 점검에 들어갔는지 보는 근거.
+# @api_unavailable에 따로 적지 않아도 nginx 1.28은 /api/의 값을 붙인다. 바뀌면 이 시험이 잡는다)
+"$work/nginx/switch-upstream.sh" "$P-green:8089" >/dev/null
+for path in /api/x /api/auth/login; do
+  code_ct="$(curl "${C[@]}" -o /dev/null -w '%{http_code} %{content_type}' "https://$DOMAIN:$S$path")"
+  check "API 점검: $path 503 problem+json" test "$code_ct" = "503 application/problem+json"
+done
+check "API 점검: 화면은 그대로 200" test "$(curl "${C[@]}" -o /dev/null -w '%{http_code}' "https://$DOMAIN:$S/")" = "200"
+mh="$(docker run --rm --network "container:$EDGE" -v "$work/ca:/ca:ro" "$CURL_IMAGE" -sS -D - -o /dev/null --cacert /ca/ca.pem --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/x" | tr -d '\r')"
+check "API 점검: 127.0.0.1 요청의 X-Homestamp-Upstream = 점검 주소 한 줄" test "$(grep -i '^x-homestamp-upstream:' <<<"$mh" | cut -d: -f2- | tr -d ' ')" = "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$P-green"):8089"
+ph="$(curl "${C[@]}" -D - -o /dev/null "https://$DOMAIN:$S/api/x")"
+check "API 점검: 밖의 요청에는 X-Homestamp-Upstream 없음" test "$(grep -ci '^x-homestamp-upstream:' <<<"$ph")" = "0"
+"$work/nginx/switch-upstream.sh" "$P-green:8080" >/dev/null
+check "API 점검에서 앱 주소로: 다시 green" grep -q '^green ' <<<"$(curl "${C[@]}" "https://$DOMAIN:$S/api/x")"
+
 # ---------- 5. HSTS 켜기, 입력 검사 ----------
 sed -i.bak 's/^HSTS_MAX_AGE=.*/HSTS_MAX_AGE=300/' "$work/nginx/homestamp.env"
 "$work/nginx/render.sh" "$work/nginx/homestamp.env" >/dev/null

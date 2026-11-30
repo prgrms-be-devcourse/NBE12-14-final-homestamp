@@ -1,14 +1,16 @@
 # homestamp-deploy 문서가 앱 EC2에서 root로 실행하는 명령(SSM Agent). 이 파일만 고치면 문서가 바뀐다(Terraform).
-# 입력은 Digest 하나이고 명령 본문에 끼워 넣지 않는다: interpolationType ENV_VAR로 SSM_Digest 환경변수로만 받는다.
+# 입력은 Digest와 PreviousRollback(safe|unsafe)이고 명령 본문에 끼워 넣지 않는다: interpolationType ENV_VAR로 SSM_Digest·SSM_PreviousRollback 환경변수로만 받는다.
 # 실행하는 것은 미리 설치하고 해시를 이 문서에 고정한 /opt/homestamp/deploy/deploy.sh 하나뿐이다.
 # deploy.sh가 root로 부르는 nginx 전환기(SWITCH_CMD, #204 switch-upstream.sh)는 해시를 고정하지 않고
 # /opt/homestamp 아래의 일반 실행 파일인지, 파일부터 / 까지 모든 경로가 root 소유·그룹/남 쓰기 막힘·링크 아님인지 본다.
 # 종료 코드: deploy.sh의 코드를 그대로 돌려준다(2~17, 신호 129·130·143). 이 명령 자체: 2 입력, 20 승인된 해시 없음, 21 파일 소유자·권한·해시 다름
-# shellcheck disable=SC2154  # SSM_Digest는 SSM Agent가 넣는다(없으면 set -u로 멈춤)
+# shellcheck disable=SC2154  # SSM_Digest·SSM_PreviousRollback은 SSM Agent가 넣는다(없으면 set -u로 멈춤)
 set -euo pipefail
 set +x
 digest="$SSM_Digest"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "deploy-doc: digest 형식이 아닙니다"; exit 2; }
+previous_rollback="$SSM_PreviousRollback"
+[[ "$previous_rollback" =~ ^(safe|unsafe)$ ]] || { echo "deploy-doc: PreviousRollback은 safe 또는 unsafe입니다"; exit 2; }
 
 expected="${expected_sha256}"
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "deploy-doc: 승인된 deploy.sh 해시가 문서에 없습니다(Terraform deploy_script_sha256)"; exit 20; }
@@ -60,7 +62,7 @@ echo "deploy-doc: deploy.sh $actual"
 out="$(mktemp)"
 trap 'rm -f "$out"' EXIT
 set +e
-"$script" --config "$config" "$repo@$digest" >"$out" 2>&1 &
+"$script" --config "$config" --previous-rollback "$previous_rollback" "$repo@$digest" >"$out" 2>&1 &
 pid=$!
 printed=false
 on_signal() {

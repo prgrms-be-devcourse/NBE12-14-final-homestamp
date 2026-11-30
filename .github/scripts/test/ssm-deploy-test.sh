@@ -35,18 +35,29 @@ run() { # 이름 기대코드 send seq... (DIGEST·INSTANCE_ID는 환경으로 �
   PATH="$W/bin:$PATH" MOCK_DIR="$W" MOCK_SEND="$send" DIGEST="${T_DIGEST-$D}" INSTANCE_ID="${T_INSTANCE:-i-0123456789abcdef0}" \
     DOCUMENT_NAME=homestamp-deploy AWS_REGION=ap-northeast-2 POLL_INTERVAL=0.2 POLL_LIMIT="${T_LIMIT:-5}" \
     GITHUB_STEP_SUMMARY="$W/summary" GITHUB_RUN_ID=777 MOCK_RESULT="${T_RESULT:-}" COMPONENT="${T_COMPONENT:-}" \
+    PREVIOUS_ROLLBACK="${T_PR-$([[ ${T_COMPONENT:-} == front ]] || echo unsafe)}" ROLLBACK_BASIS="${T_BASIS:-}" GITHUB_REPOSITORY=org/repo \
     bash "$target" >"$W/out" 2>&1
   local rc=$?
   if [[ $rc == "$want" ]]; then ok "$name ($rc)"; else bad "$name (기대 $want, 실제 $rc)"; cat "$W/out"; fi
 }
 tab=$'\t'
 run "성공(처음엔 아직 없음 → 진행 중 → 성공)" 0 ok NOTYET "InProgress${tab}-1" "Success${tab}0"
-grep -qF -- "--document-name homestamp-deploy --instance-ids i-0123456789abcdef0 --parameters Digest=$D --timeout-seconds 60" "$W/calls" && ok "보낸 인자: 문서·인스턴스·Digest 하나" || bad "보낸 인자"
+grep -qF -- "--document-name homestamp-deploy --instance-ids i-0123456789abcdef0 --parameters Digest=$D,PreviousRollback=unsafe --timeout-seconds 60" "$W/calls" && ok "보낸 인자: 문서·인스턴스·Digest·PreviousRollback" || bad "보낸 인자"
 grep -q 'mock: deploy 출력' "$W/out" && ok "서버 출력을 보여 줌" || bad "서버 출력"
 grep -q '결과: \*\*성공\*\*' "$W/summary" && ok "요약: 성공" || bad "요약 성공"
 grep -q '11111111-2222-3333-4444-555555555555' "$W/summary" && grep -q '실행: 777' "$W/summary" && grep -qF "$D" "$W/summary" && ok "요약: 실행 ID·명령 ID·digest" || bad "요약 식별자"
+grep -qF '이전 판 되돌리기: `unsafe`' "$W/summary" && ok "요약: 되돌리기 판단" || bad "요약 되돌리기 판단"
+T_PR=safe T_BASIS=https://github.com/org/repo/pull/626#issuecomment-123 run "safe + 근거 주소" 0 ok "Success${tab}0"
+grep -qF -- "--parameters Digest=$D,PreviousRollback=safe " "$W/calls" && grep -qF 'pull/626#issuecomment-123' "$W/summary" && ok "safe를 넘기고 근거를 요약에 남김" || bad "safe 인자·요약"
+for c in "|" "maybe|" "safe|" "safe|https://github.com/other/repo/pull/1" "safe|https://example.com/x" "unsafe|https://github.com/org/repo/pull/1"; do
+  T_PR="${c%%|*}" T_BASIS="${c#*|}" run "되돌리기 입력 거절('$c')" 2 ok "Success${tab}0"
+  [[ -e $W/calls ]] && bad "거절인데 SSM을 부름('$c')" || ok "거절이면 SSM을 부르지 않음('$c')"
+done
+T_COMPONENT=front T_PR=unsafe run "화면에 previous_rollback 거절" 2 ok "Success${tab}0"
 T_RESULT='끝: result=noop exit=0 active=blue' run "변경 없음(noop)도 0" 0 ok "Success${tab}0"
 grep -q '변경 없음' "$W/summary" && ok "요약: 변경 없음으로 구분" || bad "noop 구분"
+run "API 점검(18) 전파" 18 ok "Failed${tab}18"
+grep -q '고친 이미지로 다시 배포' "$W/out" && ok "18 안내: 고친 이미지로 다시 배포" || bad "18 안내"
 T_RESULT='(잘림)' run "결과 줄 없음" 0 ok "Success${tab}0"
 grep -q '결과 줄을 찾지 못했습니다' "$W/out" && ok "결과 줄 없음 경고" || bad "결과 줄 없음 경고"
 T_RESULT='끝: result=failed exit=14 active=blue' run "0인데 결과 줄이 failed면 실패" 1 ok "Success${tab}0"
@@ -111,7 +122,7 @@ grep -q '손으로 되돌리기' "$W/out" && ok "백엔드 17 안내 그대로" 
 
 # 워크플로 취소(SIGTERM) → 서버 명령은 취소하지 않음
 rm -f "$W/calls" "$W/polls"; printf 'InProgress\t-1\n' >"$W/seq"
-PATH="$W/bin:$PATH" MOCK_DIR="$W" MOCK_SEND=ok DIGEST="$D" INSTANCE_ID=i-0123456789abcdef0 DOCUMENT_NAME=homestamp-deploy \
+PATH="$W/bin:$PATH" MOCK_DIR="$W" MOCK_SEND=ok DIGEST="$D" PREVIOUS_ROLLBACK=unsafe INSTANCE_ID=i-0123456789abcdef0 DOCUMENT_NAME=homestamp-deploy \
   AWS_REGION=ap-northeast-2 POLL_INTERVAL=1 POLL_LIMIT=60 bash "$target" >"$W/out" 2>&1 &
 p=$!; sleep 3; kill -TERM $p; wait $p; rc=$?
 [[ $rc == 130 ]] && ok "취소 시 130" || bad "취소 코드 $rc"
