@@ -48,7 +48,9 @@ import tools.jackson.databind.node.ObjectNode;
  *   <li>연결하지 못함(연결 거부·연결 시간 초과): 요청이 나가지 않았다 → {@link NotSent}
  *   <li>요청을 보낸 뒤 답이 없음(응답 시간 초과, 연결이 끊김), 5xx, 읽을 수 없는 2xx: 받았는지 모른다 → {@link Unknown}
  *   <li>429: 호출 한도로 요청 전체를 받지 않았다 → {@link Refused}({@link RefusalKind#RATE_LIMITED})
- *   <li>그 밖 4xx·3xx: 요청 전체 오류(인증·잔액·형식). 접수하지 않았다는 공식 근거가 없어 → {@link Unknown}(error 로그)
+ *   <li>403 가운데 공식 문서의 인증 오류 코드·권한·허용 IP 문구: 우리 설정 때문에 요청 전체를 받지 않았다 → {@link Refused}({@link
+ *       RefusalKind#CONFIG})
+ *   <li>그 밖 4xx·3xx: 요청 전체 오류(잔액·형식 등). 접수하지 않았다는 공식 근거가 없어 → {@link Unknown}(error 로그)
  *   <li>2xx의 {@code failedMessageList}: 그 문자를 접수하지 않았다. 코드가 계정·발신번호 문제면 {@link
  *       RefusalKind#ACCOUNT}, 아니면 {@link RefusalKind#MESSAGE}
  *   <li>2xx의 {@code messageList}에 메시지 ID가 있음 → {@link Accepted}(메시지 ID와 그룹 ID는 따로 둔다)
@@ -88,6 +90,23 @@ public class SolapiClient {
    * 사람의 실패로 단정하지 않고 {@link RefusalKind#ACCOUNT}로 둔다.
    */
   static final Set<String> RECIPIENT_CODES = Set.of("3010", "1061");
+
+  /**
+   * 요청 전체를 인증에서 거절하는 {@code 403} 오류 코드(공식 문서 authentication-api-key "오류 처리"): API Key 무효({@code
+   * InvalidAPIKey}), 서명 불일치({@code SignatureDoesNotMatch}), 시간 차 15분 초과({@code
+   * RequestTimeTooSkewed}). 공식 문서에 401은 없다.
+   *
+   * <p>서명 재사용({@code DuplicatedSignature})은 넣지 않는다: 같은 서명이 이미 쓰였다는 뜻이라 그 앞 요청이 접수됐을 수 있다. 결과 모름으로
+   * 두어 다시 보내지 않는다.
+   */
+  static final Set<String> CONFIG_ERROR_CODES =
+      Set.of("InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed");
+
+  /**
+   * 오류 코드 없이 문구로만 알리는 {@code 403}(공식 문서 authority): 권한 없음("이 API Key 에는 … 권한이 없습니다"), 허용 IP 밖("발송은
+   * API Key 에 직접 지정한 IP 에서만 할 수 있습니다"). 문구가 바뀌면 설정 오류로 알아보지 못하고 결과 모름으로 남는다(지금과 같음).
+   */
+  static final List<String> CONFIG_ERROR_PHRASES = List.of("권한이 없습니다", "직접 지정한 IP");
 
   private static final Pattern SAFE_CODE = Pattern.compile("[A-Za-z0-9_]{1,40}");
   private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -156,7 +175,12 @@ public class SolapiClient {
     /** 계정·인증·잔액·발신번호처럼 우리 쪽 설정 문제. 받는 사람의 실패가 아니다. */
     ACCOUNT,
     /** 호출 한도(429). */
-    RATE_LIMITED
+    RATE_LIMITED,
+    /**
+     * 요청 전체를 우리 쪽 키·서명·시각·권한·IP 설정 때문에 받지 않았다({@code 403}, {@link #CONFIG_ERROR_CODES}·{@link
+     * #CONFIG_ERROR_PHRASES}). 인증·권한 단계에서 막혀 그 요청의 문자는 접수되지 않았다. 받는 사람의 실패가 아니다.
+     */
+    CONFIG
   }
 
   /** 조회한 문자 한 통. {@code batchLeadId}는 보낼 때 넣은 사용자 정의 칸(없으면 null). */
@@ -295,6 +319,12 @@ public class SolapiClient {
       log.warn("솔라피 서버 오류, 접수 여부 모름: status={}", status);
       return new Unknown();
     }
+    if (status == 403 && configRejection(response.body())) {
+      // 공식 문서가 인증·권한·IP로 막는다고 적은 경우만이다. 그 밖의 403·4xx는 아래처럼 결과 모름이다
+      String code = errorCode(response.body());
+      log.error("솔라피가 키·서명·시각·권한·IP 설정 때문에 요청 전체를 받지 않음(설정 확인): code={}", code);
+      return new Refused(RefusalKind.CONFIG, code);
+    }
     if (status / 100 != 2) {
       // 요청 전체 오류(인증·형식·잔액 등). 이 응답이 접수하지 않았다는 뜻인지는 공식 문서에 없어 HTTP 의미만으로 단정하지 않는다.
       // 다시 보내면 두 통이 될 수 있어 결과 모름으로 두고, 우리 쪽 문제일 가능성이 커서 운영자가 보게 error로 남긴다
@@ -384,6 +414,29 @@ public class SolapiClient {
 
   private static HttpResponse.BodyHandler<String> utf8() {
     return HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8);
+  }
+
+  /** 공식 문서의 설정 오류 코드이거나, 코드 없이 그 문구로 답한 403인가. 본문은 남기지 않는다. */
+  private boolean configRejection(String body) {
+    try {
+      JsonNode root = json.readTree(body);
+      if (root == null || !root.isObject()) {
+        return false;
+      }
+      String code = text(root, "errorCode");
+      if (code != null && CONFIG_ERROR_CODES.contains(code)) {
+        return true;
+      }
+      for (String field : List.of("errorMessage", "message")) {
+        String message = text(root, field);
+        if (message != null && CONFIG_ERROR_PHRASES.stream().anyMatch(message::contains)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (JacksonException | IllegalArgumentException e) {
+      return false;
+    }
   }
 
   private String errorCode(String body) {

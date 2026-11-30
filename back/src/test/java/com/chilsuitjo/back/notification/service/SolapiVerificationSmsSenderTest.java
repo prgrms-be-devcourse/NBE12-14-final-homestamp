@@ -86,6 +86,14 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
+  void 공식_문서의_403_인증_오류는_접수되지_않아_NOT_SENT이고_전체_한도도_되돌린다() {
+    solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
+
+    assertThat(sender(Duration.ofSeconds(2)).send(PHONE, CODE))
+        .isEqualTo(VerificationSendResult.NOT_SENT);
+  }
+
+  @Test
   void 요청_전체_4xx는_접수_여부를_몰라_UNKNOWN이다() {
     solapi.reply(SEND, 403, "{\"errorCode\":\"Forbidden\"}");
 
