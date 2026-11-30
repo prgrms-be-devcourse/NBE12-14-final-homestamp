@@ -62,7 +62,8 @@ public class RepairTransitions implements Transitions<RepairState> {
    * RoomGate.rejection}).
    *
    * <p>수리 진행은 시작 전이면 시작, 처리 중이면 종료 요청(종료 확인 요청을 열 수 있을 때)과 혼자 종료(혼자 종료할 수 있다고 확인됐을 때만, {@code
-   * canCloseAlone}), 종료 확인 대기면 요청의 상대 측에, 혼자 끝낸 처리 완료면 혼자 끝낸 측의 상대에게 종료 확인·아직 안 됐어요다.
+   * canCloseAlone}), 종료 확인 대기면 요청의 상대 측에, 혼자 끝낸 처리 완료면 혼자 끝낸 측의 상대에게 종료 확인·아직 안 됐어요다. 종료 확인 대기에서 답할
+   * 상대가 탈퇴했으면 요청한 측에 혼자 종료가 보인다(#551).
    *
    * <p>그 뒤에 진행 상황 묻기(시작 전·처리 중, 묻기 요청을 열 수 있고 간격이 지났을 때), 진행 상황 남기기(언제든)가 온다(03 D).
    *
@@ -97,6 +98,9 @@ public class RepairTransitions implements Transitions<RepairState> {
         if (side != state.closeRequestedBy()) {
           result.add(ActionType.CONFIRM_CLOSE);
           result.add(ActionType.NOT_YET);
+        } else if (Boolean.TRUE.equals(state.canCloseAlone())) {
+          // 답할 상대가 탈퇴했으면 종료를 요청한 측이 혼자 종료한다(#551)
+          result.add(ActionType.CLOSE_ALONE);
         }
       }
       case DONE -> {
@@ -306,18 +310,26 @@ public class RepairTransitions implements Transitions<RepairState> {
   }
 
   /**
-   * 혼자 종료(06 REP-5e, 03 1-4 "물을 상대가 없는 건의 종료"): 당사자 누구든, 처리 중에서만, 물을 상대가 처음부터 없을 때만 종료 요청 없이 처리
-   * 완료(○○ 확인)로. 할 수 있는지는 {@code WaitService.canGoSoloDirectly(CLOSE_CONFIRM)}의 결과({@code
-   * canCloseAlone})를 그대로 쓰고 여기서 이유를 다시 거르지 않는다. 종료 확인 대기면 상대의 답을 기다리는 중이라 {@code
-   * SOLO_NOT_ALLOWED}(decisions 2026-11-25, #228 리뷰), 시작 전·처리 완료면 {@code INVALID_STATE}. 재계산이라 모르면
-   * 그때 서버가 확인했다고 본다. 거주 종료 뒤에는 pipeline이 {@code ROOM_ENDED}로 막는다({@code
-   * ActionType.blockedAfterEnded}).
+   * 혼자 종료(06 REP-5e, 03 1-4 "물을 상대가 없는 건의 종료"): 처리 중이면 당사자 누구든, 물을 상대가 처음부터 없을 때만 종료 요청 없이 처리 완료(○○
+   * 확인)로. 할 수 있는지는 {@code WaitService.canGoSoloDirectly(CLOSE_CONFIRM)}의 결과({@code canCloseAlone})를
+   * 쓴다.
+   *
+   * <p>종료 확인 대기면 상대의 답을 기다리는 중이라 {@code SOLO_NOT_ALLOWED}다(decisions 2026-11-25, #228 리뷰). 단, 답할
+   * 상대가 탈퇴했으면 기다릴 답이 오지 않으므로 <b>종료를 요청한 측</b>은 혼자 종료할 수 있다(#551, decisions 2026-11-30). 상대 탈퇴인지는
+   * 저장소가 {@code canCloseAlone}에 담아 준다({@code RepairStateStore.canCloseAlone}). 요청받은 측이 남았으면(요청한 측이
+   * 탈퇴) 지금처럼 종료 확인·아직 안 됐어요로 끝낸다.
+   *
+   * <p>시작 전·처리 완료면 {@code INVALID_STATE}. 재계산이라 모르면 그때 서버가 확인했다고 본다. 거주 종료 뒤에는 pipeline이 {@code
+   * ROOM_ENDED}로 막는다({@code ActionType.blockedAfterEnded}).
    */
   private static RepairState closeAlone(RepairState now, ActionEntry action) {
     requireVisible(now, action);
     requireSide(action);
     if (now.status() == RepairStatus.CLOSE_WAIT) {
-      throw new BusinessException(ErrorCode.SOLO_NOT_ALLOWED);
+      if (action.actorSide() != now.closeRequestedBy() || now.closeAloneBlocked()) {
+        throw new BusinessException(ErrorCode.SOLO_NOT_ALLOWED);
+      }
+      return now.withProgress(RepairStatus.DONE, null, ClosedBy.valueOf(action.actorSide().name()));
     }
     if (now.status() != RepairStatus.IN_PROGRESS) {
       throw new BusinessException(ErrorCode.INVALID_STATE);

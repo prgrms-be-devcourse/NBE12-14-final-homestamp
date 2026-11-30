@@ -3,6 +3,7 @@ package com.chilsuitjo.back.notification.rule;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.dto.SoloCheck;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
@@ -32,7 +33,8 @@ import java.util.Set;
  *       않는다(72시간 뒤 "아직 연결하지 않았어요", 03 1-1 ⑥, 요청 이력이 필요함). 정산 끝내기는 03 1-4 ③ "거주 종료 뒤에도 연결 전이면 정산은 혼자
  *       정리하고 바로 혼자 끝낼 수 있다"를 따른다. 연결 전 상대에게는 돈 요청이 없어(03 1-4 ②) 그 뒤 상대 행동을 확인할 대상이 없다. 거주 종료 뒤인지와
  *       끝내기 화면은 settlement가 본다(decisions 2026-11-29 정산 끝내기 연결 전)
- *   <li>미확인·문자 안 감: 열지 않는다. 이 건의 요청 이력과 기한·전달 결과가 있어야 한다(실제 기다림 타이머, #124)
+ *   <li>미확인·문자 안 감: 여기서 열지 않는다. 이 건의 요청 이력과 기한·전달 결과가 있어야 해 요청 기준 판단({@code canGoSolo})이 본다(미확인은 요청
+ *       상태, 문자 안 감은 {@link #undelivered})
  *   <li>초대 거절({@code REJECTED}): 아직 열지 않는다. 이유 값({@link SoloReason#INVITE_REJECTED})과 거절 때 요청 닫기·링크
  *       무효 계약은 있지만, room의 거절 저장이 그것을 부르기 전에 열면 닫히지 않은 요청과 링크가 남은 채 혼자 진행이 된다(#421 조건 1·5, #392 Q2,
  *       H-1 PR-b에서 연다)
@@ -80,6 +82,37 @@ public final class SoloRule {
           SoloReason.INVITE_REJECTED);
 
   private SoloRule() {}
+
+  /**
+   * 문자가 가지 않음(03 1-1 ⑤)을 쓰지 않는 종류. 거주 종료 요청은 실제로 사는 사람의 기록 권한을 닫는 일이라 ⑤로 혼자 적용하지 않고, 수리 종료는 연락할 수
+   * 없어도 혼자 종료하지 않는다(03 1-1, #113 ③').
+   */
+  private static final Set<RequestKind> NOT_BY_UNDELIVERED =
+      EnumSet.of(RequestKind.END_REQUEST, RequestKind.CLOSE_CONFIRM);
+
+  /**
+   * 기다리는 요청이 문자가 가지 않음(03 1-1 ⑤, 06 NOTI-6a)으로 혼자 진행할 수 있나. 마지막 문자 통지가 <b>다시 보낸 통지</b>이고 그것이 최종
+   * 실패했으며(통지 상태 {@code FAILED}: 업체 거절, 전달 실패 결과, 결과를 확인 기한까지 모름, 다시 시도 포기. 03 1-1 "결과를 3일 동안 모르면 최종
+   * 실패", 04 4-2) 기다림이 시작되지 않았을 때만 연다. 성립 시각은 그 실패 시각이다.
+   *
+   * <p>기다림이 시작됐으면(전달·열람·문자를 끈 회원의 알림) 상대가 받은 것이라 이 이유가 아니고 미확인 타이머를 따른다. 보내기 전 취소는 최종 실패가 아니다(마지막
+   * 문자 통지에서 빠짐). 상대 미확인으로 바꾸지 않는다(NOTI-6a "상대 미확인이라고 표시하지 않는다").
+   *
+   * @param lastSmsResend 마지막 문자 통지가 다시 보낸 통지인가
+   * @param lastSmsFailedAt 그 통지가 최종 실패한 시각(실패가 아니면 null)
+   */
+  public static SoloCheck undelivered(
+      RequestKind kind, boolean waitStarted, boolean lastSmsResend, Instant lastSmsFailedAt) {
+    Objects.requireNonNull(kind, "kind");
+    if (!SOLO_KINDS.contains(kind)
+        || NOT_BY_UNDELIVERED.contains(kind)
+        || waitStarted
+        || !lastSmsResend
+        || lastSmsFailedAt == null) {
+      return SoloCheck.notYet(null);
+    }
+    return SoloCheck.allowedSince(SoloReason.SMS_UNDELIVERED, lastSmsFailedAt);
+  }
 
   /** 기한이 지나 미확인이 되면 혼자 진행이 열리는 요청 종류인가(하자·종료·점검·정산 끝내기·거주 종료). */
   public static boolean opensSolo(RequestKind kind) {
