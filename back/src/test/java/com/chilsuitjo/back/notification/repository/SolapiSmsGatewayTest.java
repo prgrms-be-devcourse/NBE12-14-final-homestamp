@@ -145,12 +145,7 @@ class SolapiSmsGatewayTest {
 
   @Test
   void 공식_문서의_403_인증_오류_코드는_우리_설정_탓이라_HELD다(CapturedOutput output) {
-    for (String code :
-        List.of(
-            "InvalidAPIKey",
-            "SignatureDoesNotMatch",
-            "RequestTimeTooSkewed",
-            "DuplicatedSignature")) {
+    for (String code : List.of("InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed")) {
       solapi.reply(
           SEND, 403, "{\"errorCode\":\"" + code + "\",\"errorMessage\":\"" + PHONE + "\"}");
       assertThat(gateway().send(message(UUID.randomUUID())).outcome())
@@ -158,6 +153,14 @@ class SolapiSmsGatewayTest {
           .isEqualTo(Outcome.HELD);
     }
     assertThat(output).contains("설정 때문에 요청 전체를 받지 않음").doesNotContain(PHONE);
+  }
+
+  @Test
+  void 서명_재사용_403은_앞_요청이_접수됐을_수_있어_UNKNOWN이고_다시_보내지_않는다() {
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+
+    assertThat(gateway().send(message(UUID.randomUUID())).outcome()).isEqualTo(Outcome.UNKNOWN);
+    assertThat(solapi.received()).hasSize(1);
   }
 
   @Test

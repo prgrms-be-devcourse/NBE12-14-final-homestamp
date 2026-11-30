@@ -357,8 +357,9 @@ class OutboxWorkerTest {
   }
 
   @Test
-  void 설정_오류가_3일_이어져_포기해도_통지를_최종_실패로_두지_않는다() {
-    // 최종 실패는 문자가 가지 않음·다시 보내기·혼자 진행의 근거다(03 1-1 ⑤). 받는 사람 탓이 아니라 열지 않는다(disabled와 같음)
+  void 설정_오류가_3일_이어지면_실패가_아니라_보내기_전_취소로_끝낸다() {
+    // 최종 실패는 문자가 가지 않음·다시 보내기·혼자 진행의 근거다(03 1-1 ⑤). 받는 사람 탓이 아니라 열지 않고, 발송 요청됨에 남겨 "곧 보낼게요"가
+    // 계속 보이지도 않게 한다
     gateway.respondWith(SmsSendResult.Outcome.HELD);
     UUID noticeId = enqueue();
     jdbc.update(
@@ -367,8 +368,33 @@ class OutboxWorkerTest {
 
     worker.runOnce();
 
-    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
-    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT cancelled_at IS NOT NULL AND failed_at IS NULL FROM notice WHERE id = ?",
+                Boolean.class,
+                noticeId))
+        .isTrue();
+  }
+
+  @Test
+  void 설정_오류를_받으면_이번_판의_남은_줄은_업체를_부르지_않고_대기로_둔다() {
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID first = enqueue();
+    UUID second = enqueue();
+
+    assertThat(worker.runOnce()).isEqualTo(1);
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT attempts FROM outbox WHERE dedupe_key IN (?, ?) ORDER BY attempts",
+                Integer.class,
+                "sms:" + first,
+                "sms:" + second))
+        .containsExactly(0, 1);
+    assertThat(outboxStatus(first)).isEqualTo("PENDING");
+    assertThat(outboxStatus(second)).isEqualTo("PENDING");
   }
 
   @Test

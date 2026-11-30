@@ -92,11 +92,13 @@ public class SolapiClient {
   /**
    * 요청 전체를 인증에서 거절하는 {@code 403} 오류 코드(공식 문서 authentication-api-key "오류 처리"): API Key 무효({@code
    * InvalidAPIKey}), 서명 불일치({@code SignatureDoesNotMatch}), 시간 차 15분 초과({@code
-   * RequestTimeTooSkewed}), 서명 재사용({@code DuplicatedSignature}). 공식 문서에 401은 없다.
+   * RequestTimeTooSkewed}). 공식 문서에 401은 없다.
+   *
+   * <p>서명 재사용({@code DuplicatedSignature})은 넣지 않는다: 같은 서명이 이미 쓰였다는 뜻이라 그 앞 요청이 접수됐을 수 있다. 결과 모름으로
+   * 두어 다시 보내지 않는다.
    */
   static final Set<String> CONFIG_ERROR_CODES =
-      Set.of(
-          "InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed", "DuplicatedSignature");
+      Set.of("InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed");
 
   /**
    * 오류 코드 없이 문구로만 알리는 {@code 403}(공식 문서 authority): 권한 없음("이 API Key 에는 … 권한이 없습니다"), 허용 IP 밖("발송은

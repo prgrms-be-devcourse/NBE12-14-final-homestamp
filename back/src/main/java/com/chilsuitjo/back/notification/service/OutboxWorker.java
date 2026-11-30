@@ -111,10 +111,17 @@ public class OutboxWorker {
             == SmsMode.DISABLED;
   }
 
-  /** 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. */
+  /** 이번 판에 업체가 우리 설정 때문에 요청을 받지 않았나({@code HELD}). 그러면 남은 줄은 다음 판으로 미룬다. */
+  private volatile boolean heldThisRun;
+
+  /**
+   * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 업체가 설정 오류({@code HELD})로 답하면 같은 오류로 업체를 거듭 부르지
+   * 않게 이번 판을 멈춘다(남은 줄은 가져가지 않아 {@code PENDING} 그대로). 다음 판에 한 줄로 다시 확인한다.
+   */
   public int runOnce() {
     int processed = 0;
-    while (processed < batchSize) {
+    heldThisRun = false;
+    while (processed < batchSize && !heldThisRun) {
       UUID outboxId = claim();
       if (outboxId == null) {
         break;
@@ -445,6 +452,9 @@ public class OutboxWorker {
           }
         }
         case RETRY, NOT_SENT, HELD -> {
+          if (result.outcome() == SmsSendResult.Outcome.HELD) {
+            heldThisRun = true;
+          }
           Instant next = now.plus(retryDelay(row.getAttempts()));
           if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
             if (noticeId == null) {
@@ -457,17 +467,21 @@ public class OutboxWorker {
                 return;
               }
             }
+            if (result.outcome() == SmsSendResult.Outcome.HELD) {
+              // 업체가 우리 설정(키·권한·IP) 때문에 요청을 받지 않아 접수되지 않았다. 받는 사람의 실패가 아니라 최종 실패(문자가 가지 않음·다시
+              // 보내기·혼자 진행)로 두지 않고, 발송 요청됨으로 남겨 "곧 보낼게요"가 계속 보이지도 않게 보내기 전 취소로 끝낸다(문자 줄과 통지 함께)
+              row.markCancelledBeforeSend();
+              if (notice != null) {
+                notice.markCancelled(now);
+              }
+              log.error("솔라피 설정 오류가 이어져 문자를 보내기 전 취소로 끝냄(설정 확인): outbox={}", outboxId);
+              return;
+            }
             row.markFailed();
             // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
-            // 다시 보내기·문자가
-            // 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
-            // 업체가 우리 설정(키·권한·IP) 때문에 받지 않은 줄(HELD)도 같다: 받는 사람의 실패가 아니라 문자가 가지 않음·혼자 진행을 열지 않는다
-            if (notice != null
-                && !sendingDisabled
-                && result.outcome() != SmsSendResult.Outcome.HELD) {
+            // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
+            if (notice != null && !sendingDisabled) {
               notice.markFailed(now);
-            } else if (result.outcome() == SmsSendResult.Outcome.HELD) {
-              log.error("솔라피 설정 오류가 이어져 문자를 포기함(통지는 실패로 두지 않음, 설정 확인): outbox={}", outboxId);
             }
           } else {
             row.retryAt(next);
