@@ -590,4 +590,18 @@ class FakeWaitServiceTest {
     return new OpenRequestCommand(
         roomRecordId, RequestKind.DEFECT_CONFIRM, repairCase, PartySide.TENANT);
   }
+
+  @Test
+  void 상대가_탈퇴한_호실에는_새_요청을_만들지_않는다() {
+    UUID room = UUID.randomUUID();
+    waits.counterpartWithdrawn(room);
+    RequestHandle handle =
+        waits.open(
+            new OpenRequestCommand(
+                room,
+                RequestKind.CLOSE_CONFIRM,
+                RequestTarget.of(TargetKind.REPAIR_CASE, UUID.randomUUID()),
+                PartySide.TENANT));
+    assertThat(handle.opened()).isFalse();
+  }
 }
