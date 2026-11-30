@@ -1,0 +1,183 @@
+package com.chilsuitjo.back.notification.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.chilsuitjo.back.TestcontainersConfiguration;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 사진 파일 삭제 작업자(06 PHO-5b). 실제 PostgreSQL에서 줄 상태가 실제 지우기 결과와 맞는지 본다. 시각을 2001년으로 두어 다른 테스트가 남긴 줄을
+ * 꺼내지 않는다.
+ */
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+@ActiveProfiles("test")
+class S3DeleteWorkerTest {
+
+  private static final Instant NOW = Instant.parse("2001-01-01T03:00:00.123456Z");
+
+  @Autowired private S3DeleteOutbox deletes;
+  @Autowired private S3DeleteWorker worker;
+  @Autowired private JdbcTemplate jdbc;
+  @Autowired private TransactionTemplate transaction;
+  @Autowired private MeterRegistry meters;
+
+  private final String original = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+  private final String thumb = original.replace("original.jpg", "thumb.jpg");
+  private final List<String> removed = new ArrayList<>();
+
+  @AfterEach
+  void cleanUp() {
+    jdbc.update("DELETE FROM state.outbox WHERE dedupe_key LIKE ?", "s3-delete:photos/%/a/%");
+  }
+
+  @Test
+  void 원본과_썸네일을_지운_뒤에만_끝남이_된다() {
+    schedule(NOW);
+
+    S3DeleteWorker.Result result = worker.runOnce(this::remove, NOW);
+
+    assertThat(result).isEqualTo(new S3DeleteWorker.Result(1, 0));
+    assertThat(removed).containsExactly(original, thumb);
+    assertThat(row()).containsEntry("status", "DONE").containsEntry("attempts", 1);
+    assertThat(worker.runOnce(this::remove, NOW.plusSeconds(3600)).deleted()).isZero();
+    assertThat(removed).hasSize(2);
+  }
+
+  @Test
+  void 썸네일에서_실패하면_끝남으로_적지_않고_다시_시도해_둘_다_지운다() {
+    schedule(NOW);
+    ErasedPhotoFiles thumbFails =
+        (o, t) -> {
+          removed.add(o);
+          throw new IllegalStateException("S3 down");
+        };
+
+    assertThat(worker.runOnce(thumbFails, NOW)).isEqualTo(new S3DeleteWorker.Result(0, 1));
+    assertThat(row()).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+    assertThat(nextAttemptAt()).isEqualTo(NOW.plus(Duration.ofMinutes(1)));
+
+    assertThat(worker.runOnce(this::remove, NOW.plusSeconds(30)).deleted()).isZero();
+    assertThat(worker.runOnce(this::remove, NOW.plusSeconds(60)).deleted()).isEqualTo(1);
+    assertThat(removed).containsExactly(original, original, thumb);
+    assertThat(row()).containsEntry("status", "DONE").containsEntry("attempts", 2);
+  }
+
+  @Test
+  void 실패가_이어져도_포기하지_않고_간격은_두_배씩_한_시간에서_멈춘다() {
+    schedule(NOW);
+    jdbc.update("UPDATE state.outbox SET attempts = 9 WHERE dedupe_key = ?", key());
+
+    worker.runOnce(
+        (o, t) -> {
+          throw new IllegalStateException("S3 down");
+        },
+        NOW);
+
+    assertThat(row()).containsEntry("status", "PENDING").containsEntry("attempts", 10);
+    assertThat(nextAttemptAt()).isEqualTo(NOW.plus(Duration.ofHours(1)));
+    assertThat(List.of(1, 2, 3, 6, 7, 30).stream().map(worker::delay))
+        .containsExactly(
+            Duration.ofMinutes(1),
+            Duration.ofMinutes(2),
+            Duration.ofMinutes(4),
+            Duration.ofMinutes(32),
+            Duration.ofHours(1),
+            Duration.ofHours(1));
+  }
+
+  @Test
+  void 지운_뒤_멈춘_줄은_오래되면_다시_지워_끝내고_막_가져간_줄은_건드리지_않는다() {
+    schedule(NOW);
+    jdbc.update(
+        "UPDATE state.outbox SET status = 'SENDING', attempts = 1, next_attempt_at = ? WHERE dedupe_key = ?",
+        Timestamp.from(NOW.minus(Duration.ofMinutes(5))),
+        key());
+
+    assertThat(worker.runOnce(this::remove, NOW).deleted()).isZero();
+    assertThat(removed).isEmpty();
+
+    assertThat(worker.runOnce(this::remove, NOW.plus(Duration.ofMinutes(6))).deleted())
+        .isEqualTo(1);
+    assertThat(removed).containsExactly(original, thumb);
+    assertThat(row()).containsEntry("status", "DONE").containsEntry("attempts", 2);
+  }
+
+  @Test
+  void 지울_키를_알_수_없으면_지우지_않고_실패로_남겨_센다() {
+    schedule(NOW);
+    jdbc.update(
+        "UPDATE state.outbox SET payload = jsonb_build_object('originalKey', 'pending/x', 'thumbKey', ?)"
+            + " WHERE dedupe_key = ?",
+        thumb,
+        key());
+    long before = deletes.countFailed();
+
+    assertThat(worker.runOnce(this::remove, NOW)).isEqualTo(new S3DeleteWorker.Result(0, 0));
+
+    assertThat(removed).isEmpty();
+    assertThat(row()).containsEntry("status", "FAILED");
+    assertThat(deletes.countFailed()).isEqualTo(before + 1);
+    assertThat(meters.get("homestamp.photo.erase.failed").gauge().value())
+        .isGreaterThanOrEqualTo(1);
+  }
+
+  @Test
+  void 끝나지_않은_줄을_생긴_시각으로_세고_끝난_줄은_세지_않는다() {
+    schedule(NOW);
+    Instant dayLater = NOW.plus(Duration.ofHours(24)).plusSeconds(1);
+    assertThat(deletes.countOverdue(dayLater)).isEqualTo(1);
+    assertThat(deletes.countOverdue(NOW)).isZero();
+
+    worker.runOnce(this::remove, NOW);
+    assertThat(deletes.countOverdue(dayLater)).isZero();
+    assertThat(meters.find("homestamp.photo.erase.overdue").gauge()).isNotNull();
+  }
+
+  @Test
+  void 사진_저장소가_없으면_줄을_건드리지_않는다() {
+    schedule(NOW);
+
+    assertThat(worker.runOnce()).isEqualTo(new S3DeleteWorker.Result(0, 0));
+    assertThat(row()).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+  }
+
+  private void remove(String originalKey, String thumbKey) {
+    removed.add(originalKey);
+    removed.add(thumbKey);
+  }
+
+  private void schedule(Instant at) {
+    transaction.executeWithoutResult(status -> deletes.schedule(original, thumb, at));
+  }
+
+  private String key() {
+    return "s3-delete:" + original;
+  }
+
+  private Map<String, Object> row() {
+    return jdbc.queryForMap(
+        "SELECT status, attempts FROM state.outbox WHERE dedupe_key = ?", key());
+  }
+
+  private Instant nextAttemptAt() {
+    return jdbc.queryForObject(
+            "SELECT next_attempt_at FROM state.outbox WHERE dedupe_key = ?", Timestamp.class, key())
+        .toInstant();
+  }
+}
