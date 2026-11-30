@@ -251,6 +251,9 @@ export interface Repair {
   corrections?: FactCorrection<string>[]
   // 사진별 '링크에서 숨김'. 키: b:<수리 전 순번>, a:<수리 후 기록 id>:<순번>, l:<이전 형식 수리 후 순번>
   hiddenPhotos?: string[]
+  // HTTP: 서버가 준 수리 전 사진(06 4-5 PhotoCard)을 화면 키(b:<순번>)로 찾게 둔 값. 지운 사진은 없어요. 목업에는 없어요.
+  // 숨김·잘못 올림 표시는 위 hiddenPhotos·wrongPhotos에 서버 값으로 채워요
+  serverPhotos?: Record<string, PhotoServerState>
   privacyMasks?: PhotoMask[]
   // 통지 상태(시나리오 5 · 목업): 발송 요청됨 → 발송 성공 → 링크 열람. 상대 연결 시 단독 종료 건의 종료 확인 요청 여부
   notifyLog?: { label: string; at: string }[]
@@ -294,6 +297,14 @@ export interface Repair {
   hidden?: boolean
   notes?: { text: string; by: Role; kind: string; at?: string }[]
   payments?: Payment[]
+}
+export interface PhotoServerState {
+  // 사진 행동 주소(POST /api/photos/{id}/…)에 쓰는 서버 사진 ID
+  id: string
+  // 내가 올린 사진인지(서버 uploadedBy가 내 측). '내 사진 관리'에는 내 사진만 보여요
+  mine: boolean
+  // 지금 누를 수 있는 사진 행동(hide-on-link·show-on-link·mark-wrong·unmark-wrong)
+  availableActions: string[]
 }
 // 점검 하자 항목의 이견 기록(누가·사유·시각). 원본 기록은 그대로 두고 덧붙입니다.
 // kind: 점검 항목 응답의 보류(더 필요한 게 있어요)·이견(사실과 달라요). 없으면 이전 방식의 이견이에요.
@@ -575,11 +586,18 @@ export interface InspectionSession {
 }
 export interface Notice {
   id: string
+  // 계정 알림(번호 인증 해제 등)은 빈 문자열
   roomId: string
   title: string
-  to: Role
+  // 받는 측. 목업만 채워요(서버는 이미 내 알림만 줘요)
+  to?: Role
   read: boolean
   repairId?: string
+  // 서버 알림(HTTP)만 채워요: 응답 필요·알려 줌·서비스 안내, 주제, 만든 시각, 누르면 갈 기록
+  kind?: "RESPONSE" | "INFO" | "SERVICE"
+  topic?: string
+  createdAt?: string
+  target?: { kind: string; id: string }
 }
 export interface DemoState {
   rooms: Room[]

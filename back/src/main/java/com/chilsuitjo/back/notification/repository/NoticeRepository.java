@@ -158,7 +158,7 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       """)
   boolean existsViewedInApp(@Param("requestId") UUID requestId, @Param("partyId") UUID partyId);
 
-  /** 이 통지를 다시 보낸 통지(06 NOTI-6). 통지마다 하나다(V21 유니크). */
+  /** 이 통지를 다시 보낸 통지(06 NOTI-6). 통지마다 하나다(V23 유니크). */
   Optional<Notice> findByResendOfNoticeId(UUID resendOfNoticeId);
 
   /**

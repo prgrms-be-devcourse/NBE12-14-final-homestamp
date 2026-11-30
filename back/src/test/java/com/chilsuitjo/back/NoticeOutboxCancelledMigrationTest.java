@@ -108,7 +108,7 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
             // V11(#124) 전달 확인 기한·조회 보호 제약. 이름이 달라 상태 CHECK와 겹치지 않는다
             "ck_notice_delivery_check_due",
             "ck_notice_delivery_poll_lease",
-            // V21(NOTI-6) 다시 보낸 통지는 응답 요청의 문자 통지이고 자기 자신이 아니다
+            // V23(NOTI-6) 다시 보낸 통지는 응답 요청의 문자 통지이고 자기 자신이 아니다
             "ck_notice_resend_of",
             "notice_channel_check",
             "notice_kind_check",

@@ -50,6 +50,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -170,6 +171,20 @@ public class RepairListService {
                   new PhotoTarget.Ref(PhotoTargetType.REPAIR_CASE, item.id()), List.of()));
         })
         .toList();
+  }
+
+  /**
+   * 진행 기록이 속한 수리 건(홈 "내가 답할 것"의 바뀐 상황 확인 줄을 수리 상세로 보낼 때, #510). 바뀐 상황 확인 요청의 대상은 진행 기록이라 요청만으로는 수리
+   * 건을 알 수 없다. 그 호실 당사자만 부른다(아니면 {@code NOT_FOUND}). 그 호실의 진행 기록이 아니면 빈 값이다. 보이는 범위는 따로 보지 않는다: 수리
+   * 건 ID만 주고, 상세를 열 때 수리 상세 API가 그대로 거른다.
+   */
+  @Transactional(readOnly = true)
+  public Optional<UUID> repairCaseOfProgressNote(
+      UUID roomRecordId, UUID memberId, UUID progressNoteId) {
+    gates.read(roomRecordId, Actor.member(memberId));
+    return progressNotes
+        .findByIdAndRoomRecordId(progressNoteId, roomRecordId)
+        .map(ProgressNote::getRepairCaseId);
   }
 
   /**

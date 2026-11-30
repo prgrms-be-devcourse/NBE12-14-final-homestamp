@@ -42,11 +42,23 @@ const download = async (
     notice: "서비스에 남긴 기록의 사본",
     mySide: "TENANT",
     roomStatus: "LIVING",
-    actions: [{ id: "a1", type: "REGISTER_REPAIR" }],
+    actions: [
+      {
+        id: "a1",
+        at: "2026-11-26T00:00:00Z",
+        type: "REGISTER",
+        side: "TENANT",
+        target: { kind: "REPAIR_CASE", id: "c1" },
+        reason: null,
+        payload: null,
+        photos: [],
+      },
+    ],
     photos: [
       ...(await Promise.all(batches.flat().map((id) => photo(id)))),
       ...extra,
     ],
+    pendingCorrections: [],
   },
   photoBatches: batches,
   photoCount: batches.flat().length,
@@ -80,6 +92,7 @@ describe("호실 기록 ZIP 만들기(DL-1)", () => {
       "기록.json",
       "사진/p1.jpg",
       "사진/p2.jpg",
+      "읽어보기.html",
     ])
     expect(r).toMatchObject({ erased: [], missing: [], mismatched: [] })
     expect(progress.at(-1)).toBe(2)
@@ -110,7 +123,7 @@ describe("호실 기록 ZIP 만들기(DL-1)", () => {
       now: () => NOW,
     })
     expect(asked).toEqual([["p1", "p2"], ["p1", "p2"], ["p3"]])
-    expect(Object.keys(unzip(r.zip))).toHaveLength(4)
+    expect(Object.keys(unzip(r.zip))).toHaveLength(5)
     expect(r.missing).toEqual([])
   })
 
@@ -133,6 +146,7 @@ describe("호실 기록 ZIP 만들기(DL-1)", () => {
     expect(Object.keys(unzip(r.zip)).sort()).toEqual([
       "기록.json",
       "사진/p1.jpg",
+      "읽어보기.html",
     ])
   })
 
@@ -183,7 +197,10 @@ describe("호실 기록 ZIP 만들기(DL-1)", () => {
       api: { get: vi.fn(), originalUrls },
       now: () => NOW,
     })
-    expect(Object.keys(unzip(r.zip))).toEqual(["기록.json"])
+    expect(Object.keys(unzip(r.zip)).sort()).toEqual([
+      "기록.json",
+      "읽어보기.html",
+    ])
     expect(originalUrls).not.toHaveBeenCalled()
   })
 })

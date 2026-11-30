@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
  *
  * <p>행동은 {@code RESEND_NOTICE}(대상 = 원래 통지, payload {@code resentNoticeId})이고 같은 트랜잭션에서 새 통지와 문자 줄을
  * 넣는다. 호실 단계(정산 완료·합류 전·내가 공유를 그만둠)는 pipeline이 막는다. 같은 키로 다시 오면 처음 결과를 돌려주고, 다른 키로 또 누르면 {@code
- * RESEND_USED}다(동시에 눌러도 호실 잠금과 V21 유니크가 하나만 남긴다).
+ * RESEND_USED}다(동시에 눌러도 호실 잠금과 V23 유니크가 하나만 남긴다).
  */
 @Service
 public class NoticeResendService {

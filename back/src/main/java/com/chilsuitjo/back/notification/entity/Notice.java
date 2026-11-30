@@ -103,7 +103,7 @@ public class Notice {
   private Instant scheduledFor;
 
   /**
-   * 이 통지가 다시 보낸 통지면 최종 실패한 원래 통지(06 NOTI-6, V21). 다시 보낸 통지는 다시 보내지 않는다(통지마다 한 번, 그것도 실패하면 "문자가 가지
+   * 이 통지가 다시 보낸 통지면 최종 실패한 원래 통지(06 NOTI-6, V23). 다시 보낸 통지는 다시 보내지 않는다(통지마다 한 번, 그것도 실패하면 "문자가 가지
    * 않음"). 만든 뒤 바뀌지 않는다.
    */
   @Column(name = "resend_of_notice_id", updatable = false)

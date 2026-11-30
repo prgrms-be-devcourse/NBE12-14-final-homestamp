@@ -29,7 +29,8 @@ import org.hibernate.type.SqlTypes;
  * WAITING 하나 제약({@code ux_correction_waiting})에 쓴다.
  *
  * <p>닫힌 이유({@code closedReason})·시각은 {@code CLOSED}일 때만 함께 채운다(V1 CHECK). 값은 {@link ClosedReason} 중
- * {@code SHARING_STOPPED}·{@code COUNTERPART_WITHDRAWN}·{@code SETTLED}·{@code CLOSED_BY_BOTH}만.
+ * {@code SHARING_STOPPED}·{@code COUNTERPART_WITHDRAWN}·{@code SETTLED}·{@code
+ * CLOSED_BY_BOTH}·{@code INVITE_REJECTED}(#478 마이그레이션)만.
  */
 @Entity
 @Table(schema = "state", name = "correction_request")
@@ -183,7 +184,7 @@ public class CorrectionRequest {
   }
 
   /**
-   * 다른 행동 때문에 답 없이 닫혔다(처리 완료(양측)·공유 중단·정산 완료·상대 탈퇴, 05 2-5). 이유와 시각을 함께 채운다(V1 CHECK). 부르는 곳은
+   * 다른 행동 때문에 답 없이 닫혔다(처리 완료(양측)·공유 중단·정산 완료·상대 탈퇴·초대 거절, 05 2-5). 이유와 시각을 함께 채운다(V1 CHECK). 부르는 곳은
    * {@code CorrectionCloser}다.
    */
   public void close(ClosedReason reason, Instant at) {

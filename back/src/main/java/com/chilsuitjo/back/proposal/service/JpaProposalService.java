@@ -15,6 +15,7 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.MoneyLine;
+import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
 import com.chilsuitjo.back.proposal.entity.Proposal;
@@ -33,6 +34,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiPredicate;
@@ -46,8 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 두지 않는다(09 3-1 트랜잭션 경계). 행동이 아닌 {@link #rebase}만 원인 행동의 트랜잭션을 요구한다({@code MANDATORY}, 새로 열지 않음).
  *
  * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, [바꾸기] 포함, 수리비 부담만)·동의({@link #agree})·이견({@link
- * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이고, {@link #rebase}를
- * 부르는 리스너는 #468 뒤에 붙인다.
+ * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이다. {@link #rebase}는
+ * repair의 {@code PaymentAmountConfirmedListener}가 부른다.
  */
 @Service
 @RequiredArgsConstructor
@@ -199,6 +201,16 @@ public class JpaProposalService implements ProposalService {
     stateStore.clearWaitingInRoom(roomRecordId);
   }
 
+  /** {@inheritDoc} 비용 없음 안은 줄이 없어 합이 0이다. */
+  @Override
+  public Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId) {
+    return proposalRepository
+        .findByIdAndRoomRecordId(proposalId, roomRecordId)
+        .map(p ->
+            new ProposalBrief(
+                p.getId(), p.getProposedBySide(), lines.sumAmount(p.getId()), p.getCreatedAt()));
+  }
+
   /**
    * {@inheritDoc}
    *
@@ -275,6 +287,9 @@ public class JpaProposalService implements ProposalService {
    * @return 빈 사유를 비운 명령(본 안은 그대로)
    */
   private static ProposalCommand checkShape(AgendaRef agenda, ProposalCommand cmd) {
+    if (agenda.kind() == AgendaKind.DEPOSIT) {
+      return checkDepositShape(cmd);
+    }
     if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
       throw new IllegalStateException("아직 이 안건의 제안은 받지 않아요: " + agenda.kind());
     }
@@ -314,6 +329,29 @@ public class JpaProposalService implements ProposalService {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
     return new ProposalCommand(lines, cmd.noCost(), false, null, cmd.seenProposalId());
+  }
+
+  /**
+   * 보증금 제안의 모양(05 2-4 {@code proposal_line} {@code DEPOSIT}, 06 SET-1): 보증금 줄 하나, 금액은 1 이상, 설명 없음.
+   * 비용 없음·빼기·사유는 없다.
+   */
+  private static ProposalCommand checkDepositShape(ProposalCommand cmd) {
+    if (cmd == null
+        || cmd.noCost()
+        || cmd.exclude()
+        || blankToNull(cmd.reason()) != null
+        || cmd.lines() == null
+        || cmd.lines().size() != 1) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    MoneyLine line = cmd.lines().get(0);
+    if (line == null
+        || line.kind() != LineKind.DEPOSIT
+        || line.thirdPartyLabel() != null
+        || line.amount() < 1) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    return new ProposalCommand(List.of(line), false, false, null, cmd.seenProposalId());
   }
 
   private static String blankToNull(String text) {
