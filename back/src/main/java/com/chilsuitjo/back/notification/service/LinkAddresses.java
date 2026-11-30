@@ -18,4 +18,10 @@ public interface LinkAddresses {
    * 예외다.
    */
   Optional<String> inviteAddress(UUID roomRecordId, UUID linkId, UUID recipientPartyId);
+
+  /**
+   * 연결된 회원에게 가는 문자의 주소 {@code <화면 Origin>/r/<통지 ID>}(06 NOTI-3c, 08 13장 ③, #533). 토큰이 없고 로그인한 받는
+   * 사람만 열 수 있어({@code POST /api/me/notices/{id}/open}) 비밀값이 아니다. 화면 Origin은 초대 링크와 같은 값·같은 검사를 쓴다.
+   */
+  String memberAddress(UUID noticeId);
 }
