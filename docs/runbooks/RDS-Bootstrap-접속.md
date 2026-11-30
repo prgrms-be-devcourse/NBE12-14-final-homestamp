@@ -76,6 +76,7 @@ sleep 5
 psql -X -At -c "SELECT current_user, ssl, version FROM pg_stat_ssl JOIN pg_stat_activity USING (pid) WHERE pid = pg_backend_pid();"
 ```
 - `homestamp_master|t|TLSv1.3`(또는 1.2)처럼 나와야 한다. 인증서 이름 오류가 나면 `PGHOST`가 RDS 주소인지 확인한다. `localhost`로 바꾸거나 `sslmode`를 낮추지 않는다
+- TLS 강제도 본다: `SHOW rds.force_ssl;`이 `on`이어야 한다. Terraform에는 적지 않는다(엔진 기본값 1과 같아 plan마다 바뀔 것으로 보이므로, `rds.tf` 주석). `off`면 파라미터 그룹을 손으로 바꾸지 말고 팀에 알린다
 
 ### 7. Bootstrap
 #185 런북(`DB-보관-삭제.md` "운영 Role Bootstrap")의 명령 그대로다. 역할 이름은 운영 이름(decisions 2026-11-28, 이미지 `roles.properties`와 같음)을 변수로 넣는다. 테스트 이름(`homestamp_*`)을 쓰지 않는다. 비밀번호는 없다:

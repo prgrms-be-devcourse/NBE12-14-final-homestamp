@@ -28,7 +28,13 @@ import org.springframework.test.context.ActiveProfiles;
  * 만들지 않는다(업체를 부를 길이 없음). 키를 먼저 넣고 나중에 모드를 바꾸는 순서를 막지 않는다.
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
-@SpringBootTest(properties = {"app.outbox.worker.enabled=false"})
+// 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
+@SpringBootTest(
+    properties = {
+      "app.outbox.worker.enabled=false",
+      "app.photo-erase.worker.enabled=true",
+      "app.photo-erase.worker.interval-ms=86400000"
+    })
 @ActiveProfiles("prod")
 class ProdDisabledPartialSolapiContextTest {
 

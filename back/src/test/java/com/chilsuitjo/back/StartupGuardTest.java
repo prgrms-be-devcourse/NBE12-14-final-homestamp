@@ -40,6 +40,8 @@ class StartupGuardTest {
     }
     all.add("--spring.main.banner-mode=off");
     all.add("--app.outbox.worker.enabled=false");
+    // 사진 파일 삭제 작업자 검사(S3DeleteWorkerGuard)가 다른 검사를 가리지 않게 켜 둔다. 기동하지 않으므로 돌지 않는다
+    all.add("--app.photo-erase.worker.enabled=true");
     all.addAll(List.of(args));
     try (ConfigurableApplicationContext ignored =
         new SpringApplicationBuilder(BackApplication.class)

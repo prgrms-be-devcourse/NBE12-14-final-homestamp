@@ -30,8 +30,11 @@ import org.springframework.test.context.ActiveProfiles;
  * 주소)이다. 보내기·조회는 부르지 않는다: 아웃박스 작업자와 전달 결과 조회기를 끄고, 문자를 만드는 요청을 보내지 않는다. 실제 비밀값은 쓰지 않는다.
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
+// 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
 @SpringBootTest(
     properties = {
+      "app.photo-erase.worker.enabled=true",
+      "app.photo-erase.worker.interval-ms=86400000",
       "app.outbox.worker.enabled=false",
       "app.delivery.poller.enabled=false",
       "app.sms.mode=solapi"
@@ -50,6 +53,12 @@ class ProdSolapiContextTest {
             prefix + "app.sms.solapi.api-secret", "test-secret", "SecureString"));
     parameters.add(
         new SsmConfigParameter(prefix + "app.sms.solapi.sender", "0212345678", "SecureString"));
+    // prod yml의 운영 문자 범위는 team-only라 허용 목록(번호 HMAC)이 있어야 시작한다(#588)
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.allowlist",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "SecureString"));
     SsmTestParameterSource.setParameters(parameters);
   }
 
