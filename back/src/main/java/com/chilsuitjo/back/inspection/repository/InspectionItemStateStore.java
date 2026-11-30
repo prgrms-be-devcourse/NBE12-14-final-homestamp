@@ -24,6 +24,7 @@ import com.chilsuitjo.back.inspection.entity.InspectionItem;
 import com.chilsuitjo.back.inspection.entity.InspectionItemVersion;
 import com.chilsuitjo.back.inspection.rule.ConfirmAllState;
 import com.chilsuitjo.back.inspection.rule.InspectionItemState;
+import com.chilsuitjo.back.inspection.rule.InspectionItemTransitions;
 import com.chilsuitjo.back.inspection.rule.InspectionKind;
 import com.chilsuitjo.back.inspection.rule.InspectionLock;
 import com.chilsuitjo.back.inspection.rule.InspectionStatus;
@@ -31,6 +32,7 @@ import com.chilsuitjo.back.inspection.rule.LockReason;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RoomPhase;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
@@ -305,8 +307,8 @@ public class InspectionItemStateStore {
    * <p>기준 측 항목이 없는 점검은 기준 측이 아닌 쪽의 "하자 기록 없음" 확인이 있어야 잠긴다(#392 논의 6). 이 단계가 그 확인이 아니면 앞서 남은 {@code
    * CONFIRM_ALL}을 읽는다: 확인을 먼저 하고 상대가 더한 항목에 나중에 답하는 순서도 있다.
    *
-   * @param confirmingNoItems 이 단계가 기준 측이 아닌 쪽의 "하자 기록 없음" 확인인가({@code ConfirmingAll}). 그 행동은 이 단계
-   *     뒤에 기록되어 아직 읽히지 않으므로 따로 받는다
+   * @param confirmingNoItems 이 단계가 기준 측 방향의 답인가: 기준 측이 아닌 쪽의 "하자 기록 없음" 확인({@code ConfirmingAll})
+   *     또는 기준 측 방향의 미확인 처리({@link #markUnconfirmed}). 그 행동은 이 단계 뒤에 기록되어 아직 읽히지 않으므로 따로 받는다
    */
   private void lockIfSettled(UUID roomRecordId, UUID inspectionId, boolean confirmingNoItems) {
     Inspection parent = inspection(roomRecordId, inspectionId);
@@ -348,8 +350,46 @@ public class InspectionItemStateStore {
    */
   private boolean noItemsConfirmedBefore(UUID inspectionId, PartySide author) {
     return actions.findByTarget(ActionTarget.inspection(inspectionId)).stream()
-        .anyMatch(e ->
-            e.type() == ActionType.CONFIRM_ALL && e.actorSide() != null && e.actorSide() != author);
+        .anyMatch(e -> noItemsAnswered(e, author));
+  }
+
+  /**
+   * 기준 측 방향의 답이 된 행동인가: 기준 측이 아닌 쪽의 "하자 기록 없음" 확인({@code CONFIRM_ALL}), 또는 기준 측이 요청한 방향의 미확인
+   * 처리({@code MARK_UNCONFIRMED}, #392 "그 방향 미확인"·#460).
+   */
+  private static boolean noItemsAnswered(ActionEntry e, PartySide author) {
+    if (e.type() == ActionType.CONFIRM_ALL) {
+      return e.actorSide() != null && e.actorSide() != author;
+    }
+    return e.type() == ActionType.MARK_UNCONFIRMED
+        && e.payloadAs(UnconfirmedPayload.class).requestedBySide() == author;
+  }
+
+  /**
+   * 점검 확인 요청 한 방향이 미확인이 됐을 때(D 미확인 작업자의 {@code RequestUnconfirmed}, #392 Q1·#370 A-9). 그 방향(요청한 측 =
+   * 항목을 더한 측)의 확인 기다림 항목을 상대 미확인으로 바꾸고, 그래서 모두 정리됐으면 같은 트랜잭션에서 잠근다({@link #lockIfSettled}, 딸린 서버 행동
+   * {@code LOCK}). 판단은 재계산의 {@link InspectionItemTransitions#markUnconfirmed}와 같다.
+   *
+   * <p>pipeline 단계({@code MARK_UNCONFIRMED})의 {@code save} 안에서 동기로 부른다. 호실은 이미 잠겨 있다. 실패하면 요청의
+   * 미확인·행동·알림이 함께 되돌아간다.
+   *
+   * <p>기준 측이 요청한 방향이 미확인이면 그것이 기준 측 방향의 답이다(기준 측 항목이 없을 때 "하자 기록 없음" 확인 대신, #392 확정 사항 "그 방향 미확인").
+   * 항목이 하나도 없으면 {@code NO_ITEMS}, 있으면 {@code ALL_RESOLVED}다.
+   *
+   * <p>요청은 닫지 않는다: 미확인 항목이 남은 방향은 미확인으로 열린 채 늦은 답을 받는다(#392 Q1(b) ①).
+   */
+  public void markUnconfirmed(UUID roomRecordId, UUID inspectionId, PartySide requestedBy) {
+    Objects.requireNonNull(requestedBy, "requestedBy");
+    Inspection parent = inspection(roomRecordId, inspectionId);
+    for (InspectionItem item : items.findByInspectionIdOrderByIdAsc(inspectionId)) {
+      if (InspectionItemTransitions.becomesUnconfirmed(
+          item.getAddedBySide(), item.getStatus(), requestedBy)) {
+        item.changeStatus(AckState.UNCONFIRMED);
+      }
+    }
+    items.flush();
+    // 이 미확인 처리는 이 단계 뒤에 기록되어 아직 읽히지 않으므로 따로 넘긴다
+    lockIfSettled(roomRecordId, inspectionId, requestedBy == parent.getAuthorSide());
   }
 
   private static RequestTarget confirmRequest(UUID inspectionId) {
