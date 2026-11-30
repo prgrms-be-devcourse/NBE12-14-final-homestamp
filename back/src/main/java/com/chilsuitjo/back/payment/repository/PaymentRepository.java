@@ -16,6 +16,10 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
   Optional<Payment> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
 
+  /** 이 수리 건의 지불(기록 순서). 수리 건 상세의 지불 목록(06 4-6 {@code money.payments}). */
+  List<Payment> findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
+      UUID roomRecordId, UUID repairCaseId);
+
   /** 링크 화면의 돈 기록 있음(06 LINK-1d). 확인 전 지불도 센다. */
   boolean existsByRoomRecordIdAndRepairCaseId(UUID roomRecordId, UUID repairCaseId);
 

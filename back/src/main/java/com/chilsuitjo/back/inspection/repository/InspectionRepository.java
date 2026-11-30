@@ -4,6 +4,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.inspection.entity.Inspection;
 import com.chilsuitjo.back.inspection.rule.InspectionKind;
 import com.chilsuitjo.back.inspection.rule.InspectionStatus;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,9 +21,9 @@ public interface InspectionRepository extends JpaRepository<Inspection, UUID> {
   /** 그 호실의 이 종류 점검(호실마다 종류별로 하나, {@code uq_inspection_kind}). */
   Optional<Inspection> findByRoomRecordIdAndKind(UUID roomRecordId, InspectionKind kind);
 
-  /** 그 호실에서 이 상태인 점검, 만든 순서대로({@code InspectionsAwaitingConfirm}). */
-  List<Inspection> findByRoomRecordIdAndStatusOrderByCreatedAtAsc(
-      UUID roomRecordId, InspectionStatus status);
+  /** 그 호실에서 이 상태들 중 하나인 점검, 만든 순서대로({@code InspectionsAwaitingConfirm}). */
+  List<Inspection> findByRoomRecordIdAndStatusInOrderByCreatedAtAsc(
+      UUID roomRecordId, Collection<InspectionStatus> statuses);
 
   /** 그 호실에서 이 측이 쓰고 아직 상대에게 보인 적 없는 점검({@code first_shown_at IS NULL}, 탈퇴 때 공개 시각 채우기 #580). */
   List<Inspection> findByRoomRecordIdAndAuthorSideAndFirstShownAtIsNull(

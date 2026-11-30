@@ -6,12 +6,15 @@ import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
+import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.repair.rule.CauseBasis;
 import com.chilsuitjo.back.repair.rule.ClosedBy;
 import com.chilsuitjo.back.repair.rule.MoneyStatus;
 import com.chilsuitjo.back.repair.rule.RepairStatus;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,7 +41,7 @@ import java.util.UUID;
  *     설명·진행 상황·고친 내용·사진)만 가린다(03 6-4, {@code RepairSight})
  * @param content 보이는 판(고정되지 않았으면 지금 판)
  * @param defect 하자 인정
- * @param money 수리비 부담
+ * @param money 돈(부담 상태·지불·부담 안, {@link Money})
  * @param photos 수리 건에 붙은 사진(하자 등록·보충, {@code sortOrder} 순). 보는 사람이 볼 수 있는 것만이고 지운 사진은 흔적({@code
  *     erased})으로 남는다(03 3-1, 불변식 16). 주소는 {@code POST /api/photos/view-urls}로 따로 받는다
  * @param causeNotes 원인 설명(06 REP-8). 측마다 지금 설명 하나이고 고치기 전 설명은 {@code previous}에 접혀 있다. 공유를 그만둔 뒤에는
@@ -223,9 +226,103 @@ public record RepairCaseDetail(
   public record Defect(AckState ack, Instant nextRerequestAt, Instant ackAt) {}
 
   /**
-   * 수리비 부담. 지불·부담 제안은 그 기능을 만들 때 칸을 더한다.
+   * 돈 영역(06 4-6 {@code money}, S-13, #545). 합의한 안·기다리는 안·마지막 안은 정산 항목(06 4-8 {@code items})과 같은
+   * 이름이고, 줄은 부담 제안 요청과 같은 모양({@code lines}·{@code noCost})이다. 공유를 그만둔 뒤({@code asOf})에는 상태·세
+   * 안·지불·응답이 모두 그 시각까지의 행동과 보는 사람 자신의 행동으로 다시 계산한 값이다. 버튼은 실제 요청과 같은 판단으로 지금 상태로 계산한다.
    *
    * @param status 미정 / 확인 기다림 / 합의 / 이견 / 비용 없음
+   * @param confirmedTotal 같이 확인된 지불 합(보이는 지불 기준, 받는 사람이 상대 당사자인 지불은 뺌). 부담 제안 줄의 합이 이 값과 같아야
+   *     한다(MONEY-3a). 0이면 비용 없음만 받는다
+   * @param payments 지불(기록 순서)
+   * @param agreed 지금 합의한 안. 없으면 null
+   * @param waiting 답 기다리는 안. 합의 뒤 바꾸자는 안이면 {@code agreed}와 함께 온다. 없으면 null
+   * @param last 합의도 기다리는 안도 없을 때(이견·거둠·금액이 바뀌어 닫힌 뒤) 보이는 마지막 안. 그 밖에는 null
+   * @param availableActions {@code payments}(지불 기록), {@code proposals}(부담 제안: 기다리는 안이 없거나 내 안일 때, 내
+   *     안이면 [바꾸기])
    */
-  public record Money(MoneyStatus status) {}
+  public record Money(
+      MoneyStatus status,
+      long confirmedTotal,
+      List<Payment> payments,
+      ProposalTerms agreed,
+      ProposalWaiting waiting,
+      ProposalTerms last,
+      List<String> availableActions) {}
+
+  /**
+   * 지불 하나(06 4-6 {@code money.payments}, MONEY-1·2). 내용은 지금 판이다.
+   *
+   * @param id 지불 ID
+   * @param payer 낸 사람
+   * @param payee 받는 사람
+   * @param amount 금액(원)
+   * @param paidOn 낸 날짜
+   * @param evidenceKind 증빙 종류. 없으면 null
+   * @param recordedBySide 기록한 측
+   * @param versionNo 지금 판 번호(응답의 {@code seenVersionNo})
+   * @param response 확인 전 / 맞아요 / 보류 / 이견
+   * @param confirmedAmount 맞아요면 같이 확인한 금액, 아니면 null
+   * @param createdAt 기록한 시각
+   * @param photos 증빙 사진(단계 {@code EVIDENCE}). 보이는 범위는 사진 창구가 거른다
+   * @param availableActions {@code respond}(상대가 남긴 지불이고 맞아요 전)
+   */
+  public record Payment(
+      UUID id,
+      PaymentParty payer,
+      PaymentParty payee,
+      long amount,
+      LocalDate paidOn,
+      String evidenceKind,
+      PartySide recordedBySide,
+      int versionNo,
+      PaymentResponse response,
+      Long confirmedAmount,
+      Instant createdAt,
+      List<PhotoCard> photos,
+      List<String> availableActions) {}
+
+  /**
+   * 지불의 낸 사람·받는 사람(지불 기록 요청 {@code payer}·{@code payee}와 같은 모양).
+   *
+   * @param kind 낸 사람은 {@code TENANT}·{@code LANDLORD}·{@code THIRD_PARTY}, 받는 사람은 {@code
+   *     VENDOR}·{@code COUNTERPART}·{@code THIRD_PARTY}
+   * @param label 제3자일 때 관계 설명. 그 밖에는 null
+   */
+  public record PaymentParty(String kind, String label) {}
+
+  /**
+   * 부담 안 하나(합의한 안·마지막 안).
+   *
+   * @param proposalId 제안 ID
+   * @param lines 줄(부담 제안 요청과 같은 모양). 비용 없음이면 빈 목록
+   * @param noCost 비용 없음 안인지
+   * @param proposedBySide 낸 측
+   * @param proposedAt 낸 시각
+   */
+  public record ProposalTerms(
+      UUID proposalId,
+      List<MoneyLine> lines,
+      boolean noCost,
+      PartySide proposedBySide,
+      Instant proposedAt) {}
+
+  /**
+   * 답 기다리는 부담 안.
+   *
+   * @param proposalId 제안 ID(답할 때 경로, 바꿀 때 {@code seenProposalId})
+   * @param lines 줄. 비용 없음이면 빈 목록
+   * @param noCost 비용 없음 안인지
+   * @param proposedBySide 낸 측
+   * @param proposedAt 낸 시각
+   * @param round 회차
+   * @param availableActions 상대 안이면 {@code agree}·{@code dispute}, 내 안이면 {@code withdraw}
+   */
+  public record ProposalWaiting(
+      UUID proposalId,
+      List<MoneyLine> lines,
+      boolean noCost,
+      PartySide proposedBySide,
+      Instant proposedAt,
+      int round,
+      List<String> availableActions) {}
 }
