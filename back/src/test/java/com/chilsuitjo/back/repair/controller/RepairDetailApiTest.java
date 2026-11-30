@@ -85,7 +85,13 @@ class RepairDetailApiTest {
         .andExpect(
             jsonPath("$.availableActions")
                 .value(
-                    contains("start", "ask-progress", "progress-notes", "cause-notes", "photos")));
+                    contains(
+                        "start",
+                        "ask-progress",
+                        "progress-notes",
+                        "cause-notes",
+                        "photos",
+                        "corrections")));
   }
 
   @Test
@@ -385,7 +391,8 @@ class RepairDetailApiTest {
                         "ask-progress",
                         "progress-notes",
                         "cause-notes",
-                        "photos")));
+                        "photos",
+                        "corrections")));
     detail(caseId, landlord)
         .andExpect(
             jsonPath("$.availableActions")
@@ -397,6 +404,18 @@ class RepairDetailApiTest {
                         "progress-notes",
                         "cause-notes",
                         "photos")));
+  }
+
+  @Test
+  void 고치기는_등록한_쪽에만_있고_양측_처리_완료면_없다() throws Exception {
+    // 고치기 규칙(CorrectionTransitions)과 같은 판단: 원래 기록한 측만, 처리 완료(양측)면 CLOSED_BY_BOTH(REP-7k)
+    UUID caseId = register();
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", hasItem("corrections")));
+    detail(caseId, landlord).andExpect(jsonPath("$.availableActions", not(hasItem("corrections"))));
+
+    jdbc.update(
+        "UPDATE state.repair_case SET status = 'DONE', closed_by = 'BOTH' WHERE id = ?", caseId);
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", not(hasItem("corrections"))));
   }
 
   @Test
@@ -414,7 +433,13 @@ class RepairDetailApiTest {
         .andExpect(
             jsonPath("$.availableActions")
                 .value(
-                    contains("start", "ask-progress", "progress-notes", "cause-notes", "photos")));
+                    contains(
+                        "start",
+                        "ask-progress",
+                        "progress-notes",
+                        "cause-notes",
+                        "photos",
+                        "corrections")));
   }
 
   @Test
@@ -439,7 +464,13 @@ class RepairDetailApiTest {
         .andExpect(
             jsonPath("$.availableActions")
                 .value(
-                    contains("start", "ask-progress", "progress-notes", "cause-notes", "photos")));
+                    contains(
+                        "start",
+                        "ask-progress",
+                        "progress-notes",
+                        "cause-notes",
+                        "photos",
+                        "corrections")));
     // 실제 요청도 같은 판단으로 거절된다
     supplement(caseId, tenant, "한 번 더 찍었어요").andExpect(jsonPath("$.code").value("ASKED_RECENTLY"));
   }
@@ -452,9 +483,11 @@ class RepairDetailApiTest {
         "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
         room);
 
-    // 수리 시작·진행 상황 묻기는 거주 종료 뒤 막히고 남기기만 된다(03 A·D, #177 리뷰)
+    // 수리 시작·진행 상황 묻기는 거주 종료 뒤 막히고 남기기만 된다(03 A·D, #177 리뷰). 고치기는 거주 종료 뒤에도 된다
     detail(caseId, tenant)
-        .andExpect(jsonPath("$.availableActions").value(contains("progress-notes", "cause-notes")));
+        .andExpect(
+            jsonPath("$.availableActions")
+                .value(contains("progress-notes", "cause-notes", "corrections")));
     detail(caseId, landlord)
         .andExpect(
             jsonPath("$.availableActions")
