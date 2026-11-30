@@ -7,6 +7,7 @@ import {
   type Notice,
   type Repair,
   type Room,
+  type SettlementServerState,
 } from "@/data/demo"
 import { listAllRepairs, type RepairList } from "./http-repair-cases"
 import {
@@ -112,6 +113,8 @@ export function createHttpRecords(
     state = emptyState()
     freshAt.clear()
     invitationsAt = 0
+    settlements.clear()
+    settlementAt.clear()
     if (had) emit()
   }
   // 기다리는 사이 계정이 바뀌었으면 그 받기의 값은 버려요
@@ -133,21 +136,14 @@ export function createHttpRecords(
   }
   const keptMoveIn = (roomId: string) =>
     state.rooms.find((r) => r.id === roomId)?.moveIn
-  const keptSettlement = (roomId: string) =>
-    state.rooms.find((r) => r.id === roomId)?.settlement
-  // 호실의 정산(GET /api/rooms/{id}/settlement, #442). 404면 아직 열지 않은 정산(null)이고,
-  // 다른 오류거나 모양이 다르면 앞서 받은 정산을 둬요(점검과 같아요. 다음 받기 때 다시 받아요)
-  const settlementOf = (
-    roomId: string,
-    r: PromiseSettledResult<SettlementDetailBody>,
-  ) =>
-    r.status === "fulfilled"
-      ? isSettlementBody(r.value)
-        ? settlementFromDetail(r.value)
-        : keptSettlement(roomId)
-      : isNotFound(r.reason)
-        ? null
-        : keptSettlement(roomId)
+  // 호실의 정산(GET /api/rooms/{id}/settlement, #442)은 퇴거·정산 화면에 들어갈 때(loadSettlement)와 그 호실에서 행동한 뒤에만
+  // 받아요(#509). 홈·호실 받기(load·loadRoom)는 받지 않고, 받아 둔 정산을 호실에 다시 붙여요(withSettlement).
+  // 호실보다 정산을 먼저 받아도(정산 화면으로 바로 들어옴) 잃지 않게 호실과 따로 둬요. 없으면 아직 받지 않은 정산(undefined)이에요
+  const settlements = new Map<string, SettlementServerState | null>()
+  // 호실마다 마지막으로 반영한 정산 받기의 시작 차례. 늦게 끝난 정산 받기가 더 늦게 시작한 받기의 값을 덮지 않게 해요
+  const settlementAt = new Map<string, number>()
+  const withSettlement = (r: Room): Room =>
+    settlements.has(r.id) ? { ...r, settlement: settlements.get(r.id) } : r
   const moveInOf = async (timeline: RoomTimelineBody | undefined) => {
     if (!timeline) return undefined
     try {
@@ -163,22 +159,15 @@ export function createHttpRecords(
     roomId: string,
     before?: Room,
   ): Promise<Detail> => {
-    const [d, l, t, st] = await Promise.allSettled([
+    const [d, l, t] = await Promise.allSettled([
       getRoomDetail(request, roomId),
       listAllRepairs(request, roomId),
       getTimeline(request, roomId),
-      getRoomSettlement(request, roomId),
     ])
     if (d.status === "rejected") {
       if (isNotFound(d.reason))
         return { room: null, list: { asOf: null, items: [] }, inspections: [] }
-      const room = before
-        ? {
-            ...before,
-            moveIn: keptMoveIn(roomId),
-            settlement: keptSettlement(roomId),
-          }
-        : null
+      const room = before ? { ...before, moveIn: keptMoveIn(roomId) } : null
       return { room, error: d.reason }
     }
     // 줄 모양은 withEvents가 확인해요(다르면 그 호실은 앞서 받은 경과를 둬요)
@@ -192,7 +181,6 @@ export function createHttpRecords(
       room: {
         ...room,
         moveIn: moveIn ? moveIn.session : keptMoveIn(roomId),
-        settlement: settlementOf(roomId, st),
       },
       list: l.status === "fulfilled" ? l.value : undefined,
       timeline,
@@ -266,7 +254,8 @@ export function createHttpRecords(
     }
     return { repairs, repairListAsOf }
   }
-  // 정산 항목은 호실마다 받은 정산(room.settlement.items)에서 옮겨요. 정산을 받지 못한 호실은 앞서 받은 정산을 두므로 항목도 그 값이에요
+  // 정산 항목은 호실마다 받은 정산(room.settlement.items)에서 옮겨요. 정산을 받지 못한 호실은 앞서 받은 정산을 두므로 항목도 그 값이에요.
+  // 부르기 전에 rooms에 withSettlement를 붙여 둬요
   const withSettlements = (
     rooms: readonly Room[],
   ): Pick<DemoState, "settlements"> => ({
@@ -294,7 +283,7 @@ export function createHttpRecords(
     const startedAt = ++tick
     // 06 4장의 목록 조회로 받을 수 있는 것: 내 호실, 알림.
     // 호실 화면 칸(입주일·만든 측·행동)은 상세에만 있어 호실마다 상세도 받아요.
-    // 수리 건 목록·경과·입주 점검·정산 머리도 호실마다 상세와 함께 받아요(detailOf). 부위 사진·정산 항목은 서버 응답 모양이 정해지면 여기에서 채워요.
+    // 수리 건 목록·경과·입주 점검도 호실마다 상세와 함께 받아요(detailOf). 정산은 받지 않아요(퇴거·정산 화면에 들어갈 때 받아요, #509).
     // 받은 초대(GET /api/invitations, ROOM-5)도 함께 받아요. 초대만 실패하면 앞서 받은 초대를 두고 호실은 반영한 뒤 알려요
     const invited = fetchInvitations()
     const [summaries, notices] = await Promise.all([
@@ -322,6 +311,7 @@ export function createHttpRecords(
         room && newer(room.id, startedAt) ? (now.get(room.id) ?? null) : room,
       )
       .filter((r): r is Room => r !== null)
+      .map(withSettlement)
     const fresh = new Map<string, RepairList>()
     const freshTimelines = new Map<string, RoomTimelineBody>()
     const freshInspections = new Map<string, Inspection[]>()
@@ -373,11 +363,12 @@ export function createHttpRecords(
     if (error) throw error
     freshAt.set(roomId, startedAt)
     const known = state.rooms.some((r) => r.id === roomId)
-    const rooms = !next
+    const mine = next && withSettlement(next)
+    const rooms = !mine
       ? state.rooms.filter((r) => r.id !== roomId)
       : known
-        ? state.rooms.map((r) => (r.id === roomId ? next : r))
-        : [next, ...state.rooms]
+        ? state.rooms.map((r) => (r.id === roomId ? mine : r))
+        : [mine, ...state.rooms]
     const fresh = new Map<string, RepairList>(list ? [[roomId, list]] : [])
     const repaired = withRepairs(rooms, fresh)
     const freshTimelines = new Map<string, RoomTimelineBody>(
@@ -396,6 +387,40 @@ export function createHttpRecords(
     }
     emit()
   }
+  // 호실 하나의 정산만 받아요(#509). 퇴거·정산 화면에 들어갈 때와 그 호실에서 행동한 뒤에 불러요.
+  // 404면 아직 열지 않은 정산(null)이고, 다른 오류거나 모양이 다르면 앞서 받은 정산을 둬요(던지지 않아요. 화면은 "불러오는 중"을 보이고
+  // 다시 들어오면 다시 받아요)
+  const loadSettlement = async (s: Session, roomId: string) => {
+    forAccount(s)
+    const startedAt = ++tick
+    let next: SettlementServerState | null | undefined
+    try {
+      const body: SettlementDetailBody = await getRoomSettlement(
+        request,
+        roomId,
+      )
+      next = isSettlementBody(body) ? settlementFromDetail(body) : undefined
+    } catch (e) {
+      next = isNotFound(e) ? null : undefined
+    }
+    if (stale(s) || (settlementAt.get(roomId) ?? 0) > startedAt) return
+    if (next === undefined) return
+    settlementAt.set(roomId, startedAt)
+    settlements.set(roomId, next)
+    if (!state.rooms.some((r) => r.id === roomId)) return
+    const rooms = state.rooms.map((r) =>
+      r.id === roomId ? withSettlement(r) : r,
+    )
+    state = { ...state, rooms, ...withSettlements(rooms) }
+    emit()
+  }
+  // 정산을 바꾸는 행동(정산 열기·송금·송금 답·끝내기·정산 항목). 보증금·정산 항목의 안 답(/api/proposals)과 송금 고치기는
+  // 주소로 알 수 없어, 그 호실의 정산을 받아 둔 적이 있으면(정산 화면에 들어갔음) 함께 다시 받아요
+  const isSettlementPath = (roomId: string, path: string) =>
+    path === endpoints.openSettlement(roomId) ||
+    path.startsWith("/api/settlements/") ||
+    path.startsWith("/api/settlement-items/") ||
+    path.startsWith("/api/settlement-transfers/")
   // 점검 주소는 화면이 서버 점검 ID로 만들어요(inspectionIdIn, #357). 점검을 받기 전이라 목업 자리표(inspectionIdOf)가 든
   // 주소가 연결된 API로 가려 하면 보내지 않아요(없는 점검으로 404가 나지 않게). 연결 전 API는 http-client가 안내해요
   // 퇴거 점검은 아직 받지 않아(연결 전) 자리표면 "연결 전"으로 안내해요(#357 리뷰)
@@ -428,6 +453,7 @@ export function createHttpRecords(
     getSnapshot: () => state,
     load,
     loadRoom,
+    loadSettlement,
     send: async (s, c) => {
       if (isNone(c.request)) return {}
       if (isMissing(c.request)) throw notConnected()
@@ -435,6 +461,11 @@ export function createHttpRecords(
       // 만들기는 만든 ID(06 4-0), 받은 초대 연결은 이제 내 호실 기록 ID(roomRecordId, 06 4-3 connect)를 돌려줘요
       let made: { id?: string; roomRecordId?: string | null } | undefined
       const before = state.rooms.find((r) => r.id === c.options.roomId)
+      // 행동 뒤 그 호실의 정산도 다시 받을지: 정산 행동이거나, 정산을 받아 둔 호실(정산 화면에 들어갔음)이에요
+      const touchesSettlement =
+        before !== undefined &&
+        (settlements.has(before.id) ||
+          list.some((r) => isSettlementPath(before.id, r.path)))
       for (const r of list) {
         const e = placeholderError(c.options.roomId, r.path)
         if (e) throw e
@@ -470,7 +501,10 @@ export function createHttpRecords(
             e.code === "SOLO_NOT_ALLOWED") &&
           before
         )
-          await loadRoom(s, before.id).catch(() => {})
+          await Promise.all([
+            loadRoom(s, before.id).catch(() => {}),
+            touchesSettlement ? loadSettlement(s, before.id) : undefined,
+          ])
         // 사진 행동은 여러 장을 한 장씩 보내요. 중간에 실패하면(그사이 지움 ALREADY_ERASED·없는 사진 등, 06 4-5) 앞 사진은
         // 이미 바뀌었으니 호실을 다시 받아 수리 건 상세도 다시 읽고 지금 사진 상태로 그려요(#543)
         else if (before && list.some((r) => isPhotoAction(r.path)))
@@ -491,7 +525,12 @@ export function createHttpRecords(
       // nextStep도 바뀌니 목록도 다시 받아요. 모르는 호실(새로 만듦·연결 수락)도 목록을 다시 받아요
       const refresh = async () => {
         if (!before || c.options.connecting) return load(s)
-        await loadRoom(s, before.id)
+        // 정산은 그 호실 것만 다시 받아요(#509). 호실 받기가 실패해도 정산은 받아요
+        const [room] = await Promise.allSettled([
+          loadRoom(s, before.id),
+          touchesSettlement ? loadSettlement(s, before.id) : undefined,
+        ])
+        if (room.status === "rejected") throw room.reason
         const after = state.rooms.find((r) => r.id === before.id)
         if (after?.status !== before.status) await load(s)
       }
