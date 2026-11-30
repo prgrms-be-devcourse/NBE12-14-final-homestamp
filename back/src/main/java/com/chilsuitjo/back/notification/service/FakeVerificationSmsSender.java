@@ -48,7 +48,8 @@ public class FakeVerificationSmsSender implements VerificationSmsSender {
   @Override
   public VerificationSendResult send(String phone, String code) {
     VerificationSendResult result = nextResult;
-    if (result != VerificationSendResult.FAILED) {
+    // 실패와 나가지 않음은 상대에게 닿지 않았으니 기억하지 않는다
+    if (result == VerificationSendResult.SENT || result == VerificationSendResult.UNKNOWN) {
       lastCodes.put(phone, code);
       if (logCode) {
         log.info("[로컬 전용] 인증번호 {} (받는 번호 {})", code, maskPhone(phone));

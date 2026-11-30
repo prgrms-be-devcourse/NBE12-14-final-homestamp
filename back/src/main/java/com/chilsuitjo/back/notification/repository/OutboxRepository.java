@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -30,6 +31,28 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
           """,
       nativeQuery = true)
   List<Outbox> lockDueSms(@Param("now") Instant now, @Param("limit") int limit);
+
+  /**
+   * 가져간 지 오래된 {@code SENDING} 문자 줄 후보(OPS-1, 04 4-2). 잠그지 않는다: 잠금은 통지 → 아웃박스 순서여야 해서(번호 고치기 취소·작업자
+   * 결과 저장과 같은 순서) 복구가 줄마다 통지를 먼저 잠근 뒤 {@link #lockById}로 다시 읽어 확인한다. {@code SENDING} 동안 {@code
+   * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}).
+   */
+  @Query(
+      value =
+          """
+          SELECT * FROM state.outbox
+          WHERE status = 'SENDING' AND kind = 'SMS' AND next_attempt_at <= :takenBefore
+          ORDER BY next_attempt_at
+          LIMIT :limit
+          """,
+      nativeQuery = true)
+  List<Outbox> findStaleSending(
+      @Param("takenBefore") Instant takenBefore, @Param("limit") int limit);
+
+  /** 줄 하나를 잠가 다시 읽는다(기다림). 통지를 먼저 잠근 뒤에만 부른다. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT o FROM Outbox o WHERE o.id = :id")
+  Optional<Outbox> lockById(@Param("id") UUID id);
 
   /**
    * 중복 방지 키로 문자 줄을 잠근다(#100 U2 취소). {@code SKIP LOCKED}가 아니라 기다린다: 작업자가 가져가는 중이면 그 결과({@code
@@ -57,14 +80,59 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
           ON CONFLICT (dedupe_key) DO UPDATE
             SET payload = EXCLUDED.payload, status = 'PENDING', attempts = 0,
                 next_attempt_at = EXCLUDED.next_attempt_at, version = o.version + 1
+            WHERE o.status <> 'SENDING'
           """,
       nativeQuery = true)
-  void upsertOrphanCheck(
+  int upsertOrphanCheck(
       @Param("id") UUID id,
       @Param("dedupeKey") String dedupeKey,
       @Param("payload") String payload,
       @Param("nextAttemptAt") Instant nextAttemptAt,
       @Param("createdAt") Instant createdAt);
+
+  /**
+   * 확인할 시각이 지난 고아 파일 확인 줄과, 가져간 시각이 {@code staleBefore} 이전인 지우는 중({@code SENDING}) 줄을 잠가
+   * 가져온다(OPS-2, 04 5-1). {@code SKIP LOCKED}라서 확인 작업 둘이 같은 줄을 가져가지 않는다. 같은 사진의 재등록({@link
+   * #upsertOrphanCheck}·{@link #deleteByKindAndDedupeKeys})은 잡힌 줄을 기다린다. 트랜잭션 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT * FROM state.outbox
+          WHERE kind = 'ORPHAN_CHECK'
+            AND ((status = 'PENDING' AND next_attempt_at <= :now)
+              OR (status = 'SENDING' AND next_attempt_at <= :staleBefore))
+          ORDER BY next_attempt_at, id
+          LIMIT :limit
+          FOR UPDATE SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockDueOrphanChecks(
+      @Param("now") Instant now,
+      @Param("staleBefore") Instant staleBefore,
+      @Param("limit") int limit);
+
+  /** 고아 파일 확인 줄의 키와 상태. */
+  interface OrphanCheckState {
+    String getDedupeKey();
+
+    String getStatus();
+  }
+
+  /**
+   * 고아 파일 확인 줄을 잠가 키와 상태를 읽는다(카드 저장). 상태로 거르지 않고 기다린다: 확인 작업이 잡고 있으면 끝난 뒤의 상태({@code DONE})를 봐야 한다.
+   * 엔터티가 아니라 값으로 읽어, 같은 트랜잭션에 남은 옛 엔터티 상태를 쓰지 않는다. 여러 행은 ID 순서로 잠근다.
+   */
+  @Query(
+      value =
+          """
+          SELECT dedupe_key AS dedupeKey, status AS status FROM state.outbox
+          WHERE kind = 'ORPHAN_CHECK' AND dedupe_key IN (:dedupeKeys)
+          ORDER BY id
+          FOR UPDATE
+          """,
+      nativeQuery = true)
+  List<OrphanCheckState> lockOrphanChecks(@Param("dedupeKeys") Collection<String> dedupeKeys);
 
   /** 고아 파일 확인 줄을 지운다. 사진 카드를 저장하는 트랜잭션에서 부른다. */
   @Modifying

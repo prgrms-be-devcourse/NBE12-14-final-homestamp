@@ -92,6 +92,13 @@ app:
       initial-delay-ms: 5000
       interval-ms: 60000
       page-size: 100
+    # 미확인 작업자(K-11). 운영 꺼짐. 켤 종류는 지금 하자 확인·종료 확인만(#370 K-11 1차)
+    unconfirmed-worker:
+      enabled: false
+      kinds: DEFECT_CONFIRM,CLOSE_CONFIRM
+      initial-delay-ms: 5000
+      interval-ms: 60000
+      page-size: 100
   delivery:
     unknown-after: 3d
     # 전달 결과 조회 일정: 보내고 첫 조회, 보내고 두 번째 조회, 그 뒤 조회 간격(06 0-1)
@@ -156,6 +163,18 @@ terms:
 sms:
   daily:
     total: 40
+    # 한 번호가 하루에 받는 문자(06 0-1). 아웃박스 문자만 센다(인증 문자는 total만)
+    recipient: 5
+    # 한 계정이 하루에 보내는 문자(06 0-1). 사람이 한 행동이 만든 문자만 센다(서버 재통지·안내는 빼고, 03 K "한도")
+    member: 20
+    # 인증 문자 몫(06 0-1). 아웃박스 문자는 total에서 이만큼 뺀 데까지만 쓴다(인증 문자는 total까지). 0 이상 total 미만
+    verify-reserve: 10
+
+# 문자를 보내지 않는 밤 시간(06 0-1 notice.quiet-hours, app.zone 기준). 인증 문자는 예외
+notice:
+  quiet-hours:
+    start: "21:00"
+    end: "08:00"
 
 # 대상별 사진 한도(06 0-1). 이름은 06 표와 같다. 정산 항목 한도는 그 기능을 만들 때 더한다
 photo:
@@ -168,6 +187,9 @@ photo:
   s3:
     bucket: ${PHOTO_S3_BUCKET:}
     region: ${PHOTO_S3_REGION:ap-northeast-2}
+    # S3 호출 시간 제한. 호출 하나는 app.outbox.recovery.stale-after(10분)의 절반보다 짧아야 앱이 시작한다(고아 사진 지우기, #541)
+    api-call-timeout: 30s
+    api-call-attempt-timeout: 10s
 
 # 고아 파일 확인(04 5-1, 06 0-1 orphan.check-after): 복사 전에 남긴 확인 줄이 이 시간 뒤 돈다
 orphan:

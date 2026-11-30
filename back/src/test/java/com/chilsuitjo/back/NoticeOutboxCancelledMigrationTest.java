@@ -34,6 +34,10 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
   @Test
   void 기존_상태는_그대로_두고_CANCELLED를_더한다() {
     // 트랜잭션 안에서 V8까지의 두 CHECK를 복원한다. 테스트 뒤 DDL도 롤백된다.
+    // 같은 DB를 쓰는 다른 테스트가 커밋한 취소 줄이 있으면 옛 CHECK를 다시 걸 수 없어, 이 트랜잭션 안에서만 옛 값으로 바꿔 둔다(롤백됨).
+    // 실행 순서에 따라 깨지던 것을 막는다(#498 CI)
+    jdbc.update("UPDATE state.notice SET status = 'FAILED' WHERE status = 'CANCELLED'");
+    jdbc.update("UPDATE state.outbox SET status = 'FAILED' WHERE status = 'CANCELLED'");
     jdbc.execute("ALTER TABLE state.notice DROP CONSTRAINT notice_status_check");
     jdbc.execute(
         """
@@ -104,12 +108,31 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
             // V11(#124) 전달 확인 기한·조회 보호 제약. 이름이 달라 상태 CHECK와 겹치지 않는다
             "ck_notice_delivery_check_due",
             "ck_notice_delivery_poll_lease",
+            // V22(Q9) 취소 시각은 취소한 통지에만
+            "ck_notice_cancelled_at",
+            // V25(NOTI-6) 다시 보낸 통지는 응답 요청의 문자 통지이고 자기 자신이 아니다
+            "ck_notice_resend_of",
             "notice_channel_check",
             "notice_kind_check",
             "notice_status_check",
             "outbox_attempts_check",
             "outbox_kind_check",
             "outbox_status_check");
+  }
+
+  @Test
+  void 취소하지_않은_통지에는_취소_시각을_넣을_수_없다() {
+    UUID room = room();
+    Instant now = Instant.parse("2026-11-30T01:00:00Z");
+    Notice notice =
+        notices.save(
+            new Notice(
+                room, null, null, party(room), NoticeKind.INVITE, NoticeChannel.SMS, now, now));
+    notices.flush();
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            jdbc.update(
+                "UPDATE state.notice SET cancelled_at = now() WHERE id = ?", notice.getId()))
+        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
   }
 
   @Test
@@ -123,7 +146,7 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
     Outbox row = outbox.save(Outbox.sms(notice.getId(), now, now));
 
     assertThat(row.markCancelled()).isTrue();
-    assertThat(notice.markCancelled()).isTrue();
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"))).isTrue();
     entityManager.flush();
 
     assertThat(status("notice", notice.getId())).isEqualTo("CANCELLED");

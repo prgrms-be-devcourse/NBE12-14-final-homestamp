@@ -18,6 +18,7 @@ import {
   type Room,
   type PartPhoto,
   type RecordTarget,
+  type Notice as InAppNotice,
 } from "@/data/demo"
 import { useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
@@ -43,6 +44,7 @@ import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { clearAllDrafts } from "@/lib/answer-draft"
+import { recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
 import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
 import { errorMessage, shouldReload } from "@/api/errors"
@@ -98,7 +100,8 @@ import {
   sideOf,
   inviteeSide,
 } from "@/lib/workflows"
-import { myTurn } from "@/lib/turn"
+import { moneyLabel } from "@/lib/activity"
+import { nextForMe } from "@/lib/repair-stage"
 import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
@@ -522,11 +525,16 @@ function HomeStampApp({
         (e) => e.roomId === roomId && (!e.privateTo || e.privateTo === role),
       )
     : []
-  const notices = db.notices.filter((n) => {
+  // 알림을 보일지: 홈·배지·알림 목록이 같은 기준을 써요
+  const canSeeNotice = (n: InAppNotice) => {
+    // 계정 알림(호실 없음, 번호 인증 해제 등)은 서버가 내 것만 줘요
+    if (!n.roomId) return true
     const r = db.rooms.find((x) => x.id === n.roomId)
     const s = sideOf(r, accountId)
-    return Boolean(r && s && s === n.to && canAccessRoom(r, s))
-  })
+    // 서버 알림은 받는 측(to)이 없어요: 서버가 이미 내 알림만 줘요. 목업은 받는 측으로 걸러요
+    return Boolean(r && s && (!n.to || s === n.to) && canAccessRoom(r, s))
+  }
+  const notices = db.notices.filter(canSeeNotice)
   const unread = notices.filter((n) => !n.read).length
   const settlements = hasRoomAccess
     ? db.settlements.filter((s) => s.roomId === roomId)
@@ -606,11 +614,11 @@ function HomeStampApp({
     v === "전체"
       ? repairs.length
       : v === "내 차례"
-        ? repairs.filter((r) => myTurn(r, role)).length
+        ? repairs.filter((r) => nextForMe(r, role)).length
         : page === "money"
           ? v === "돈이 남은 건"
             ? moneyLeft.length
-            : repairs.filter((r) => (r.proposal?.status || "미정") === v).length
+            : repairs.filter((r) => moneyLabel(r) === v).length
           : v === "진행 중"
             ? repairs.filter((r) => r.status !== "처리 완료").length
             : repairs.filter((r) => r.status === v).length
@@ -621,6 +629,16 @@ function HomeStampApp({
     setSearch("")
     setFilter("전체")
     window.scrollTo({ top: 0 })
+  }
+  // 알림에서 그 기록으로 가요. 계정 알림은 내 계정, 수리 건이면 상세, 그 밖은 호실 경과에서 찾아요
+  function openNotice(n: InAppNotice) {
+    if (!n.roomId) {
+      open("account")
+      return
+    }
+    setRoomId(n.roomId)
+    if (n.repairId) detail(n.repairId)
+    else go("timeline")
   }
   // 입력 창 열기. 창마다 칸 상태를 따로 가져서, 열 때마다 처음 값으로 시작해요.
   function open(m: Modal) {
@@ -1286,17 +1304,16 @@ function HomeStampApp({
                           <HomeConfirmCard
                             accountId={accountId}
                             readOnly={readOnly}
+                            responseNotices={notices.filter(
+                              (n) => n.kind === "RESPONSE",
+                            )}
+                            onOpenNotice={openNotice}
                             onOpenRecord={(c) => {
                               setRoomId(c.roomId)
-                              if (
-                                c.kind === "DEFECT_CONFIRM" ||
-                                c.kind === "CLOSE_CONFIRM" ||
-                                c.kind === "PROGRESS_CHECK"
-                              )
-                                detail(c.targetId)
-                              else if (c.kind === "INSPECTION_CONFIRM")
-                                go("inspection")
-                              else go("timeline")
+                              // 그 요청에 답하는 기존 화면으로(lib/answer-cards recordRoute, #510)
+                              const to = recordRoute(c)
+                              if (to.page === "detail") detail(to.repairId)
+                              else go(to.page)
                             }}
                           />
                         )
@@ -1316,11 +1333,7 @@ function HomeStampApp({
                       }}
                       onNewRepair={() => open("repair")}
                       onNewRoom={() => open("room")}
-                      onOpenNotice={(n) => {
-                        setRoomId(n.roomId)
-                        if (n.repairId) detail(n.repairId)
-                        else go("timeline")
-                      }}
+                      onOpenNotice={openNotice}
                       thumb={(r) => (
                         <PhotoGallery
                           title={r.title}
@@ -1446,11 +1459,14 @@ function HomeStampApp({
                       accountId={accountId ?? ""}
                       rooms={db.rooms}
                       version={db.notices}
-                      onOpen={(n) => {
-                        setRoomId(n.roomId)
-                        if (n.repairId) detail(n.repairId)
-                        else go("timeline")
-                      }}
+                      visible={canSeeNotice}
+                      // 읽음을 보낸 뒤 배지·홈도 서버 값으로 맞춰요(HTTP는 다시 받아야 바뀜, 목업은 이미 바뀜)
+                      onRead={() =>
+                        api.records
+                          .load({ accountId: accountId ?? "" })
+                          .catch(() => {})
+                      }
+                      onOpen={openNotice}
                     />
                   )}
                   <footer className="main-footer">

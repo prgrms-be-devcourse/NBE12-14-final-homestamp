@@ -2,6 +2,7 @@ package com.chilsuitjo.back.member.repository;
 
 import com.chilsuitjo.back.member.entity.Member;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -80,6 +81,16 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
       value = "UPDATE state.member SET privacy_policy_notified_version = :version WHERE id = :id",
       nativeQuery = true)
   int recordPrivacyPolicySeenAtSignup(@Param("id") UUID id, @Param("version") String version);
+
+  /**
+   * 탈퇴한 회원의 약관·처리 안내·14세 확인 기록을 지우고 지운 개수를 돌려준다(06 KEEP-4f, 05 0장 "탈퇴 전용 삭제 경로"). V1 함수 {@code
+   * record.purge_member_acknowledgements}가 회원 행을 잠그고 {@code WITHDRAWN}을 확인한 뒤 확인 기록마다 삭제 기록과 {@code
+   * AUDIT_WRITE} 아웃박스를 남긴다. 회원 가림을 {@code flush}한 같은 트랜잭션에서 부른다(실패하면 탈퇴 전체가 되돌아감).
+   *
+   * @param at 삭제 기록 시각(부르는 서비스의 {@code Clock})
+   */
+  @Query(value = "SELECT record.purge_member_acknowledgements(:id, :at)", nativeQuery = true)
+  int purgeAcknowledgements(@Param("id") UUID id, @Param("at") Instant at);
 
   /** 이 번호를 인증한 회원({@code ux_member_phone}이라 많아야 하나). */
   Optional<Member> findByPhone(String phone);

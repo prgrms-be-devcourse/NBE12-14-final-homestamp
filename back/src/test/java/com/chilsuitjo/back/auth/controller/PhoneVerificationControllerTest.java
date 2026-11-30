@@ -187,6 +187,17 @@ class PhoneVerificationControllerTest {
   }
 
   @Test
+  void 요청이_나가지_않았으면_실패와_같이_503이고_행이_남지_않는다() throws Exception {
+    sender.respondWith(VerificationSendResult.NOT_SENT);
+
+    expectProblem(send(PHONE, "SIGNUP"), ErrorCode.SMS_SEND_FAILED);
+    assertThat(rows()).isZero();
+
+    sender.respondWith(VerificationSendResult.SENT);
+    send(PHONE, "SIGNUP").andExpect(status().isCreated());
+  }
+
+  @Test
   void 번호나_목적이_틀리면_400_VALIDATION_FAILED이고_보내지_않는다() throws Exception {
     // 가짜 발송기의 마지막 번호는 다른 테스트와 공유되므로 이 테스트만 쓰는 번호로 본다
     String phone = "01055556666";

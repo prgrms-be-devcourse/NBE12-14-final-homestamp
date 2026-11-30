@@ -22,7 +22,7 @@ class NoticeOutboxCancelTest {
   void 발송_요청된_통지는_취소된다() {
     Notice notice = notice();
 
-    assertThat(notice.markCancelled()).isTrue();
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"))).isTrue();
 
     assertThat(notice.getStatus()).isEqualTo(NoticeStatus.CANCELLED);
     assertThat(notice.getSentAt()).isNull();
@@ -39,25 +39,28 @@ class NoticeOutboxCancelTest {
     Notice notice = notice();
     ReflectionTestUtils.setField(notice, "status", status);
 
-    assertThat(notice.markCancelled()).isFalse();
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"))).isFalse();
 
     assertThat(notice.getStatus()).isEqualTo(status);
+    assertThat(notice.getCancelledAt()).isNull();
   }
 
   @Test
   void 이미_취소된_통지를_다시_취소해도_바뀌지_않는다() {
     Notice notice = notice();
-    notice.markCancelled();
+    notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"));
 
-    assertThat(notice.markCancelled()).isFalse();
+    // 다시 불러도 처음 취소 시각이 그대로다(Q9)
+    assertThat(notice.markCancelled(java.time.Instant.parse("2026-11-30T02:00:00Z"))).isFalse();
 
     assertThat(notice.getStatus()).isEqualTo(NoticeStatus.CANCELLED);
+    assertThat(notice.getCancelledAt()).isEqualTo(java.time.Instant.parse("2026-11-30T01:00:00Z"));
   }
 
   @Test
   void 취소된_통지는_뒤늦은_발송_결과로_바뀌지_않는다() {
     Notice notice = notice();
-    notice.markCancelled();
+    notice.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"));
 
     notice.markSent("provider-1", NOW, NOW.plusSeconds(60), NOW.plusSeconds(3 * 24 * 3600));
     notice.markFailed(NOW);
@@ -83,7 +86,7 @@ class NoticeOutboxCancelTest {
   @Test
   void 다시_시도_대기_중인_문자_줄도_취소되고_시도_횟수와_다음_시각은_그대로다() {
     Outbox row = Outbox.sms(UUID.randomUUID(), NOW, NOW);
-    row.markSending();
+    row.markSending(Instant.now());
     Instant next = NOW.plusSeconds(60);
     row.retryAt(next);
 
@@ -100,7 +103,7 @@ class NoticeOutboxCancelTest {
       names = {"SENDING", "DONE", "FAILED"})
   void 대기_중이_아닌_문자_줄은_취소하지_않는다(OutboxStatus status) {
     Outbox row = Outbox.sms(UUID.randomUUID(), NOW, NOW);
-    row.markSending();
+    row.markSending(Instant.now());
     switch (status) {
       case DONE -> row.markDone();
       case FAILED -> row.markFailed();
@@ -116,7 +119,7 @@ class NoticeOutboxCancelTest {
   @Test
   void 작업자가_가져간_줄은_보내기_전_취소로만_취소되고_시도_횟수는_그대로다() {
     Outbox row = Outbox.sms(UUID.randomUUID(), NOW, NOW);
-    row.markSending();
+    row.markSending(Instant.now());
 
     assertThat(row.markCancelledBeforeSend()).isTrue();
 
@@ -157,5 +160,29 @@ class NoticeOutboxCancelTest {
         NoticeChannel.SMS,
         NOW,
         NOW);
+  }
+
+  @Test
+  void 미룬_문자만_미룸이고_서비스_안_알림이나_보낸_뒤나_예정_시각이_없으면_아니다() {
+    Notice sms = notice();
+    assertThat(sms.isDeferred(sms.getCreatedAt())).isFalse(); // 만들 때 보낼 예정 시각 = 만든 시각
+    sms.deferTo(sms.getCreatedAt().plusSeconds(3600));
+    assertThat(sms.isDeferred(sms.getCreatedAt())).isTrue();
+    // 미룬 시각이 와 보내는 중이면 이미 그 아침이라 미룸이 아니다
+    assertThat(sms.isDeferred(sms.getCreatedAt().plusSeconds(3600))).isFalse();
+    sms.markSent("p", NOW, NOW.plusSeconds(60), NOW.plusSeconds(3 * 24 * 3600));
+    assertThat(sms.isDeferred(sms.getCreatedAt())).isFalse();
+
+    Notice inApp =
+        new Notice(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            null,
+            UUID.randomUUID(),
+            com.chilsuitjo.back.notification.rule.NoticeKind.REQUEST,
+            com.chilsuitjo.back.notification.rule.NoticeChannel.IN_APP,
+            null,
+            NOW);
+    assertThat(inApp.isDeferred(NOW)).isFalse();
   }
 }

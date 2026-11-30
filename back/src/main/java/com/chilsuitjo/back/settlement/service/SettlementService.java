@@ -1,11 +1,14 @@
 package com.chilsuitjo.back.settlement.service;
 
+import com.chilsuitjo.back.action.dto.ActionBatch;
 import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.dto.BatchResult;
 import com.chilsuitjo.back.action.dto.PipelineResult;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.global.common.ResidentIdGuard;
@@ -15,19 +18,35 @@ import com.chilsuitjo.back.global.common.dto.ReasonRequest;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
+import com.chilsuitjo.back.proposal.dto.ProposalCommand;
+import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.rule.AgendaKind;
+import com.chilsuitjo.back.proposal.rule.LineKind;
+import com.chilsuitjo.back.proposal.service.ProposalService;
+import com.chilsuitjo.back.settlement.dto.DepositRequest;
+import com.chilsuitjo.back.settlement.dto.ExcludeRequest;
 import com.chilsuitjo.back.settlement.dto.FinishConfirmRequest;
 import com.chilsuitjo.back.settlement.dto.FinishResult;
+import com.chilsuitjo.back.settlement.dto.ItemProposalRequest;
+import com.chilsuitjo.back.settlement.dto.ItemRequest;
 import com.chilsuitjo.back.settlement.dto.SettlementCreated;
 import com.chilsuitjo.back.settlement.dto.TransferRequest;
+import com.chilsuitjo.back.settlement.entity.SettlementItem;
+import com.chilsuitjo.back.settlement.repository.SettlementItemRepository;
+import com.chilsuitjo.back.settlement.repository.SettlementItemStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
 import com.chilsuitjo.back.settlement.rule.SettlementState;
 import com.chilsuitjo.back.settlement.rule.SettlementTransitions;
 import com.chilsuitjo.back.settlement.rule.TransferState;
 import com.chilsuitjo.back.settlement.rule.TransferTransitions;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +67,119 @@ public class SettlementService {
   private final SettlementTransferRepository transfers;
   private final TransferStateStore transferStore;
   private final TransferTransitions transferRules;
+  private final ProposalService proposals;
+  private final SettlementItemStateStore itemStore;
+  private final SettlementItemRepository items;
+  private final RoomGateReader gates;
+
+  /** 정산 항목 종류 길이(V1 {@code settlement_item.category varchar(30)}). */
+  static final int MAX_CATEGORY = 30;
+
+  /**
+   * 정산 항목 직접 입력(06 4-8 {@code items}, SET-2, 03 I "직접 입력"). 한 요청에서 항목 행({@code
+   * ADD_SETTLEMENT_ITEM})과 첫 제안({@code PROPOSE}, 금액·방향·사유)을 함께 남기고, 상대에게 확인 요청이 간다. 상대의 답은 {@code
+   * POST /api/proposals/{id}/agree}·{@code dispute}다. 방향이 공제·추가가 아니거나 종류가 비었거나 30자를 넘거나 금액이 1보다 작으면
+   * {@code VALIDATION_FAILED}, 사유가 없으면 {@code REASON_REQUIRED}(pipeline 전), 없는 정산·당사자가 아니면 {@code
+   * NOT_FOUND}, 정산 완료면 {@code SETTLED}다.
+   *
+   * @return 만든 항목 ID
+   */
+  public SettlementCreated addItem(
+      UUID settlementId, UUID memberId, String idempotencyKey, ItemRequest request) {
+    if (request == null
+        || request.amount() == null
+        || request.category() == null
+        || request.category().isBlank()
+        || request.category().codePointCount(0, request.category().length()) > MAX_CATEGORY) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    ResidentIdGuard.check(request.category());
+    UUID roomRecordId = roomOf(settlementId);
+    SettlementItemStateStore.Adding adding =
+        itemStore.addingManual(settlementId, request.category().strip());
+    ActionStep<?> propose =
+        proposals.proposeStep(
+            AgendaKind.SETTLEMENT_ITEM,
+            adding::createdId,
+            new ProposalCommand(
+                List.of(new MoneyLine(request.direction(), null, request.amount())),
+                false,
+                false,
+                request.reason()));
+    BatchResult result =
+        pipeline.executeAll(
+            ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
+                .step(ActionStep.creating(ActionType.ADD_SETTLEMENT_ITEM, adding, rules))
+                .step(propose));
+    return new SettlementCreated(result.first().target().id(), result.first().replayed());
+  }
+
+  /**
+   * 정산 항목 빼기 제안(06 4-8 {@code exclude}, SET-2b). 상대가 확인하기 전에는 빠지지 않고, 상대가 맞아요를 누르면 제외됨이다(03 I). 사유가
+   * 없으면 {@code REASON_REQUIRED}, 없는 항목·당사자가 아니면 {@code NOT_FOUND}, 이미 제외됐거나 상대가 낸 안이 답을 기다리면 {@code
+   * INVALID_STATE}, 본 안이 지금 기다리는 안과 다르면 {@code NOT_CURRENT_PROPOSAL}이다.
+   *
+   * @return 만든 제안 ID
+   */
+  public SettlementCreated proposeExclude(
+      UUID itemId, UUID memberId, String idempotencyKey, ExcludeRequest request) {
+    UUID roomRecordId = itemRoomOf(itemId);
+    ProposalResult result =
+        proposals.propose(
+            roomRecordId,
+            memberId,
+            idempotencyKey,
+            new AgendaRef(AgendaKind.SETTLEMENT_ITEM, itemId),
+            new ProposalCommand(
+                List.of(),
+                false,
+                true,
+                request == null ? null : request.reason(),
+                request == null ? null : request.seenProposalId()));
+    return new SettlementCreated(result.proposalId(), result.replayed());
+  }
+
+  /**
+   * 정산 항목 [바꾸기](06 4-8 {@code settlement-items/{id}/proposals}, SET-2d·2e). 금액·방향·사유가 한 새 제안이다: 답
+   * 전이면 내 안을 바꾸고(같은 요청, 기한은 다시 셈), 합의 뒤면 바꾸자는 안이라 상대가 동의할 때까지 지금 합의가 쓰인다(03 1-2). 수리 건에서 온 항목이면
+   * {@code SOURCE_IS_REPAIR}다. 나머지 오류는 {@link #addItem}·{@link #proposeExclude}와 같다.
+   *
+   * @return 만든 제안 ID
+   */
+  public SettlementCreated proposeItemChange(
+      UUID itemId, UUID memberId, String idempotencyKey, ItemProposalRequest request) {
+    if (request == null || request.amount() == null) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    SettlementItem item =
+        items.findById(itemId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    UUID roomRecordId = item.getRoomRecordId();
+    // 남의 호실이면 출처를 알려 주지 않고 NOT_FOUND(ROOM-2a). 출처는 바뀌지 않는 칸이라 잠그기 전에 봐도 된다.
+    // 호실 단위 거절(SETTLED 등)은 pipeline이 잠근 뒤에 다시 본다
+    gates.read(roomRecordId, Actor.member(memberId));
+    if (item.getSource() == SettlementItemSource.REPAIR) {
+      throw new BusinessException(ErrorCode.SOURCE_IS_REPAIR);
+    }
+    ProposalResult result =
+        proposals.propose(
+            roomRecordId,
+            memberId,
+            idempotencyKey,
+            new AgendaRef(AgendaKind.SETTLEMENT_ITEM, itemId),
+            new ProposalCommand(
+                List.of(new MoneyLine(request.direction(), null, request.amount())),
+                false,
+                false,
+                request.reason(),
+                request.seenProposalId()));
+    return new SettlementCreated(result.proposalId(), result.replayed());
+  }
+
+  private UUID itemRoomOf(UUID itemId) {
+    return items
+        .findRoomRecordIdById(itemId)
+        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+  }
 
   /**
    * 정산 열기(06 4-8, SET-1). 당사자 누구든 거주 중·거주 종료에 연다(03 I). 당사자가 아니면 {@code NOT_FOUND}, 정산 완료면 {@code
@@ -234,6 +366,35 @@ public class SettlementService {
     SettlementState state = result.state();
     return new FinishResult(
         settlementId, state.settled(), state.finishRequestedBy(), result.action().replayed());
+  }
+
+  /**
+   * 보증금 금액 적기(06 4-8 {@code deposit-proposals}, SET-1). 안은 돈 안건 장치의 보증금 안건이고({@code settlement →
+   * proposal}), 상대는 그 안에 [맞아요]({@code POST /api/proposals/{id}/agree}) 또는 [아니에요 · 다른 금액]({@code
+   * dispute} 뒤 다시 적기)으로 답한다. 금액이 없거나 1보다 작으면 {@code VALIDATION_FAILED}(pipeline 전), 없는 정산·당사자가 아니면
+   * {@code NOT_FOUND}, 상대가 적은 금액이 답을 기다리면 {@code INVALID_STATE}, 본 안({@code seenProposalId})이 지금
+   * 기다리는 안과 다르면 {@code NOT_CURRENT_PROPOSAL}, 정산 완료면 {@code SETTLED}다. 내가 적은 금액이 답을 기다리면 [바꾸기]로 그
+   * 안을 바꾼다(같은 요청, MONEY-3f와 같음). 합의 뒤 다시 적으면 바꾸자는 안이고 합의는 상대가 동의할 때까지 그대로다(03 1-2).
+   */
+  public SettlementCreated proposeDeposit(
+      UUID settlementId, UUID memberId, String idempotencyKey, DepositRequest request) {
+    if (request == null || request.amount() == null || request.amount() < 1) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    UUID roomRecordId = roomOf(settlementId);
+    ProposalResult result =
+        proposals.propose(
+            roomRecordId,
+            memberId,
+            idempotencyKey,
+            new AgendaRef(AgendaKind.DEPOSIT, settlementId),
+            new ProposalCommand(
+                List.of(new MoneyLine(LineKind.DEPOSIT, null, request.amount())),
+                false,
+                false,
+                null,
+                request.seenProposalId()));
+    return new SettlementCreated(result.proposalId(), result.replayed());
   }
 
   private UUID roomOf(UUID settlementId) {

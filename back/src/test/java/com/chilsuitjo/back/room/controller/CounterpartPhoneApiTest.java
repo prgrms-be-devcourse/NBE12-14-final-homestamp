@@ -33,9 +33,13 @@ import org.springframework.test.web.servlet.ResultActions;
  * 06 4-3 {@code POST /api/rooms/{id}/counterpart-phone}(ROOM-4·LINK-4, #437). 처음 초대는 실제 {@code
  * invite} API로 하고, 번호를 고쳐 다시 초대할 때 실제 링크 무효({@code InviteLinkService})·보내지 않은 문자 취소({@code
  * SmsCancellationService})·새 링크와 초대 문자가 한 트랜잭션에 들어가는지 본다.
+ *
+ * <p>아웃박스 작업자는 끈다. 문자 줄이 아직 보내지 않음({@code PENDING})·취소({@code CANCELLED})인지 보는데, 일정 간격 작업자가 먼저 가져가면
+ * 결과가 테스트마다 달라진다. 보내는 쪽은 작업자 테스트가 본다.
  */
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = "test.notification.wait-service=jpa")
+@SpringBootTest(
+    properties = {"test.notification.wait-service=jpa", "app.outbox.worker.enabled=false"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class CounterpartPhoneApiTest {

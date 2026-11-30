@@ -46,6 +46,7 @@ export const endpoints = {
   invitations: "/api/invitations",
   // 가입 전 링크 열람(S-16, LINK-1). 토큰은 주소에 두지 않고 본문으로 보내요(06 LINK-2b)
   linkView: "/api/public/links/view",
+  linkStop: "/api/public/links/stop",
   connect: (pid: string) => `/api/invitations/${id(pid)}/connect`,
   rejectInvitation: (pid: string) => `/api/invitations/${id(pid)}/reject`,
   roomInfo: (rid: string) => `/api/rooms/${id(rid)}/info`,
@@ -121,7 +122,7 @@ export const endpoints = {
   ) => `/api/inspections/${id(iid)}/${action}`,
   inspectionItemAction: (itemId: string, action: "respond" | "supplement") =>
     `/api/inspection-items/${id(itemId)}/${action}`,
-  // 4-8 정산
+  // 4-8 정산. 같은 주소의 GET은 호실의 정산(아직 열지 않았으면 404, #442)
   openSettlement: (rid: string) => `/api/rooms/${id(rid)}/settlement`,
   settlement: (sid: string) => `/api/settlements/${id(sid)}`,
   settlementAction: (

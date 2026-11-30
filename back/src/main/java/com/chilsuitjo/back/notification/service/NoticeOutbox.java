@@ -49,4 +49,13 @@ public class NoticeOutbox {
     outbox.save(Outbox.sms(notice.getId(), now, now));
     return notice.getId();
   }
+
+  /** 최종 실패한 문자 통지를 다시 보내는 새 통지와 문자 줄을 함께 저장하고 새 통지 ID를 돌려준다(06 NOTI-6b). */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public UUID enqueueResend(Notice failed) {
+    Instant now = clock.instant();
+    Notice notice = notices.save(Notice.resendOf(failed, now));
+    outbox.save(Outbox.sms(notice.getId(), now, now));
+    return notice.getId();
+  }
 }

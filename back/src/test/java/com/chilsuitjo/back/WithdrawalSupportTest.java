@@ -157,6 +157,21 @@ class WithdrawalSupportTest {
     assertThat(sms(pendingOnOldLink)).isEqualTo("CANCELLED CANCELLED");
     assertThat(sms(sending)).isEqualTo("REQUESTED SENDING");
     assertThat(sms(sent)).isEqualTo("SENT DONE");
+    // 탈퇴 길은 요청 문맥이 없어 서버 시계로 취소 시각을 적는다(Q9). 취소하지 않은 통지에는 없다
+    for (UUID n : List.of(pending, pendingOnOldLink)) {
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT cancelled_at FROM state.notice WHERE id = ?",
+                  java.sql.Timestamp.class,
+                  n))
+          .isNotNull();
+    }
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT cancelled_at FROM state.notice WHERE id = ?",
+                java.sql.Timestamp.class,
+                sending))
+        .isNull();
     assertThat(sms(othersPending)).isEqualTo("REQUESTED PENDING");
   }
 

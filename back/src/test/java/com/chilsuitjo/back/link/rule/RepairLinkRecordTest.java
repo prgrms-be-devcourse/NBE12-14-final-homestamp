@@ -166,7 +166,7 @@ class RepairLinkRecordTest {
     UUID third = UUID.randomUUID();
     UUID last = UUID.randomUUID();
     Map<PhotoTarget, List<LinkPhoto>> photos = new HashMap<>();
-    photos.put(caseTarget, List.of(shownPhoto(shown, caseTarget)));
+    photos.put(caseTarget, List.of(shownPhoto(shown, caseTarget, AT)));
     photos.put(
         correction,
         List.of(
@@ -177,7 +177,8 @@ class RepairLinkRecordTest {
                 null,
                 null,
                 null,
-                new ErasedPhoto(PartySide.TENANT, AT, EraseReason.PRIVACY))));
+                new ErasedPhoto(PartySide.TENANT, AT, EraseReason.PRIVACY),
+                null)));
     photos.put(
         cause,
         List.of(
@@ -188,14 +189,19 @@ class RepairLinkRecordTest {
                 null,
                 null,
                 null,
-                new ErasedPhoto(PartySide.LANDLORD, AT, EraseReason.THIRD_PARTY))));
-    photos.put(progress, List.of(shownPhoto(last, progress)));
+                new ErasedPhoto(PartySide.LANDLORD, AT, EraseReason.THIRD_PARTY),
+                null)));
+    photos.put(progress, List.of(shownPhoto(last, progress, null)));
 
     LinkRecordResponse response = RepairLinkRecord.of(repair, photos, SEOUL, PartySide.LANDLORD);
 
     assertThat(response.photos())
         .extracting(LinkRecordResponse.Photo::id)
         .containsExactly(shown, mine, third, last);
+    // 잘못 올린 사진 표시 시각은 링크에도 보이고, 표시가 없거나 지운 사진은 null이다(00 2장)
+    assertThat(response.photos())
+        .extracting(LinkRecordResponse.Photo::markedWrongAt)
+        .containsExactly(AT, null, null, null);
     assertThat(response.photos().get(1).erasedSide()).isEqualTo(PartySide.TENANT);
     assertThat(response.photos().get(1).thumbUrl()).isNull();
     // 다른 사람의 요청으로 지운 사진은 측 없이(불변식 16)
@@ -279,9 +285,16 @@ class RepairLinkRecordTest {
         List.of());
   }
 
-  private static LinkPhoto shownPhoto(UUID id, PhotoTarget target) {
+  private static LinkPhoto shownPhoto(UUID id, PhotoTarget target, Instant markedWrongAt) {
     return new LinkPhoto(
-        id, target, 0, "https://s3/thumb", "https://s3/original", AT.plusSeconds(300), null);
+        id,
+        target,
+        0,
+        "https://s3/thumb",
+        "https://s3/original",
+        AT.plusSeconds(300),
+        null,
+        markedWrongAt);
   }
 
   private RepairLinkView.History history(ActionType type, PartySide side, int seconds) {

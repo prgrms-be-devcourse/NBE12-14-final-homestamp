@@ -38,6 +38,14 @@ class FakeVerificationSmsSenderTest {
   }
 
   @Test
+  void 나가지_않음으로_정하면_그대로_돌려주고_번호를_남기지_않는다() {
+    sender.respondWith(VerificationSendResult.NOT_SENT);
+
+    assertThat(sender.send("01012345678", "123456")).isEqualTo(VerificationSendResult.NOT_SENT);
+    assertThat(sender.lastCodeFor("01012345678")).isEmpty();
+  }
+
+  @Test
   void 결과_모름은_보낸_것으로_보고_번호를_남긴다() {
     sender.respondWith(VerificationSendResult.UNKNOWN);
 
