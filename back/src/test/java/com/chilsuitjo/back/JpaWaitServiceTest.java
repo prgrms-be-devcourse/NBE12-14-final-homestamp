@@ -328,8 +328,14 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     UUID room = room();
 
     assertThatThrownBy(
-            () -> closeAll(room, ClosedReason.SHARING_STOPPED, Set.of(RequestKind.DEFECT_CONFIRM)))
+            () -> closeAll(room, ClosedReason.CLOSED_BY_BOTH, Set.of(RequestKind.DEFECT_CONFIRM)))
         .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(
+            () -> closeAll(room, ClosedReason.SHARING_STOPPED, Set.of(RequestKind.DEFECT_CONFIRM)))
+        .isInstanceOf(IllegalArgumentException.class); // 공유 중단은 거주 종료 요청을 뺀 전부를 함께
+    assertThatThrownBy(
+            () -> closeAll(room, ClosedReason.SHARING_STOPPED, EnumSet.allOf(RequestKind.class)))
+        .isInstanceOf(IllegalArgumentException.class); // 거주 종료 요청은 닫지 않는다
     assertThatThrownBy(
             () -> closeAll(room, ClosedReason.ROOM_ENDED, Set.of(RequestKind.CLOSE_CONFIRM)))
         .isInstanceOf(IllegalArgumentException.class); // 거주 종료는 넷을 함께
@@ -396,6 +402,61 @@ class JpaWaitServiceTest extends SchemaTestSupport {
         .isZero();
     assertThat(((java.sql.Timestamp) row(defect.requestId()).get("closed_at")).toInstant())
         .isEqualTo(LATER);
+  }
+
+  @Test
+  void 공유_중단은_양방향의_기다리던_요청과_열린_진행_상황_묻기를_닫고_거주_종료_요청과_미확인은_남긴다() {
+    UUID room = room();
+    UUID otherRoom = room();
+    RequestHandle defect =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.TENANT);
+    RequestHandle defectOther =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    RequestHandle defectUnconfirmed =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    setStatus(defectUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle progressUnconfirmed =
+        open(room, RequestKind.PROGRESS_CHECK, repairCase(room), PartySide.TENANT);
+    setStatus(progressUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle progress =
+        open(room, RequestKind.PROGRESS_CHECK, repairCase(room), PartySide.LANDLORD);
+    RequestHandle correction =
+        open(room, RequestKind.CORRECTION_CONFIRM, repairCase(room), PartySide.TENANT);
+    RequestHandle closeUnconfirmed =
+        open(room, RequestKind.CLOSE_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    setStatus(closeUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle situation =
+        open(room, RequestKind.SITUATION_CHECK, progressNote(room), PartySide.LANDLORD);
+    RequestHandle situationUnconfirmed =
+        open(room, RequestKind.SITUATION_CHECK, progressNote(room), PartySide.TENANT);
+    setStatus(situationUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle endRequest =
+        open(room, RequestKind.END_REQUEST, RequestTarget.roomRecord(room), PartySide.TENANT);
+    RequestHandle answered =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.TENANT);
+    setStatus(answered.requestId(), "ANSWERED");
+    RequestHandle elsewhere =
+        open(otherRoom, RequestKind.DEFECT_CONFIRM, repairCase(otherRoom), PartySide.TENANT);
+
+    int closed = closeAll(room, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
+
+    assertThat(closed).isEqualTo(6);
+    for (RequestHandle h :
+        java.util.List.of(
+            defect, defectOther, progressUnconfirmed, progress, correction, situation)) {
+      assertThat(row(h.requestId()))
+          .containsEntry("status", "CLOSED")
+          .containsEntry("closed_reason", "SHARING_STOPPED");
+      assertThat(((java.sql.Timestamp) row(h.requestId()).get("closed_at")).toInstant())
+          .isEqualTo(LATER);
+    }
+    assertThat(status(situationUnconfirmed)).isEqualTo("UNCONFIRMED");
+    // 미확인은 늦은 답으로 남고, 유효한 거주 종료 요청은 계속 답할 수 있다(03 B 예외)
+    assertThat(status(defectUnconfirmed)).isEqualTo("UNCONFIRMED");
+    assertThat(status(closeUnconfirmed)).isEqualTo("UNCONFIRMED");
+    assertThat(status(endRequest)).isEqualTo("WAITING");
+    assertThat(status(answered)).isEqualTo("ANSWERED");
+    assertThat(status(elsewhere)).isEqualTo("WAITING");
   }
 
   @Test

@@ -13,10 +13,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
 import java.util.Map;
 import java.util.UUID;
@@ -179,6 +181,42 @@ class RepairCloseAloneApiTest {
         .containsEntry("status", "DONE")
         .containsEntry("closed_by", "TENANT");
     assertThat(soloReason(caseId)).isEqualTo("COUNTERPART_WITHDRAWN");
+    // 탈퇴 처리(closeAll)를 흉내 내지 않았으니, 열려 있던 종료 확인 요청은 혼자 종료가 상대 탈퇴로 닫는다
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(ClosedReason.COUNTERPART_WITHDRAWN);
+  }
+
+  @Test
+  void 상대가_탈퇴한_뒤_연_종료_요청도_혼자_종료하면_요청이_남지_않는다() throws Exception {
+    // 탈퇴 뒤에 연 요청은 탈퇴의 closeAll이 닫지 못한다. 혼자 종료가 닫지 않으면 처리 완료인데 요청이 기다림으로 남는다(#560 리뷰)
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = started();
+    withdrawn(PartySide.LANDLORD);
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(RequestStatus.WAITING);
+
+    act(caseId, tenant, "close-alone", null).andExpect(status().isOk());
+
+    assertThat(caseRow(caseId)).containsEntry("status", "DONE");
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(ClosedReason.COUNTERPART_WITHDRAWN);
+    detail(caseId, tenant).andExpect(jsonPath("$.closeRequest.status").value("CLOSED"));
+  }
+
+  @Test
+  void 처리_중에_혼자_종료하면_종료_확인_요청을_건드리지_않는다() throws Exception {
+    // 처리 중에는 열린 종료 확인 요청이 없다. 닫기는 종료 확인 대기에서 끝낼 때만이다
+    emptySeat(PartySide.LANDLORD);
+    UUID caseId = started();
+
+    act(caseId, tenant, "close-alone", null).andExpect(status().isOk());
+
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM)).isEmpty();
   }
 
   @Test
