@@ -326,6 +326,20 @@ class RepairListApiTest {
   }
 
   @Test
+  void 정산이_끝나_닫힌_합의_대기는_목록에서_미정이다() throws Exception {
+    // 정산 완료는 기다리던 안만 비우고 상태 칸은 남긴다(ProposalService.closeAllInRoom). 상세와 같이 미정으로 보인다
+    UUID caseId = register(tenant, "천장 누수");
+    propose(caseId, tenant, "{\"lines\":[],\"noCost\":true}").andExpect(status().isCreated());
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    jdbc.update("UPDATE state.repair_case SET current_proposal_id = NULL WHERE id = ?", caseId);
+
+    list(tenant).andExpect(jsonPath("$.items[0].money.status").value("UNDECIDED"));
+  }
+
+  @Test
   void 보이지_않는_수리_건을_커서로_주면_틀린_커서와_같다() throws Exception {
     // 공유를 그만둔 뒤 상대가 등록한 건은 상세가 404라 커서로도 쓸 수 없다(cheeerry0 2번)
     register(tenant, "천장 누수");

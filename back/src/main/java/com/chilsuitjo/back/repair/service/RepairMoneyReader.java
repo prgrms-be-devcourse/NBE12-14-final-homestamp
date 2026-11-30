@@ -89,8 +89,10 @@ class RepairMoneyReader {
     } else {
       head = proposals.currentHead(room, agenda, sight::sees);
     }
-    UUID currentId = head.currentProposalId();
+    // 정산이 끝나면 기다리던 안은 닫혀(closeAllInRoom) 다시 계산한 안도 기다리지 않는다. 남은 합의 대기는 미정으로 보인다
+    UUID currentId = gate.settled() ? null : head.currentProposalId();
     UUID agreedId = head.agreedProposalId();
+    status = status.forDisplay(gate.settled());
     List<ProposalView> all = proposals.views(room, agenda);
     Map<UUID, ProposalView> byId =
         all.stream().collect(Collectors.toMap(ProposalView::id, Function.identity()));

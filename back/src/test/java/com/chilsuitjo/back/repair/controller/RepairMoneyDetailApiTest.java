@@ -190,6 +190,19 @@ class RepairMoneyDetailApiTest {
   }
 
   @Test
+  void 정산이_끝나_닫힌_합의_대기는_미정으로_보이고_기다리는_안과_버튼이_없다() throws Exception {
+    // 정산 완료는 기다리던 안만 비우고 상태 칸은 남긴다(ProposalService.closeAllInRoom, decisions 2026-11-29)
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    settle();
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.waiting").value(nullValue()))
+        .andExpect(jsonPath("$.money.availableActions", empty()));
+  }
+
+  @Test
   void 공유를_그만둔_뒤_상대가_남긴_지불과_바꾼_안은_그만둔_사람에게_보이지_않는다() throws Exception {
     repair = registered();
     payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
@@ -398,6 +411,16 @@ class RepairMoneyDetailApiTest {
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"));
+  }
+
+  /** 정산을 마친 호실로 만든다: 호실 단계를 정산 완료로 두고, 정산 완료가 하듯 기다리던 수리비 안만 비운다(상태 칸은 그대로). */
+  private void settle() {
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        f.room);
+    jdbc.update(
+        "UPDATE state.repair_case SET current_proposal_id = NULL WHERE room_record_id = ?", f.room);
   }
 
   /** 앱 시계로 지금을 공유 중단 시각으로 남긴다(DB 컨테이너 시계와 어긋나지 않게). */

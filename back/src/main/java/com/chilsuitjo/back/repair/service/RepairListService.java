@@ -132,7 +132,9 @@ public class RepairListService {
     boolean more = page.size() > size;
     List<RepairCase> shown = more ? page.subList(0, size) : page;
     List<RepairCaseList.Item> items =
-        lines(roomRecordId, memberId, sight, shown).stream().map(Line::item).toList();
+        lines(roomRecordId, memberId, sight, shown, gate.settled()).stream()
+            .map(Line::item)
+            .toList();
     return new RepairCaseList(
         asOf, viewer, items, more ? shown.getLast().getId().toString() : null);
   }
@@ -151,7 +153,7 @@ public class RepairListService {
         store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
     List<RepairCase> shown =
         cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited()).reversed();
-    List<Line> lines = lines(roomRecordId, memberId, sight, shown);
+    List<Line> lines = lines(roomRecordId, memberId, sight, shown, gate.settled());
     if (lines.isEmpty()) {
       return List.of();
     }
@@ -275,7 +277,7 @@ public class RepairListService {
             .filter(row -> StaleRule.reasonOf(row.getStatus(), row.getDefectAck()).isPresent())
             .toList();
     Instant now = clock.instant();
-    return lines(roomRecordId, memberId, sight, candidates).stream()
+    return lines(roomRecordId, memberId, sight, candidates, gate.settled()).stream()
         .map(Line::item)
         .filter(item -> staleRule.isStale(item.lastActionAt(), now))
         .map(item ->
@@ -297,7 +299,11 @@ public class RepairListService {
 
   /** 보이는 수리 건들의 줄({@link #list}와 {@link #summaries}가 같이 쓴다). 행동·판은 이 건들 것만 한 번에 읽는다. */
   private List<Line> lines(
-      UUID roomRecordId, UUID memberId, RepairSight sight, List<RepairCase> shown) {
+      UUID roomRecordId,
+      UUID memberId,
+      RepairSight sight,
+      List<RepairCase> shown,
+      boolean settled) {
     if (shown.isEmpty()) {
       return List.of();
     }
@@ -327,7 +333,8 @@ public class RepairListService {
               memberId,
               contentsByCase.get(row.getId()),
               partNames,
-              waitingByCase.getOrDefault(row.getId(), List.of())));
+              waitingByCase.getOrDefault(row.getId(), List.of()),
+              settled));
     }
     return List.copyOf(lines);
   }
@@ -339,7 +346,8 @@ public class RepairListService {
       UUID memberId,
       Map<Integer, RepairContent> contentsOfCase,
       Map<UUID, String> partNames,
-      List<RepairCaseList.Waiting> waiting) {
+      List<RepairCaseList.Waiting> waiting,
+      boolean settled) {
     List<ActionEntry> caseActions =
         visible.stream().filter(entry -> isRepairCaseTarget(entry, row.getId())).toList();
     // 고정되지 않았으면 상세처럼 상태 행이 원본이고, 고정됐으면 보이는 행동으로 다시 계산한다
@@ -373,16 +381,17 @@ public class RepairListService {
             replayed == null ? row.getClosedBy() : replayed.closedBy(),
             new RepairCaseList.Defect(replayed == null ? row.getDefectAck() : replayed.defectAck()),
             new RepairCaseList.Money(
-                replayed == null
-                    ? row.getMoneyStatus()
-                    : RepairAgendaHeadStore.toMoneyStatus(
-                        proposalService.statusAsSeen(
-                            row.getRoomRecordId(),
-                            new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
-                            sight::sees,
-                            RepairProposalTotals.fromPayments(
-                                paymentDetails.confirmedTotalsAsSeen(
-                                    row.getRoomRecordId(), row.getId(), sight::sees))))),
+                (replayed == null
+                        ? row.getMoneyStatus()
+                        : RepairAgendaHeadStore.toMoneyStatus(
+                            proposalService.statusAsSeen(
+                                row.getRoomRecordId(),
+                                new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
+                                sight::sees,
+                                RepairProposalTotals.fromPayments(
+                                    paymentDetails.confirmedTotalsAsSeen(
+                                        row.getRoomRecordId(), row.getId(), sight::sees)))))
+                    .forDisplay(settled)),
             waiting);
     return new Line(item, content.getRoomPartId());
   }
