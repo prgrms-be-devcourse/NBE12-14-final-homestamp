@@ -6,6 +6,7 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.rule.VerificationSendResult;
 import com.chilsuitjo.back.notification.service.SmsRecipientScope;
+import com.chilsuitjo.back.notification.service.SmsSendHold;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,8 @@ import org.springframework.stereotype.Service;
  *   <li>{@code UNKNOWN}: 시간 안에 답이 없었다. 실제로 갔을 수 있어 보낸 것으로 보고 인증번호를 그대로 둔다
  * </ul>
  *
+ * <p>전체 신규 문자 보류({@link SmsSendHold}) 중이면 인증번호를 만들기 전에 {@code SMS_SEND_FAILED}로 거절한다.
+ *
  * <p>어느 경우에도 자동으로 다시 보내지 않는다. 원문 인증번호는 보내기 호출에만 넘기고, 번호와 원문은 로그에 남기지 않는다(로그에는 인증 ID와 목적만). 다시 받기
  * 간격·하루 인증 횟수·전체 문자 한도는 {@link PhoneVerificationService#issue}가 그대로 본다. 트랜잭션 밖에서만 부른다(문자 업체 호출 동안
  * DB 연결·잠금을 잡지 않게).
@@ -39,6 +42,7 @@ public class PhoneVerificationSendService {
 
   private final PhoneVerificationService verifications;
   private final VerificationSmsSender sender;
+  private final SmsSendHold sendHold;
   private final SmsRecipientScope scope;
 
   /**
@@ -50,6 +54,12 @@ public class PhoneVerificationSendService {
    *     VALIDATION_FAILED})
    */
   public UUID send(String rawPhone, VerificationPurpose purpose) {
+    // 전체 신규 문자 보류 중이면 인증번호를 만들기 전에 거절한다: 인증 행·하루 횟수·전체 한도를 쓰지 않는다(#639). 순서는 보류 → 범위 → 발급이다: 보류는
+    // 번호와 상관없이 모두를 멈추므로 먼저 보고, 둘 다 같은 오류라 순서가 밖으로 드러나지 않는다
+    if (sendHold.isHeld()) {
+      log.warn("전체 문자 보류 중이라 인증 문자를 보내지 않음: 목적 {}", purpose);
+      throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
+    }
     // 운영 문자 범위(#588) 밖이면 인증번호를 만들기 전에 거절한다: 인증 행·하루 횟수·sms-total을 쓰지 않아 되돌릴 것이 없다. 오류는 기존
     // SMS_SEND_FAILED라 허용 목록 여부를 드러내지 않는다
     if (!scope.allows(rawPhone)) {

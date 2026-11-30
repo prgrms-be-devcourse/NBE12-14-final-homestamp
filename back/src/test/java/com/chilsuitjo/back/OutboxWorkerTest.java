@@ -24,6 +24,7 @@ import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.JpaSmsSendHold;
 import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxPoller;
@@ -33,6 +34,7 @@ import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
+import com.chilsuitjo.back.notification.service.SmsSendHold;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -105,12 +107,15 @@ class OutboxWorkerTest {
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
+  @Autowired private JpaSmsSendHold sendHold;
 
   private UUID room;
   private UUID party;
 
   @BeforeEach
   void setUp() {
+    // 설정 오류(HELD) 테스트가 시작한 전체 보류가 다른 테스트로 새지 않게
+    jdbc.update("DELETE FROM sms_send_hold");
     gateway.reset();
     recipients.reset();
     jdbc.update(
@@ -195,6 +200,138 @@ class OutboxWorkerTest {
         .isEqualTo(time(notice, "sent_at").plus(Duration.ofDays(3)));
     assertThat(outboxStatus(noticeId)).isEqualTo("DONE");
     assertThat(gateway.sentBatchIds()).containsExactly(noticeId);
+  }
+
+  @Test
+  void 전체_문자_보류_중에는_줄을_꺼내지_않고_풀면_보내기_직전_검사를_거쳐_보낸다() {
+    UUID noticeId = enqueue();
+    sendHold.start(JpaSmsSendHold.Reason.PROVIDER_CONFIG);
+    try {
+      assertThat(worker.runOnce()).isZero();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT attempts FROM outbox WHERE dedupe_key = ?",
+                  Integer.class,
+                  "sms:" + noticeId))
+          .isZero();
+      assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+      assertThat(gateway.sentBatchIds()).isEmpty();
+
+      jdbc.update(
+          "UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
+      worker.runOnce();
+
+      assertThat(notice(noticeId).get("status")).isEqualTo("SENT");
+      assertThat(gateway.sentBatchIds()).containsExactly(noticeId);
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+  }
+
+  @Test
+  void 사흘_넘는_보류가_풀린_뒤_한_번_닿지_못해도_보류_기간만큼_포기하지_않는다() {
+    // #639 A 리뷰: 보류 동안 꺼내지 않은 줄이 풀리자마자 RETRY 한 번으로 최종 실패(다시 보내기·혼자 진행)가 되지 않게
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '4 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    jdbc.update(
+        "INSERT INTO sms_send_hold (id, reason, started_at, released_at) VALUES"
+            + " (gen_random_uuid(), 'PROVIDER_CONFIG', CURRENT_TIMESTAMP - INTERVAL '4 days',"
+            + " CURRENT_TIMESTAMP - INTERVAL '1 minute')");
+    try {
+      worker.runOnce();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+      assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+
+    // 보류가 없던 줄은 지금처럼 기한이 지나면 포기한다
+    UUID other = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '4 days' WHERE dedupe_key = ?",
+        "sms:" + other);
+    worker.runOnce();
+    assertThat(outboxStatus(other)).isEqualTo("FAILED");
+  }
+
+  @Test
+  void 업체가_설정_오류로_받지_않으면_전체_보류를_시작하고_다음_판에는_꺼내지_않는다() {
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID first = enqueue();
+    try {
+      worker.runOnce();
+
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT reason FROM sms_send_hold WHERE released_at IS NULL", String.class))
+          .isEqualTo("PROVIDER_CONFIG");
+      UUID second = enqueue();
+      gateway.respondWith(SmsSendResult.Outcome.SENT);
+      jdbc.update("UPDATE outbox SET next_attempt_at = now() WHERE dedupe_key = ?", "sms:" + first);
+
+      assertThat(worker.runOnce()).isZero();
+      assertThat(gateway.sentBatchIds()).isEmpty();
+      assertThat(outboxStatus(second)).isEqualTo("PENDING");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+  }
+
+  @Test
+  void 설정_오류가_아닌_결과는_전체_보류를_시작하지_않는다() {
+    for (SmsSendResult.Outcome outcome :
+        List.of(
+            SmsSendResult.Outcome.RETRY,
+            SmsSendResult.Outcome.NOT_SENT,
+            SmsSendResult.Outcome.UNKNOWN,
+            SmsSendResult.Outcome.REJECTED,
+            // 업체 접점의 운영 문자 범위 밖 차단(#635)은 그 받는 사람만의 일이라 전체 보류가 아니다
+            SmsSendResult.Outcome.SUPPRESSED)) {
+      gateway.respondWith(outcome);
+      enqueue();
+      worker.runOnce();
+    }
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM sms_send_hold", Long.class)).isZero();
+  }
+
+  @Test
+  void 이번_판_안에서_보류가_시작되면_남은_줄은_꺼내지_않는다() {
+    UUID first = enqueue();
+    UUID second = enqueue();
+    int[] calls = {0};
+    SmsSendHold startsAfterFirst = () -> calls[0]++ >= 1;
+    OutboxWorker held =
+        new OutboxWorker(
+            outboxRepository,
+            noticeRepository,
+            inviteLinks,
+            linkAddresses,
+            recipients,
+            smsOptOuts,
+            gateway,
+            clock,
+            transactionManager,
+            50,
+            List.of(Duration.ofMinutes(1)),
+            Duration.ofDays(3),
+            deliveryPollSchedule,
+            sendGate,
+            "fake",
+            startsAfterFirst);
+    try {
+      assertThat(held.runOnce()).isEqualTo(1);
+      assertThat(gateway.sentBatchIds()).hasSize(1);
+      assertThat(List.of(outboxStatus(first), outboxStatus(second)))
+          .containsExactlyInAnyOrder("DONE", "PENDING");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
   }
 
   @Test
@@ -475,7 +612,9 @@ class OutboxWorkerTest {
         .as("마지막 간격(15분)으로 다시 시도")
         .isTrue();
 
-    // 설정을 고친 뒤 업체가 한 번 닿지 못해도(RETRY) 3일이 지난 줄이라고 바로 최종 실패가 되지 않는다
+    // 설정을 고치고 운영자가 보류를 푼 뒤 업체가 한 번 닿지 못해도(RETRY) 3일이 지난 줄이라고 바로 최종 실패가 되지 않는다
+    jdbc.update(
+        "UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
     gateway.respondWith(SmsSendResult.Outcome.RETRY);
     jdbc.update(
         "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP WHERE dedupe_key = ?",
