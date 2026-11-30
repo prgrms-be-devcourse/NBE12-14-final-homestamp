@@ -362,7 +362,8 @@ if [[ $prev_running == true && "$(c_field "$(slot_name "$active")" '{{.Config.Im
   other_name="$(slot_name "$(other_slot "$active")")"
   if c_running "$other_name"; then
     log "확인을 통과했고, 멈춘 배포가 남긴 이전 슬롯 앱이 실행 중입니다. 멈춥니다(지우지 않음)"
-    docker stop -t "$STOP_TIMEOUT" "$other_name" >/dev/null || log "경고: 이전 앱을 멈추지 못했습니다"
+    stop_confirmed "$other_name" ||
+      die $EXIT_ROLLBACK "활성 슬롯($active)은 확인을 통과했지만 이전 슬롯 앱($other_name)이 멈춘 것을 확인하지 못했습니다. 정상 배포로 보지 않습니다. 예약 작업이 함께 돌 수 있으니 손으로 멈추고 확인하세요(런북 \"종료 코드\" 17)"
   fi
   result=noop
   log "같은 이미지가 활성 슬롯에서 실행 중이고 확인을 통과했습니다. 새로 배포하지 않습니다"
@@ -569,7 +570,8 @@ if [[ $in_maintenance == true ]]; then
   fi
   log "API 점검을 끝냈습니다(이전 판 슬롯 $old_slot의 앱은 멈춘 채 남김)"
 fi
-if [[ $active == blue || $active == green ]] && c_exists "$(slot_name "$active")"; then
-  docker stop -t "$STOP_TIMEOUT" "$(slot_name "$active")" >/dev/null || log "경고: 이전 앱을 멈추지 못했습니다"
+# 멈춘 것을 확인하지 못하면 경고로 넘기지 않고 17: 새 판은 정상으로 답하지만 이전 앱의 예약 작업이 함께 돌 수 있다(전체 보류 해제 전 조건, 런북)
+if [[ $active == blue || $active == green ]] && ! stop_confirmed "$(slot_name "$active")"; then
+  die $EXIT_ROLLBACK "새 판($target)으로 바꿨고 정상으로 답하지만 이전 앱($(slot_name "$active"))이 멈춘 것을 확인하지 못했습니다. 정상 배포로 보지 않습니다. 예약 작업이 함께 돌 수 있으니 손으로 멈추고 확인하세요(런북 \"종료 코드\" 17)"
 fi
 exit 0

@@ -135,6 +135,8 @@ cat >"$W/shim/docker" <<EOF
 #!/bin/bash
 after() { [[ -e \$1 && -e $W/state/maintenance.json && $W/state/maintenance.json -nt \$1 ]]; }
 if [[ \$1 == stop ]]; then for a in "\$@"; do after "$W/flags/stop-fail-\$a" && { echo "mock: docker stop 실패" >&2; exit 1; }; done; fi
+# stop-fail-always-: 점검과 상관없이 docker stop만 실패(앱은 계속 돈다)
+if [[ \$1 == stop ]]; then for a in "\$@"; do [[ -e "$W/flags/stop-fail-always-\$a" ]] && { echo "mock: docker stop 실패" >&2; exit 1; }; done; fi
 if [[ \$1 == container && \$2 == inspect && "\$*" == *'{{.State.Running}}'* ]]; then
   for a in "\$@"; do after "$W/flags/inspect-fail-\$a" && { echo "mock: inspect 실패" >&2; exit 1; }; done
 fi
@@ -244,6 +246,16 @@ expect "nginx 경유 응답=v3" "$(edge_version)" v3
 expect "blue는 새 컨테이너(이전 것 지움)" "$([ "$(docker container inspect -f '{{.Id}}' $T-app-blue)" != "$blue_id" ] && echo new)" new
 expect "green 멈춤" "$(state green)" exited
 
+echo "== 3b. 정상 전환 뒤 이전 앱이 멈춘 것을 확인하지 못하면 0이 아니라 17(새 판은 정상)"
+touch "$W/flags/stop-fail-always-$T-app-blue"
+expect "종료 17" "$(deploy "$IMG_v2")" 17
+rm -f "$W/flags/stop-fail-always-$T-app-blue"
+if grep -q "이전 앱($T-app-blue)이 멈춘 것을 확인하지 못했습니다. 정상 배포로 보지 않습니다" "$(lastout)"; then ok "출력: 정상 배포 아님과 이전 앱 이름"; else bad "출력: 이전 앱 멈춤 확인 실패 ($(tail -3 "$(lastout)"))"; fi
+expect "새 판 green v2가 답하고 이전 blue는 아직 실행 중" "$(active) $(edge_version) $(state blue)" "127.0.0.1:18082 v2 running"
+check_last "기록: 17, 성공 아님" '"result":"failed","exit_code":17'
+docker stop -t 5 $T-app-blue >/dev/null
+expect "기준 복구: v3 → blue 0" "$(deploy "$IMG_v3")" 0
+
 echo "== 14. 같은 이미지 다시 배포"
 blue_id="$(docker container inspect -f '{{.Id}}' $T-app-blue)"
 expect "종료 0" "$(deploy "$IMG_v3")" 0
@@ -262,6 +274,15 @@ check_last "기록: noop" '"result":"noop","exit_code":0'
 expect "green 그대로(같은 컨테이너)" "$(docker container inspect -f '{{.Id}}' $T-app-green)" "$green_id"
 expect "남아 있던 blue는 멈춤(지우지 않음)" "$(state blue)" exited
 if grep -q '멈춘 배포가 남긴 이전 슬롯' "$(lastout)"; then ok "출력: 중단된 배포의 마무리를 밝힘"; else bad "출력: 마무리 안내"; fi
+
+echo "== 14b2. 같은 이미지 마무리에서 남은 이전 앱이 멈춘 것을 확인하지 못하면 noop이 아니라 17"
+docker start $T-app-blue >/dev/null && wait_up 18081
+touch "$W/flags/stop-fail-always-$T-app-blue"
+expect "종료 17" "$(deploy "$IMG_v2")" 17
+rm -f "$W/flags/stop-fail-always-$T-app-blue"
+if grep -q "이전 슬롯 앱($T-app-blue)이 멈춘 것을 확인하지 못했습니다" "$(lastout)"; then ok "출력: 남은 이전 앱 이름"; else bad "출력: noop 마무리 실패 ($(tail -3 "$(lastout)"))"; fi
+expect "green 그대로(같은 컨테이너), blue 아직 실행 중" "$(docker container inspect -f '{{.Id}}' $T-app-green) $(state blue)" "$green_id running"
+docker stop -t 5 $T-app-blue >/dev/null
 
 echo "== 14c. 같은 이미지지만 활성 슬롯이 확인을 통과하지 못함 → noop 아님(4), 아무것도 바꾸지 않음"
 expect "404 이미지 → 되돌림 16(blue에 멈춰 남음)" "$(deploy "$IMG_api404")" 16
