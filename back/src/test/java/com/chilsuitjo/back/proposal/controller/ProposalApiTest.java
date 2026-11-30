@@ -125,15 +125,18 @@ class ProposalApiTest {
   }
 
   @Test
-  void MONEY_3a_나눈_금액의_합이_전체_금액과_다르면_동의할_수_없다() throws Exception {
+  void MONEY_3e_금액이_바뀌어_닫힌_안에는_동의할_수_없다() throws Exception {
+    // 지불이 같이 확인되면 리스너가 합이 맞지 않는 안을 그 자리에서 닫는다(rebase). 그래서 API로는 "합이 다른 기다리는 안"에 동의할 수 없고
+    // NOT_CURRENT_PROPOSAL로 거절된다. 동의할 때의 SUM_MISMATCH 검사는 규칙의 방어로 남아 ProposalTransitionsTest가 본다
     UUID proposal = landlordProposes(82_000);
     payments.confirmed(room, repair, tenant, landlord, 92_000);
 
     agree(proposal, tenant, "a1")
-        .andExpect(status().is(422))
-        .andExpect(jsonPath("$.code").value("SUM_MISMATCH"));
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
 
-    assertThat(caseRow()).containsEntry("money_status", "PENDING");
+    assertThat(caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(caseRow().get("current_proposal_id")).isNull();
     assertThat(countActions(proposal, "AGREE")).isZero();
   }
 

@@ -159,6 +159,38 @@ public final class MoneyAgendaFixture {
         "SELECT count(*) FROM record.action WHERE room_record_id = ?", Long.class, room);
   }
 
+  /** 이 호실의 행동 종류(남긴 순서). */
+  public List<String> actionTypes() {
+    return jdbc.queryForList(
+        "SELECT type FROM record.action WHERE room_record_id = ? ORDER BY room_seq",
+        String.class,
+        room);
+  }
+
+  /** 이 호실에 저장된 서비스 안 알림({@code state.in_app_notification}, 저장 순서). */
+  public List<Map<String, Object>> inAppNotifications() {
+    return jdbc.queryForList(
+        "SELECT member_id, kind, topic, target_kind, target_id, response_request_id"
+            + " FROM state.in_app_notification WHERE room_record_id = ? ORDER BY created_at, id",
+        room);
+  }
+
+  /** 그 측 자리의 상태를 바꾼다(공유 중단·탈퇴·연결 전처럼 API로 바로 만들기 어려운 자리). */
+  public void setParty(PartySide side, String status, UUID memberId, boolean sharingStopped) {
+    jdbc.update(
+        """
+        UPDATE state.party
+           SET status = ?, member_id = ?,
+               sharing_stopped_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END
+         WHERE room_record_id = ? AND side = ?
+        """,
+        status,
+        memberId,
+        sharingStopped,
+        room,
+        side.name());
+  }
+
   /** 그 호실 회원이 아닌 회원. */
   public UUID stranger() {
     return member();

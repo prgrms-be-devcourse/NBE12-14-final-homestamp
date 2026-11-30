@@ -7,8 +7,9 @@ import java.util.List;
  * 보낸 측이 보는 통지 상태 한 줄(03 K "보낸 사람에게", 06 NOTI-4a). 화면 문구는 화면이 정하고 여기는 어느 줄인지만 정한다. "발송 성공"이라는 줄은
  * 없다(받았다는 오해).
  *
- * <p>"내일 아침에 보낼게요"(밤·한도로 미룸)는 아직 없다. 지금은 미루는 코드가 없어 발송 요청됨은 모두 {@link #SOON}이다. 미루기(NOTI-3·9)를 만들 때
- * 미룬 사실을 저장하고 그 값으로 이 줄을 더한다(예정 시각만 보고 짐작하지 않음).
+ * <p>"내일 아침에 보낼게요"(밤·한도로 미룸)는 아직 없다. 미루기는 아웃박스 작업자가 하고({@code SmsSendGate}) 통지 {@code
+ * scheduled_for}에 보낼 시각만 적어서, 지금 발송 요청됨은 모두 {@link #SOON}이다. 이 줄을 더하면 보낸 측 응답 계약(06 NOTI-4a)이 바뀌어
+ * 화면 쪽과 함께 정한다.
  */
 public enum NoticeLine {
   /** 곧 보낼게요(발송 요청됨). */
@@ -21,7 +22,7 @@ public enum NoticeLine {
   VIEWED,
   /** 문자가 가지 않았어요(최종 실패). */
   FAILED,
-  /** 서비스 안 알림으로 알렸어요(문자를 끈 회원·수신 거부 등, 아직 열지 않음). */
+  /** 서비스 안 알림으로 알렸어요(문자가 없는 회원: 문자를 끔·수신 거부 등, 아직 열지 않음). 문자를 켠 회원은 문자 상태가 줄이다. */
   IN_APP;
 
   /**
@@ -49,13 +50,39 @@ public enum NoticeLine {
     return last != null && last.kind() == NoticeKind.RENOTIFY;
   }
 
+  /**
+   * 문자를 켠 회원에게는 같은 요청 통지가 문자와 서비스 안 알림 두 줄로 생긴다(NOTI-1, decisions 2026-11-29). 아직 열지 않은 서비스 안 알림
+   * 통지는 같은 종류의 문자 통지(보내기 전 취소 제외)가 있으면 줄을 정하지 않는다(문자 상태가 더 많이 알려 줌). 같은 종류의 서비스 안 알림을 열었으면 그 종류의 줄은
+   * 열어 봤어요다(문자가 아직 가지 않았거나 실패했어도 회원은 이미 봤다).
+   */
   private static NoticeStep lastShown(List<NoticeStep> history) {
     NoticeStep last = null;
     for (NoticeStep step : history) {
-      if (step.status() != NoticeStatus.CANCELLED) {
-        last = step;
+      if (step.status() == NoticeStatus.CANCELLED || unopenedBesideSms(step, history)) {
+        continue;
+      }
+      last = step;
+    }
+    if (last == null || last.status() == NoticeStatus.VIEWED) {
+      return last;
+    }
+    for (NoticeStep step : history) {
+      if (step.channel() == NoticeChannel.IN_APP
+          && step.status() == NoticeStatus.VIEWED
+          && step.kind() == last.kind()) {
+        return step;
       }
     }
     return last;
+  }
+
+  private static boolean unopenedBesideSms(NoticeStep step, List<NoticeStep> history) {
+    return step.channel() == NoticeChannel.IN_APP
+        && step.status() != NoticeStatus.VIEWED
+        && history.stream()
+            .anyMatch(s ->
+                s.channel() == NoticeChannel.SMS
+                    && s.status() != NoticeStatus.CANCELLED
+                    && s.kind() == step.kind());
   }
 }

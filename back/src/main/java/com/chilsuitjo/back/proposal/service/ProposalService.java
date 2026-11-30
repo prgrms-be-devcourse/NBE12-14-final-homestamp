@@ -2,10 +2,12 @@ package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
 
@@ -34,7 +36,7 @@ public interface ProposalService {
    *     받는다(decisions 2026-11-29). 기다리는 안이 없으면 새 제안이다: 미정·이견이면 합의 대기, 합의됨·비용 없음이면 합의는 그대로이고 새 안은
    *     바꾸자는 안이다(MONEY-3d). 기다리는 안이 내 안이면 [바꾸기]다: 새 제안 행({@code replaces_id} = 이전 안, 회차 그대로)이 기다리는
    *     안이 되고 상태·합의는 그대로이며 응답 요청은 같은 요청에 묶인다(MONEY-3f). 상대 안이 기다리는 중이면 역제안이라 아직 받지 않는다. 지금은 수리비
-   *     부담({@code REPAIR_BURDEN})만 받는다.
+   *     부담({@code REPAIR_BURDEN})과 보증금({@code DEPOSIT}, 줄은 {@code DEPOSIT} 하나·금액 1 이상)만 받는다.
    * @param cmd 금액 줄·비용 없음·사유·본 안
    * @return 만든 제안 ID와 재요청 여부. {@link ProposalResult#agenda()}는 {@code null}이다(만드는 행동의 응답은 만든 ID만,
    *     06 4-0)
@@ -56,11 +58,13 @@ public interface ProposalService {
    * 행동({@code RESPOND_AMOUNT} 등)에 딸린 일이다(decisions 2026-11-17). 그래서 멱등 키를 받지 않고, 원인 행동이 호실을 잠근 트랜잭션
    * 안에서만 부른다(트랜잭션이 없으면 Spring이 거절한다).
    *
-   * <p>부르는 곳: repair가 {@code PaymentAmountConfirmed}를 듣고 부른다(decisions 2026-11-16, #468 뒤). 비교할 금액은
-   * 받지 않는다: head 저장소가 payment에서 읽은 확인된 합({@code AgendaState.requiredTotal})과 비교한다(decisions
-   * 2026-11-24 "값의 출처를 하나로"). 합의한 안의 합이 다르면 합의를 풀고(이전 합의는 참고로 남음), 기다리는 안의 합이 다르면 합의 전후와 상관없이 닫아 그
-   * 응답 요청을 {@code CLOSED}({@code AMOUNT_CHANGED})로 닫는다(05 2-4 ④). 비용 없음 안은 확인된 합이 0일 때만 맞는다. 합의도
-   * 기다리는 안도 남지 않으면 미정이다(decisions 2026-11-29). 맞지 않는 안이 없으면 아무것도 바꾸지 않는다.
+   * <p>부르는 곳: repair가 {@code PaymentAmountConfirmed}를 듣고 부른다({@code
+   * PaymentAmountConfirmedListener}, decisions 2026-11-16). 비교할 금액은 받지 않는다: head 저장소가 payment에서 읽은
+   * 확인된 합({@code AgendaState.requiredTotal})과 비교한다(decisions 2026-11-24 "값의 출처를 하나로"). 합의한 안의 합이
+   * 다르면 합의를 풀고(이전 합의는 참고로 남음), 기다리는 안의 합이 다르면 합의 전후와 상관없이 닫아 그 응답 요청을 {@code CLOSED}({@code
+   * AMOUNT_CHANGED})로 닫는다(05 2-4 ④). 비용 없음 안은 확인된 합이 0일 때만 맞는다. 합의도 기다리는 안도 남지 않으면 미정이다(decisions
+   * 2026-11-29). 무엇이든 내렸으면 두 사람에게 "전체 금액이 바뀌었어요"를 알려 준다({@code REPAIR_TOTAL_CHANGED}, 응답 요청·문자 없음).
+   * 맞지 않는 안이 없으면 아무것도 바꾸지 않고 알리지도 않는다.
    *
    * <p>지금은 수리비 부담({@code REPAIR_BURDEN})만 받는다.
    *
@@ -150,4 +154,13 @@ public interface ProposalService {
    */
   AgendaStatus statusAsSeen(
       UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /**
+   * 제안 하나의 요약(낸 측·금액 합·시각). 읽기만 한다. 안건 주인이 head가 가리키는 기다리는 안·합의한 안을 화면에 보일 때 부른다(정산의 보증금, SET-1).
+   *
+   * @param roomRecordId 제안이 속한 호실 기록 ID
+   * @param proposalId 제안 ID
+   * @return 요약. 없는 제안이거나 다른 호실의 제안이면 비어 있다
+   */
+  Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId);
 }

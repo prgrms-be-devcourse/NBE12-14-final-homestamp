@@ -44,6 +44,7 @@ import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { clearAllDrafts } from "@/lib/answer-draft"
+import { recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
 import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
 import { errorMessage, shouldReload } from "@/api/errors"
@@ -1308,15 +1309,10 @@ function HomeStampApp({
                             onOpenNotice={openNotice}
                             onOpenRecord={(c) => {
                               setRoomId(c.roomId)
-                              if (
-                                c.kind === "DEFECT_CONFIRM" ||
-                                c.kind === "CLOSE_CONFIRM" ||
-                                c.kind === "PROGRESS_CHECK"
-                              )
-                                detail(c.targetId)
-                              else if (c.kind === "INSPECTION_CONFIRM")
-                                go("inspection")
-                              else go("timeline")
+                              // 그 요청에 답하는 기존 화면으로(lib/answer-cards recordRoute, #510)
+                              const to = recordRoute(c)
+                              if (to.page === "detail") detail(to.repairId)
+                              else go(to.page)
                             }}
                           />
                         )

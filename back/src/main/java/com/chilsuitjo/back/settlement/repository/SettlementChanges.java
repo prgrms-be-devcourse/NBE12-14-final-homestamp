@@ -7,6 +7,7 @@ import com.chilsuitjo.back.action.service.ActionFollowUps;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.settlement.entity.Settlement;
 import java.util.Map;
@@ -23,7 +24,7 @@ import org.springframework.stereotype.Component;
 public class SettlementChanges {
 
   private final SettlementRepository settlements;
-  private final SettlementStateStore store;
+  private final WaitQuery waitQuery;
   private final WaitService waits;
   private final ActionFollowUps followUps;
 
@@ -39,7 +40,7 @@ public class SettlementChanges {
             .orElseThrow(() -> new IllegalStateException("가리키는 정산이 없어요: " + settlementId));
     row.changed();
     RequestTarget target = SettlementStateStore.target(settlementId);
-    if (store.openRequest(target).isPresent()) {
+    if (SettlementStateStore.openRequest(waitQuery, target).isPresent()) {
       waits.close(target, RequestKind.SETTLE_FINISH, ClosedReason.SETTLEMENT_CHANGED);
       followUps.add(
           Actor.server(),
