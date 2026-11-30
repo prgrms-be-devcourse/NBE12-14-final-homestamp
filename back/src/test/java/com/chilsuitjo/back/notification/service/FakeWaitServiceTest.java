@@ -399,6 +399,32 @@ class FakeWaitServiceTest {
   }
 
   @Test
+  void 공유_중단은_운영과_같이_기다리던_요청만_닫고_거주_종료_요청은_남긴다() {
+    RequestTarget progressNote = RequestTarget.of(TargetKind.PROGRESS_NOTE, UUID.randomUUID());
+    waits.open(defectConfirm());
+    waits.open(
+        new OpenRequestCommand(
+            roomRecordId, RequestKind.SITUATION_CHECK, progressNote, PartySide.TENANT));
+    waits.open(
+        new OpenRequestCommand(
+            roomRecordId,
+            RequestKind.END_REQUEST,
+            RequestTarget.roomRecord(roomRecordId),
+            PartySide.TENANT));
+
+    int closed =
+        waits.closeAll(
+            roomRecordId, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
+
+    assertThat(closed).isEqualTo(2);
+    assertThat(waits.closedReasonOf(repairCase, RequestKind.DEFECT_CONFIRM))
+        .contains(ClosedReason.SHARING_STOPPED);
+    assertThat(
+            waits.closedReasonOf(RequestTarget.roomRecord(roomRecordId), RequestKind.END_REQUEST))
+        .isEmpty();
+  }
+
+  @Test
   void 탈퇴는_호실의_열린_요청을_모두_닫고_정하지_않은_이유는_운영과_같이_예외다() {
     RequestTarget progressNote = RequestTarget.of(TargetKind.PROGRESS_NOTE, UUID.randomUUID());
     waits.open(defectConfirm());
@@ -408,7 +434,7 @@ class FakeWaitServiceTest {
 
     assertThatThrownBy(() ->
             waits.closeAll(
-                roomRecordId, ClosedReason.SHARING_STOPPED, Set.of(RequestKind.DEFECT_CONFIRM)))
+                roomRecordId, ClosedReason.CLOSED_BY_BOTH, Set.of(RequestKind.DEFECT_CONFIRM)))
         .isInstanceOf(UnsupportedOperationException.class);
     int closed =
         waits.closeAll(

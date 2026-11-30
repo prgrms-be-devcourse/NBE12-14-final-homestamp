@@ -9,10 +9,8 @@ import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
-import com.chilsuitjo.back.room.rule.PartyStatus;
 import java.time.Instant;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,23 +45,22 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class RoomWithdrawalService {
 
-  private static final EnumSet<PartyStatus> OCCUPIED =
-      EnumSet.of(PartyStatus.CONNECTED, PartyStatus.SHARING_STOPPED);
-
   private final PartyRepository parties;
   private final RoomRecordRepository rooms;
+  private final WithdrawalRooms withdrawalRooms;
   private final WaitService waits;
   private final InviteLinks inviteLinks;
   private final SmsCancellation smsCancellation;
 
   /**
-   * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다.
+   * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다. 범위는 탈퇴 전 안내와 같은 {@link
+   * WithdrawalRooms#occupiedRoomIds}다(#461).
    *
    * @return 잠근 호실 ID(오름차순)
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<UUID> lockRoomsOf(UUID memberId) {
-    List<UUID> roomIds = occupiedRooms(memberId);
+    List<UUID> roomIds = withdrawalRooms.occupiedRoomIds(memberId);
     for (UUID roomId : roomIds) {
       rooms.findByIdForUpdate(roomId).orElseThrow();
     }
@@ -99,7 +96,7 @@ public class RoomWithdrawalService {
   public boolean leave(UUID memberId, Collection<UUID> locked, Instant at) {
     Objects.requireNonNull(memberId, "memberId");
     Objects.requireNonNull(at, "at");
-    List<UUID> now = occupiedRooms(memberId);
+    List<UUID> now = withdrawalRooms.occupiedRoomIds(memberId);
     if (!locked.containsAll(now)) {
       return false;
     }
@@ -125,17 +122,5 @@ public class RoomWithdrawalService {
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
     }
     return true;
-  }
-
-  /**
-   * 이 회원이 앉아 있는 호실, ID 순. 순서는 PostgreSQL {@code uuid} 순서(바이트 순서)와 같은 16진 글자 순이다. {@link
-   * UUID#compareTo}는 부호 있는 비교라 DB의 {@code ORDER BY room_record_id}와 다를 수 있어 쓰지 않는다.
-   */
-  private List<UUID> occupiedRooms(UUID memberId) {
-    return parties.findByMemberIdAndStatusIn(memberId, OCCUPIED).stream()
-        .map(Party::getRoomRecordId)
-        .distinct()
-        .sorted(Comparator.comparing(UUID::toString))
-        .toList();
   }
 }
