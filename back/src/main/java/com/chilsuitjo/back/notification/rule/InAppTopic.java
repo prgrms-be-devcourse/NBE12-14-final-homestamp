@@ -54,7 +54,14 @@ public enum InAppTopic {
    * 여러 장을 한 줄로 묶어서, 누르면 그 호실로 간다). 같은 날({@code app.zone}) 같은 호실이면 새 줄 없이 개수만 늘린다(NOTI-7b). 지우기 행동과
    * 같은 트랜잭션에 저장한다(#485).
    */
-  PHOTO_ERASED(InAppKind.INFO, true, true);
+  PHOTO_ERASED(InAppKind.INFO, true, true),
+
+  /**
+   * 처리방침 새 판이 나왔다(06 CONS-4c, 03 6-2 "처리방침은 알리기만 한다"). 계정 알림이라 호실·대상·요청 ID가 없고 묶지 않는다. 원인 행동이 서비스
+   * 안에 없어(판은 배포로 바뀜) 로그인·재발급이 커밋된 뒤 따로 연 트랜잭션에서 "알린 판 기록"과 함께 저장한다. 실패하면 그 둘만 되돌아가고 인증은
+   * 성공한다(decisions 2026-11-29, #332, V29).
+   */
+  PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false);
 
   private final InAppKind kind;
   private final boolean roomScoped;

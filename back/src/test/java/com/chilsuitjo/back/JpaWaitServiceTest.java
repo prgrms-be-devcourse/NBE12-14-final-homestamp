@@ -794,11 +794,63 @@ class JpaWaitServiceTest extends SchemaTestSupport {
         room);
   }
 
+  @Test
+  void 기다리는_요청도_상대가_번호를_비운_초대됨이면_수신_거부로_혼자_진행한다() {
+    UUID room = room();
+    UUID party = landlordParty(room);
+    // 문자를 그만 받아 번호를 비운 초대됨 자리(03 K, #568)
+    jdbc.update("UPDATE state.party SET invite_phone = NULL WHERE id = ?", party);
+    RequestTarget defect = repairCase(room);
+    open(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.TENANT);
+    RequestTarget close = repairCase(room);
+    open(room, RequestKind.CLOSE_CONFIRM, close, PartySide.TENANT);
+    entityManager.flush();
+
+    // #83 (가): 요청 상태는 기다림 그대로이고 성립 시각이 없다
+    assertThat(
+            waits.canGoSolo(
+                new SoloQuery(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.TENANT)))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.OPTED_OUT));
+    assertThat(statusOf(room, RequestKind.DEFECT_CONFIRM)).isEqualTo("WAITING");
+    // 수리 종료는 수신 거부로 혼자 하지 않는다(#113 ③')
+    assertThat(
+            waits
+                .canGoSolo(new SoloQuery(room, RequestKind.CLOSE_CONFIRM, close, PartySide.TENANT))
+                .allowed())
+        .isFalse();
+    // 요청한 측이 아니면 그 요청이 없다
+    assertThat(
+            waits
+                .canGoSolo(
+                    new SoloQuery(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.LANDLORD))
+                .allowed())
+        .isFalse();
+
+    // 다시 초대해 번호가 생기면 풀린다
+    jdbc.update("UPDATE state.party SET invite_phone = '01012345678' WHERE id = ?", party);
+    entityManager.clear();
+    assertThat(
+            waits
+                .canGoSolo(
+                    new SoloQuery(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.TENANT))
+                .allowed())
+        .isFalse();
+  }
+
+  private String statusOf(UUID room, RequestKind kind) {
+    return jdbc.queryForObject(
+        "SELECT status FROM state.response_request WHERE room_record_id = ? AND kind = ?",
+        String.class,
+        room,
+        kind.name());
+  }
+
   private UUID landlordParty(UUID room) {
     UUID id = UUID.randomUUID();
     jdbc.update(
-        "INSERT INTO state.party (id, room_record_id, side, status, created_at, version)"
-            + " VALUES (?, ?, 'LANDLORD', 'INVITED', now(), 0)",
+        // 초대 번호가 있는 초대됨 자리. 번호가 비면 문자를 그만 받은 자리(optedOut, #568)라 따로 비운다
+        "INSERT INTO state.party (id, room_record_id, side, invite_phone, status, created_at, version)"
+            + " VALUES (?, ?, 'LANDLORD', '01000000000', 'INVITED', now(), 0)",
         id,
         room);
     return id;
