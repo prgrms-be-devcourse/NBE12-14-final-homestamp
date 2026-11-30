@@ -188,7 +188,8 @@ public class AuthTokenService {
 
   private IssuedTokens issued(RefreshToken row, String refreshToken, Instant now) {
     String accessToken = accessTokens.issue(row.getMemberId(), row.getFamilyId());
-    return new IssuedTokens(accessToken, refreshToken, Duration.between(now, row.getExpiresAt()));
+    return new IssuedTokens(
+        row.getMemberId(), accessToken, refreshToken, Duration.between(now, row.getExpiresAt()));
   }
 
   private static BusinessException loginRequired() {
