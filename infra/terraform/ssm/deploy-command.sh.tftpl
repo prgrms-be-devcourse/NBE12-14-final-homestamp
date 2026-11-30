@@ -3,7 +3,7 @@
 # 실행하는 것은 미리 설치하고 해시를 이 문서에 고정한 /opt/homestamp/deploy/deploy.sh 하나뿐이다.
 # deploy.sh가 root로 부르는 nginx 전환기(SWITCH_CMD, #204 switch-upstream.sh)는 해시를 고정하지 않고
 # /opt/homestamp 아래의 일반 실행 파일인지, 파일부터 / 까지 모든 경로가 root 소유·그룹/남 쓰기 막힘·링크 아님인지 본다.
-# 종료 코드: deploy.sh의 코드를 그대로 돌려준다(2~17, 신호 129·130·143). 이 명령 자체: 2 입력, 20 승인된 해시 없음, 21 파일 소유자·권한·해시 다름
+# 종료 코드: deploy.sh의 코드를 그대로 돌려준다(2~18, 신호 129·130·143). 이 명령 자체: 2 입력, 20 승인된 해시 없음, 21 파일 소유자·권한·해시 다름
 # shellcheck disable=SC2154  # SSM_Digest·SSM_PreviousRollback은 SSM Agent가 넣는다(없으면 set -u로 멈춤)
 set -euo pipefail
 set +x
