@@ -75,6 +75,10 @@ class RepairMoneyDetailApiTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.money.status").value("PENDING"))
         .andExpect(jsonPath("$.money.confirmedTotal").value(82_000))
+        // 확인 중인 지불은 따로 더해 보인다(03 1-2 "확인 중 +○원")
+        .andExpect(jsonPath("$.money.pendingTotal").value(10_000))
+        .andExpect(jsonPath("$.money.previousAgreed").value(nullValue()))
+        .andExpect(jsonPath("$.money.dispute").value(nullValue()))
         .andExpect(jsonPath("$.money.payments", hasSize(2)))
         .andExpect(jsonPath("$.money.payments[0].id").value(confirmed.toString()))
         .andExpect(jsonPath("$.money.payments[0].payer.kind").value("TENANT"))
@@ -83,11 +87,16 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.payments[0].versionNo").value(1))
         .andExpect(jsonPath("$.money.payments[0].response").value("ACK"))
         .andExpect(jsonPath("$.money.payments[0].confirmedAmount").value(82_000))
+        .andExpect(jsonPath("$.money.payments[0].confirmStrength").value("BOTH"))
+        .andExpect(jsonPath("$.money.payments[0].responseReason").value(nullValue()))
+        .andExpect(jsonPath("$.money.payments[0].respondedAt").value(notNullValue()))
         .andExpect(jsonPath("$.money.payments[0].availableActions", empty()))
         .andExpect(jsonPath("$.money.payments[1].id").value(pending.toString()))
         .andExpect(jsonPath("$.money.payments[1].amount").value(10_000))
         .andExpect(jsonPath("$.money.payments[1].response").value("PENDING"))
         .andExpect(jsonPath("$.money.payments[1].confirmedAmount").value(nullValue()))
+        .andExpect(jsonPath("$.money.payments[1].confirmStrength").value("ONE_SIDE"))
+        .andExpect(jsonPath("$.money.payments[1].respondedAt").value(nullValue()))
         .andExpect(jsonPath("$.money.payments[1].photos", empty()))
         .andExpect(jsonPath("$.money.payments[1].availableActions", contains("respond")))
         .andExpect(jsonPath("$.money.agreed").value(nullValue()))
@@ -169,6 +178,58 @@ class RepairMoneyDetailApiTest {
   }
 
   @Test
+  void 지불에_남긴_이견의_사유와_시각이_보이고_합계에는_들지_않는다() throws Exception {
+    // 보류·이견은 지불마다 응답과 사유가 따로 보인다(03 1-2 "금액", 03 F)
+    UUID payment = recordPayment(f.tenant, "m1", 30_000);
+    mvc.perform(
+            post("/api/payments/{id}/respond", payment)
+                .with(loginAs(f.landlord))
+                .header("Idempotency-Key", "r1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"answer\":\"DISPUTE\",\"reason\":\"영수증과 금액이 달라요\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.payments[0].response").value("DISPUTE"))
+        .andExpect(jsonPath("$.money.payments[0].responseReason").value("영수증과 금액이 달라요"))
+        .andExpect(jsonPath("$.money.payments[0].respondedAt").value(notNullValue()))
+        .andExpect(jsonPath("$.money.payments[0].confirmStrength").value("ONE_SIDE"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0))
+        .andExpect(jsonPath("$.money.pendingTotal").value(0));
+  }
+
+  @Test
+  void 기다리는_안의_합이_확인된_합과_다르면_동의_버튼이_없다() throws Exception {
+    // 보통은 지불 확인 때 rebase가 그 안을 닫는다. 버튼이 실제 동의와 같은 합계 검사를 보는지 보려고, rebase 없이 확인된 합만 바꾼 상태를 행으로
+    // 만든다(남긴 지불을 맞아요로 바꿈)
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    UUID extra = recordPayment(f.landlord, "m1", 10_000);
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    jdbc.update(
+        "UPDATE state.payment SET response = 'ACK', confirmed_version_id = current_version_id"
+            + " WHERE id = ?",
+        extra);
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.confirmedTotal").value(92_000))
+        .andExpect(jsonPath("$.money.waiting.availableActions", contains("dispute")));
+  }
+
+  @Test
+  void 정산이_끝나_닫힌_합의_대기는_미정으로_보이고_기다리는_안과_버튼이_없다() throws Exception {
+    // 정산 완료는 기다리던 안만 비우고 상태 칸은 남긴다(ProposalService.closeAllInRoom, decisions 2026-11-29)
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    settle();
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.waiting").value(nullValue()))
+        .andExpect(jsonPath("$.money.availableActions", empty()));
+  }
+
+  @Test
   void 공유를_그만둔_뒤_상대가_남긴_지불과_바꾼_안은_그만둔_사람에게_보이지_않는다() throws Exception {
     repair = registered();
     payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
@@ -192,6 +253,78 @@ class RepairMoneyDetailApiTest {
     detail(f.landlord)
         .andExpect(jsonPath("$.money.payments", hasSize(2)))
         .andExpect(jsonPath("$.money.waiting.proposalId").value(after.toString()));
+  }
+
+  @Test
+  void 금액이_바뀌어_풀린_이전_합의와_지금_이견의_대상과_사유가_보인다() throws Exception {
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    UUID agreed = f.proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 10_000);
+    UUID disputed = f.proposed(f.tenant, "p2", split(46_000, 46_000));
+    f.dispute(disputed, f.landlord, "d1", "이 금액에는 동의하기 어려워요").andExpect(status().isOk());
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.status").value("DISPUTE"))
+        .andExpect(jsonPath("$.money.agreed").value(nullValue()))
+        .andExpect(jsonPath("$.money.previousAgreed.proposalId").value(agreed.toString()))
+        .andExpect(jsonPath("$.money.previousAgreed.lines[0].amount").value(82_000))
+        .andExpect(jsonPath("$.money.dispute.proposal.proposalId").value(disputed.toString()))
+        .andExpect(jsonPath("$.money.dispute.reason").value("이 금액에는 동의하기 어려워요"))
+        .andExpect(jsonPath("$.money.dispute.at").value(notNullValue()));
+  }
+
+  @Test
+  void 합의_뒤_바꾸자는_안에_이견을_남기면_합의와_이견이_함께_보인다() throws Exception {
+    // 합의 뒤 새 제안에 이견을 남겨도 합의는 그대로다(03 1-2)
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    UUID agreed = f.proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    UUID change = f.proposed(f.tenant, "p2", split(41_000, 41_000));
+    f.dispute(change, f.landlord, "d1", "반반은 어려워요").andExpect(status().isOk());
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.status").value("AGREED"))
+        .andExpect(jsonPath("$.money.agreed.proposalId").value(agreed.toString()))
+        .andExpect(jsonPath("$.money.previousAgreed").value(nullValue()))
+        .andExpect(jsonPath("$.money.waiting").value(nullValue()))
+        .andExpect(jsonPath("$.money.dispute.proposal.proposalId").value(change.toString()))
+        .andExpect(jsonPath("$.money.dispute.reason").value("반반은 어려워요"));
+  }
+
+  @Test
+  void 공유를_그만둔_뒤_상대가_남긴_이견은_그만둔_사람에게_보이지_않는다() throws Exception {
+    repair = registered();
+    payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
+    UUID before = proposed(f.tenant, "p1", split(82_000, 0));
+    stopSharing(PartySide.TENANT);
+    f.dispute(before, f.landlord, "d1", "중단 뒤 이견").andExpect(status().isOk());
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.status").value("PENDING"))
+        .andExpect(jsonPath("$.money.waiting.proposalId").value(before.toString()))
+        .andExpect(jsonPath("$.money.dispute").value(nullValue()));
+    detail(f.landlord)
+        .andExpect(jsonPath("$.money.status").value("DISPUTE"))
+        .andExpect(jsonPath("$.money.dispute.reason").value("중단 뒤 이견"));
+  }
+
+  @Test
+  void 공유를_그만둔_뒤에도_금액이_바뀌어_풀린_합의는_풀린_채다() throws Exception {
+    // 다시 계산이 지불 맞아요도 함께 쌓아(decisions 2026-11-30) 옛 한계(풀린 합의가 합의로 보임)가 없다
+    repair = registered();
+    payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
+    UUID agreed = proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    payments.confirmed(f.room, repair, f.tenant, f.landlord, 10_000);
+    stopSharing(PartySide.TENANT);
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.asOf").value(notNullValue()))
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(92_000))
+        .andExpect(jsonPath("$.money.agreed").value(nullValue()))
+        .andExpect(jsonPath("$.money.previousAgreed.proposalId").value(agreed.toString()));
   }
 
   @Test
@@ -229,6 +362,7 @@ class RepairMoneyDetailApiTest {
     respondAck(payment, f.landlord, "r1").andExpect(status().isOk());
 
     detail(f.tenant)
+        .andExpect(jsonPath("$.money.pendingTotal").value(0))
         .andExpect(jsonPath("$.money.payments[0].payee.kind").value("COUNTERPART"))
         .andExpect(jsonPath("$.money.payments[0].confirmedAmount").value(5_000))
         .andExpect(jsonPath("$.money.confirmedTotal").value(0));
@@ -304,6 +438,16 @@ class RepairMoneyDetailApiTest {
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"));
+  }
+
+  /** 정산을 마친 호실로 만든다: 호실 단계를 정산 완료로 두고, 정산 완료가 하듯 기다리던 수리비 안만 비운다(상태 칸은 그대로). */
+  private void settle() {
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        f.room);
+    jdbc.update(
+        "UPDATE state.repair_case SET current_proposal_id = NULL WHERE room_record_id = ?", f.room);
   }
 
   /** 앱 시계로 지금을 공유 중단 시각으로 남긴다(DB 컨테이너 시계와 어긋나지 않게). */

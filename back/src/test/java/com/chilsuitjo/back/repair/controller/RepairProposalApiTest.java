@@ -376,21 +376,31 @@ class RepairProposalApiTest {
   }
 
   @Test
-  void MONEY_3f_줄_안을_비용_없음으로_바꿀_수_있다() throws Exception {
+  void 확인된_지불이_있으면_줄_안을_비용_없음으로_바꿀_수_없고_기다리는_안은_그대로다() throws Exception {
+    // 비용 없음은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 받는다(#508)
     payments.confirmed(room, repair, tenant, landlord, 82_000);
     UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
 
-    UUID after =
-        idOf(
-            propose(landlord, "p2", seen("{\"lines\":[],\"noCost\":true}", before))
-                .andExpect(status().isCreated())
-                .andReturn());
+    propose(landlord, "p2", seen("{\"lines\":[],\"noCost\":true}", before))
+        .andExpect(status().is(422))
+        .andExpect(jsonPath("$.code").value("SUM_MISMATCH"));
 
-    assertThat(proposalRow(after))
-        .containsEntry("no_cost", true)
-        .containsEntry("replaces_id", before);
-    assertThat(lines(after)).isEmpty();
-    assertThat(caseRow()).containsEntry("money_status", "PENDING");
+    assertThat(caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", before);
+    assertThat(countProposals()).isEqualTo(1);
+  }
+
+  @Test
+  void 확인된_지불이_있으면_비용_없음_제안은_SUM_MISMATCH() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+
+    propose(tenant, "p1", "{\"lines\":[],\"noCost\":true}")
+        .andExpect(status().is(422))
+        .andExpect(jsonPath("$.code").value("SUM_MISMATCH"));
+
+    assertThat(countProposals()).isZero();
+    assertThat(caseRow()).containsEntry("money_status", "UNDECIDED");
   }
 
   @Test

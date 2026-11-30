@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.action.dto.ActionStep;
+import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.dto.AgendaHead;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
@@ -144,34 +145,78 @@ public interface ProposalService {
   ProposalResult withdraw(UUID proposalId, UUID memberId, String idempotencyKey);
 
   /**
-   * 보는 사람에게 보이는 제안 행동만으로 다시 계산한 안건 상태(03 6-6 9번 "상태도 그 시각까지로 다시 계산", 3-1 "사진·돈 포함 모든 줄"). 공유를 그만둔 뒤
-   * 수리 건 상세·목록이 같은 값을 보이려고 부른다(06 4-6, decisions 2026-11-27). 이 안건의 제안 행동(제안·바꾸기·동의·이견·철회)을 행동 번호
-   * 순으로 {@code ProposalTransitions}로 다시 쌓는다. 기준 금액은 행동을 남길 때 이미 검사했으니 다시 보지 않는다.
+   * 공유를 그만둔 뒤 다시 계산할 때, 보이는 지불 [맞아요] 하나 바로 뒤의 기준 금액(03 1-2 "금액"). 수리 건 상세·목록이 payment에서 읽어 넘긴다.
    *
-   * <p><b>알려진 한계</b>: 바탕 금액이 바뀌어 안이 내려간 일({@link #rebase})은 행동이 없어 다시 쌓기에 보이지 않는다. 그래서 금액이 바뀌어 풀린
-   * 합의는 다시 계산하면 새 합의가 생길 때까지(그 사이 새 제안·이견이 있어도) 합의 상태로 보인다. 금액이 바뀌어 닫힌 기다리던 안 뒤에 새 제안이 있으면 새
-   * 제안({@code replaces_id} 없음)이 기다림이 없던 때에 나왔다는 뜻이라, 그 앞에서 기다리는 안을 비우고 쌓는다(decisions 2026-11-29).
+   * @param roomSeq 그 [맞아요] 행동의 호실 행동 번호. 제안 행동과 섞을 순서를 정하는 데만 쓴다
+   * @param total 그 뒤의 기준 금액(상대 당사자에게 준 돈 제외)
+   */
+  record ConfirmedTotal(long roomSeq, long total) {}
+
+  /**
+   * 보는 사람에게 보이는 행동만으로 다시 계산한 안건 상태(03 6-6 9번 "상태도 그 시각까지로 다시 계산", 3-1 "사진·돈 포함 모든 줄"). 공유를 그만둔 뒤 수리
+   * 건 상세·목록이 같은 값을 보이려고 부른다(06 4-6, decisions 2026-11-27). 다시 쌓는 방법은 {@link #headAsSeen}과 같다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 다시 계산할 안건
+   * @param sees 행동을 남긴 측(서버 행동이면 null)과 시각을 받아 보는 사람에게 보이는지
+   * @param confirmedTotals 같은 범위({@code sees})로 읽은 보이는 지불 [맞아요] 지점들, 행동 번호 순
+   * @return 보이는 행동만으로 계산한 안건 상태. 보이는 제안 행동이 없으면 {@code NONE}
+   */
+  AgendaStatus statusAsSeen(
+      UUID roomRecordId,
+      AgendaRef agenda,
+      BiPredicate<PartySide, Instant> sees,
+      List<ConfirmedTotal> confirmedTotals);
+
+  /**
+   * 보는 사람에게 보이는 행동만으로 다시 쌓은 head 전체(상태·기다리는 안·합의한 안·풀린 이전 합의·이견). 이견은 기다리는 안이 없고 보이는 마지막 안건 행동이 이견일
+   * 때 그 대상 안·사유·시각이다(이견 상태이거나, 합의 뒤 바꾸자는 안에 이견을 남겨 합의가 그대로일 때). 수리 건 상세의 {@code money}가 상태와 안들을 같은
+   * 시점으로 보이려고 부른다(06 4-6).
+   *
+   * <p>이 안건의 제안 행동(제안·바꾸기·동의·이견·철회)과 보이는 지불 [맞아요] 지점을 행동 번호 순으로 섞어, 제안 행동은 {@code
+   * ProposalTransitions}로 쌓고 [맞아요] 지점마다 그 기준 금액으로 {@code ProposalTransitions.rebase}를 부른다. 그래서 바탕
+   * 금액이 바뀌어 풀린 합의와 닫힌 기다리던 안도 지금과 같이 내려간다(decisions 2026-11-30, 2026-11-29의 다시 계산 한계를 없앰). 제안 행동의
+   * 합계 검사는 행동을 남길 때 이미 통과했으니 다시 보지 않는다.
    *
    * <p>읽기만 한다(잠그지 않음). 지금은 수리비 부담({@code REPAIR_BURDEN})만 받는다.
    *
    * @param roomRecordId 안건이 속한 호실 기록 ID
    * @param agenda 다시 계산할 안건
    * @param sees 행동을 남긴 측(서버 행동이면 null)과 시각을 받아 보는 사람에게 보이는지
-   * @return 보이는 행동만으로 계산한 안건 상태. 보이는 제안 행동이 없으면 {@code NONE}
+   * @param confirmedTotals 같은 범위({@code sees})로 읽은 보이는 지불 [맞아요] 지점들, 행동 번호 순
+   * @return 보이는 행동만으로 계산한 head. 보이는 제안 행동이 없으면 상태 {@code NONE}, 안들은 null
    */
-  AgendaStatus statusAsSeen(
-      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+  AgendaHead headAsSeen(
+      UUID roomRecordId,
+      AgendaRef agenda,
+      BiPredicate<PartySide, Instant> sees,
+      List<ConfirmedTotal> confirmedTotals);
 
   /**
-   * {@link #statusAsSeen}과 같은 다시 쌓기로 만든 head 전체(상태·기다리는 안·합의한 안). 수리 건 상세의 {@code money}가 상태와 두 안을
-   * 같은 시점으로 보이려고 부른다(06 4-6). 알려진 한계·읽기 방식·받는 안건은 {@link #statusAsSeen}과 같다.
+   * 지금 head(다시 계산하지 않음)에 보는 사람에게 보이는 행동으로 정한 풀린 이전 합의와 이견을 더한 것. 공유를 그만두지 않았을 때(상대가 탈퇴해 {@code
+   * asOf}가 없을 때 포함) 수리 건 상세의 {@code money}가 부른다(06 4-6). 풀린 이전 합의는 지금 합의가 없을 때 보이는 마지막 동의의 안이다: 합의는
+   * 바탕 금액이 바뀔 때만 풀리기 때문이다(03 1-2 "합의가 풀리는 유일한 경우"). 이견은 {@link #headAsSeen}과 같은 기준이다.
+   *
+   * <p>읽기만 한다(잠그지 않음). 지금은 수리비 부담({@code REPAIR_BURDEN})만 받는다.
    *
    * @param roomRecordId 안건이 속한 호실 기록 ID
-   * @param agenda 다시 계산할 안건
+   * @param agenda 안건
    * @param sees 행동을 남긴 측(서버 행동이면 null)과 시각을 받아 보는 사람에게 보이는지
-   * @return 보이는 행동만으로 계산한 head. 보이는 제안 행동이 없으면 상태 {@code NONE}, 두 안은 null
+   * @return 지금 head와 풀린 이전 합의·이견
    */
-  AgendaHead headAsSeen(UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+  AgendaHead currentHead(UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /**
+   * 이 측이 지금 이 안건에 할 수 있는 돈 안건 행동(제안·동의·이견·철회). 실제 요청과 같은 규칙({@code ProposalTransitions.available})을
+   * 지금 head와 기다리는 안, 기준 금액으로 본다(06 4-0 "버튼은 실제 요청과 같은 판단", decisions 2026-11-24). 호실 단위 거절({@code
+   * RoomGate.rejection})과 제안의 줄·이견 사유는 보지 않는다(부르는 쪽·실제 요청이 봄). 잠그지 않고 읽기만 하며 부르는 쪽의 읽기 트랜잭션 안에서 돈다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   * @param side 보는 측
+   * @return 할 수 있는 행동. 보는 측이 없으면 빈 목록
+   */
+  List<ActionType> availableActions(UUID roomRecordId, AgendaRef agenda, PartySide side);
 
   /**
    * 안건 하나의 제안 모두를 줄까지, 낸 순서대로(바꾸기 포함). 읽기만 한다. 수리 건 상세가 head가 가리키는 안과 마지막 안을 줄까지 보일 때 부른다(06 4-6

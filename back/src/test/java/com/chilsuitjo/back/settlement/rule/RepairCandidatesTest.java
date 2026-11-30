@@ -174,6 +174,19 @@ class RepairCandidatesTest {
   }
 
   @Test
+  void 비용_없음이고_상대_당사자에게_준_돈만_있으면_그_돈이_후보다() {
+    // 상대 당사자에게 준 돈은 기준 금액에 들지 않아 비용 없음과 함께 있을 수 있다(#508). 세입자가 집주인에게 준 돈은 돌려받을 몫이다
+    RepairMoney repair =
+        money(
+            REPAIR,
+            AgendaStatus.NO_COST,
+            List.of(),
+            List.of(paid(PayerKind.TENANT, PayeeKind.COUNTERPART, 50_000)));
+
+    assertThat(RepairCandidates.of(repair)).contains(new Amount(REPAIR, LineKind.ADD, 50_000));
+  }
+
+  @Test
   void 여러_수리_건에서_0원은_빼고_받은_순서대로_돌려준다() {
     UUID first = UUID.randomUUID();
     UUID zero = UUID.randomUUID();
@@ -211,6 +224,22 @@ class RepairCandidatesTest {
                 List.of(),
                 List.of(paid(PayerKind.TENANT, PayeeKind.VENDOR, 10_000)),
                 false))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = PayeeKind.class,
+      names = {"COUNTERPART"},
+      mode = EnumSource.Mode.EXCLUDE)
+  void 비용_없음인데_상대_당사자_말고_받은_확인된_지불이_있으면_거절한다(PayeeKind payee) {
+    // 비용 없음은 확인된 합이 0일 때만 제안·동의되고 지불이 확인되면 풀린다(#508). 이 상태는 연결 코드의 버그다
+    assertThatThrownBy(() ->
+            money(
+                REPAIR,
+                AgendaStatus.NO_COST,
+                List.of(),
+                List.of(paid(PayerKind.TENANT, payee, 10_000))))
         .isInstanceOf(IllegalArgumentException.class);
   }
 

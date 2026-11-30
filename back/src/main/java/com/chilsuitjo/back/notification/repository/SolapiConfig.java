@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.notification.repository;
 
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -28,7 +29,7 @@ public class SolapiConfig {
   }
 
   @Bean
-  SolapiClient solapiClient(SolapiSettings settings, Clock clock) {
-    return new SolapiClient(settings, clock);
+  SolapiClient solapiClient(SolapiSettings settings, Clock clock, SmsRecipientScope scope) {
+    return new SolapiClient(settings, clock, scope);
   }
 }
