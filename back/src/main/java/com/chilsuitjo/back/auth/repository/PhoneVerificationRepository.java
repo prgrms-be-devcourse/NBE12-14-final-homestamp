@@ -114,4 +114,30 @@ public interface PhoneVerificationRepository extends JpaRepository<PhoneVerifica
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("DELETE FROM PhoneVerification v WHERE v.id = :id AND v.verifiedAt IS NULL")
   int deleteUnverified(@Param("id") UUID id);
+
+  /**
+   * 더는 읽지 않는 인증 행을 만료가 이른 것부터 {@code limit}줄까지 지운다(05 "하루 뒤 정리", 06 0-1 {@code
+   * verify.code.retention}). 지운 줄 수.
+   *
+   * <p>만료 뒤 보관 기간이 지났고({@code expires_at ≤ expiredBefore}) {@code app.zone} 오늘 하루 횟수 창 밖인({@code
+   * created_at < startOfToday}) 행만 지운다. 하루 횟수는 오늘 만든 행을, 다시 받기 간격은 마지막 행의 만든 시각을, 인증 표 쓰기는 {@code
+   * expires_at > 지금}인 행을 읽으므로 지우는 행은 어느 쪽에도 쓰이지 않는다. 다른 작업자가 잠근 줄은 건너뛴다({@code SKIP LOCKED}).
+   */
+  @Modifying
+  @Query(
+      value =
+          """
+          DELETE FROM state.phone_verification
+          WHERE id IN (
+            SELECT id FROM state.phone_verification
+            WHERE expires_at <= :expiredBefore AND created_at < :startOfToday
+            ORDER BY expires_at, id
+            LIMIT :limit
+            FOR UPDATE SKIP LOCKED)
+          """,
+      nativeQuery = true)
+  int deleteStale(
+      @Param("expiredBefore") Instant expiredBefore,
+      @Param("startOfToday") Instant startOfToday,
+      @Param("limit") int limit);
 }
