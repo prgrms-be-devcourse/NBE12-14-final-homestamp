@@ -128,6 +128,20 @@ sleep 1
 EOF
 chmod 0755 "$W/bin/switch"
 
+# docker CLI 덮개(점검 경로의 멈춤 실패·상태 확인 실패 흉내). 깃발이 없으면 그대로 넘긴다.
+# 깃발은 그 뒤에 쓴 점검 기록이 있을 때만(점검에 들어간 뒤의 호출만) 실패한다
+mkdir -p "$W/shim"
+cat >"$W/shim/docker" <<EOF
+#!/bin/bash
+after() { [[ -e \$1 && -e $W/state/maintenance.json && $W/state/maintenance.json -nt \$1 ]]; }
+if [[ \$1 == stop ]]; then for a in "\$@"; do after "$W/flags/stop-fail-\$a" && { echo "mock: docker stop 실패" >&2; exit 1; }; done; fi
+if [[ \$1 == container && \$2 == inspect && "\$*" == *'{{.State.Running}}'* ]]; then
+  for a in "\$@"; do after "$W/flags/inspect-fail-\$a" && { echo "mock: inspect 실패" >&2; exit 1; }; done
+fi
+exec /usr/local/bin/docker "\$@"
+EOF
+chmod 0755 "$W/shim/docker"
+
 cat >"$W/deploy.env" <<EOF
 IMAGE_REPOSITORY=$REPO
 MIGRATION_UID=10002:10002
@@ -157,7 +171,7 @@ deploy() { # 출력은 $W/out/N, 종료 코드를 돌려준다. ROLLBACK(기본 
   local pr=(--previous-rollback "${ROLLBACK:-safe}")
   [ "${ROLLBACK:-safe}" = omit ] && pr=()
   out="$(next_out)"
-  runner bash "$DIR/deploy.sh" --config "$W/deploy.env" ${pr[@]+"${pr[@]}"} "$@" >"$out" 2>&1
+  runner env "PATH=$W/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" bash "$DIR/deploy.sh" --config "$W/deploy.env" ${pr[@]+"${pr[@]}"} "$@" >"$out" 2>&1
   echo $?
 }
 active() { grep -oE '127\.0\.0\.1:[0-9]+' "$W/upstream/upstream.conf" 2>/dev/null || echo none; }
@@ -456,6 +470,22 @@ expect "점검 중 전환 뒤 확인 실패 → safe여도 되돌리지 않고 1
 expect "18 뒤: 점검 그대로, 두 앱 멈춤, green 같은 컨테이너" "$(active) $(state blue) $(state green) $(docker container inspect -f '{{.Id}}' $T-app-green)" "127.0.0.1:18089 exited exited $green_id"
 expect "다시 점검: 이전 판 슬롯은 처음 그대로 green" "$(grep -oE '"prev_slot":"[a-z]+","failed_slot":"[a-z]+"' "$W/state/maintenance.json")" '"prev_slot":"green","failed_slot":"blue"'
 check_last "기록: 점검에서 시작, 18" '"exit_code":18,"failed_step":"verify","prev_slot":"maintenance","prev_running":false,"active_slot":"maintenance","rolled_back":false'
+
+echo "== 17b2. 점검에서 앱이 멈춘 것을 확인하지 못하면 18이 아니라 17(이름을 알림)"
+touch "$W/flags/stop-fail-$T-app-blue"
+expect "점검 중 새 앱 docker stop 실패 → 17" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 17
+rm -f "$W/flags/stop-fail-$T-app-blue"
+expect "17 뒤: 점검 그대로 503, 남은 새 blue 실행 중" "$(active) $(edge_code) $(state blue)" "127.0.0.1:18089 503 running"
+if grep -q "멈춘 것을 확인하지 못한 앱이 있습니다: $T-app-blue\." "$(lastout)"; then ok "출력: 남은 앱 이름"; else bad "출력: 남은 앱 이름 ($(tail -3 "$(lastout)"))"; fi
+check_last "기록: 17, 점검" '"exit_code":17,"failed_step":"verify","prev_slot":"maintenance","prev_running":false,"active_slot":"maintenance","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":true}'
+expect "점검 기록: 이전 판 green 그대로" "$(grep -oE '"prev_slot":"[a-z]+","failed_slot":"[a-z]+"' "$W/state/maintenance.json")" '"prev_slot":"green","failed_slot":"blue"'
+docker stop $T-app-blue >/dev/null
+touch "$W/flags/inspect-fail-$T-app-green"
+expect "점검 중 이전 판 상태 확인(inspect) 실패 → 17" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 17
+rm -f "$W/flags/inspect-fail-$T-app-green"
+if grep -q "멈춘 것을 확인하지 못한 앱이 있습니다: $T-app-green\." "$(lastout)"; then ok "출력: 확인하지 못한 이전 판 이름"; else bad "출력: 이전 판 이름 ($(tail -3 "$(lastout)"))"; fi
+expect "inspect 실패 뒤: 점검 그대로, 새 blue는 멈춤 확인, green 같은 컨테이너" "$(active) $(state blue) $(state green) $(docker container inspect -f '{{.Id}}' $T-app-green)" "127.0.0.1:18089 exited exited $green_id"
+expect "깃발이 없으면 같은 실패가 18(앞 두 17은 덮개 때문)" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 18
 
 echo "== 17c. 점검에서 고친 이미지 → 정상으로(점검 기록 지움, 이전 판 앱은 멈춘 채 남김)"
 expect "고친 이미지(v3) → 0" "$(ROLLBACK=unsafe deploy "$IMG_v3")" 0

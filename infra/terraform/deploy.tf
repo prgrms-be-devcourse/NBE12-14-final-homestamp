@@ -9,7 +9,7 @@
 variable "deploy_script_sha256" {
   description = "EC2에 설치를 승인한 /opt/homestamp/deploy/deploy.sh의 SHA-256. 기본값은 이 커밋의 Git 원본 해시이고 CI deploy-hash가 대조한다. 비어 있으면 문서가 실행을 거절한다(종료 20)"
   type        = string
-  default     = "00a52a41b3141dea94df5e7f483c130c85230bd6ea38c6e4acfc2a14c5cf6bcd"
+  default     = "51f94fa97ecbf30131962f966950c7603ad3ded504736b5b73c7945a8d0a396a"
   validation {
     condition     = can(regex("^([0-9a-f]{64})?$", var.deploy_script_sha256))
     error_message = "deploy_script_sha256는 빈 값이거나 64자리 소문자 16진수여야 합니다."

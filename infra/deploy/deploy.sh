@@ -496,6 +496,16 @@ fi
 # API 점검으로 바꾼다(이전 판이 되돌리기 대상이 아님). 실패한 새 앱과 이전 판 앱을 모두 멈춘다(지우지 않음):
 # 새 앱은 확인에 실패했고, 이전 판 앱의 예약 작업은 새 판이 쓴 값을 읽지 못해 거듭 실패하거나 잘못 판단할 수 있다.
 # 멈춘 동안 아웃박스·기다림 줄은 대기로 남는다. 멈춘 컨테이너는 unless-stopped라 재부팅해도 뜨지 않는다
+# 멈추고 멈춘 것을 확인한다. 컨테이너가 없으면 멈춘 것, 목록·inspect가 실패하거나 Running이 false가 아니면 1
+stop_confirmed() {
+  local n="$1" ids running
+  ids="$(docker container ls -a -q --filter "name=^/${n}\$" 2>/dev/null)" || return 1
+  [[ -n $ids ]] || return 0
+  docker stop -t "$STOP_TIMEOUT" "$n" >/dev/null 2>&1 || true
+  running="$(docker container inspect -f '{{.State.Running}}' "$n" 2>/dev/null)" || return 1
+  [[ $running == false ]]
+}
+
 enter_maintenance() {
   local rc=0
   step=maintenance
@@ -508,12 +518,15 @@ enter_maintenance() {
   chmod 0640 "$maint_file"
   if "$SWITCH_CMD" "127.0.0.1:$MAINTENANCE_PORT" && verify maintenance; then
     maintenance=true
-    park_new
-    if [[ $old_slot == blue || $old_slot == green ]] && c_running "$(slot_name "$old_slot")"; then
-      docker stop -t "$STOP_TIMEOUT" "$(slot_name "$old_slot")" >/dev/null || log "경고: 이전 판 앱을 멈추지 못했습니다(예약 작업이 계속 돎)"
+    # 두 앱이 확인된 상태로 멈춰야 18이다. 남은 앱의 예약 작업이 새 판이 쓴 값을 되풀이해 읽지 않게(#626). 확인하지 못하면 남은 것으로 본다
+    local left=()
+    stop_confirmed "$target_name" || left+=("$target_name")
+    if [[ $old_slot == blue || $old_slot == green ]]; then
+      stop_confirmed "$(slot_name "$old_slot")" || left+=("$(slot_name "$old_slot")")
     fi
     step=verify
-    die $EXIT_MAINTENANCE "API 점검(503)으로 바꿨습니다. 이전 판($old_slot)은 되돌리기 대상이 아니라 되돌리지 않았고 두 앱을 멈췄습니다. 고친 이미지로 다시 배포하세요(런북 \"API 점검\")"
+    ((${#left[@]} == 0)) || die $EXIT_ROLLBACK "API 점검(503)으로 바꿨지만 멈춘 것을 확인하지 못한 앱이 있습니다: ${left[*]}. 예약 작업이 돌 수 있으니 손으로 멈추고 멈춘 것을 확인하세요(런북 \"API 점검\")"
+    die $EXIT_MAINTENANCE "API 점검(503)으로 바꿨습니다. 이전 판($old_slot)은 되돌리기 대상이 아니라 되돌리지 않았고 두 앱이 멈춘 것을 확인했습니다. 고친 이미지로 다시 배포하세요(런북 \"API 점검\")"
   fi
   die $EXIT_ROLLBACK "API 점검으로 바꾸지 못했습니다. 두 앱을 모두 남깁니다(런북 \"손으로 되돌리기\")"
 }
