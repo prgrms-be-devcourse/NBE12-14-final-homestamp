@@ -65,6 +65,7 @@ public class OutboxWorker {
   private final boolean sendingDisabled;
   private final DeliveryPollSchedule deliveryPollSchedule;
   private final SmsSendGate gate;
+  private final SmsSendHold sendHold;
   private final SmsRecipientScope scope;
 
   /** 운영 문자 범위 없이(모두 보냄) 만든다. 범위를 보지 않는 테스트가 쓴다. 앱은 범위를 받는 생성자로 만든다. */
@@ -103,7 +104,7 @@ public class OutboxWorker {
         phone -> true);
   }
 
-  @Autowired
+  /** 운영 문자 범위만 받는다(보류 없음). 범위를 보는 테스트가 쓴다. */
   public OutboxWorker(
       OutboxRepository outbox,
       NoticeRepository notices,
@@ -121,6 +122,84 @@ public class OutboxWorker {
       SmsSendGate gate,
       @Value("${" + SmsMode.PROPERTY + ":}") String smsMode,
       SmsRecipientScope scope) {
+    this(
+        outbox,
+        notices,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        batchSize,
+        retryDelays,
+        giveUpAfter,
+        deliveryPollSchedule,
+        gate,
+        smsMode,
+        scope,
+        SmsSendHold.NEVER);
+  }
+
+  /** 운영 문자 범위 없이(모두 보냄) 전체 보류만 받는다. 보류를 보는 테스트가 쓴다. */
+  public OutboxWorker(
+      OutboxRepository outbox,
+      NoticeRepository notices,
+      InviteLinks inviteLinks,
+      LinkAddresses linkAddresses,
+      RecipientDirectory recipients,
+      SmsOptOuts smsOptOuts,
+      SmsGateway gateway,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      int batchSize,
+      List<Duration> retryDelays,
+      Duration giveUpAfter,
+      DeliveryPollSchedule deliveryPollSchedule,
+      SmsSendGate gate,
+      String smsMode,
+      SmsSendHold sendHold) {
+    this(
+        outbox,
+        notices,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        batchSize,
+        retryDelays,
+        giveUpAfter,
+        deliveryPollSchedule,
+        gate,
+        smsMode,
+        phone -> true,
+        sendHold);
+  }
+
+  /** 운영 생성자. {@code scope}는 운영 문자 범위(#588), {@code sendHold}는 전체 신규 문자 보류(#623)다. */
+  @Autowired
+  public OutboxWorker(
+      OutboxRepository outbox,
+      NoticeRepository notices,
+      InviteLinks inviteLinks,
+      LinkAddresses linkAddresses,
+      RecipientDirectory recipients,
+      SmsOptOuts smsOptOuts,
+      SmsGateway gateway,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      @Value("${app.outbox.worker.batch-size:50}") int batchSize,
+      @Value("${app.notice.send.retry:1m,5m,15m}") List<Duration> retryDelays,
+      @Value("${app.delivery.unknown-after:3d}") Duration giveUpAfter,
+      DeliveryPollSchedule deliveryPollSchedule,
+      SmsSendGate gate,
+      @Value("${" + SmsMode.PROPERTY + ":}") String smsMode,
+      SmsRecipientScope scope,
+      SmsSendHold sendHold) {
     if (retryDelays.isEmpty()) {
       throw new IllegalArgumentException("app.notice.send.retry가 비어 있어요");
     }
@@ -145,6 +224,7 @@ public class OutboxWorker {
     this.giveUpAfter = giveUpAfter;
     this.deliveryPollSchedule = deliveryPollSchedule;
     this.gate = gate;
+    this.sendHold = sendHold;
     this.scope = Objects.requireNonNull(scope, "scope");
     // 값 검사·조합 거절은 SmsModeGuard가 기동 전에 한다. 여기서는 모르는 값을 조용히 다른 방식으로 읽지 않게만 막는다
     this.sendingDisabled =
@@ -157,13 +237,14 @@ public class OutboxWorker {
   private volatile boolean heldThisRun;
 
   /**
-   * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 업체가 설정 오류({@code HELD})로 답하면 같은 오류로 업체를 거듭 부르지
-   * 않게 이번 판을 멈춘다(남은 줄은 가져가지 않아 {@code PENDING} 그대로). 다음 판에 한 줄로 다시 확인한다.
+   * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 전체 신규 문자 보류 중이면({@link SmsSendHold}) 줄마다 꺼내기 전에
+   * 보고 멈춘다: 줄은 대기 그대로 남고 시도 수도 늘지 않는다. 이미 업체에 넘긴 줄의 전달 결과 조회는 이 작업자가 아니라 계속 돈다. 업체가 설정 오류({@code
+   * HELD})로 답하면 전체 보류를 시작하고 이번 판도 멈춘다(저장이 실패하면 이 앱만 저장될 때까지 보류로 봄, {@link JpaSmsSendHold}).
    */
   public int runOnce() {
     int processed = 0;
     heldThisRun = false;
-    while (processed < batchSize && !heldThisRun) {
+    while (processed < batchSize && !heldThisRun && !sendHold.isHeld()) {
       UUID outboxId = claim();
       if (outboxId == null) {
         break;
@@ -333,6 +414,18 @@ public class OutboxWorker {
       giveBack(outboxId, taken);
     }
     finish(outboxId, notice.get().getId(), result);
+    if (result.outcome() == SmsSendResult.Outcome.HELD) {
+      startHold(outboxId);
+    }
+  }
+
+  /** 설정 오류면 전체 보류를 시작한다. 실패해도 줄은 이미 대기로 남았고 이번 판은 멈추므로 다음 판에 다시 시도된다. */
+  private void startHold(UUID outboxId) {
+    try {
+      sendHold.startForProviderConfig();
+    } catch (RuntimeException e) {
+      log.error("설정 오류인데 전체 문자 보류를 시작하지 못함: outbox={}, error={}", outboxId, e.getClass().getName());
+    }
   }
 
   /** 요청이 나가지 않은 것이 확실한 시도의 한도를 되돌린다. 실패해도 이 줄의 다시 시도는 막지 않는다(더 센 쪽으로 남음). */
@@ -552,7 +645,7 @@ public class OutboxWorker {
         }
         case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
-          if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
+          if (next.isAfter(giveUpDeadline(row, notice, now))) {
             if (noticeId == null) {
               UUID savedNoticeId =
                   row.noticeId().orElseThrow(() -> new IllegalStateException("문자 작업에 통지 ID가 없어요"));
@@ -582,6 +675,21 @@ public class OutboxWorker {
    * 며칠 미룬 문자가 처음 보내는 날 한 번 닿지 못했다고 바로 최종 실패(→ 다시 보내기·혼자 진행, 03 1-1)가 되지 않게. 미룬 시간은 업체 장애가 아니다. 다시
    * 시도하던 줄의 미루기는 기준을 옮기지 않는다({@link #hold}).
    */
+  /**
+   * 포기 기한: 기준 시각 + 업체 장애 기한 + 그 사이 전체 문자 보류로 꺼내지 않은 시간. 보류 기록을 읽지 못하면 이번에는 포기하지 않는다(모르는 채로 최종 실패를
+   * 만들지 않음, 다음 시도에서 다시 본다).
+   */
+  private Instant giveUpDeadline(Outbox row, Notice known, Instant now) {
+    Instant base = giveUpBase(row, known);
+    try {
+      return base.plus(giveUpAfter).plus(sendHold.heldBetween(base, now));
+    } catch (RuntimeException e) {
+      log.warn(
+          "문자 보류 기간을 읽지 못해 이번에는 포기하지 않음: outbox={}, error={}", row.getId(), e.getClass().getName());
+      return Instant.MAX;
+    }
+  }
+
   private Instant giveUpBase(Outbox row, Notice known) {
     // 미룬 적이 있을 때만 scheduled_for를 본다: 넣을 때 scheduled_for = 통지를 만든 시각이라, 그보다 뒤여야 미룬 끝이다
     Notice target =

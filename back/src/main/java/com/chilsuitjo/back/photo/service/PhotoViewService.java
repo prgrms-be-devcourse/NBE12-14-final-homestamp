@@ -38,9 +38,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 사진 읽기 → 한 호실인지 → 호실 회원인지(require) → 공개 상태 읽기 → 보이는지(PhotoSight) → 지운 사진은 흔적, 나머지는 서명
  * </pre>
  *
- * <p>볼 수 없는 사진(없는 ID, 다른 호실, 공유를 그만둔 뒤 상대가 올린 사진, 상대의 작성 중 점검 사진 #295)이 한 장이라도 섞이면 요청 전체를 {@code
- * NOT_FOUND}로 거절한다. 없는 사진과 숨긴 사진이 같은 답이라 있는지 드러나지 않는다(ROOM-2a). 내려받기 묶음(#274)은 이보다 좁게 골라 이 거절에 걸리지
- * 않는다(#246).
+ * <p>볼 수 없는 사진(없는 ID, 다른 호실, 기준 시각({@code RoomAccess.counterpartCutoff}) 뒤 상대가 올린 사진, 상대의 작성 중 점검
+ * 사진 #295)이 한 장이라도 섞이면 요청 전체를 {@code NOT_FOUND}로 거절한다. 없는 사진과 숨긴 사진이 같은 답이라 있는지 드러나지 않는다(ROOM-2a).
+ * 내려받기 묶음(#274)은 이보다 좁게 골라 이 거절에 걸리지 않는다(#246).
  */
 @Service
 public class PhotoViewService {
@@ -100,7 +100,7 @@ public class PhotoViewService {
           photo.getUploadedBySide(),
           state.getReleasedAt(),
           viewer.side(),
-          viewer.sharingStoppedAt())) {
+          viewer.counterpartCutoff())) {
         throw new BusinessException(ErrorCode.NOT_FOUND);
       }
     }
