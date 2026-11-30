@@ -33,10 +33,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /**
  * 사진 창구 가짜(이슈 110). 업로드 표를 검사하지 않고 메모리에 사진 카드만 만든다.
  *
- * <p>트랜잭션 안에서 붙인 사진은 롤백 때 메모리에서도 지운다. 실제 구현(검사·S3 복사·주소, #112)이 들어오면 이 클래스를 지운다. 다른 도메인은 {@link
- * PhotoService}만 쓰므로 바뀌지 않는다.
+ * <p>트랜잭션 안에서 붙인 사진은 롤백 때 메모리에서도 지운다. 다른 도메인은 {@link PhotoService}만 쓰므로 어느 구현이 떠도 바뀌지 않는다.
  *
  * <p>{@code photo.service}가 없거나 {@code fake}일 때만 뜬다. {@code jpa}면 {@link JpaPhotoService}가 대신 뜬다.
+ * 사진 버킷 없이 띄우는 local·test의 기본 구현으로 남는다. prod는 {@code application.yml} prod 구역의 {@code
+ * photo.service: jpa}와 기동 검사({@code PhotoServiceGuard}, #681)가 실제 구현만 받는다. 붙인 사진이 메모리에만 있어 앱을 다시
+ * 띄우면 사라지기 때문이다.
  */
 @Service
 @ConditionalOnProperty(name = "photo.service", havingValue = "fake", matchIfMissing = true)
