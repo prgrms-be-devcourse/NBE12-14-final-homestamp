@@ -225,6 +225,12 @@ public class FakeWaitService implements WaitService, WaitQuery {
     return !blocked.contains(Key.opening(roomRecordId, kind));
   }
 
+  /** 운영은 자리를 읽어 판단한다({@code RequestReach}). 가짜는 {@link #blockOpening}으로 막은 종류만 묻지 않는다. */
+  @Override
+  public boolean canAsk(UUID roomRecordId, RequestKind kind, PartySide requestedBySide) {
+    return canOpen(roomRecordId, kind);
+  }
+
   @Override
   public SoloCheck canGoSolo(SoloQuery query) {
     Key key = Key.of(query.target(), query.kind(), query.requestedBySide());
