@@ -144,6 +144,18 @@ public class ProposalStateStore implements StateStore<ProposalState> {
   }
 
   /**
+   * 안건의 지금 head(기준 금액 포함)와 기다리는 안. 잠그지 않고 읽기만 한다. 화면의 버튼을 실제 요청과 같은 상태로 계산할 때 쓴다({@code
+   * ProposalService.availableActions}).
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   */
+  public ProposalState readCurrent(UUID roomRecordId, AgendaRef agenda) {
+    AgendaState head = headOf(agenda.kind()).load(roomRecordId, agenda.targetId());
+    return new ProposalState(head, waiting(head));
+  }
+
+  /**
    * 바탕 금액이 바뀔 때({@code ProposalService.rebase}) 볼 안건 상태. head·기다리는 안에 더해 합의한 안의 요약({@link
    * ProposalState#agreed()})을 채운다. 원인 행동이 호실을 잠근 트랜잭션 안에서 불린다.
    *

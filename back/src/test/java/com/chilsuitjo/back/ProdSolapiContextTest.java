@@ -31,8 +31,11 @@ import org.springframework.test.context.ActiveProfiles;
  * 않는다.
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
+// 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
 @SpringBootTest(
     properties = {
+      "app.photo-erase.worker.enabled=true",
+      "app.photo-erase.worker.interval-ms=86400000",
       "app.outbox.worker.enabled=false",
       // prod 솔라피는 결과 조회가 켜져야 시작한다(#653). 시험 안에서 조회가 돌지 않게 첫 실행을 한 시간 뒤로 둔다
       "app.delivery.poller.enabled=true",
