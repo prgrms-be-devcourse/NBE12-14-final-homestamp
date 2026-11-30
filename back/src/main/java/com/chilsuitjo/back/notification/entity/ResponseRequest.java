@@ -328,6 +328,27 @@ public class ResponseRequest {
     soloReason = null;
   }
 
+  /**
+   * 미확인 기한이 지나 미확인이 된다(K-11, 03 1-1 "미확인"). 재통지가 닿아 미확인 기한이 생긴 기다림만이고({@link #renotifyReached}), 그
+   * 기한이 {@code at}을 지났어야 한다. 기한 칸은 그대로 둔다(작업자는 {@code WAITING}만 보므로 다시 걸리지 않음). 늦은 답은 지금처럼 {@link
+   * #answer}가 받는다.
+   *
+   * @param reason 혼자 진행 이유. 연결된 상대면 {@code UNCONFIRMED}, 연결 전(초대만 한) 상대면 {@code NOT_CONNECTED}(03
+   *     1-4 "답하지 않은 사람처럼 보이지 않게")
+   */
+  public void markUnconfirmed(SoloReason reason, Instant at) {
+    Objects.requireNonNull(reason, "reason");
+    Objects.requireNonNull(at, "at");
+    if (status != RequestStatus.WAITING
+        || !isWaitStarted()
+        || unconfirmedDueAt == null
+        || unconfirmedDueAt.isAfter(at)) {
+      throw new IllegalStateException("미확인 기한이 지난 기다림만 미확인이 돼요");
+    }
+    status = RequestStatus.UNCONFIRMED;
+    soloReason = reason;
+  }
+
   /** 기한이 이미 정해졌나(재통지·미확인 중 하나라도). */
   public boolean hasDeadline() {
     return renotifyDueAt != null || unconfirmedDueAt != null;

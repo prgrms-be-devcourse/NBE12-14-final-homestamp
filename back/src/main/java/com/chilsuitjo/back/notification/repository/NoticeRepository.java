@@ -179,4 +179,21 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       @Param("requestId") UUID requestId,
       @Param("createdAt") Instant createdAt,
       @Param("id") UUID id);
+
+  /**
+   * 이 요청에 마지막으로 만든 문자 통지(보내기 전 취소 제외, 요청·재통지·초대). 보낸 측 한 줄과 같은 "마지막으로 만든 것"이다. 다시 보낸 통지가 최종
+   * 실패했는지(03 1-1 ⑤)를 볼 때 쓴다.
+   */
+  @Query(
+      """
+      SELECT n FROM Notice n
+      WHERE n.responseRequestId = :requestId AND n.channel = com.chilsuitjo.back.notification.rule.NoticeChannel.SMS
+        AND n.kind IN (com.chilsuitjo.back.notification.rule.NoticeKind.REQUEST,
+                       com.chilsuitjo.back.notification.rule.NoticeKind.RENOTIFY,
+                       com.chilsuitjo.back.notification.rule.NoticeKind.INVITE)
+        AND n.status <> com.chilsuitjo.back.notification.rule.NoticeStatus.CANCELLED
+      ORDER BY n.createdAt DESC, n.id DESC
+      LIMIT 1
+      """)
+  Optional<Notice> findLastSms(@Param("requestId") UUID requestId);
 }

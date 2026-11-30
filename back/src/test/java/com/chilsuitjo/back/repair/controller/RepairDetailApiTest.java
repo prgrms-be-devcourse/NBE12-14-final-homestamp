@@ -181,7 +181,8 @@ class RepairDetailApiTest {
   @Test
   void 탈퇴_뒤_남은_사람이_행동해도_상세가_열린다() throws Exception {
     // #294 리뷰 1: 줄어든 이력([등록, 종료 요청]) 위에 남은 사람의 행동을 다시 쌓으면 시작 전에서 종료 요청이라 INVALID_STATE가 나
-    // 상세가 열리지 않던 경우. 리뷰 예시의 혼자 종료는 상대 탈퇴로는 아직 열리지 않아(SoloRule) 종료 요청으로 본다
+    // 상세가 열리지 않던 경우. 리뷰 예시는 혼자 종료였고, 여기서는 같은 경우를 종료 요청으로 본다. 답할 상대가 탈퇴했으니 요청한 세입자에게는
+    // 혼자 종료가 보인다(#551, 혼자 종료 자체는 RepairCloseAloneApiTest)
     UUID caseId = register();
     stopSharing(PartySide.TENANT, caseCreatedAt(caseId));
     act(caseId, landlord, "start").andExpect(status().isOk());
@@ -191,7 +192,8 @@ class RepairDetailApiTest {
     detail(caseId, tenant)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CLOSE_WAIT"))
-        .andExpect(jsonPath("$.closeRequestedBy").value("TENANT"));
+        .andExpect(jsonPath("$.closeRequestedBy").value("TENANT"))
+        .andExpect(jsonPath("$.availableActions", hasItem("close-alone")));
   }
 
   @Test
