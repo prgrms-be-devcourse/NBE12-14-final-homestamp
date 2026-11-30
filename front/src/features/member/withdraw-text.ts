@@ -28,9 +28,9 @@ export function withdrawPreviewLines(p: WithdrawPreview): string[] {
       `함께 쓴 기록이 남는 호실 ${p.sharedRooms}개 · 상대 ${p.counterparts}명`,
     )
   if (p.soloRooms > 0)
-    lines.push(`혼자 쓴 기록이라 바로 지워지는 호실 ${p.soloRooms}개`)
+    lines.push(`혼자 쓴 기록이라 바로 숨겨지는 호실 ${p.soloRooms}개`)
   if (p.deletedOnBothWithdrawn > 0)
-    lines.push(`상대도 탈퇴해 바로 지워지는 호실 ${p.deletedOnBothWithdrawn}개`)
+    lines.push(`상대도 탈퇴해 바로 숨겨지는 호실 ${p.deletedOnBothWithdrawn}개`)
   if (p.openRepairs > 0) lines.push(`진행 중인 수리 ${p.openRepairs}건`)
   return lines
 }

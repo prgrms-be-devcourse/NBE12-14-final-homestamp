@@ -52,7 +52,7 @@ test("KEEP-4e: 함께 쓴 호실·상대 수, 혼자 쓴 호실, 진행 중인 �
   await within(section()).findByRole("list", { name: "탈퇴하면 바뀌는 것" })
   expect([...impact()].map((li) => li.textContent)).toEqual([
     "함께 쓴 기록이 남는 호실 2개 · 상대 2명",
-    "혼자 쓴 기록이라 바로 지워지는 호실 1개",
+    "혼자 쓴 기록이라 바로 숨겨지는 호실 1개",
     "진행 중인 수리 3건",
   ])
   // 06 S-18·03 6-4 문구
@@ -62,7 +62,7 @@ test("KEEP-4e: 함께 쓴 호실·상대 수, 혼자 쓴 호실, 진행 중인 �
 
 test("0인 칸은 숨기고, 상대도 탈퇴한 호실은 있을 때만 보여 준다", () => {
   expect(withdrawPreviewLines(preview({ soloRooms: 2 }))).toEqual([
-    "혼자 쓴 기록이라 바로 지워지는 호실 2개",
+    "혼자 쓴 기록이라 바로 숨겨지는 호실 2개",
   ])
   expect(
     withdrawPreviewLines(
@@ -70,7 +70,7 @@ test("0인 칸은 숨기고, 상대도 탈퇴한 호실은 있을 때만 보여 
     ),
   ).toEqual([
     "함께 쓴 기록이 남는 호실 1개 · 상대 1명",
-    "상대도 탈퇴해 바로 지워지는 호실 1개",
+    "상대도 탈퇴해 바로 숨겨지는 호실 1개",
   ])
   expect(withdrawPreviewLines(preview())).toEqual([])
 })
@@ -109,7 +109,7 @@ test("안내를 못 불러오면 알리고 다시 불러올 수 있다", async (
   )
   expect(
     await within(section()).findByText(
-      "혼자 쓴 기록이라 바로 지워지는 호실 1개",
+      "혼자 쓴 기록이라 바로 숨겨지는 호실 1개",
     ),
   ).toBeTruthy()
   expect(load).toHaveBeenCalledTimes(2)
