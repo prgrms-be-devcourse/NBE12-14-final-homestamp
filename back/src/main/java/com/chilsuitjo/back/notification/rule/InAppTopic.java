@@ -47,7 +47,14 @@ public enum InAppTopic {
    * 보낸 사람 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘다(03 K "한도", 06 NOTI-9b "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요").
    * 그 회원에게 가는 계정 알림이고 하루에 한 번이다. 어느 호실·누구에게 가는 문자인지는 담지 않는다(V27).
    */
-  SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false);
+  SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false),
+
+  /**
+   * 함께 쓰던 상대가 탈퇴했다(03 6-4 "상대가 탈퇴한 뒤 남은 사람", 06 KEEP-4b). 그 호실에 연결된 남은 회원에게 가는 호실 알림이고 대상 기록은 없다.
+   * 닫힌 요청 건수·이름은 담지 않는다(#116, #370 Q11). 탈퇴 저장과 같은 트랜잭션에 저장한다({@code CounterpartWithdrawalNotices},
+   * V28).
+   */
+  COUNTERPART_WITHDRAWN(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;
