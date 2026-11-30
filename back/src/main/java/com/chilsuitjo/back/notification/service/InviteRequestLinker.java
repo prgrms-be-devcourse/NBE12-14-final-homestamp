@@ -215,6 +215,9 @@ public class InviteRequestLinker {
   private UUID requestToNotify(
       UUID roomRecordId, RequestKind kind, RequestTarget target, PartySide baseSide) {
     RequestHandle handle = waits.open(new OpenRequestCommand(roomRecordId, kind, target, baseSide));
+    if (!handle.opened()) {
+      return null; // 받을 사람이 없어 요청을 만들지 않음(초대 중에는 생기지 않지만 계약상 가능)
+    }
     if (handle.created()) {
       // 통지는 (요청, 호실) 복합 외래 키로 요청을 가리키고 연관 관계가 없다. 엔티티 종류별로 삽입을 모으는 경우에도 요청이 먼저 들어가게 내보낸다
       requests.flush();

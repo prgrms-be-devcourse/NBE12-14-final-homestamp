@@ -11,6 +11,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -83,6 +85,24 @@ public class Outbox {
     Objects.requireNonNull(noticeId, "noticeId");
     return new Outbox(
         OutboxKind.SMS, "sms:" + noticeId, "{\"noticeId\":\"" + noticeId + "\"}", sendAt, now);
+  }
+
+  /**
+   * 지운 사진의 파일 한 쌍을 S3에서 지울 줄(06 PHO-5b, 불변식 16). 사진 지우기 행동과 같은 트랜잭션에 저장한다. 같은 사진은 한 줄이다({@code
+   * dedupe_key = s3-delete:<원본 키>}). payload에는 지울 두 키만 둔다.
+   */
+  public static Outbox s3Delete(String originalKey, String thumbKey, Instant now) {
+    Objects.requireNonNull(originalKey, "originalKey");
+    Objects.requireNonNull(thumbKey, "thumbKey");
+    Map<String, String> payload = new LinkedHashMap<>();
+    payload.put("originalKey", originalKey);
+    payload.put("thumbKey", thumbKey);
+    return new Outbox(
+        OutboxKind.S3_DELETE,
+        "s3-delete:" + originalKey,
+        JSON.writeValueAsString(payload),
+        now,
+        now);
   }
 
   /** 문자 줄이 가리키는 통지. */
