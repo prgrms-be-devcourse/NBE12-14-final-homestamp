@@ -16,6 +16,7 @@ import {
   WITHDRAW_PASSWORD_REQUIRED,
   withdrawPreviewLines,
 } from "@/features/member/withdraw-text"
+import { passwordCheckLimitedMessage } from "@/features/member/password-check-text"
 
 type Preview =
   | { state: "loading" }
@@ -102,7 +103,8 @@ export function WithdrawSection({
         setFieldError(WITHDRAW_PASSWORD_MISMATCH)
         focusNext.current = "password"
       } else {
-        setError(errorMessage(e))
+        // 오늘 비밀번호 확인 한도를 다 썼으면(비밀번호 바꾸기와 합산, #269) 언제 다시 되는지 알려요
+        setError(passwordCheckLimitedMessage(e) ?? errorMessage(e))
         focusNext.current = "start"
       }
     } finally {

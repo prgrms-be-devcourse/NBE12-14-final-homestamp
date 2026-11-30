@@ -37,7 +37,8 @@ public class PasswordController {
    * 비밀번호를 바꾸고 지금 기기를 뺀 다른 기기를 로그아웃시킨다. 지금 기기는 요청한 액세스 토큰의 묶음이다(로그아웃과 같은 방법).
    *
    * <p>{@code PASSWORD_MISMATCH}(400), {@code VALIDATION_FAILED}(400), {@code LOGIN_REQUIRED}(401,
-   * 헤더가 없거나 묶음을 읽을 수 없는 토큰도), {@code VERSION_CONFLICT}(409)
+   * 헤더가 없거나 묶음을 읽을 수 없는 토큰도), {@code VERSION_CONFLICT}(409), {@code RATE_LIMITED}(429 + {@code
+   * Retry-After}, 현재 비밀번호 확인이 오늘 {@code password.check.daily.member}번을 넘음. 탈퇴와 합산, #269)
    */
   @PostMapping("/api/me/password")
   @ResponseStatus(HttpStatus.NO_CONTENT)
