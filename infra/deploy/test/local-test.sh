@@ -138,9 +138,10 @@ if [[ \$1 == stop ]]; then for a in "\$@"; do after "$W/flags/stop-fail-\$a" && 
 if [[ \$1 == container && \$2 == inspect && "\$*" == *'{{.State.Running}}'* ]]; then
   for a in "\$@"; do after "$W/flags/inspect-fail-\$a" && { echo "mock: inspect 실패" >&2; exit 1; }; done
 fi
-# always-: 점검 기록과 상관없이 늘 실패
+# always-: 점검 기록과 상관없이 늘 실패. nomaint-: 점검 기록이 없을 때만(점검을 끝낸 뒤의 재확인) 실패
 if [[ \$1 == container && \$2 == inspect && "\$*" == *'{{.State.Running}}'* ]]; then
   for a in "\$@"; do [[ -e "$W/flags/inspect-fail-always-\$a" ]] && { echo "mock: inspect 실패" >&2; exit 1; }; done
+  for a in "\$@"; do [[ -e "$W/flags/inspect-fail-nomaint-\$a" && ! -e $W/state/maintenance.json ]] && { echo "mock: inspect 실패" >&2; exit 1; }; done
 fi
 exec /usr/local/bin/docker "\$@"
 EOF
@@ -505,6 +506,20 @@ expect "upstream = 실패했던 슬롯 blue, nginx 경유 v3" "$(active) $(edge_
 expect "점검 기록 지움" "$([ -e "$W/state/maintenance.json" ] && echo yes || echo no)" no
 expect "이전 판 green은 멈춘 채 같은 컨테이너(손 되돌리기용)" "$(state green) $(docker container inspect -f '{{.Id}}' $T-app-green)" "exited $green_id"
 check_last "기록: 점검에서 성공" '"result":"success","exit_code":0,"failed_step":null,"prev_slot":"maintenance","prev_running":false,"active_slot":"blue","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":false}'
+
+echo "== 17c2. 점검을 끝낸 뒤 이전 판 앱이 멈춘 것을 다시 확인하지 못하면 17(새 판은 정상)"
+expect "unsafe + 404 이미지 → 점검(18)" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 18
+# 시작할 때 확인은 지나고(점검 기록 있음) 점검 기록을 지운 뒤의 재확인만 실패: 그 사이 누가 이전 판을 다시 띄운 경우 흉내
+touch "$W/flags/inspect-fail-nomaint-$T-app-blue"
+expect "고친 이미지(v3) → 17" "$(ROLLBACK=unsafe deploy "$IMG_v3")" 17
+rm -f "$W/flags/inspect-fail-nomaint-$T-app-blue"
+if grep -q "새 판(green)으로 바꿔 점검을 끝냈지만 이전 판 앱($T-app-blue)이 멈춘 것을 확인하지 못했습니다" "$(lastout)"; then ok "출력: 점검을 끝냈고 이전 판 이름"; else bad "출력: 재확인 실패 안내 ($(tail -3 "$(lastout)"))"; fi
+expect "17 뒤: upstream 새 판 green v3, 점검 기록 지움" "$(active) $(edge_version) $([ -e "$W/state/maintenance.json" ] && echo yes || echo no)" "127.0.0.1:18082 v3 no"
+# 다음 절의 시작 상태(blue v3 실행·활성, green 멈춤)로 손으로 돌림(같은 이미지 재배포는 바꾸지 않음)
+docker start $T-app-blue >/dev/null && wait_up 18081
+runner bash "$W/bin/switch" 127.0.0.1:18081 >/dev/null 2>&1
+docker stop -t 5 $T-app-green >/dev/null
+expect "기준 복구: blue v3 활성" "$(active) $(state blue) $(cimage blue) $(state green)" "127.0.0.1:18081 running $IMG_v3 exited"
 
 echo "== 17d. 점검 주소인데 점검 기록이 없으면 추측하지 않음(4)"
 runner bash "$W/bin/switch" 127.0.0.1:18089 >/dev/null 2>&1
