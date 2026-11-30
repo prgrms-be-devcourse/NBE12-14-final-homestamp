@@ -5,6 +5,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -48,6 +49,9 @@ public interface ResponseRequestLookup {
 
   /** 호실에서 이 측이 보낸 열린 요청(WAITING·UNCONFIRMED) 전부. 다른 호실의 요청은 들어가지 않는다(만든 순서). */
   List<ResponseRequest> findOpenRequestedBy(UUID roomRecordId, PartySide requestedBySide);
+
+  /** 여러 호실의 열린 요청(WAITING·UNCONFIRMED) 전부를 한 번에(요청한 측 무관, 만든 순서, 같으면 ID). 빈 목록이면 읽지 않는다. */
+  List<ResponseRequest> findOpenIn(Collection<UUID> roomRecordIds);
 
   /** 호실에서 이 측이 보낸 요청 전부(상태 무관). 다른 호실의 요청은 들어가지 않는다(만든 순서, 같으면 ID). */
   List<ResponseRequest> findRequestedBy(UUID roomRecordId, PartySide requestedBySide);
