@@ -50,6 +50,20 @@ public class PaymentReader {
   private final ActionReader actions;
   private final PhotoService photos;
 
+  /** 수리 건 돈 요약. {@code totals}는 부담안 복원용 지불 ACK 지점이다. */
+  public record RepairCaseMoney(
+      List<PaymentDetail> payments,
+      long confirmedTotal,
+      long pendingTotal,
+      List<ConfirmedTotal> totals,
+      List<String> availableActions) {
+    public RepairCaseMoney {
+      payments = List.copyOf(payments);
+      totals = List.copyOf(totals);
+      availableActions = List.copyOf(availableActions);
+    }
+  }
+
   /** 이 수리 건의 지불 ID 모두(기록 순서). 확인 전·이견도 넣는다. 다른 호실의 수리 건이면 비어 있다. */
   public List<UUID> idsByRepairCase(UUID roomRecordId, UUID repairCaseId) {
     return payments.findIds(roomRecordId, repairCaseId);
@@ -99,6 +113,33 @@ public class PaymentReader {
               gate));
     }
     return List.copyOf(result);
+  }
+
+  /** 지불 목록·합계·기록 버튼을 한 번에 읽는다. {@code limited}면 보는 범위의 ACK만 기준 합계에 넣는다. */
+  @Transactional(readOnly = true, propagation = Propagation.MANDATORY)
+  public RepairCaseMoney moneyForRepairCase(
+      UUID repairCaseId,
+      RoomAccess viewer,
+      RoomGate gate,
+      boolean limited,
+      BiPredicate<PartySide, Instant> sees) {
+    UUID roomRecordId = viewer.roomRecordId();
+    List<PaymentDetail> details = forRepairCase(repairCaseId, viewer, gate, sees);
+    List<ConfirmedTotal> totals =
+        limited ? confirmedTotalsAsSeen(roomRecordId, repairCaseId, sees) : List.of();
+    long confirmedTotal =
+        limited
+            ? totals.isEmpty() ? 0 : totals.getLast().total()
+            : payments.sumConfirmed(roomRecordId, repairCaseId);
+    long pendingTotal =
+        details.stream()
+            .filter(detail -> detail.response() == PaymentResponse.PENDING)
+            .filter(detail -> detail.payeeKind() != PayeeKind.COUNTERPART)
+            .map(PaymentDetail::amount)
+            .reduce(0L, Math::addExact);
+    List<String> availableActions =
+        gate.rejection(ActionType.RECORD_PAYMENT).isEmpty() ? List.of("payments") : List.of();
+    return new RepairCaseMoney(details, confirmedTotal, pendingTotal, totals, availableActions);
   }
 
   /** 한 지불 ACK 직후의 수리비 기준 합계. 서버의 상태 복원에만 쓴다. */

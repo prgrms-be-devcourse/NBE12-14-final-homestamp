@@ -27,11 +27,7 @@ import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.WaitQuery;
-import com.chilsuitjo.back.payment.dto.PaymentDetail;
-import com.chilsuitjo.back.payment.rule.PayeeKind;
-import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.payment.service.PaymentReader;
-import com.chilsuitjo.back.payment.service.PaymentService;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
@@ -133,7 +129,6 @@ public class RepairQueryService {
   private final SituationTransitions situationRules;
   private final CorrectionReader correctionReader;
   private final PaymentReader paymentReader;
-  private final PaymentService paymentService;
   private final ProposalService proposalService;
   private final WaitQuery waits;
   private final Clock clock;
@@ -338,29 +333,9 @@ public class RepairQueryService {
   /** 지불과 부담안은 같은 범위로 읽고, 합계에는 그 범위의 지불만 더한다(03 3-1). */
   private RepairCaseDetail.Money moneyOf(
       UUID repairCaseId, RoomGate gate, RoomAccess viewer, RepairSight sight) {
-    UUID roomRecordId = gate.roomRecordId();
-    List<PaymentDetail> payments =
-        paymentReader.forRepairCase(repairCaseId, viewer, gate, sight::sees);
-
     boolean limited = sight.asOf() != null || sight.departed() != null;
-    List<PaymentReader.ConfirmedTotal> totals =
-        limited
-            ? paymentReader.confirmedTotalsAsSeen(roomRecordId, repairCaseId, sight::sees)
-            : List.of();
-
-    long confirmedTotal;
-    if (limited) {
-      confirmedTotal = totals.isEmpty() ? 0 : totals.getLast().total();
-    } else {
-      confirmedTotal = paymentService.confirmedTotal(roomRecordId, repairCaseId);
-    }
-
-    long pendingTotal =
-        payments.stream()
-            .filter(payment -> payment.response() == PaymentResponse.PENDING)
-            .filter(payment -> payment.payeeKind() != PayeeKind.COUNTERPART)
-            .map(PaymentDetail::amount)
-            .reduce(0L, Math::addExact);
+    PaymentReader.RepairCaseMoney money =
+        paymentReader.moneyForRepairCase(repairCaseId, viewer, gate, limited, sight::sees);
 
     RepairBurdenDetail burden =
         proposalService.repairBurdenDetail(
@@ -368,24 +343,21 @@ public class RepairQueryService {
             gate,
             sight.asOf(),
             sight::sees,
-            totals.stream()
+            money.totals().stream()
                 .map(total -> new ProposalService.ConfirmedTotal(total.roomSeq(), total.total()))
                 .toList());
 
     MoneyStatus status =
         RepairAgendaHeadStore.toMoneyStatus(burden.status()).forDisplay(gate.settled());
 
-    List<String> actions = new ArrayList<>();
-    if (gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
-      actions.add("payments");
-    }
+    List<String> actions = new ArrayList<>(money.availableActions());
     actions.addAll(burden.availableActions());
 
     return new RepairCaseDetail.Money(
         status,
-        payments,
-        confirmedTotal,
-        pendingTotal,
+        money.payments(),
+        money.confirmedTotal(),
+        money.pendingTotal(),
         burden.waiting(),
         burden.agreed(),
         burden.previousAgreed(),
