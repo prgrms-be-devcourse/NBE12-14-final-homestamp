@@ -24,7 +24,8 @@ public interface AgendaHeadStore {
   AgendaKind kind();
 
   /**
-   * 지금 head. 호실을 잠근 뒤에 불리므로 읽은 값은 최신이다(09 3-1 "계약"). 다른 호실의 대상이면 {@code NOT_FOUND}.
+   * 현재 head. 상태를 바꾸는 경로는 호실을 잠근 뒤 부르고, 읽기 전용 조회는 잠금 없이 읽기 트랜잭션에서 부른다. 다른 호실의 대상이면 {@code
+   * NOT_FOUND}.
    *
    * @param roomRecordId 안건이 속한 호실 기록 ID
    * @param targetId 안건 대상 ID(수리 건·정산 항목·정산)

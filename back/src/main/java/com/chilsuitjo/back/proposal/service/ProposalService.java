@@ -96,8 +96,7 @@ public interface ProposalService {
    * 기다리는 안에 상대 측이 동의한다({@code AGREE}, 06 MONEY-3). {@code POST /api/proposals/{id}/agree}를 {@code
    * ProposalController}가 받아 부른다. 트랜잭션·측·재요청은 {@link #propose}와 같다.
    *
-   * <p><b>아직 계약과 다르다</b>: 돌려주는 {@link ProposalResult#agenda()}는 {@code null}이다. 처리 뒤 안건(합의·이력)은 화면이
-   * 수리 건 상세를 다시 불러와 본다. 안건 조립은 상세 조회의 돈 칸을 만들 때 채운다.
+   * <p>돌려주는 {@link ProposalResult#agenda()}는 {@code null}이다. 처리 뒤 안건 상태는 화면이 수리 건 상세를 다시 불러와 확인한다.
    *
    * @param proposalId 동의할 제안 ID
    * @param memberId 동의하는 회원 ID
