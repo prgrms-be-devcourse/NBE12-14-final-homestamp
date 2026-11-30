@@ -137,7 +137,7 @@ public class PaymentStateStore {
   }
 
   /** 판의 내용 지문 재료. 칸 순서도 형식의 일부라 바꾸면 옛 지문과 달라진다(05 2-3). 기록한 측은 행동 기록에 있어 넣지 않는다. */
-  static DigestInput digest(PaymentVersion version) {
+  public static DigestInput digest(PaymentVersion version) {
     return new DigestInput(
         CONTENT_KIND,
         version.getId(),
@@ -206,6 +206,22 @@ public class PaymentStateStore {
         RequestKind.AMOUNT_CONFIRM,
         RequestTarget.of(TargetKind.PAYMENT, paymentId),
         side);
+  }
+
+  /** 고친 내용을 확인한 뒤, 금액 자체는 아직 확인되지 않은 새 판에 다시 묻는다. */
+  public void restartAmountConfirm(Payment payment, PartySide recordedBy) {
+    if (canAskAmount(payment.getRoomRecordId(), recordedBy)) {
+      waits.restart(amountCommand(payment.getRoomRecordId(), payment.getId(), recordedBy));
+    }
+  }
+
+  public List<PhotoDigest> attachCorrectionEvidence(
+      ActionCommand command, Payment payment, UUID correctionId, List<String> uploadTickets) {
+    return attach(
+        command,
+        payment.getRepairCaseId(),
+        new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, correctionId),
+        uploadTickets);
   }
 
   private Payment row(ActionCommand command) {

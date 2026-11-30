@@ -18,6 +18,7 @@ import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
+import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
@@ -90,7 +91,7 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.payments[0].confirmStrength").value("BOTH"))
         .andExpect(jsonPath("$.money.payments[0].responseReason").value(nullValue()))
         .andExpect(jsonPath("$.money.payments[0].respondedAt").value(notNullValue()))
-        .andExpect(jsonPath("$.money.payments[0].availableActions", empty()))
+        .andExpect(jsonPath("$.money.payments[0].availableActions", contains("corrections")))
         .andExpect(jsonPath("$.money.payments[1].id").value(pending.toString()))
         .andExpect(jsonPath("$.money.payments[1].amount").value(10_000))
         .andExpect(jsonPath("$.money.payments[1].response").value("PENDING"))
@@ -115,9 +116,83 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.availableActions", contains("payments")));
 
     detail(f.landlord)
-        .andExpect(jsonPath("$.money.payments[1].availableActions", empty()))
+        .andExpect(jsonPath("$.money.payments[1].availableActions", contains("corrections")))
         .andExpect(jsonPath("$.money.waiting.availableActions", contains("withdraw")))
         .andExpect(jsonPath("$.money.availableActions", contains("payments", "proposals")));
+  }
+
+  @Test
+  void 고친_내용을_모두_확인하면_부담_합의가_풀리고_공유_중단_뒤에도_상세와_목록이_같다() throws Exception {
+    repair = registered();
+    UUID payment = payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
+    UUID agreed = proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    String requested =
+        mvc.perform(
+                post("/api/corrections")
+                    .with(loginAs(f.tenant))
+                    .header("Idempotency-Key", "correct-payment")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """
+                        {"targetKind":"PAYMENT","targetId":"%s","reason":"영수증과 맞췄어요",
+                         "changes":[{"field":"amount","newValue":92000},
+                                    {"field":"paidOn","newValue":"2026-11-28"}]}
+                        """
+                            .formatted(payment)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result").value("REQUESTED"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String amountId = JsonPath.read(requested, "$.correctionIds[0]");
+    String dateId = JsonPath.read(requested, "$.correctionIds[1]");
+    mvc.perform(
+            post("/api/corrections/accept-all")
+                .with(loginAs(f.landlord))
+                .header("Idempotency-Key", "accept-payment-corrections")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"targetKind":"PAYMENT","targetId":"%s","seenVersionNo":1,
+                     "correctionIds":["%s","%s"]}
+                    """
+                        .formatted(payment, amountId, dateId)))
+        .andExpect(status().isOk());
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.confirmedTotal").value(92_000))
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.previousAgreed.proposalId").value(agreed.toString()));
+
+    stopSharing(PartySide.TENANT);
+    detail(f.tenant)
+        .andExpect(jsonPath("$.asOf").value(notNullValue()))
+        .andExpect(jsonPath("$.money.payments[0].versionNo").value(3))
+        .andExpect(jsonPath("$.money.payments[0].paidOn").value("2026-11-28"))
+        .andExpect(jsonPath("$.money.payments[0].amount").value(92_000))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(92_000))
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"));
+    // 이 테스트에서 등록한 건의 줄만 요청한다. fixture의 기본 수리 건은 등록 행동 없이 만든 행이다.
+    mvc.perform(
+            get("/api/rooms/{id}/repair-cases", f.room).param("size", "1").with(loginAs(f.tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].id").value(repair.toString()))
+        .andExpect(jsonPath("$.items[0].money.status").value("UNDECIDED"));
+
+    jdbc.update(
+        """
+        UPDATE state.party SET sharing_stopped_at = (
+            SELECT created_at - interval '1 microsecond' FROM record.action
+            WHERE room_record_id = ? AND idempotency_key = 'accept-payment-corrections'
+        ) WHERE room_record_id = ? AND side = 'TENANT'
+        """,
+        f.room,
+        f.room);
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.payments[0].versionNo").value(1))
+        .andExpect(jsonPath("$.money.payments[0].amount").value(82_000))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(82_000))
+        .andExpect(jsonPath("$.money.status").value("AGREED"));
   }
 
   @Test

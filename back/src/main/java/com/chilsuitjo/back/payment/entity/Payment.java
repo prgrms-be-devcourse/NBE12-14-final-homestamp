@@ -104,6 +104,20 @@ public class Payment {
     this.confirmStrength = ConfirmStrength.of(true, response == PaymentResponse.ACK);
   }
 
+  /** 도장 전 고치기로 지금 판만 옮긴다. */
+  public void moveCurrent(UUID versionId) {
+    this.currentVersionId = Objects.requireNonNull(versionId, "versionId");
+  }
+
+  /** 확인한 고침이 새 앞모습이 된다. 금액 맞아요가 없으면 새 판의 금액 응답을 기다린다. */
+  public void moveCurrentAndConfirmed(UUID versionId) {
+    moveCurrent(versionId);
+    this.confirmedVersionId = versionId;
+    if (response != PaymentResponse.ACK) {
+      this.response = PaymentResponse.PENDING;
+    }
+  }
+
   /**
    * 상대가 지금 판에 [맞아요]를 눌렀다(03 F "금액 확인", 05 2-5). 지금 판이 같이 확인한 판이 되고 확인 강도는 양측 확인이다. 응답은 지금 판에만 할 수
    * 있어서(본 판 번호가 같아야 함, {@code AnswerSupport.answer}) 지금 판을 가리키면 된다. 부르는 쪽은 저장한 뒤 {@code

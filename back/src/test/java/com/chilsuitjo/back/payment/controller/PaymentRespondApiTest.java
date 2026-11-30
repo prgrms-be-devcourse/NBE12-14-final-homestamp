@@ -17,6 +17,9 @@ import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
 import com.chilsuitjo.back.payment.rule.PaymentAmountConfirmed;
 import com.chilsuitjo.back.payment.service.PaymentService;
+import com.chilsuitjo.back.payment.service.RepairPhotoScope;
+import com.chilsuitjo.back.photo.dto.PhotoTarget;
+import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.jayway.jsonpath.JsonPath;
 import java.util.Map;
 import java.util.UUID;
@@ -61,6 +64,7 @@ class PaymentRespondApiTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
   @Autowired private PaymentService payments;
+  @Autowired private RepairPhotoScope repairPhotos;
   @Autowired private ApplicationEvents events;
   @Autowired private PlatformTransactionManager transactionManager;
 
@@ -186,6 +190,82 @@ class PaymentRespondApiTest {
   }
 
   @Test
+  void 보충_뒤_고친_내용_재요청은_같은_7일_한도로_막힌다() throws Exception {
+    holdAmount();
+    UUID correction = requestAmountCorrection();
+    rejectCorrection(correction);
+    String evidence = "{\"description\":\"영수증 내용을 덧붙였어요\"}";
+    supplement(tenant, "s1", evidence).andExpect(status().isOk());
+    postJson(tenant, "retry-first", "/api/corrections/" + correction + "/resubmit", evidence)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("ASKED_RECENTLY"));
+  }
+
+  @Test
+  void 고친_내용_재요청_뒤_보충도_같은_7일_한도로_막힌다() throws Exception {
+    holdAmount();
+    UUID correction = requestAmountCorrection();
+    rejectCorrection(correction);
+    String evidence =
+        "{\"description\":\"영수증 내용을 덧붙였어요\",\"uploadTickets\":[\"" + UUID.randomUUID() + "\"]}";
+    String body =
+        postJson(tenant, "retry-first", "/api/corrections/" + correction + "/resubmit", evidence)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    UUID retry = UUID.fromString(JsonPath.read(body, "$.correctionId"));
+    detail(tenant)
+        .andExpect(
+            jsonPath("$.money.payments[0].corrections[1].photos[0].stage").value("EVIDENCE"));
+    assertThat(repairPhotos.quota(room, repair).countedTargets())
+        .contains(new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, retry));
+    supplement(tenant, "s1", evidence)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("ASKED_RECENTLY"));
+  }
+
+  @Test
+  void 응답_전에는_바로_고치고_보류_뒤_고친_판은_별도_금액_확인이_필요하다() throws Exception {
+    String changeDate = "{\"field\":\"paidOn\",\"newValue\":\"2026-11-28\"}";
+    correct("c-before", changeDate)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result").value("APPLIED"));
+    detail(tenant)
+        .andExpect(jsonPath("$.money.payments[0].paidOn").value("2026-11-28"))
+        .andExpect(jsonPath("$.money.payments[0].versionNo").value(2));
+    respond(
+            landlord,
+            "r1",
+            "{\"answer\":\"NEED_MORE\",\"reason\":\"영수증이 필요해요\",\"seenVersionNo\":2}")
+        .andExpect(status().isOk());
+    correct("c-before", changeDate)
+        .andExpect(status().isOk())
+        .andExpect(header().string(PaymentController.REPLAYED, "true"))
+        .andExpect(jsonPath("$.result").value("APPLIED"));
+    UUID correction = requestAmountCorrection();
+    detail(landlord)
+        .andExpect(jsonPath("$.money.payments[0].amount").value(82000))
+        .andExpect(jsonPath("$.money.payments[0].corrections[0].status").value("WAITING"));
+    postJson(
+            landlord,
+            "ack-correction",
+            "/api/corrections/" + correction + "/respond",
+            "{\"answer\":\"ACK\",\"seenVersionNo\":2}")
+        .andExpect(status().isOk());
+    detail(tenant)
+        .andExpect(jsonPath("$.money.payments[0].amount").value(92000))
+        .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+        .andExpect(jsonPath("$.money.pendingTotal").value(92000))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0));
+    assertThat(events.stream(PaymentAmountConfirmed.class)).isEmpty();
+    assertThat(waits.statusOf(amountRequest(), RequestKind.AMOUNT_CONFIRM))
+        .contains(RequestStatus.WAITING);
+    respond(landlord, "r2", "{\"answer\":\"ACK\",\"seenVersionNo\":3}").andExpect(status().isOk());
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(92_000);
+  }
+
+  @Test
   void 마이그레이션은_기존_보류가_본_판을_채우고_확인_합계에_넣지_않는다() throws Exception {
     holdAmount();
     jdbc.update("UPDATE state.payment SET confirmed_version_id = NULL WHERE id = ?", payment);
@@ -210,6 +290,38 @@ class PaymentRespondApiTest {
             "r1",
             "{\"answer\":\"NEED_MORE\",\"reason\":\"영수증이 필요해요\",\"seenVersionNo\":1}")
         .andExpect(status().isOk());
+  }
+
+  private UUID requestAmountCorrection() throws Exception {
+    String body =
+        correct("c1", "{\"field\":\"amount\",\"newValue\":92000}")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result").value("REQUESTED"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(JsonPath.read(body, "$.correctionIds[0]"));
+  }
+
+  private void rejectCorrection(UUID correction) throws Exception {
+    postJson(
+            landlord,
+            "reject-correction",
+            "/api/corrections/" + correction + "/respond",
+            "{\"answer\":\"NEED_MORE\",\"reason\":\"금액 증빙이 필요해요\",\"seenVersionNo\":1}")
+        .andExpect(status().isOk());
+  }
+
+  private ResultActions correct(String key, String change) throws Exception {
+    return postJson(
+        tenant,
+        key,
+        "/api/corrections",
+        "{\"targetKind\":\"PAYMENT\",\"targetId\":\""
+            + payment
+            + "\",\"reason\":\"지불 정보를 고쳤어요\",\"changes\":["
+            + change
+            + "]}");
   }
 
   private ResultActions supplement(UUID member, String key, String body) throws Exception {
