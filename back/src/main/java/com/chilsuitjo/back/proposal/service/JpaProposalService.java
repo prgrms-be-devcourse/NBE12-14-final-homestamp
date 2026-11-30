@@ -250,6 +250,14 @@ public class JpaProposalService implements ProposalService {
         .toList();
   }
 
+  @Override
+  public List<ActionType> availableActions(UUID roomRecordId, AgendaRef agenda, PartySide side) {
+    if (side == null) {
+      return List.of();
+    }
+    return rules.available(stateStore.readCurrent(roomRecordId, agenda), side);
+  }
+
   /** {@inheritDoc} 호실 단위로 읽고 안건으로 거르는 것은 {@link #briefs}와 같다. */
   @Override
   public List<ProposalView> views(UUID roomRecordId, AgendaRef agenda) {

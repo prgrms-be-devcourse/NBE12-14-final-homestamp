@@ -39,9 +39,9 @@ import org.springframework.stereotype.Component;
  * 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고, 지불의 응답도 보이는 응답으로 다시 정한다. 그
  * 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head 그대로, 상세 Javadoc).
  *
- * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 호실 단위 거절은 {@code
- * RoomGate.rejection}, 기다리는 안의 답·거둠은 그 안이 지금 기다리는 안일 때만, 부담 제안은 기다리는 안이 없거나 내 안일 때만(상대 안이 기다리면
- * 역제안이라 아직 {@code INVALID_STATE}, {@code ProposalTransitions}), 지불 응답은 {@code
+ * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 제안·동의·이견·거둠은 돈 안건
+ * 규칙({@code ProposalService.availableActions}, 합이 기준 금액과 맞지 않는 안에는 동의가 없음)에 호실 단위 거절({@code
+ * RoomGate.rejection})을 더해 거르고, 기다리는 안의 답·거둠은 그 안이 지금 기다리는 안일 때만 준다. 지불 응답은 {@code
  * AnswerSupport.canAnswer}.
  */
 @Component
@@ -89,9 +89,15 @@ class RepairMoneyReader {
     ProposalView realWaiting =
         row.getCurrentProposalId() == null ? null : byId.get(row.getCurrentProposalId());
 
+    // 버튼은 실제 요청과 같은 규칙(합계 검사 포함)을 지금 상태로 보고, 호실 단위 거절로 한 번 더 거른다
+    List<ActionType> allowed =
+        proposals.availableActions(room, agenda, side).stream()
+            .filter(type -> gate.rejection(type).isEmpty())
+            .toList();
+
     RepairCaseDetail.ProposalTerms agreed = agreedId == null ? null : terms(view(byId, agreedId));
     RepairCaseDetail.ProposalWaiting waiting =
-        currentId == null ? null : waiting(view(byId, currentId), realWaiting, gate);
+        currentId == null ? null : waiting(view(byId, currentId), realWaiting, allowed);
     RepairCaseDetail.ProposalTerms last =
         agreed == null && waiting == null ? lastSeen(all, sight) : null;
 
@@ -102,30 +108,28 @@ class RepairMoneyReader {
     if (side != null && gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
       actions.add(PAYMENTS);
     }
-    if (side != null
-        && gate.rejection(ActionType.PROPOSE).isEmpty()
-        && (realWaiting == null || realWaiting.proposedBy() == side)) {
+    if (allowed.contains(ActionType.PROPOSE)) {
       actions.add(PROPOSALS);
     }
     return new RepairCaseDetail.Money(
         status, seen.confirmedTotal(), paymentViews, agreed, waiting, last, List.copyOf(actions));
   }
 
-  /** 기다리는 안. 답·거둠 버튼은 보이는 안이 지금 기다리는 안일 때만 준다(다시 계산한 안은 지금 누를 수 없을 수 있음). */
+  /**
+   * 기다리는 안. 답·거둠 버튼은 보이는 안이 지금 기다리는 안일 때만 준다(다시 계산한 안은 지금 누를 수 없을 수 있음). 어느 버튼인지는 {@code
+   * allowed}(실제 요청과 같은 규칙, 합이 맞지 않는 안에는 동의가 없음)가 정한다.
+   */
   private static RepairCaseDetail.ProposalWaiting waiting(
-      ProposalView shown, ProposalView real, RoomGate gate) {
-    PartySide side = gate.side();
+      ProposalView shown, ProposalView real, List<ActionType> allowed) {
     List<String> answers = new ArrayList<>();
-    if (side != null && real != null && real.id().equals(shown.id())) {
-      if (shown.proposedBy() != side) {
-        if (gate.rejection(ActionType.AGREE).isEmpty()) {
-          answers.add(AGREE);
-        }
-        if (gate.rejection(ActionType.DISPUTE_PROPOSAL).isEmpty()) {
-          answers.add(DISPUTE);
-        }
-      } else if (gate.rejection(ActionType.WITHDRAW).isEmpty()) {
-        // 수리비 안은 합의가 없어도 거둘 수 있다(MONEY-3g, 정산 항목과 다름)
+    if (real != null && real.id().equals(shown.id())) {
+      if (allowed.contains(ActionType.AGREE)) {
+        answers.add(AGREE);
+      }
+      if (allowed.contains(ActionType.DISPUTE_PROPOSAL)) {
+        answers.add(DISPUTE);
+      }
+      if (allowed.contains(ActionType.WITHDRAW)) {
         answers.add(WITHDRAW);
       }
     }

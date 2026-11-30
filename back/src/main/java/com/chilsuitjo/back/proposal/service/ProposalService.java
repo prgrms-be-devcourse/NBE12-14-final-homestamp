@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.action.dto.ActionStep;
+import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.dto.AgendaHead;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
@@ -172,6 +173,18 @@ public interface ProposalService {
    * @return 보이는 행동만으로 계산한 head. 보이는 제안 행동이 없으면 상태 {@code NONE}, 두 안은 null
    */
   AgendaHead headAsSeen(UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /**
+   * 이 측이 지금 이 안건에 할 수 있는 돈 안건 행동(제안·동의·이견·철회). 실제 요청과 같은 규칙({@code ProposalTransitions.available})을
+   * 지금 head와 기다리는 안, 기준 금액으로 본다(06 4-0 "버튼은 실제 요청과 같은 판단", decisions 2026-11-24). 호실 단위 거절({@code
+   * RoomGate.rejection})과 제안의 줄·이견 사유는 보지 않는다(부르는 쪽·실제 요청이 봄). 잠그지 않고 읽기만 하며 부르는 쪽의 읽기 트랜잭션 안에서 돈다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   * @param side 보는 측
+   * @return 할 수 있는 행동. 보는 측이 없으면 빈 목록
+   */
+  List<ActionType> availableActions(UUID roomRecordId, AgendaRef agenda, PartySide side);
 
   /**
    * 안건 하나의 제안 모두를 줄까지, 낸 순서대로(바꾸기 포함). 읽기만 한다. 수리 건 상세가 head가 가리키는 안과 마지막 안을 줄까지 보일 때 부른다(06 4-6

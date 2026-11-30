@@ -169,6 +169,23 @@ class RepairMoneyDetailApiTest {
   }
 
   @Test
+  void 기다리는_안의_합이_확인된_합과_다르면_동의_버튼이_없다() throws Exception {
+    // 보통은 지불 확인 때 rebase가 그 안을 닫는다. 버튼이 실제 동의와 같은 합계 검사를 보는지 보려고, rebase 없이 확인된 합만 바꾼 상태를 행으로
+    // 만든다(남긴 지불을 맞아요로 바꿈)
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    UUID extra = recordPayment(f.landlord, "m1", 10_000);
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    jdbc.update(
+        "UPDATE state.payment SET response = 'ACK', confirmed_version_id = current_version_id"
+            + " WHERE id = ?",
+        extra);
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.confirmedTotal").value(92_000))
+        .andExpect(jsonPath("$.money.waiting.availableActions", contains("dispute")));
+  }
+
+  @Test
   void 공유를_그만둔_뒤_상대가_남긴_지불과_바꾼_안은_그만둔_사람에게_보이지_않는다() throws Exception {
     repair = registered();
     payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
