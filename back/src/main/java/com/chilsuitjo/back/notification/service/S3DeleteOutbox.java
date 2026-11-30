@@ -95,12 +95,20 @@ public class S3DeleteOutbox {
       throw new IllegalArgumentException("limit은 1 이상이어야 해요");
     }
     List<DueDelete> due = new ArrayList<>();
-    while (due.size() < limit) {
-      List<Outbox> rows = outbox.lockDueS3Deletes(now, now.minus(staleAfter), limit - due.size());
-      if (rows.isEmpty()) {
-        break;
-      }
+    // 같은 트랜잭션에서 다시 잠그면 이미 잡은 줄도 다시 나온다(SKIP LOCKED는 남의 잠금만 건너뜀). 담은 줄은 건너뛰고 그만큼 더 꺼낸다
+    java.util.Set<UUID> taken = new java.util.HashSet<>();
+    boolean progressed = true;
+    while (due.size() < limit && progressed) {
+      progressed = false;
+      List<Outbox> rows = outbox.lockDueS3Deletes(now, now.minus(staleAfter), limit + taken.size());
       for (Outbox row : rows) {
+        if (due.size() >= limit) {
+          break;
+        }
+        if (!taken.add(row.getId())) {
+          continue;
+        }
+        progressed = true;
         Optional<DueDelete> keys = keys(row);
         if (keys.isEmpty()) {
           row.markFailed();

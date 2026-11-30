@@ -196,6 +196,36 @@ class S3DeleteWorkerTest {
   }
 
   @Test
+  void 여러_줄을_꺼낼_때_실패로_둔_줄을_채우며_이미_담은_줄을_다시_담지_않는다() {
+    List<String> originals = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      String o = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+      originals.add(o);
+      Instant at = NOW.minusSeconds(2 - i);
+      transaction.executeWithoutResult(
+          s -> deletes.schedule(o, o.replace("original.jpg", "thumb.jpg"), at));
+    }
+    // 두 번째로 나올 줄(가장 이른 줄 다음)을 키를 모르는 줄로 둔다
+    schedule(NOW.minusSeconds(3));
+    jdbc.update(
+        "UPDATE state.outbox SET next_attempt_at = ? WHERE dedupe_key = ?",
+        Timestamp.from(NOW.minusMillis(2500)),
+        key());
+    jdbc.update(
+        "UPDATE state.outbox SET payload = jsonb_build_object('originalKey', 'pending/x', 'thumbKey', ?)"
+            + " WHERE dedupe_key = ?",
+        thumb,
+        key());
+
+    List<String> got =
+        transaction.execute(s ->
+            deletes.lockDue(NOW, 3).stream().map(S3DeleteOutbox.DueDelete::originalKey).toList());
+
+    assertThat(got).containsExactlyElementsOf(originals);
+    assertThat(row()).containsEntry("status", "FAILED");
+  }
+
+  @Test
   void S3_삭제가_실패하면_이번_판을_멈추고_남은_줄은_꺼내지_않는다() {
     String otherOriginal = "photos/" + UUID.randomUUID() + "/a/original.jpg";
     schedule(NOW.minusSeconds(1));
