@@ -17,7 +17,8 @@ class SmsModeGuardSolapiTest {
             .withProperty("app.sms.solapi.api-key", "key-value")
             .withProperty("app.sms.solapi.api-secret", "secret-value")
             .withProperty("app.sms.solapi.sender", "01012345678")
-            .withProperty("app.sms.solapi.base-url", "https://api.solapi.com");
+            .withProperty("app.sms.solapi.base-url", "https://api.solapi.com")
+            .withProperty("app.delivery.poller.enabled", "true");
     environment.setActiveProfiles(profile);
     return environment;
   }
@@ -33,8 +34,19 @@ class SmsModeGuardSolapiTest {
   }
 
   @Test
-  void prod에서_업무_문자를_보내는데_전달_결과_조회가_꺼져_있으면_시작하지_않는다() {
-    MockEnvironment off = solapi("prod").withProperty("app.outbox.worker.enabled", "true");
+  void prod에서_전달_결과_조회가_꺼져_있으면_아웃박스와_상관없이_시작하지_않는다() {
+    // 아웃박스를 켰다가 아웃박스와 결과 조회를 함께 끈 판: 이미 SENT인 통지가 끝나지 않는다(#653 A 답)
+    for (String outbox : new String[] {"true", "false"}) {
+      MockEnvironment bothOff =
+          solapi("prod")
+              .withProperty("app.outbox.worker.enabled", outbox)
+              .withProperty("app.delivery.poller.enabled", "false");
+      assertThatThrownBy(() -> SmsModeGuard.check(bothOff))
+          .as("outbox=" + outbox)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("app.delivery.poller.enabled");
+    }
+    MockEnvironment off = solapi("prod").withProperty("app.delivery.poller.enabled", "false");
     assertThatThrownBy(() -> SmsModeGuard.check(off))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("app.delivery.poller.enabled");
@@ -47,13 +59,14 @@ class SmsModeGuardSolapiTest {
   }
 
   @Test
-  void 인증_문자만_보내는_단계와_local은_전달_결과_조회_없이도_시작한다() {
-    assertThat(
-            SmsModeGuard.check(solapi("prod").withProperty("app.outbox.worker.enabled", "false")))
-        .isEqualTo(SmsMode.SOLAPI);
-    assertThat(
-            SmsModeGuard.check(solapi("local").withProperty("app.outbox.worker.enabled", "true")))
-        .isEqualTo(SmsMode.SOLAPI);
+  void local과_test는_전달_결과_조회_없이도_시작한다() {
+    for (String profile : new String[] {"local", "test"}) {
+      assertThat(
+              SmsModeGuard.check(
+                  solapi(profile).withProperty("app.delivery.poller.enabled", "false")))
+          .as(profile)
+          .isEqualTo(SmsMode.SOLAPI);
+    }
   }
 
   @Test

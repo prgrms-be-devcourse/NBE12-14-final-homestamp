@@ -63,7 +63,6 @@ public class SmsModeGuard {
   /** prod에서 받는 업체 주소. 키로 서명한 요청이 다른 곳으로 가지 않게 정해 둔다(공식 문서 start: 고정 IP용 주소 포함). */
   static final Set<String> PROD_SOLAPI_HOSTS = Set.of("api.solapi.com", "api-static.solapi.com");
 
-  static final String OUTBOX_WORKER = "app.outbox.worker.enabled";
   static final String DELIVERY_POLLER = "app.delivery.poller.enabled";
 
   private static final Pattern SENDER = Pattern.compile("[0-9]{8,11}");
@@ -100,13 +99,12 @@ public class SmsModeGuard {
     if (prod && (uri.getPort() != -1 || !PROD_SOLAPI_HOSTS.contains(uri.getHost()))) {
       throw new IllegalStateException("prod 솔라피 주소는 공식 주소만 받는다: " + SOLAPI_BASE_URL);
     }
-    // 업무 문자(아웃박스)를 실제로 보내면 전달 결과 조회가 꼭 돌아야 한다: 꺼져 있으면 전달됨도, 결과 없이 기한 지남도 생기지 않아 요청이 기다림·실패
-    // 어느 쪽으로도 끝나지 않는다(#639 A 답). 인증 문자만 보내는 단계(아웃박스 작업자 꺼짐)는 결과 조회를 쓰지 않아 막지 않는다
-    if (prod
-        && "true".equals(environment.getProperty(OUTBOX_WORKER))
-        && !"true".equals(environment.getProperty(DELIVERY_POLLER))) {
-      throw new IllegalStateException(
-          "prod에서 솔라피로 업무 문자를 보내려면 전달 결과 조회가 켜져 있어야 시작한다: " + DELIVERY_POLLER);
+    // prod에서 솔라피면 아웃박스 작업자와 상관없이 전달 결과 조회가 꼭 돌아야 한다(#653 A 답). 꺼져 있으면 이미 업체에 넘긴(SENT) 통지가 전달됨도,
+    // 결과 없이 기한 지남도 되지 않아 요청이 기다림·실패 어느 쪽으로도 끝나지 않는다. 아웃박스를 켰다 끈 판에도 SENT 줄은 남는다. 업무 문자를 멈추는
+    // 길은 결과 조회를 끄는 것이 아니라 전체 신규 문자 보류(#639)이고, 보류 중에도 결과 조회는 돈다. 조회할 SENT 줄이 없으면(인증 문자만 쓰는 단계)
+    // 켜 두는 비용은 거의 없다. 값은 정확히 true만 받는다
+    if (prod && !"true".equals(environment.getProperty(DELIVERY_POLLER))) {
+      throw new IllegalStateException("prod에서 솔라피를 쓰려면 전달 결과 조회가 켜져 있어야 시작한다: " + DELIVERY_POLLER);
     }
   }
 }

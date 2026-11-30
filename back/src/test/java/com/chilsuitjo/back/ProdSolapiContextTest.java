@@ -27,13 +27,16 @@ import org.springframework.test.context.ActiveProfiles;
 /**
  * 운영 기동 경로 그대로(가짜 SSM → {@code SsmAppParameterMapper} → {@code SmsModeGuard} → 빈) {@code
  * app.sms.mode=solapi}이고 SSM에 솔라피 SecureString 3개가 있으면 실제 솔라피 구현이 만들어지는지 본다. 주소는 yml prod 값(공식
- * 주소)이다. 보내기·조회는 부르지 않는다: 아웃박스 작업자와 전달 결과 조회기를 끄고, 문자를 만드는 요청을 보내지 않는다. 실제 비밀값은 쓰지 않는다.
+ * 주소)이다. 보내기·조회는 부르지 않는다: 아웃박스 작업자를 끄고 전달 결과 조회기는 첫 실행을 한 시간 뒤로 두며, 문자를 만드는 요청을 보내지 않는다. 실제 비밀값은 쓰지
+ * 않는다.
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
 @SpringBootTest(
     properties = {
       "app.outbox.worker.enabled=false",
-      "app.delivery.poller.enabled=false",
+      // prod 솔라피는 결과 조회가 켜져야 시작한다(#653). 시험 안에서 조회가 돌지 않게 첫 실행을 한 시간 뒤로 둔다
+      "app.delivery.poller.enabled=true",
+      "app.delivery.poller.initial-delay-ms=3600000",
       "app.sms.mode=solapi"
     })
 @ActiveProfiles("prod")

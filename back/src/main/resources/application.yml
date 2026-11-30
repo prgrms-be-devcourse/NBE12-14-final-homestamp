@@ -285,6 +285,7 @@ spring:
 app:
   sms:
     mode: disabled
+    # solapi로 바꾸는 판에는 app.delivery.poller.enabled: true도 이 구역에 같이 넣는다(SmsModeGuard가 prod 솔라피에서 결과 조회 꺼짐을 막음, #653)
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
