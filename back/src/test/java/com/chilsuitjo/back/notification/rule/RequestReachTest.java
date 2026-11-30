@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -69,6 +70,26 @@ class RequestReachTest {
             facts(PartyPresence.CONNECTED, null));
     assertThat(RequestReach.canAskNow(iStopped, RequestKind.END_REQUEST)).isTrue();
     assertThat(RequestReach.canAskNow(iStopped, RequestKind.PROPOSAL)).isFalse();
+  }
+
+  @Test
+  void 공유_중단으로_막는_것은_거주_종료_요청을_뺀_종류이고_재통지_미확인도_같은_규칙이다() {
+    RoomParties counterpartStopped = parties(RoomPhase.LIVING, PartyPresence.CONNECTED, STOPPED);
+    RoomParties iStopped =
+        new RoomParties(
+            RoomPhase.LIVING,
+            facts(PartyPresence.CONNECTED, STOPPED),
+            facts(PartyPresence.CONNECTED, null));
+    for (RoomParties stopped : List.of(counterpartStopped, iStopped)) {
+      assertThat(RequestReach.blockedBySharingStop(stopped, RequestKind.END_REQUEST)).isFalse();
+      for (RequestKind kind : RequestKind.values()) {
+        if (kind != RequestKind.END_REQUEST) {
+          assertThat(RequestReach.blockedBySharingStop(stopped, kind)).as(kind.name()).isTrue();
+        }
+      }
+    }
+    RoomParties none = parties(RoomPhase.LIVING, PartyPresence.CONNECTED, null);
+    assertThat(RequestReach.blockedBySharingStop(none, RequestKind.DEFECT_CONFIRM)).isFalse();
   }
 
   @Test

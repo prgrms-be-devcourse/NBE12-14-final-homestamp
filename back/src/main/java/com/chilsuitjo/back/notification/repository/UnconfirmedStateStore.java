@@ -15,6 +15,7 @@ import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestReach;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.rule.UnconfirmedPlan;
@@ -44,7 +45,8 @@ import org.springframework.stereotype.Component;
  *   <li>요청이 지금도 기다림이고 기다림이 시작됐고, 미확인 기한이 후보를 읽을 때와 같고(같은 기회, 키에 넣은 값) 지났다. 미확인 기한은 재통지가 닿아야 생긴다(03
  *       1-1: 받지 못한 사람은 미확인이 되지 않음)
  *   <li>지금 호실 단계에서 그 종류를 열 수 있고 합류 전 기록이 아니다(재통지와 같은 문)
- *   <li>답할 자리가 연결 전이나 연결됨이고 어느 쪽도 공유 중단 제한이 없다. 거절·탈퇴·공유 중단 뒤 요청 정리는 각 결정이 하고 여기서 미확인으로 만들지 않는다
+ *   <li>답할 자리가 연결 전이나 연결됨이고 어느 쪽도 공유 중단 제한이 없다(그만둔 사람도 답하는 거주 종료 요청은 예외, {@link
+ *       RequestReach#blockedBySharingStop}). 거절·탈퇴·공유 중단 뒤 요청 정리는 각 결정이 하고 여기서 미확인으로 만들지 않는다
  * </ul>
  *
  * <p><b>저장</b>: 요청을 미확인으로 바꾸고(혼자 진행 이유는 연결됨이면 {@code UNCONFIRMED}, 연결 전이면 {@code NOT_CONNECTED}, 03
@@ -143,8 +145,7 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
     PartyFacts answering = parties.counterpart();
     if (answering.partyId() == null
         || !CAN_ANSWER.contains(answering.presence())
-        || parties.counterpartSharingStoppedApplies()
-        || parties.mySharingStoppedApplies()) {
+        || RequestReach.blockedBySharingStop(parties, request.getKind())) {
       throw new UnconfirmedSkipped("답할 자리가 답할 수 없음");
     }
     SoloReason reason =
