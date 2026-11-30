@@ -120,6 +120,23 @@ public final class SoloRule {
     return SoloCheck.allowedSince(SoloReason.SMS_UNDELIVERED, lastSmsFailedAt);
   }
 
+  /**
+   * 상대가 문자를 그만 받아 번호를 비운 초대됨 자리라 수신 거부(03 1-1 ②)로 혼자 진행할 수 있나. 바로 혼자 진행({@link #direct})과 기다리는 요청의
+   * 판단({@code canGoSolo}, #83 (가) 7267644597)이 같이 쓴다. 성립 시각이 없다: 시각 뒤 상대 행동을 보지 않고 지금 그 자리가 번호를 비운
+   * 초대됨인지만 본다(다시 초대해 번호가 생기면 풀림). 수리 종료({@code CLOSE_CONFIRM})는 빼고 혼자 진행이 열리지 않는 종류도 열지 않는다.
+   */
+  public static SoloCheck optedOut(RoomParties parties, RequestKind kind) {
+    Objects.requireNonNull(parties, "parties");
+    Objects.requireNonNull(kind, "kind");
+    PartyFacts counterpart = parties.counterpart();
+    return SOLO_KINDS.contains(kind)
+            && !NOT_BY_OPTED_OUT.contains(kind)
+            && counterpart.presence() == PartyPresence.INVITED
+            && counterpart.optedOut()
+        ? SoloCheck.allowedBecause(SoloReason.OPTED_OUT)
+        : SoloCheck.notYet(null);
+  }
+
   /** 기한이 지나 미확인이 되면 혼자 진행이 열리는 요청 종류인가(하자·종료·점검·정산 끝내기·거주 종료). */
   public static boolean opensSolo(RequestKind kind) {
     return SOLO_KINDS.contains(kind);
@@ -144,9 +161,7 @@ public final class SoloRule {
           case INVITED ->
               BY_NOT_CONNECTED.contains(kind)
                   ? SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED)
-                  : counterpart.optedOut() && !NOT_BY_OPTED_OUT.contains(kind)
-                      ? SoloCheck.allowedBecause(SoloReason.OPTED_OUT)
-                      : SoloCheck.notYet(null);
+                  : optedOut(parties, kind);
           case WITHDRAWN -> SoloCheck.allowedBecause(SoloReason.COUNTERPART_WITHDRAWN);
           // 거절은 room의 거절 저장이 요청 닫기·링크 무효를 부른 뒤 연다(클래스 설명)
           case REJECTED -> SoloCheck.notYet(null);
