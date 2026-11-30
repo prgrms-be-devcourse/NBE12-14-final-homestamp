@@ -192,6 +192,19 @@ export interface Payment {
   reaskedAt?: string
   // 보충하고 다시 요청할 때 더한 설명들(같은 설명을 다시 내는 반복 요청을 막는 데 써요)
   supplements?: { text: string; photos: number; at: string }[]
+  // HTTP: 서버가 준 이 지불의 행동(06 4-6 money.payments[].availableActions). 목업에는 없어요
+  availableActions?: string[]
+}
+// HTTP 수리비 칸(06 4-6 money)에서 화면이 버튼과 요청에 쓰는 값(http-repair-view가 채워요)
+export interface RepairMoneyServerState {
+  // 수리 건의 돈 행동: 지불 기록(payments)·부담 제안(proposals, 내 안이면 [바꾸기])
+  actions: ("payments" | "proposals")[]
+  // 답을 기다리는 안의 서버 ID(동의·이견·거두기 주소, 제안의 seenProposalId). 없으면 기다리는 안이 없어요
+  proposalId?: string
+  // 기다리는 안에 할 수 있는 행동: 상대 안이면 agree·dispute, 내 안이면 withdraw
+  proposalActions: ("agree" | "dispute" | "withdraw")[]
+  // 같이 확인된 지불 합(부담 제안 줄 합이 이 값이어야 해요. 0이면 비용 없음만)
+  confirmedTotal: number
 }
 // inspectionRefs는 과거 시연 연결 메타데이터의 이력 호환성용입니다. 현 MVP에서는 읽거나 새로 기록하지 않습니다.
 export type WaitStage = "재통지" | "미확인"
@@ -254,6 +267,8 @@ export interface Repair {
   // HTTP: 서버가 준 수리 전 사진(06 4-5 PhotoCard)을 화면 키(b:<순번>)로 찾게 둔 값. 지운 사진은 없어요. 목업에는 없어요.
   // 숨김·잘못 올림 표시는 위 hiddenPhotos·wrongPhotos에 서버 값으로 채워요
   serverPhotos?: Record<string, PhotoServerState>
+  // HTTP: 서버가 준 수리비 칸(06 4-6 money, #545)의 버튼과 기다리는 안 ID. 있으면 수리비·지불 버튼은 이 값으로만 그려요. 목업에는 없어요
+  moneyServer?: RepairMoneyServerState
   privacyMasks?: PhotoMask[]
   // 통지 상태(시나리오 5 · 목업): 발송 요청됨 → 발송 성공 → 링크 열람. 상대 연결 시 단독 종료 건의 종료 확인 요청 여부
   notifyLog?: { label: string; at: string }[]
