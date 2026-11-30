@@ -7,6 +7,7 @@ import com.chilsuitjo.back.action.rule.AnswerPayload;
 import com.chilsuitjo.back.action.rule.AnswerSupport;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.payment.dto.ConfirmedPayment;
 import com.chilsuitjo.back.payment.dto.PaymentView;
 import com.chilsuitjo.back.payment.dto.PaymentsSeen;
 import com.chilsuitjo.back.payment.entity.Payment;
@@ -82,7 +83,7 @@ public class PaymentDetailReader {
       boolean recount) {
     Visible visible = visible(roomRecordId, repairCaseId, sees);
     if (visible.rows().isEmpty()) {
-      return new PaymentsSeen(List.of(), 0, 0);
+      return new PaymentsSeen(List.of(), 0, 0, List.of());
     }
     // 응답 사유·시각은 보이는 마지막 응답 행동에서 읽는다(공유를 그만둔 뒤에는 응답 자체도 이 행동으로 다시 정함)
     Map<UUID, ActionEntry> lastAnswers = new HashMap<>();
@@ -92,6 +93,7 @@ public class PaymentDetailReader {
     List<PaymentView> views = new ArrayList<>();
     long confirmedTotal = 0;
     long pendingTotal = 0;
+    List<ConfirmedPayment> confirmedPayments = new ArrayList<>();
     for (Payment row : visible.rows()) {
       PaymentVersion current = visible.version(row.getCurrentVersionId());
       ActionEntry answer = lastAnswers.get(row.getId());
@@ -106,6 +108,9 @@ public class PaymentDetailReader {
                 ? versionSeenBy(row, visible, answer)
                 : visible.version(row.getConfirmedVersionId());
         confirmedAmount = confirmed.getAmount();
+        confirmedPayments.add(
+            new ConfirmedPayment(
+                confirmed.getPayerKind(), confirmed.getPayeeKind(), confirmed.getAmount()));
         if (confirmed.getPayeeKind() != PayeeKind.COUNTERPART) {
           confirmedTotal = Math.addExact(confirmedTotal, confirmed.getAmount());
         }
@@ -138,7 +143,7 @@ public class PaymentDetailReader {
               respondable,
               row.getCreatedAt()));
     }
-    return new PaymentsSeen(views, confirmedTotal, pendingTotal);
+    return new PaymentsSeen(views, confirmedTotal, pendingTotal, confirmedPayments);
   }
 
   /**
