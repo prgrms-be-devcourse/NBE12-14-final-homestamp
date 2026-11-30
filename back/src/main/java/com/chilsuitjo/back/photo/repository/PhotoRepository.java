@@ -16,6 +16,10 @@ public interface PhotoRepository extends JpaRepository<Photo, UUID> {
 
   Optional<Photo> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
 
+  /** 이 원본을 가린 사본(06 PHO-5d). 원본은 한 번만 지울 수 있어 사본도 많아야 하나다. */
+  @Query("select p.id from Photo p where p.redactedFromPhotoId = :id")
+  Optional<UUID> findIdByRedactedFromPhotoId(@Param("id") UUID originalId);
+
   /** 이 정식 키로 이미 붙은 사진이 있나({@code UNIQUE(original_key)}, 같은 표로 두 번 확정하지 않음). */
   boolean existsByOriginalKey(String originalKey);
 }

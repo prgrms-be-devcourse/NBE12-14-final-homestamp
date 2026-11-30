@@ -209,6 +209,12 @@ abstract class PhotoAttachTestSupport {
         NOW);
   }
 
+  /** {@code original} 자리에 붙일 가린 사본(06 PHO-5d). */
+  PhotoAttachCommand redacted(UUID original, PhotoTarget target, Upload upload) {
+    return PhotoAttachCommand.redactedCopy(
+        tenantAccess(), target, PhotoStage.BEFORE, upload.ticket(), NOW, true, original);
+  }
+
   List<PhotoDigest> attach(Upload... uploads) {
     return attach(command(List.of(uploads)));
   }
@@ -247,6 +253,10 @@ abstract class PhotoAttachTestSupport {
         "SELECT * FROM record.photo WHERE room_record_id = ? ORDER BY sort_order, id", room);
   }
 
+  Map<String, Object> photoRow(UUID id) {
+    return jdbc.queryForMap("SELECT * FROM record.photo WHERE id = ?", id);
+  }
+
   /** 확인 줄. 없으면 null. */
   Map<String, Object> checkRow(Upload upload) {
     List<Map<String, Object>> rows =
@@ -273,7 +283,8 @@ abstract class PhotoAttachTestSupport {
       Instant createdAt,
       boolean erased,
       Integer sortOrder) {
-    UUID id = UUID.randomUUID();
+    // 실제 사진 ID처럼 v7이다: 같은 순서끼리는 ID 순이라, 뒤에 붙는 가린 사본이 원본 뒤에 선다(PHO-5d)
+    UUID id = Uuids.v7();
     String column =
         switch (target.type()) {
           case REPAIR_CASE -> "repair_case_id";
