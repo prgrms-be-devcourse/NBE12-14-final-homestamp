@@ -7,9 +7,7 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
-import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,7 +20,6 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -62,28 +59,8 @@ public class DeliveryResultPoller {
   private final TransactionTemplate transaction;
   private final Duration protectFor;
   private final NoticeWaitStart waitStart;
-  private final Counter queryFailed;
+  private final MeterRegistry meters;
 
-  public DeliveryResultPoller(
-      DeliveryPollClaimer claimer,
-      NoticeRepository notices,
-      SmsGateway gateway,
-      Clock clock,
-      PlatformTransactionManager transactionManager,
-      Duration protectFor,
-      NoticeWaitStart waitStart) {
-    this(
-        claimer,
-        notices,
-        gateway,
-        clock,
-        transactionManager,
-        protectFor,
-        waitStart,
-        new SimpleMeterRegistry());
-  }
-
-  @Autowired
   public DeliveryResultPoller(
       DeliveryPollClaimer claimer,
       NoticeRepository notices,
@@ -110,7 +87,11 @@ public class DeliveryResultPoller {
     this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     this.protectFor = protectFor;
     this.waitStart = waitStart;
-    this.queryFailed = meters.counter(DeliveryPollBacklog.QUERY_FAILED);
+    this.meters = meters;
+    // 0으로 미리 등록해 증가율 경보를 걸 수 있게 한다
+    for (String step : new String[] {"begin", "query", "record"}) {
+      meters.counter(DeliveryPollBacklog.FAILED, "step", step);
+    }
   }
 
   /** 많아야 {@code limit}개를 가져가 묻고, 가져간 통지 수를 돌려준다. 한 통지에서 예외가 나도 나머지는 적는다. */
@@ -119,7 +100,14 @@ public class DeliveryResultPoller {
     if (claimed.isEmpty()) {
       return 0;
     }
-    StartedBatch started = beginBatch(claimed);
+    StartedBatch started;
+    try {
+      started = beginBatch(claimed);
+    } catch (RuntimeException e) {
+      // 가져갈 때 다음 조회 시각은 이미 옮겨졌다. 계속 실패하면 밀림 지표에 보이지 않고 기한에 한꺼번에 실패가 된다
+      failed("begin");
+      throw e;
+    }
     if (started.polls().isEmpty()) {
       return claimed.size();
     }
@@ -131,10 +119,15 @@ public class DeliveryResultPoller {
             queried.results() == null ? null : queried.results().get(poll.query().batchLeadId());
         record(poll, outcome, queried.observedAt());
       } catch (RuntimeException e) {
+        failed("record");
         log.error("전달 결과 저장 실패: notice={}, error={}", poll.noticeId(), e.getClass().getName());
       }
     }
     return claimed.size();
+  }
+
+  private void failed(String step) {
+    meters.counter(DeliveryPollBacklog.FAILED, "step", step).increment();
   }
 
   /**
@@ -186,7 +179,7 @@ public class DeliveryResultPoller {
       results = gateway.queryResults(queries);
     } catch (RuntimeException e) {
       // 조회가 계속 실패하면 가져간 통지의 다음 조회 시각은 옮겨지는데 결과가 없어, 기한(3일)에 한꺼번에 실패가 된다(문자가 가지 않음 근거, #370 Q10)
-      queryFailed.increment();
+      failed("query");
       log.warn("전달 결과 조회 실패: count={}, error={}", queries.size(), e.getClass().getName());
       return new QueriedResults(null, null);
     }

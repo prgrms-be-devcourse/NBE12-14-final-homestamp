@@ -176,7 +176,8 @@ class DeliveryResultPollerTest {
             advancingClock,
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart)
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry())
         .runOnce(50);
 
     assertThat(reads.get()).isEqualTo(3);
@@ -422,7 +423,8 @@ class DeliveryResultPollerTest {
             Clock.fixed(FIRST_POLL, ZoneOffset.UTC),
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart);
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     CompletableFuture<Integer> polling = CompletableFuture.supplyAsync(() -> poller.runOnce(50));
     try {
       awaitLockWaiter();
@@ -682,7 +684,8 @@ class DeliveryResultPollerTest {
                 Clock.systemUTC(),
                 transactionManager,
                 Duration.ZERO,
-                waitStart))
+                waitStart,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() ->
             new DeliveryResultPoller(
@@ -692,7 +695,8 @@ class DeliveryResultPollerTest {
                 Clock.systemUTC(),
                 transactionManager,
                 Duration.ofMinutes(16),
-                waitStart))
+                waitStart,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -1083,6 +1087,7 @@ class DeliveryResultPollerTest {
           }
         };
 
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
     new DeliveryResultPoller(
             claimer(FIRST_POLL),
             notices,
@@ -1090,10 +1095,14 @@ class DeliveryResultPollerTest {
             advancingClock(FIRST_POLL, FIRST_POLL),
             transactionManager,
             Duration.ofMinutes(2),
-            failing)
+            failing,
+            meters)
         .runOnce(50);
 
     assertThat(column(id, "status")).isEqualTo("SENT");
+    // 저장이 실패하면 다음 조회 시각은 옮겨진 채라 밀림 지표에 보이지 않아 실패 수로 센다(#370 Q10)
+    assertThat(meters.counter("homestamp.delivery.poll.failed", "step", "record").count())
+        .isEqualTo(1);
     assertThat(time(id, "delivered_at")).isNull();
     assertThat(requestTime(request, "first_notified_at")).isNull();
 
@@ -1179,7 +1188,8 @@ class DeliveryResultPollerTest {
             meters)
         .runOnce(50);
 
-    assertThat(meters.counter("homestamp.delivery.poll.query_failed").count()).isEqualTo(1);
+    assertThat(meters.counter("homestamp.delivery.poll.failed", "step", "query").count())
+        .isEqualTo(1);
     assertThat(column(id, "status")).isEqualTo("SENT");
   }
 
@@ -1225,7 +1235,8 @@ class DeliveryResultPollerTest {
         workerClock,
         transactionManager,
         Duration.ofMinutes(2),
-        waitStart);
+        waitStart,
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
   }
 
   private static Clock sequenceClock(Instant... instants) {

@@ -89,11 +89,14 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
 
   /**
    * 보낸(SENT) 통지 가운데 다음 조회 시각이 {@code before} 이전인 것의 수. 결과 조회 작업자가 돌면 가져갈 때 다음 시각을 옮기므로 거의 0이고, 작업자가
-   * 멈추면 늘어난다 ({@code DeliveryPollBacklog}, 부분 인덱스 {@code ix_notice_poll}).
+   * 멈추면 늘어난다 ({@code DeliveryPollBacklog}, 부분 인덱스 {@code ix_notice_poll}). 작업자가 가져가는 줄({@link
+   * #lockDuePolls})과 같게 기한 없는 줄은 뺀다.
    */
   @Query(
-      "SELECT count(n) FROM Notice n WHERE n.status ="
-          + " com.chilsuitjo.back.notification.rule.NoticeStatus.SENT AND n.nextPollAt < :before")
+      value =
+          "SELECT count(*) FROM state.notice WHERE status = 'SENT' AND next_poll_at < :before"
+              + " AND delivery_check_due_at IS NOT NULL",
+      nativeQuery = true)
   long countPollOverdue(@Param("before") Instant before);
 
   /**

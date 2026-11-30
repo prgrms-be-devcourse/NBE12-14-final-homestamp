@@ -18,17 +18,20 @@ import org.springframework.stereotype.Component;
  *   <li>{@code homestamp.delivery.poll.overdue}: 보낸(SENT) 통지 가운데 다음 조회 시각이 {@code
  *       app.delivery.poller.overdue-after}(기본 10분)보다 더 지난 것. 작업자가 돌면 가져갈 때 다음 시각을 옮겨 0에 가깝다. 작업자가
  *       꺼져 있어도 남는다(그때도 늘어남)
- *   <li>{@code homestamp.delivery.poll.query_failed}: 업체 결과 조회 호출이 실패한 횟수({@link
- *       DeliveryResultPoller}). 실패해도 다음 조회 시각은 옮겨지므로 위 지표로는 보이지 않는다
+ *   <li>{@code homestamp.delivery.poll.failed}({@code step=begin|query|record}): 가져간 뒤 조회 시작 기록·업체
+ *       조회·결과 저장이 실패한 횟수({@link DeliveryResultPoller}). 가져갈 때 다음 조회 시각은 이미 옮겨지므로 위 지표로는 보이지 않는다
  * </ul>
  *
- * 경보 기준(얼마 동안 몇 이상)은 운영에서 정한다. 이 지표로 앱이 스스로 보류하거나 다시 보내지 않는다(#588).
+ * <p>보이지 않는 것: 업체가 정상으로 답하면서 계속 결과 없음을 주는 경우(기한에 실패, 지금 계약대로). 전달 확인 기한이 없는 이전 줄은 작업자가 가져가지 않아 밀림으로
+ * 세지 않는다({@code countSentWithoutDeliveryCheckDue}가 따로 셈).
+ *
+ * <p>경보 기준(얼마 동안 몇 이상)은 운영에서 정한다. 이 지표로 앱이 스스로 보류하거나 다시 보내지 않는다(#588).
  */
 @Component
 public class DeliveryPollBacklog {
 
   static final String OVERDUE = "homestamp.delivery.poll.overdue";
-  static final String QUERY_FAILED = "homestamp.delivery.poll.query_failed";
+  static final String FAILED = "homestamp.delivery.poll.failed";
   private static final Logger log = LoggerFactory.getLogger(DeliveryPollBacklog.class);
 
   public DeliveryPollBacklog(
