@@ -42,10 +42,8 @@ resource "aws_db_parameter_group" "postgres18" {
     value = "terse"
   }
 
-  parameter {
-    name  = "rds.force_ssl"
-    value = "1"
-  }
+  # TLS 강제(rds.force_ssl)는 PostgreSQL 15부터 RDS 엔진 기본값이 1이라 적지 않는다. 기본값과 같은 값을 적으면 AWS가 사용자 값으로
+  # 돌려주지 않아 plan마다 이 그룹을 "바꿀 것"으로 보인다(#201 이후 모든 plan). 값은 런북 RDS-Bootstrap-접속 6번에서 SHOW로 확인한다
 
   tags = {
     Name = "${var.prefix}-postgres18"
