@@ -1,0 +1,15 @@
+package com.chilsuitjo.back.notification.service;
+
+/**
+ * 전체 신규 문자 보류(#623 전체 보류 계약). 보류 중에는 새 문자를 업체에 넘기지 않는다: 아웃박스 문자는 꺼내지 않고 대기로 두며, 인증 문자는 인증번호를 만들기 전에
+ * 거절한다. 이미 업체를 부른 요청은 그 결과대로 처리하고, 이미 접수된 문자의 전달 결과 조회는 계속한다. 번호별 밤 보류·하루 한도(#500, {@link
+ * SmsSendGate})와는 다르다.
+ */
+public interface SmsSendHold {
+
+  /** 보류 중이면 참. 보류 상태를 읽지 못해도 참이다(모르는 채로 보내지 않음). */
+  boolean isHeld();
+
+  /** 보류하지 않는 값. 보류 저장소 없이 만드는 테스트용이다. */
+  SmsSendHold NEVER = () -> false;
+}

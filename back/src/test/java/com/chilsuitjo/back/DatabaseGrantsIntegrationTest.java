@@ -170,7 +170,8 @@ class DatabaseGrantsIntegrationTest {
           "state.settlement",
           "state.settlement_item",
           "state.settlement_transfer",
-          "state.sms_opt_out");
+          "state.sms_opt_out",
+          "state.sms_send_hold");
 
   private static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse("postgres:18.6"));
@@ -487,6 +488,11 @@ class DatabaseGrantsIntegrationTest {
           "INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES ('test-hmac', now())");
       statement.execute("DELETE FROM state.sms_opt_out WHERE phone_hmac = 'test-hmac'");
       assertOptOutRepositoryRunsAsApp(statement);
+      statement.execute(
+          "INSERT INTO state.sms_send_hold (id, reason, started_at) VALUES (pg_catalog.uuidv7(), 'PROVIDER_CONFIG', now())");
+      statement.execute(
+          "UPDATE state.sms_send_hold SET released_at = now() WHERE released_at IS NULL");
+      assertPermissionDenied(statement, "DELETE FROM state.sms_send_hold");
       assertPermissionDenied(statement, "UPDATE record.action SET created_at = created_at");
       assertPermissionDenied(statement, "UPDATE record.supplement SET description = 'changed'");
       assertPermissionDenied(statement, "DELETE FROM record.supplement");
@@ -549,9 +555,12 @@ class DatabaseGrantsIntegrationTest {
       // 민감 테이블은 테이블 단위 SELECT가 없다(컬럼 단위만, assertHumanMinimalRead에서 실제 로그인으로 검사)
       boolean lookup = table.equals("state.part_template") || table.equals("state.region");
       boolean optOut = table.equals("state.sms_opt_out");
-      // 호실 행·체인 머리는 고치기만 하고 앱이 지우지 않는다(체인 머리는 #128, 지우면 번호를 다시 쓸 수 있음)
+      // 호실 행·체인 머리는 고치기만 하고 앱이 지우지 않는다(체인 머리는 #128, 지우면 번호를 다시 쓸 수 있음).
+      // 전체 문자 보류(V33)도 풀기만 하고 지우지 않는다(언제 멈췄는지 남김)
       boolean noDelete =
-          table.equals("state.room_record") || table.equals("state.action_chain_head");
+          table.equals("state.room_record")
+              || table.equals("state.action_chain_head")
+              || table.equals("state.sms_send_hold");
       assertRolePrivileges(APP, table, true, !lookup, !lookup && !optOut, !lookup && !noDelete);
       assertRolePrivileges(PURGE, table, true, table.equals("state.outbox"), false, false);
       assertRolePrivileges(
@@ -888,7 +897,7 @@ class DatabaseGrantsIntegrationTest {
 
   // ======================================================== JDBC 실행 계약(트랜잭션·역할·잠금·롤백)
 
-  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V30). 역할은 클러스터 전체라 한 번만 만든다. */
+  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V33). 역할은 클러스터 전체라 한 번만 만든다. */
   private static String freshDatabase(String db) throws Exception {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {
@@ -897,11 +906,11 @@ class DatabaseGrantsIntegrationTest {
     prepareDatabasePrivileges(db);
     migrate(db);
     assertEquals(
-        "30",
+        "33",
         scalarAsAdmin(
             db,
             "SELECT max(version::int)::text FROM public.flyway_schema_history WHERE success AND version IS NOT NULL"),
-        "이 테스트가 쓰는 DB 버전은 V30");
+        "이 테스트가 쓰는 DB 버전은 V33");
     return db;
   }
 

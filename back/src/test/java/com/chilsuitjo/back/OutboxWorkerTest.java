@@ -24,6 +24,7 @@ import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.JpaSmsSendHold;
 import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxPoller;
@@ -104,6 +105,7 @@ class OutboxWorkerTest {
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
+  @Autowired private JpaSmsSendHold sendHold;
 
   private UUID room;
   private UUID party;
@@ -194,6 +196,33 @@ class OutboxWorkerTest {
         .isEqualTo(time(notice, "sent_at").plus(Duration.ofDays(3)));
     assertThat(outboxStatus(noticeId)).isEqualTo("DONE");
     assertThat(gateway.sentBatchIds()).containsExactly(noticeId);
+  }
+
+  @Test
+  void 전체_문자_보류_중에는_줄을_꺼내지_않고_풀면_보내기_직전_검사를_거쳐_보낸다() {
+    UUID noticeId = enqueue();
+    sendHold.start(JpaSmsSendHold.Reason.PROVIDER_CONFIG);
+    try {
+      assertThat(worker.runOnce()).isZero();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT attempts FROM outbox WHERE dedupe_key = ?",
+                  Integer.class,
+                  "sms:" + noticeId))
+          .isZero();
+      assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+      assertThat(gateway.sentBatchIds()).isEmpty();
+
+      assertThat(sendHold.releaseStartedBefore(clock.instant().plusSeconds(1))).isEqualTo(1);
+      worker.runOnce();
+
+      assertThat(notice(noticeId).get("status")).isEqualTo("SENT");
+      assertThat(gateway.sentBatchIds()).containsExactly(noticeId);
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
   }
 
   @Test
