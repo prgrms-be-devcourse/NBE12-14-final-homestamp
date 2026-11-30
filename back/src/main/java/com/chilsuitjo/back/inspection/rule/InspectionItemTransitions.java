@@ -8,6 +8,7 @@ import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,8 +41,30 @@ public class InspectionItemTransitions implements Transitions<InspectionItemStat
       case ADD_ITEM -> add(now, action);
       case RESPOND_ITEM -> respond(now, action);
       case SUPPLEMENT_ITEM -> supplement(now, action);
+      case MARK_UNCONFIRMED -> markUnconfirmed(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
+  }
+
+  /**
+   * 미확인 처리({@code MARK_UNCONFIRMED}, 서버, #392 Q1·#460): 그 방향(요청한 측 = 항목을 더한 측)의 확인 기다림 항목은 상대 미확인이
+   * 된다. 행동 대상은 점검이라 그 점검의 모든 항목에 같은 행동이 들어오고, 다른 방향·이미 답한 항목·아직 없는 항목(뒤에 더해짐)은 그대로다. 실제 저장({@code
+   * InspectionItemStateStore#markUnconfirmed})과 같은 판단이다.
+   */
+  static InspectionItemState markUnconfirmed(InspectionItemState now, ActionEntry action) {
+    if (!now.exists()) {
+      return now;
+    }
+    UnconfirmedPayload in = action.payloadAs(UnconfirmedPayload.class);
+    return becomesUnconfirmed(now.addedBy(), now.status(), in.requestedBySide())
+        ? now.withStatus(AckState.UNCONFIRMED)
+        : now;
+  }
+
+  /** 이 방향의 미확인 처리로 이 항목이 상대 미확인이 되나: 요청한 측이 더했고 아직 확인 기다림. */
+  public static boolean becomesUnconfirmed(
+      PartySide addedBy, AckState status, PartySide requestedBySide) {
+    return addedBy == requestedBySide && status == AckState.PENDING;
   }
 
   /**

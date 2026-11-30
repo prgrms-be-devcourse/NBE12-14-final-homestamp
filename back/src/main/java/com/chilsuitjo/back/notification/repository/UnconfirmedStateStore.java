@@ -10,6 +10,7 @@ import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RequestUnconfirmed;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
@@ -38,7 +39,8 @@ import org.springframework.stereotype.Component;
  * 않는다(요청은 기다림 그대로):
  *
  * <ul>
- *   <li>켠 종류다(1차는 하자 확인·종료 확인, #370 K-11 표). 꺼진 종류는 기한이 지나도 기다림으로 남고 켜면 지난 기한부터 처리된다
+ *   <li>켠 종류다(1차는 하자 확인·종료 확인, #370 K-11 표. 점검 확인도 켤 수 있다, #460). 꺼진 종류는 기한이 지나도 기다림으로 남고 켜면 지난
+ *       기한부터 처리된다
  *   <li>요청이 지금도 기다림이고 기다림이 시작됐고, 미확인 기한이 후보를 읽을 때와 같고(같은 기회, 키에 넣은 값) 지났다. 미확인 기한은 재통지가 닿아야 생긴다(03
  *       1-1: 받지 못한 사람은 미확인이 되지 않음)
  *   <li>지금 호실 단계에서 그 종류를 열 수 있고 합류 전 기록이 아니다(재통지와 같은 문)
@@ -84,16 +86,23 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
     this.enabledKinds =
         enabledKinds.isEmpty() ? EnumSet.noneOf(RequestKind.class) : EnumSet.copyOf(enabledKinds);
     if (!FIRST_KINDS.containsAll(this.enabledKinds)) {
-      // 점검 확인(자동 잠김)·거주 종료(실제 종료 적용)는 그 도메인 리스너가 붙기 전에 켜면 요청만 "확인 없음"이 되고 상태가 따라오지 않는다(#370 K-11)
+      // 거주 종료(실제 종료 적용) 등은 그 도메인 리스너가 붙기 전에 켜면 요청만 "확인 없음"이 되고 상태가 따라오지 않는다(#370 K-11)
       throw new IllegalStateException(
-          "app.wait.unconfirmed-worker.kinds는 지금 하자 확인·종료 확인만 켤 수 있어요: " + this.enabledKinds);
+          "app.wait.unconfirmed-worker.kinds는 지금 하자 확인·종료 확인·점검 확인만 켤 수 있어요: " + this.enabledKinds);
     }
   }
 
-  /** 지금 켤 수 있는 종류(#370 K-11 1차). 다른 종류는 화면·도메인 후속이 생긴 뒤 하나씩 더한다. */
+  /**
+   * 지금 켤 수 있는 종류(#370 K-11 1차 + 점검 확인 #460). 점검 확인은 inspection 리스너({@code
+   * InspectionUnconfirmedListener})가 항목 표시와 자동 잠금을 맡는다. 기본값({@code
+   * app.wait.unconfirmed-worker.kinds})에는 넣지 않았다. 다른 종류는 화면·도메인 후속이 생긴 뒤 하나씩 더한다.
+   */
   public static final Set<RequestKind> FIRST_KINDS =
       Collections.unmodifiableSet(
-          EnumSet.of(RequestKind.DEFECT_CONFIRM, RequestKind.CLOSE_CONFIRM));
+          EnumSet.of(
+              RequestKind.DEFECT_CONFIRM,
+              RequestKind.CLOSE_CONFIRM,
+              RequestKind.INSPECTION_CONFIRM));
 
   /** 켠 종류(후보 조회에 씀). */
   public Set<RequestKind> enabledKinds() {
@@ -144,7 +153,12 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
   /** 작업자의 접근 검증과 같은 잠금·트랜잭션 안이라 그 사이 요청이 바뀌지 않는다. 지금 기한으로 다시 본다(같은 기회인지는 접근 검증이 후보의 기한으로 이미 봤다). */
   @Override
   public UnconfirmedPlan load(ActionCommand command) {
-    UUID requestId = Objects.requireNonNull(command.target(), "target").id();
+    // 행동 대상은 요청이 가리키는 기록일 수 있어 요청은 payload로 읽는다(decisions 2026-11-28)
+    Object raw = command.payload().get(UnconfirmedPayload.RESPONSE_REQUEST_ID);
+    if (raw == null) {
+      throw new IllegalArgumentException("payload에 응답 요청 ID가 없어요");
+    }
+    UUID requestId = UUID.fromString(raw.toString());
     Instant due =
         requests
             .findById(requestId)
