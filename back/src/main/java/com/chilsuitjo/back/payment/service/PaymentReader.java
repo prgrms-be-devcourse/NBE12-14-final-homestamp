@@ -88,11 +88,13 @@ public class PaymentReader {
     List<PaymentDetail> result = new ArrayList<>();
     for (VisiblePayment payment : visible) {
       UUID id = payment.row().getId();
+      ActionEntry answer = latestAnswers.get(id);
       result.add(
           toDetail(
               payment.row(),
+              versionForAnswer(payment.row(), payment.version(), answer),
               payment.version(),
-              latestAnswers.get(id),
+              answer,
               cards.get(photoTarget(id)),
               gate));
     }
@@ -107,21 +109,25 @@ public class PaymentReader {
   public List<ConfirmedTotal> confirmedTotalsAsSeen(
       UUID roomRecordId, UUID repairCaseId, BiPredicate<PartySide, Instant> sees) {
     List<VisiblePayment> visible = visiblePayments(roomRecordId, repairCaseId, sees);
-    Map<UUID, PaymentVersion> versions = new HashMap<>();
+    Map<UUID, VisiblePayment> paymentsById = new HashMap<>();
     for (VisiblePayment payment : visible) {
-      versions.put(payment.row().getId(), payment.version());
+      paymentsById.put(payment.row().getId(), payment);
     }
 
     List<ConfirmedTotal> totals = new ArrayList<>();
+    Map<UUID, Long> confirmedAmounts = new HashMap<>();
     long total = 0;
     for (ActionEntry entry : visibleAnswers(roomRecordId, visible, sees)) {
       if (entry.payloadAs(AnswerPayload.class).answer() != Answer.ACK) {
         continue;
       }
-      PaymentVersion version = versions.get(entry.target().id());
-      if (version.getPayeeKind() != PayeeKind.COUNTERPART) {
-        total = Math.addExact(total, version.getAmount());
-      }
+      UUID paymentId = entry.target().id();
+      VisiblePayment payment = paymentsById.get(paymentId);
+      PaymentVersion version = versionForAnswer(payment.row(), payment.version(), entry);
+      long amount = version.getPayeeKind() == PayeeKind.COUNTERPART ? 0 : version.getAmount();
+      long previousAmount = confirmedAmounts.getOrDefault(paymentId, 0L);
+      total = Math.addExact(Math.subtractExact(total, previousAmount), amount);
+      confirmedAmounts.put(paymentId, amount);
       totals.add(new ConfirmedTotal(entry.roomSeq(), total));
     }
     return List.copyOf(totals);
@@ -170,13 +176,32 @@ public class PaymentReader {
     return version;
   }
 
+  private PaymentVersion versionForAnswer(
+      Payment payment, PaymentVersion current, ActionEntry answer) {
+    if (answer == null) {
+      return current;
+    }
+    Integer seenVersionNo = answer.seenVersionNo();
+    if (seenVersionNo == null) {
+      throw new IllegalStateException("지불 응답에 본 판 번호가 없어요: " + payment.getId());
+    }
+    if (current.getNo() == seenVersionNo) {
+      return current;
+    }
+    return versions
+        .findByPaymentIdAndNo(payment.getId(), seenVersionNo)
+        .orElseThrow(() ->
+            new IllegalStateException("지불 응답이 본 판이 없어요: " + payment.getId() + "/" + seenVersionNo));
+  }
+
   private static PhotoTarget photoTarget(UUID paymentId) {
     return new PhotoTarget.Ref(PhotoTargetType.PAYMENT, paymentId);
   }
 
   private static PaymentDetail toDetail(
       Payment payment,
-      PaymentVersion version,
+      PaymentVersion displayedVersion,
+      PaymentVersion currentVersion,
       ActionEntry answer,
       List<PhotoCard> cards,
       RoomGate gate) {
@@ -193,23 +218,24 @@ public class PaymentReader {
 
     PaymentState current =
         PaymentState.forResponding(
-            version.getRecordedBySide(), payment.getResponse(), version.getNo());
+            currentVersion.getRecordedBySide(), payment.getResponse(), currentVersion.getNo());
     boolean canRespond =
         gate.rejection(ActionType.RESPOND_AMOUNT).isEmpty()
+            && displayedVersion.getNo() == currentVersion.getNo()
             && AnswerSupport.canAnswer(current.answerable(), gate.side());
 
     return new PaymentDetail(
         payment.getId(),
-        version.getNo(),
-        version.getRecordedBySide(),
+        displayedVersion.getNo(),
+        displayedVersion.getRecordedBySide(),
         payment.getCreatedAt(),
-        version.getPayerKind(),
-        version.getPayerLabel(),
-        version.getPayeeKind(),
-        version.getPayeeLabel(),
-        version.getAmount(),
-        version.getPaidOn(),
-        version.getEvidenceKind(),
+        displayedVersion.getPayerKind(),
+        displayedVersion.getPayerLabel(),
+        displayedVersion.getPayeeKind(),
+        displayedVersion.getPayeeLabel(),
+        displayedVersion.getAmount(),
+        displayedVersion.getPaidOn(),
+        displayedVersion.getEvidenceKind(),
         strength,
         response,
         answer == null ? null : answer.reason(),

@@ -210,6 +210,40 @@ class PaymentScenarioTest {
   }
 
   @Test
+  void ACK와_지불_상세는_각각_응답할_때_본_판의_금액을_쓴다() throws Exception {
+    UUID payment = idOf(record(tenant, "record", "TENANT", "VENDOR", 50_000, PAID_ON, false));
+    respond(landlord, payment, "ack-v1", "ACK", null).andExpect(status().isOk());
+
+    advanceVersion(payment, 70_000);
+
+    assertThat(details(room, landlord))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.versionNo()).isEqualTo(1);
+          assertThat(detail.amount()).isEqualTo(50_000);
+          assertThat(detail.response()).isEqualTo(PaymentResponse.ACK);
+          assertThat(detail.availableActions()).isEmpty();
+        });
+    assertThat(confirmedTotals(PartySide.LANDLORD))
+        .extracting(ConfirmedTotal::total)
+        .containsExactly(50_000L);
+
+    respond(landlord, payment, "ack-v2", "ACK", null, 2).andExpect(status().isOk());
+
+    assertThat(details(room, landlord))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.versionNo()).isEqualTo(2);
+          assertThat(detail.amount()).isEqualTo(70_000);
+          assertThat(detail.response()).isEqualTo(PaymentResponse.ACK);
+        });
+    assertThat(confirmedTotals(PartySide.LANDLORD))
+        .extracting(ConfirmedTotal::total)
+        .containsExactly(50_000L, 70_000L);
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(70_000);
+  }
+
+  @Test
   void 기준_금액은_맞아요한_지불만_더하고_상대_당사자에게_준_돈은_빼며_다른_호실로는_비어_있다() throws Exception {
     UUID vendor = idOf(record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
     UUID counterpart = idOf(record(tenant, "t2", "TENANT", "COUNTERPART", 30_000, PAID_ON, false));
@@ -417,18 +451,49 @@ class PaymentScenarioTest {
   /** 지금 판(1)에 대한 금액 응답. */
   private ResultActions respond(
       UUID memberId, UUID payment, String key, String answer, String reason) throws Exception {
+    return respond(memberId, payment, key, answer, reason, 1);
+  }
+
+  private ResultActions respond(
+      UUID memberId, UUID payment, String key, String answer, String reason, int seenVersionNo)
+      throws Exception {
     String body =
         "{\"answer\":\""
             + answer
             + "\""
             + (reason == null ? "" : ",\"reason\":\"" + reason + "\"")
-            + ",\"seenVersionNo\":1}";
+            + ",\"seenVersionNo\":"
+            + seenVersionNo
+            + "}";
     return mvc.perform(
         post("/api/payments/{id}/respond", payment)
             .with(loginAs(memberId))
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body));
+  }
+
+  /** Correctable 구현 전의 여러 판 상태를 만들기 위한 테스트 fixture. */
+  private void advanceVersion(UUID payment, long amount) {
+    UUID versionId = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO record.payment_version
+          (id, room_record_id, payment_id, no, payer_kind, payer_label, payee_kind, payee_label,
+           amount, paid_on, recorded_by_side, evidence_kind, previous_id, created_at)
+        SELECT ?, room_record_id, payment_id, 2, payer_kind, payer_label, payee_kind, payee_label,
+               ?, paid_on, recorded_by_side, evidence_kind, id, CURRENT_TIMESTAMP
+        FROM record.payment_version WHERE payment_id = ? AND no = 1
+        """,
+        versionId,
+        amount,
+        payment);
+    jdbc.update(
+        "UPDATE state.payment SET current_version_id = ?, confirmed_version_id = NULL,"
+            + " response = 'PENDING', confirm_strength = 'ONE_SIDE', version = version + 1"
+            + " WHERE id = ?",
+        versionId,
+        payment);
   }
 
   private static UUID idOf(ResultActions result) throws Exception {
