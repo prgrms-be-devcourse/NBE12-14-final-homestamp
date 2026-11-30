@@ -48,8 +48,8 @@ public interface PhotoService {
    *     () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
    * }</pre>
    *
-   * <p>거절하지 않고 결과만 적어 둔다. 거절은 {@code attach}가 지금과 같은 순서로 한다. 준비하지 않은 표는 {@code attach}가 트랜잭션 안에서
-   * 예전처럼 검사·복사한다(결과는 같고 잠금만 오래 쥔다). 트랜잭션 안에서 부르면 {@link IllegalStateException}.
+   * <p>표가 없거나 비어 있으면 건너뛴다. 준비 결과와 실패를 적어 두고 {@code attach}가 한도를 확인한 뒤 사용한다. 준비하지 않은 표는 {@code
+   * attach}가 트랜잭션 안에서 예전처럼 검사·복사한다(결과는 같고 잠금만 오래 쥔다). 트랜잭션 안에서 부르면 {@link IllegalStateException}.
    */
   void prepare(UUID roomRecordId, UUID memberId, List<String> uploadTickets);
 

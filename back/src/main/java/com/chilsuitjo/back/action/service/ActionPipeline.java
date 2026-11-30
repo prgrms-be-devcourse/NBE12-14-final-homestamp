@@ -131,7 +131,18 @@ public class ActionPipeline {
       throw new IllegalStateException(
           "pipeline 바깥에 트랜잭션을 두지 않아요(09 3-1 트랜잭션 경계). 서비스의 @Transactional을 빼 주세요");
     }
-    batch.runPreparations(); // 0: 잠금·연결을 쥐기 전에 바깥 작업(S3 등)을 끝낸다
+    if (batch.hasPreparations()) {
+      // 사전 조회가 없다고 해도 준비 중 같은 키가 커밋될 수 있다. 최종 판단은 run에서 잠근 뒤 한다.
+      boolean recorded =
+          Boolean.TRUE.equals(
+              transaction.execute(status ->
+                  !actionWriter
+                      .findRequest(batch.actor().key(), batch.idempotencyKey())
+                      .isEmpty()));
+      if (!recorded) {
+        batch.runPreparations();
+      }
+    }
     try {
       return Objects.requireNonNull(transaction.execute(status -> run(batch)));
     } catch (DataIntegrityViolationException conflict) {

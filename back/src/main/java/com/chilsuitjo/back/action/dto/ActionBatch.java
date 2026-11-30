@@ -183,8 +183,8 @@ public final class ActionBatch {
    * 트랜잭션 전 준비(09 3-1 순서 0, #275). pipeline이 트랜잭션을 열기 <b>전</b>에, 잠금 없이 부른다. 잠금·DB 연결을 쥔 채 하면 안 되는 바깥
    * 작업(사진 파일의 S3 검사·복사)을 미리 하고, 결과는 준비한 쪽이 이 요청 안에 기억해 두었다가 {@code save}에서 쓴다.
    *
-   * <p>같은 키로 다시 온 요청에서도 불린다(재생인지는 잠금 뒤에야 안다). 그래서 준비는 거절하지 말고 결과만 적어 둔다. 거절은 {@code save} 안에서 한다.
-   * 여러 개면 붙인 순서로 부른다.
+   * <p>이미 저장된 멱등 키는 준비를 건너뛴다. 준비 중에도 같은 키가 커밋될 수 있으니 준비는 결과만 적어 두고 거절은 {@code save} 안에서 한다. 여러 개면
+   * 붙인 순서로 부른다.
    *
    * <pre>{@code
    * batch.beforeTransaction(() -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
@@ -244,6 +244,11 @@ public final class ActionBatch {
     if (accessCheck != null) {
       accessCheck.run();
     }
+  }
+
+  /** 사전 멱등 조회가 필요한지 pipeline이 확인한다. */
+  public boolean hasPreparations() {
+    return !preparations.isEmpty();
   }
 
   /** 트랜잭션 전 준비 실행. {@code ActionPipeline}만 부른다(트랜잭션을 열기 전). */

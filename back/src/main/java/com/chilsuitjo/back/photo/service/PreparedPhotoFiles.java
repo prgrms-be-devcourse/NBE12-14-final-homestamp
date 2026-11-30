@@ -1,6 +1,5 @@
 package com.chilsuitjo.back.photo.service;
 
-import com.chilsuitjo.back.global.error.BusinessException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,8 +24,8 @@ class PreparedPhotoFiles {
   /** 검사·확인 줄·복사를 마친 사진들(업로드 표 순서). */
   record Ready(List<JpaPhotoService.Checked> photos) implements Result {}
 
-  /** 준비하다 거절된 것. 표 오류·파일 검사 실패 등 목록에서 가장 앞 사진의 거절이다. */
-  record Rejected(BusinessException rejection) implements Result {}
+  /** 준비하다 난 예외. 멱등 재생·호실 오류가 앞서도록 attach에서 다시 던진다. */
+  record Failed(RuntimeException cause) implements Result {}
 
   private final Map<List<String>, Result> byTickets = new HashMap<>();
 
