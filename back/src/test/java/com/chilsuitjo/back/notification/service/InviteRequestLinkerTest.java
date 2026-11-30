@@ -418,6 +418,21 @@ class InviteRequestLinkerTest {
   }
 
   @Test
+  void 같은_수리_건이_두_번_오면_초대를_보내지_않는다() {
+    Room room = room();
+    UUID repair = repairCase(room.id());
+    Repairs.BY_ROOM.put(
+        room.id(),
+        List.of(
+            new RepairAwaitingConfirm(repair, RequestKind.DEFECT_CONFIRM, PartySide.TENANT),
+            new RepairAwaitingConfirm(repair, RequestKind.CLOSE_CONFIRM, PartySide.TENANT)));
+
+    assertThatThrownBy(() -> invite(room, null)).isInstanceOf(IllegalStateException.class);
+    assertThat(notices(room.id())).isEmpty();
+    assertThat(requestCount(room.id())).isZero();
+  }
+
+  @Test
   void 수리_건_확인은_하자_확인과_종료_확인만_받는다() {
     assertThatThrownBy(() ->
             new RepairAwaitingConfirm(

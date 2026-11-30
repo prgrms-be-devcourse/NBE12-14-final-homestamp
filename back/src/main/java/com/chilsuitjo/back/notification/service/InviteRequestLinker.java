@@ -20,10 +20,13 @@ import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -54,6 +57,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class InviteRequestLinker {
+
+  private static final Logger log = LoggerFactory.getLogger(InviteRequestLinker.class);
 
   /** 아직 닿지 않은(보내기 전·보낸 뒤 결과 전) 통지 상태. */
   private static final Set<NoticeStatus> NOT_YET_REACHED =
@@ -132,8 +137,15 @@ public class InviteRequestLinker {
     }
     // repair 구현이 들어오기 전에는 포트가 없다(그 전과 같이 수리 건 요청을 열지 않음). 들어온 뒤에는 점검처럼 빠뜨리지 않는다
     RepairsAwaitingConfirm repairCases = repairs.getIfAvailable();
-    if (repairCases != null) {
+    if (repairCases == null) {
+      log.warn("수리 건 확인 읽기 포트(RepairsAwaitingConfirm)가 없어 수리 건 요청은 열지 않음: room={}", roomRecordId);
+    } else {
+      Set<UUID> seen = new HashSet<>();
       for (RepairAwaitingConfirm repair : repairCases.of(roomRecordId)) {
+        if (!seen.add(repair.repairCaseId())) {
+          // 건마다 하나다(하자 확인 또는 종료 확인). 둘이 오면 한쪽이 초대 문자에 붙지 못하고 남는다
+          throw new IllegalStateException("같은 수리 건이 두 번 왔어요: " + repair.repairCaseId());
+        }
         RequestTarget target = RequestTarget.of(TargetKind.REPAIR_CASE, repair.repairCaseId());
         if (askedBefore(repair.kind(), target)) {
           continue;
@@ -185,8 +197,8 @@ public class InviteRequestLinker {
   private record Awaited(RequestKind kind, RequestTarget target, PartySide baseSide) {}
 
   /**
-   * 이 수리 건에 같은 종류의 요청이 이미 있었고 지금 기다리는 중이 아닌가(답함·닫힘·거둠·미확인). 그러면 초대 때 다시 열지 않는다(#370 SV-05 "요청이 한 번도
-   * 없었던 기록만"). 기다리는 중이면 점검처럼 통지를 보완한다.
+   * 이 수리 건에 같은 종류의 요청이 이미 있었고 지금 기다리는 중이 아닌가(답함·닫힘·거둠·미확인). 그러면 초대 때 새로 열지도 통지하지도 않는다(#370 SV-05
+   * "요청이 한 번도 없었던 기록만"). 미확인 요청은 열린 채 그대로 두고 늦게 답할 수 있다. 기다리는 중이면 점검처럼 통지를 보완한다.
    */
   private boolean askedBefore(RequestKind kind, RequestTarget target) {
     return requests
