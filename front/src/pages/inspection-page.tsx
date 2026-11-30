@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input"
 import { Panel, Status } from "@/components/common/blocks"
 import { EmptyState } from "@/components/common/states"
 import { Notice } from "@/components/common/notice"
+import { ActionDialog } from "@/components/common/action-dialog"
+import { moveOutEndsNow } from "@/lib/room-end"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import { RepairListItem, StatusTag } from "@/components/common/home-dashboard"
@@ -79,7 +81,7 @@ type Commit = (
   eventRoomId?: string,
   privateTo?: Role,
   recordTarget?: RecordTarget,
-) => void
+) => void | Promise<boolean> // lib/record-commands의 Commit과 같아요. 저장을 기다릴 때 성공 여부를 받아요
 
 export interface InspectionPageProps {
   page: "inspection" | "checkout"
@@ -150,6 +152,7 @@ export function InspectionPage({
 }: InspectionPageProps) {
   const [missingOpen, setMissingOpen] = useState(false)
   const [settlePhone, setSettlePhone] = useState("")
+  const [finishing, setFinishing] = useState(false)
   // 버튼은 서버가 준 availableActions로만 그려요(08 0장 원칙 6). 값은 api.actions가 줘요(GET /api/inspections/{id}).
   const { actions: available, mode } = useApi()
   const actions = available.inspection(db, room, sessKind, role, {
@@ -769,8 +772,56 @@ export function InspectionPage({
           onAct={inspectionAct}
         />
 
-        {/* 거주 종료(이사했어요·이사함·요청 답)는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445).
-            퇴거 점검 마침(POST /api/inspections/{id}/finish, INSP-3)은 아직 없어 여기서 거주 종료를 보내지 않아요 */}
+        {/* 퇴거 점검 맨 아래 [점검 마침](06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청(물을 세입자가
+            없으면 바로 거주 종료). 서버가 finish를 줄 때만 보여요. 요청에 답하기는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445) */}
+        {page === "checkout" && has("finish") && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <small className="muted basis-full">
+              {moveOutEndsNow(room, role)
+                ? "점검을 마치면 거주 종료가 돼요."
+                : "점검을 마치면 세입자에게 거주 종료 확인을 요청해요."}
+            </small>
+            <Button onClick={() => setFinishing(true)}>점검 마침</Button>
+          </div>
+        )}
+        <ActionDialog
+          open={finishing}
+          title="퇴거 점검 마침"
+          description={
+            moveOutEndsNow(room, role)
+              ? "거주 종료가 되고 되돌릴 수 없어요. 이제 정산을 마무리해요."
+              : "세입자에게 거주 종료 확인을 요청해요."
+          }
+          submitLabel="점검 마침"
+          onClose={() => setFinishing(false)}
+          onSubmit={async () => {
+            const direct = moveOutEndsNow(room, role)
+            // 저장을 기다려요(ActionDialog가 그동안 버튼을 막아요). 실패면 창을 그대로 두고 문구를 보여 줘요
+            const saved: boolean | void = await commit(
+              post(
+                endpoints.inspectionAction(
+                  inspectionIdIn(room, "out"),
+                  "finish",
+                ),
+              ),
+              direct
+                ? "퇴거 점검 마침 · 거주 종료"
+                : "퇴거 점검 마침 · 거주 종료 요청",
+              (d) => {
+                const r = d.rooms.find((r) => r.id === roomId)!
+                if (direct) r.status = "거주 종료"
+                else r.endRequested = true
+              },
+            )
+            if (saved === false)
+              return "점검을 마치지 못했어요. 다시 시도해 주세요."
+          }}
+        >
+          <p className="muted">
+            점검은 따로 잠겨요. 잠기기 전까지 상대가 항목을 확인하고 빠진 하자를
+            더할 수 있어요.
+          </p>
+        </ActionDialog>
       </Panel>
       {page === "checkout" &&
         room.status === "거주 종료" &&
