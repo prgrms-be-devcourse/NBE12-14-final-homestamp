@@ -320,8 +320,9 @@ class RepairListApiTest {
   }
 
   @Test
-  void 공유를_그만둔_동안_상대가_시작하고_탈퇴하면_asOf는_없고_그_행동은_멈춘_기간에_세지_않는다() throws Exception {
-    // 상세와 같은 탈퇴 기준(decisions 2026-11-27): 상태는 지금 값, 탈퇴자가 중단 동안 남긴 행동은 보이지 않는다(#294)
+  void 내가_공유를_그만둔_동안_상대가_시작하고_탈퇴하면_asOf는_없고_그_행동이_마지막_행동이다() throws Exception {
+    // 상세와 같은 탈퇴 기준: 상태는 지금 값(decisions 2026-11-27). 내가 그만둔 동안 탈퇴자가 남긴 행동은 공동 기록이다(decisions
+    // 2026-11-30 (라)). 탈퇴자 자신이 그만둔 뒤 남긴 행동만 빠진다(RepairSightTest)
     UUID caseId = register(tenant, "천장 누수");
     stopSharing(PartySide.TENANT);
     action(caseId, landlord, "start").andExpect(status().isOk());
@@ -332,7 +333,22 @@ class RepairListApiTest {
     list(tenant)
         .andExpect(jsonPath("$.asOf").doesNotExist())
         .andExpect(jsonPath("$.items[0].status").value("IN_PROGRESS"))
-        .andExpect(jsonPath("$.items[0].lastActionAt").value(createdAt(caseId)));
+        .andExpect(jsonPath("$.items[0].lastActionAt").value(lastCaseActionAt(caseId)));
+  }
+
+  @Test
+  void 내가_공유를_그만둔_동안_상대가_등록한_건은_상대가_탈퇴하면_목록에_보인다() throws Exception {
+    // decisions 2026-11-30 (라): 등록한 측이 탈퇴했으면 그 측 자신의 중단 시각만 본다. 그 측은 그만두지 않았으니 숨는 건이 없다
+    stopSharing(PartySide.TENANT);
+    UUID caseId = register(landlord, "천장 누수");
+    list(tenant).andExpect(jsonPath("$.items.length()").value(0));
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    list(tenant)
+        .andExpect(jsonPath("$.items.length()").value(1))
+        .andExpect(jsonPath("$.items[0].id").value(caseId.toString()));
   }
 
   // ---- waiting(#339) ----
