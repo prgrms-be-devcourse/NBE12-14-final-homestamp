@@ -6,11 +6,11 @@ import { HousePlan, type PlanSpot } from "@/components/common/house-plan"
 import { Stamp } from "@/components/common/stamp"
 import type { Event, Notice, Repair, Role, Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
-import { myTurn, theirWaits } from "@/lib/turn"
+import { theirWaits } from "@/lib/turn"
+import { moneySettled, nextForMe, repairStage } from "@/lib/repair-stage"
 import { cn } from "cn"
 import {
   dropCheck,
-  repairWord,
   statusText,
   statusTone,
   type StatusTone,
@@ -92,22 +92,9 @@ function ToneDot({ tone }: { tone: StatusTone }) {
   )
 }
 
-// 하자 응답의 짧은 말(회색 줄용)
-const ackWord = (ack: Repair["ack"]) =>
-  (
-    ({
-      "확인 대기": "답 기다림",
-      "보충 요청": "보충 요청됨",
-      이견: "이견",
-      "상대 미확인": "확인 없음",
-    }) as Record<string, string>
-  )[ack] ?? ack
-const moneyDone = (r: Repair) =>
-  moneyLabel(r) === "합의됨" || moneyLabel(r) === "비용 없음"
-
 // 수리 건 한 줄(시안 B2): 왼쪽에 구역과 확인 표시, 가운데에 제목 + 색 꼬리표 하나 + 회색 한 줄, 오른쪽 화살표.
-// 색 꼬리표는 지금 핵심 하나만: 내 차례 > (부르는 쪽이 준) 오래 멈춤 > 수리비 남음(수리 끝) > 수리 상태.
-// 나머지(하자·수리·수리비)는 회색 줄로 낮추고 끝난 단계는 ✓만 붙여요(08 1장 세 줄은 글로 모두 남아요).
+// 색 꼬리표는 지금 핵심 하나만: 내 차례 > (부르는 쪽이 준) 오래 멈춤 > 지금 단계(lib/repair-stage).
+// 회색 줄도 한 가지만 써요. 하자·수리·수리비 세 줄은 상세(08 1장)에서 따로 보여요.
 // 홈에서 바로 누르는 버튼은 홈 API가 줄마다 누를 수 있는 행동을 주면 켜요(지금은 화살표만, 08 0장 원칙 6).
 export function RepairListItem({
   r,
@@ -128,38 +115,30 @@ export function RepairListItem({
   // 줄 오른쪽 버튼(진행 상황 묻기 등). 있으면 화살표 대신 둬요
   action?: ReactNode
 }) {
-  const turn = role ? myTurn(r, role) : undefined
+  const turn = role ? nextForMe(r, role) : undefined
   // 상대의 답을 기다리는 요청(서버 목록 waiting, 06 4-6). 목업은 없음
   const waits = role ? theirWaits(r, role) : []
+  const stage = repairStage(r)
   const done = r.status === "처리 완료"
-  const money = `수리비 ${statusText(moneyLabel(r))}`
-  const repair = repairWord(r.status)
-  const lead: {
-    tone: StatusTone
-    text: string
-    part: "repair" | "money" | ""
-  } = turn
-    ? { tone: "turn", text: `내 차례 · ${statusText(turn)}`, part: "" }
-    : waits.length
-      ? { tone: "wait", text: waits[0], part: "" }
-      : stale
-        ? { tone: "stale", text: stale, part: "" }
-        : done && !moneyDone(r)
-          ? { tone: "wait", text: money, part: "money" }
-          : {
-              tone: done ? "done" : "progress",
-              text: repair,
-              part: "repair",
-            }
+  const lead: { tone: StatusTone; text: string } = turn
+    ? { tone: "turn", text: `내 차례 · ${statusText(turn)}` }
+    : stale
+      ? { tone: "stale", text: stale }
+      : stage
+  // 회색 줄은 한 가지만: 누구 답을 기다리는지 > (내 차례면) 지금 단계 > 수리비
+  const money = moneyLabel(r)
+  const moneyNote = done
+    ? moneySettled(r)
+      ? "✓ 수리비 정함"
+      : undefined
+    : money !== "미정"
+      ? `수리비 ${statusText(money)}`
+      : undefined
   const area = r.zone.split(" · ")[0] || r.zone
   // 사진이 있는 줄은 왼쪽 구역 칸 대신 사진이 오니 구역을 회색 줄 앞에 써요
   const rest = [
     thumb ? area : undefined,
-    // 꼬리표에 못 담은 나머지 기다림(내 차례가 꼬리표면 전부)
-    ...waits.slice(turn ? 0 : 1),
-    r.ack === "확인됨" ? "✓ 하자 확인" : `하자 ${ackWord(r.ack)}`,
-    lead.part === "repair" ? undefined : done ? "✓ 수리 끝" : repair,
-    lead.part === "money" ? undefined : moneyDone(r) ? "✓ 수리비 정함" : money,
+    waits[0] ?? (turn || stale ? stage.text : moneyNote),
   ]
     .filter(Boolean)
     .join(" · ")
@@ -318,7 +297,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
   // 평면도 점은 세 가지만: 내가 할 일 · 진행 중(오래 멈춤·수리비 남음 포함) · 끝남(수리 끝 + 수리비 정리 끝)
   const spots: PlanSpot[] = repairs.map((r) => ({
     area: planArea(r.zone),
-    tone: myTurn(r, role)
+    tone: nextForMe(r, role)
       ? "turn"
       : r.status === "처리 완료" && !moneyIds.has(r.id)
         ? "done"

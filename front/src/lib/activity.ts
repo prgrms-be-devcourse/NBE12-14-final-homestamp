@@ -25,7 +25,8 @@ export const daysSince = (ms?: number) =>
   ms === undefined
     ? undefined
     : Math.max(1, Math.floor((Date.now() - ms) / DAY) + 1)
-export const moneyLabel = (r: Repair) => r.proposal?.status || "미정"
+export const moneyLabel = (r: Repair) =>
+  r.proposal?.status || r.moneyStatus || "미정"
 // 홈 "오래 멈춘 건"(06 4장 GET /api/me/home "처리 중·보류", REP-6a·6e): 14일(repair.stale-after) 넘게 당사자 행동이 없는
 // 처리 중인 건과 하자가 보충 요청됨(보류)인 건. 종료 확인 대기(closeBy 있음)는 한쪽이 끝냈다고 하고 상대 답을
 // 기다리는 중이라 멈춘 건이 아니에요(수리 목록 "N일째"와 같은 기준). 멈춘 까닭(처리 중 / 보충 요청됨)을 돌려주고, 아니면 undefined

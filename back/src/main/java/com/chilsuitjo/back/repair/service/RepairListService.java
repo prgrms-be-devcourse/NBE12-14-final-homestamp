@@ -38,6 +38,7 @@ import com.chilsuitjo.back.repair.repository.RepairContentRepository;
 import com.chilsuitjo.back.repair.repository.RepairStateStore;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
+import com.chilsuitjo.back.repair.rule.RepairStatus;
 import com.chilsuitjo.back.repair.rule.RepairTransitions;
 import com.chilsuitjo.back.repair.rule.StaleRule;
 import com.chilsuitjo.back.room.service.RoomAccessService;
@@ -45,9 +46,11 @@ import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -174,6 +177,58 @@ public class RepairListService {
   }
 
   /**
+   * 호실마다 이 회원에게 보이는 진행 중인 수리 건 수(탈퇴 전 안내 KEEP-4e의 "진행 중인 건", #461·#552). 다른 도메인이 부르는 창구다(09 3장
+   * "auth → repair"). 받은 호실은 모두 결과에 들어간다(0건 호실 포함, 같은 호실을 두 번 주면 한 번). 합계는 부르는 쪽이 더한다.
+   *
+   * <ul>
+   *   <li>"진행 중" = 목록 줄과 같은 보이는 상태가 {@code DONE}이 아닌 건. 한쪽만 확인한 종료({@code CLOSE_WAIT})도 센다. {@code
+   *       DONE}이지만 수리비가 남은 건은 돈 쪽 몫이라 세지 않는다
+   *   <li>보이는 범위·상태는 {@link #list}와 같은 계산이다: 공유 중단 뒤 상대가 등록한 건은 빠지고, 공유를 그만둔 뒤({@code asOf})에는 그
+   *       시각까지의 행동과 보는 사람 자신의 행동으로 상태를 다시 계산한다. 그래서 목록에 보이는 건과 수가 같다
+   *   <li>호실마다 당사자를 확인한다. 당사자가 아닌 호실이 섞이면 {@code NOT_FOUND}다(부르는 쪽 버그라 0으로 두지 않음)
+   *   <li>호실 단계({@code SETTLED}·상대 탈퇴)는 보지 않는다. 부르는 쪽이 거른 뒤 넘긴다. 줄(부위 이름·사진)은 만들지 않는다
+   * </ul>
+   */
+  @Transactional(readOnly = true)
+  public Map<UUID, Integer> openCounts(Collection<UUID> roomRecordIds, UUID memberId) {
+    Map<UUID, Integer> counts = new LinkedHashMap<>();
+    for (UUID roomRecordId : roomRecordIds) {
+      if (!counts.containsKey(roomRecordId)) {
+        counts.put(roomRecordId, openCount(roomRecordId, memberId));
+      }
+    }
+    return counts;
+  }
+
+  private int openCount(UUID roomRecordId, UUID memberId) {
+    RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
+    PartySide viewer = gate.side();
+    RepairSight sight = store.sightFor(roomRecordId, viewer);
+    Instant hiddenAfter =
+        store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
+    List<RepairCase> shown =
+        cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited());
+    if (sight.asOf() == null) {
+      // 고정되지 않았으면 상태 행이 원본이다(목록 줄과 같음). 행동을 읽지 않는다
+      return (int) shown.stream().filter(row -> row.getStatus() != RepairStatus.DONE).count();
+    }
+    if (shown.isEmpty()) {
+      return 0;
+    }
+    List<UUID> caseIds = shown.stream().map(RepairCase::getId).toList();
+    Map<UUID, List<ActionEntry>> historyByCase =
+        historyByCase(roomRecordId, caseIds, progressNotes.findByRepairCaseIdIn(caseIds));
+    int open = 0;
+    for (RepairCase row : shown) {
+      List<ActionEntry> visible = visibleHistory(historyByCase, row, sight);
+      if (replay(row, visible).status() != RepairStatus.DONE) {
+        open++;
+      }
+    }
+    return open;
+  }
+
+  /**
    * 진행 기록이 속한 수리 건(홈 "내가 답할 것"의 바뀐 상황 확인 줄을 수리 상세로 보낼 때, #510). 바뀐 상황 확인 요청의 대상은 진행 기록이라 요청만으로는 수리
    * 건을 알 수 없다. 그 호실 당사자만 부른다(아니면 {@code NOT_FOUND}). 그 호실의 진행 기록이 아니면 빈 값이다. 보이는 범위는 따로 보지 않는다: 수리
    * 건 ID만 주고, 상세를 열 때 수리 상세 API가 그대로 거른다.
@@ -260,10 +315,7 @@ public class RepairListService {
 
     List<Line> lines = new ArrayList<>();
     for (RepairCase row : shown) {
-      List<ActionEntry> visible =
-          historyByCase.getOrDefault(row.getId(), List.of()).stream()
-              .filter(entry -> sight.sees(entry.actorSide(), entry.createdAt()))
-              .toList();
+      List<ActionEntry> visible = visibleHistory(historyByCase, row, sight);
       lines.add(
           line(
               row,
@@ -287,18 +339,8 @@ public class RepairListService {
       List<RepairCaseList.Waiting> waiting) {
     List<ActionEntry> caseActions =
         visible.stream().filter(entry -> isRepairCaseTarget(entry, row.getId())).toList();
-    // 고정되지 않았으면 상세처럼 상태 행이 원본이고, 고정됐으면 보이는 행동으로 다시 계산한다.
-    // 고친 내용 맞아요(대상이 고친 내용)가 내용의 새 판을 만들어서 함께 쌓는다(상세 visibleActions와 같음, #287·#289 리뷰)
-    RepairState replayed =
-        sight.asOf() == null
-            ? null
-            : Replay.fold(
-                rules,
-                visible.stream()
-                    .filter(entry ->
-                        isRepairCaseTarget(entry, row.getId())
-                            || entry.type() == ActionType.RESPOND_CORRECTION)
-                    .toList());
+    // 고정되지 않았으면 상세처럼 상태 행이 원본이고, 고정됐으면 보이는 행동으로 다시 계산한다
+    RepairState replayed = sight.asOf() == null ? null : replay(row, visible);
     int contentNo = replayed == null ? currentNo(row, contentsOfCase) : replayed.contentNo();
     RepairContent content = contentsOfCase == null ? null : contentsOfCase.get(contentNo);
     if (content == null) {
@@ -445,6 +487,28 @@ public class RepairListService {
             .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_FAILED));
     return cases.findVisibleAfter(
         roomRecordId, viewer, hiddenAfter, last.getCreatedAt(), last.getId(), limit);
+  }
+
+  /** 이 건의 행동 가운데 보는 사람에게 보이는 것({@code room_seq} 순 그대로). */
+  private static List<ActionEntry> visibleHistory(
+      Map<UUID, List<ActionEntry>> historyByCase, RepairCase row, RepairSight sight) {
+    return historyByCase.getOrDefault(row.getId(), List.of()).stream()
+        .filter(entry -> sight.sees(entry.actorSide(), entry.createdAt()))
+        .toList();
+  }
+
+  /**
+   * 보이는 행동으로 다시 계산한 이 건의 상태(공유를 그만둔 뒤 목록 줄과 {@link #openCounts}가 같이 쓴다). 고친 내용 맞아요(대상이 고친 내용)가 내용의
+   * 새 판을 만들어서 함께 쌓는다(상세 visibleActions와 같음, #287·#289 리뷰).
+   */
+  private RepairState replay(RepairCase row, List<ActionEntry> visible) {
+    return Replay.fold(
+        rules,
+        visible.stream()
+            .filter(entry ->
+                isRepairCaseTarget(entry, row.getId())
+                    || entry.type() == ActionType.RESPOND_CORRECTION)
+            .toList());
   }
 
   private static boolean isRepairCaseTarget(ActionEntry entry, UUID repairCaseId) {

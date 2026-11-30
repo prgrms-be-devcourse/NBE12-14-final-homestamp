@@ -145,6 +145,10 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new IllegalStateException(
           "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
     }
+    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다
+    if (now.head().status() == AgendaStatus.EXCLUDED) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
     ProposalState.Waiting waiting = now.waiting();
     UUID currentId = waiting == null ? null : waiting.id();
     if (!Objects.equals(draft.seenProposalId(), currentId)) {
@@ -174,14 +178,18 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    *       보지 않는다
    * </ol>
    *
-   * <p>합의하면 기다리는 안은 비우고 합의한 안이 이 안이 된다. 합의 뒤 바꾸자는 안에 동의하면 새 합의다(03 1-2).
+   * <p>합의하면 기다리는 안은 비우고 합의한 안이 이 안이 된다. 합의 뒤 바꾸자는 안에 동의하면 새 합의다(03 1-2). 정산 항목 빼기 안에 동의하면
+   * 제외됨({@code EXCLUDED})이고, 그 안이 합의한 안이 된다(03 I "제외 제안 + 상대 확인").
    */
   private static ProposalState agree(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = counterpartsWaiting(now, action);
     AgendaState head = now.head();
     Long required = head.requiredTotal();
-    requireSum(waiting.noCost(), waiting.total(), required);
-    AgendaStatus status = waiting.noCost() ? AgendaStatus.NO_COST : AgendaStatus.AGREED;
+    requireSum(waiting.noCost() || waiting.exclude(), waiting.total(), required);
+    AgendaStatus status =
+        waiting.exclude()
+            ? AgendaStatus.EXCLUDED
+            : waiting.noCost() ? AgendaStatus.NO_COST : AgendaStatus.AGREED;
     return new ProposalState(
         new AgendaState(head.roomRecordId(), head.agenda(), status, null, waiting.id(), required),
         null);
@@ -212,6 +220,8 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * <ol>
    *   <li>거둘 안이 지금 기다리는 안이 아니면(기다리는 안이 없을 때, 이미 동의·바꾸기로 밀려났을 때 포함) {@code NOT_CURRENT_PROPOSAL}
    *   <li>낸 측이 아니면 {@code NOT_COUNTERPART_SIDE}(고친 내용 거두기 {@code CorrectionTransitions}와 같은 코드)
+   *   <li>정산 항목인데 합의가 없으면 {@code INVALID_STATE}. 정산 항목에는 미정이 없고 안이 곧 항목 내용이라, 거두면 빈 항목이 남는다. 무르려면
+   *       빼기 제안을 낸다(혼자 빼지 못함, 03 I, decisions 2026-11-30)
    * </ol>
    *
    * <p>기다리는 안은 비운다. 합의가 있으면 합의와 그 상태를 그대로 두고, 없으면 미정이다(이견 뒤 낸 안을 거둬도 미정, 이견은 이력에 남음).
@@ -222,6 +232,9 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new BusinessException(ErrorCode.NOT_COUNTERPART_SIDE);
     }
     AgendaState head = now.head();
+    if (head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM && head.agreedProposalId() == null) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
     return new ProposalState(withoutWaiting(head, status), null);
   }
