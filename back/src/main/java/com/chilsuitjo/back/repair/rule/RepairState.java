@@ -128,6 +128,29 @@ public record RepairState(
         situationCheck);
   }
 
+  /**
+   * 진행 상황 묻기 요청을 열 수 있는지를 행동하는(보는) 측 기준으로 바꾼다(#569). 호실 단계만 본 {@code current} 값 위에, 그 측의 상대가 지금 물을
+   * 수 있는 상대인지({@code WaitService.canAsk})를 더한 값이다. 진행 상황을 물을 때와 상세 조회만 채운다.
+   */
+  public RepairState withCanOpenProgressCheck(Boolean value) {
+    return new RepairState(
+        status,
+        defectAck,
+        moneyStatus,
+        registeredBy,
+        contentNo,
+        lastRerequestAt,
+        closedBy,
+        closeRequestedBy,
+        lastProgressAskAt,
+        canOpenDefectConfirm,
+        canOpenCloseConfirm,
+        value,
+        hiddenFromCounterpart,
+        canCloseAlone,
+        situationCheck);
+  }
+
   /** [상황이 바뀌었어요] 값을 바꾼다(진행 상황을 남길 때 열 수 있는지를 채우거나, 켜서 남긴 시각을 남김). */
   public RepairState withSituationCheck(SituationCheck next) {
     return new RepairState(
