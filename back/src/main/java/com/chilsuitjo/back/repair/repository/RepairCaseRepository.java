@@ -17,7 +17,7 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
   /** 그 호실의 수리 건. 다른 호실의 ID면 비어 있다(남의 기록은 있는지도 알 수 없게, ROOM-2a). */
   Optional<RepairCase> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
 
-  /** 이 측이 등록했고 아직 상대에게 보인 적 없는 수리 건(탈퇴 때 보인 시각 채우기, {@code RepairWithdrawalService}). */
+  /** 이 측이 등록했고 아직 상대에게 보인 적 없는 수리 건(탈퇴 때 보인 시각 채우기, {@code RepairShownOnWithdrawal}). */
   List<RepairCase> findByRoomRecordIdAndCreatedBySideAndFirstShownAtIsNull(
       UUID roomRecordId, PartySide createdBySide);
 
