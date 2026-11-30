@@ -8,6 +8,8 @@ import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -23,6 +25,41 @@ class InspectionAnswerTransitionsTest {
 
   private final InspectionItemTransitions rules = new InspectionItemTransitions(INTERVAL);
   private final ConfirmAllTransitions confirmAll = new ConfirmAllTransitions();
+
+  // ---- 미확인 처리(#460) ----
+
+  @Test
+  void 미확인_처리는_그_방향의_확인_기다림_항목만_상대_미확인으로_바꾼다() {
+    // item()은 세입자가 더한 항목이다. 세입자가 요청한 방향이 미확인이 되면 그 항목이 상대 미확인이 된다
+    assertThat(rules.apply(item(AckState.PENDING), unconfirmed(PartySide.TENANT)).status())
+        .isEqualTo(AckState.UNCONFIRMED);
+    // 다른 방향은 그대로
+    assertThat(rules.apply(item(AckState.PENDING), unconfirmed(PartySide.LANDLORD)).status())
+        .isEqualTo(AckState.PENDING);
+    // 이미 답한 항목은 그대로(보류·이견·맞아요는 답이다)
+    for (AckState answered : List.of(AckState.ACK, AckState.NEED_MORE, AckState.DISPUTE)) {
+      assertThat(rules.apply(item(answered), unconfirmed(PartySide.TENANT)).status())
+          .isEqualTo(answered);
+    }
+  }
+
+  @Test
+  void 미확인_처리_뒤에_더한_항목은_재계산에서_그_처리를_받지_않는다() {
+    // 행동 대상이 점검이라 항목 재계산에는 그 점검의 모든 미확인 처리가 들어온다. 더하기 전의 것은 아무것도 바꾸지 않는다
+    InspectionItemState none = rules.apply(InspectionItemState.NONE, unconfirmed(PartySide.TENANT));
+
+    assertThat(none).isEqualTo(InspectionItemState.NONE);
+  }
+
+  @Test
+  void 보충하면_다시_확인_기다림이_되고_다음_미확인_처리로_다시_상대_미확인이_된다() {
+    InspectionItemState supplemented =
+        rules.apply(item(AckState.NEED_MORE), supplement(PartySide.TENANT, NOW));
+    assertThat(supplemented.status()).isEqualTo(AckState.PENDING);
+
+    assertThat(rules.apply(supplemented, unconfirmed(PartySide.TENANT)).status())
+        .isEqualTo(AckState.UNCONFIRMED);
+  }
 
   // ---- 응답 ----
 
@@ -236,6 +273,18 @@ class InspectionAnswerTransitionsTest {
 
   private static ActionEntry respond(PartySide side, String answer, String reason, Integer seen) {
     return entry(ActionType.RESPOND_ITEM, side, seen, reason, Map.of("answer", answer), NOW);
+  }
+
+  /** D 미확인 작업자가 남기는 서버 행동(측 없음). 대상은 점검이고 요청한 측은 payload에 있다. */
+  private static ActionEntry unconfirmed(PartySide requestedBy) {
+    return entry(
+        ActionType.MARK_UNCONFIRMED,
+        null,
+        null,
+        null,
+        new UnconfirmedPayload(UUID.randomUUID(), RequestKind.INSPECTION_CONFIRM, requestedBy)
+            .toMap(),
+        NOW);
   }
 
   private static ActionEntry supplement(PartySide side, Instant at) {
