@@ -17,6 +17,11 @@ import org.springframework.stereotype.Component;
  *
  * <p>인증 요청 남용 제한은 지우지 않는다: 하루 횟수(오늘 만든 행)·다시 받기 간격(마지막 행)·쓸 수 있는 인증 표가 읽는 행은 {@link
  * PhoneVerificationCleanup}이 남기고, IP·전체 문자 한도는 다른 표({@code rate_counter})다.
+ *
+ * <p>블루/그린 두 앱이 함께 돌아도 된다: 두 정리 모두 지울 줄을 {@code SKIP LOCKED}로 골라 서로 기다리지 않고, 이미 지운 줄은 다시 지우지 않는다.
+ * 전환 전 이전 앱의 요청에도 영향이 없다: 지우는 리프레시 토큰은 이미 만료되어 있으면 이전 앱도 {@code LOGIN_REQUIRED}로 답하고(없을 때와 같음), 인증
+ * 행은 만료 뒤 보관 기간({@code verify.code.retention})이 지나 인증 표로도 쓸 수 없다. 묶음 하나는 앱 DB 문장 제한({@code
+ * app.db.statement-timeout}) 안에서 돌고, 한 번에 최대 {@code batch-size × max-batches}줄이다.
  */
 @Component
 @RequiredArgsConstructor
