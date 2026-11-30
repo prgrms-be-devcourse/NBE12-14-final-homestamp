@@ -491,7 +491,7 @@ class DatabaseGrantsIntegrationTest {
       statement.execute(
           "INSERT INTO state.sms_send_hold (id, reason, started_at) VALUES (pg_catalog.uuidv7(), 'PROVIDER_CONFIG', now())");
       statement.execute(
-          "UPDATE state.sms_send_hold SET released_at = now() WHERE released_at IS NULL");
+          "UPDATE state.sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
       assertPermissionDenied(statement, "DELETE FROM state.sms_send_hold");
       assertPermissionDenied(statement, "UPDATE state.sms_send_hold SET started_at = started_at");
       assertPermissionDenied(statement, "UPDATE record.action SET created_at = created_at");

@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -54,11 +55,24 @@ public class JpaSmsSendHold implements SmsSendHold {
     this.holds = holds;
     this.clock = clock;
     this.transaction = new TransactionTemplate(transactionManager);
+    // 늘 따로 커밋한다: 부르는 쪽 트랜잭션에 합류하면 저장 실패가 그 트랜잭션을 롤백 전용으로 만든다
+    this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     this.readFailed = meters.counter("homestamp.sms.send.hold.read.failed");
     this.startFailed = meters.counter("homestamp.sms.send.hold.start.failed");
-    Gauge.builder("homestamp.sms.send.hold", this, h -> h.isHeld() ? 1 : 0).register(meters);
+    // 지표는 읽기만 한다(다시 저장은 작업자·인증 문자 경로의 isHeld에서만). DB 장애 때 수집이 막히지 않게
+    Gauge.builder(
+            "homestamp.sms.send.hold", this, h -> h.unsavedProviderConfig || h.readActive() ? 1 : 0)
+        .register(meters);
     Gauge.builder("homestamp.sms.send.hold.unsaved", this, h -> h.unsavedProviderConfig ? 1 : 0)
         .register(meters);
+  }
+
+  private boolean readActive() {
+    try {
+      return holds.existsActive();
+    } catch (RuntimeException e) {
+      return true;
+    }
   }
 
   /** 트랜잭션 밖에서 부른다(지금 부르는 곳은 모두 밖). 안에서 DB 오류를 삼키면 그 트랜잭션은 중단 상태로 남는다. */
@@ -104,13 +118,13 @@ public class JpaSmsSendHold implements SmsSendHold {
   }
 
   /**
-   * 보류를 시작한다. 이미 보류 중이면 아무것도 하지 않는다. 부르는 쪽 트랜잭션이 있으면 그 안에서, 없으면 새로 연다.
+   * 보류를 시작한다. 이미 보류 중이면 아무것도 하지 않는다. 부르는 쪽 트랜잭션과 따로 새 트랜잭션으로 커밋한다.
    *
    * @return 이번에 시작했으면 참
    */
   public boolean start(Reason reason) {
     Objects.requireNonNull(reason);
-    // 같은 클래스 안에서도 부르므로(saveProviderConfig) 프록시 대신 직접 연다. 부르는 쪽 트랜잭션이 있으면 그 안에서다
+    // 같은 클래스 안에서도 부르므로(saveProviderConfig) 프록시 대신 직접 연다
     boolean started =
         Boolean.TRUE.equals(
             transaction.execute(s -> holds.startIfNoneActive(reason.name(), clock.instant()) == 1));
