@@ -6,11 +6,11 @@
 - 운영 사진 버킷·운영 앱 역할(`iam_web.tf`)·SSM·운영 DB·운영 비밀값을 쓰지 않는다
 - 실제 사람 사진을 넣지 않는다. 만든 이미지(단색 PNG·JPEG 몇 KB)와 가짜 회원·호실만
 
-## 만드는 것 (plan: 10개 추가, 바꾸거나 지우는 것 없음)
+## 만드는 것 (plan: 9개 추가, 바꾸거나 지우는 것 없음)
 
 | 자원 | 이름 | 설정 |
 |---|---|---|
-| S3 버킷 | `homestamp-photos-test-<run_id>` | 운영 사진 버킷과 같은 보호: 공개 차단 4개 모두, 객체 소유권 `BucketOwnerEnforced`(ACL 끔), 기본 암호화 SSE-S3, **버전 관리 꺼짐**(지운 파일이 정말 사라지는지 시험), TLS 아닌 요청 거부 정책. 수명 주기 **모든 객체 1일 만료**·덜 끝난 업로드 1일 정리. CORS는 `http://localhost:5173`만(로컬 화면에서 바로 올리기, 운영 버킷 CORS와 따로). `force_destroy`(시험용만, destroy가 남은 객체까지 지움) |
+| S3 버킷 | `homestamp-photos-test-<run_id>` | 운영 사진 버킷과 같은 보호: 공개 차단 4개 모두, 객체 소유권 `BucketOwnerEnforced`(ACL 끔), 기본 암호화 SSE-S3, **버전 관리 꺼짐**(지운 파일이 정말 사라지는지 시험), TLS 아닌 요청 거부 정책. 수명 주기 **모든 객체 1일 만료**·덜 끝난 업로드 1일 정리. CORS 없음(브라우저 업로드는 시험하지 않음, 시험 2는 스크립트). `force_destroy`(시험용만, destroy가 남은 객체까지 지움) |
 | IAM 역할 | `homestamp-photos-test-runner-<run_id>` | 맡는 쪽은 팀 IAM 사용자, 세션 이름이 **한 사람의 GitHub 아이디**(`runner_session_name`)일 때만(운영 역할 `iam_ops.tf`와 같은 방식. 공용 키라 남의 이름을 적는 것은 막지 못함, 04 8장). 세션 최대 1시간 |
 | 역할 정책 | `homestamp-photos-test-runner` | 운영 앱 역할의 사진 권한과 같은 모양을 **이 버킷에만**: `pending/*`·`photos/*`에 `PutObject`·`GetObject`·`DeleteObject`, `ListBucket`은 `pending/`만. 버킷 정책을 바꾸는 권한은 주지 않는다(시험 5는 사람이 한다) |
 
@@ -30,8 +30,8 @@
 
 | 단계 | 하는 일 | 승인 |
 |---|---|---|
-| 1. 실제 plan | 팀 키로 `terraform plan`(읽기만). 10 추가·0 변경·0 삭제와 이름을 #618에 남김(계정 번호·ARN 가림) | 사용자 승인 1 |
-| 2. apply | 버킷·역할 10개 만들기 | plan을 본 뒤 사용자 승인 2 |
+| 1. 실제 plan | 팀 키로 `terraform plan`(읽기만). 9 추가·0 변경·0 삭제와 이름을 #618에 남김(계정 번호·ARN 가림) | 사용자 승인 1 |
+| 2. apply | 버킷·역할 9개 만들기 | plan을 본 뒤 사용자 승인 2 |
 | 3. 시험 | 역할 세션(1시간)으로 로컬 앱 시험, 가짜 이미지만 | 2에 포함 |
 | 4. destroy·확인 | 같은 날 지우고 버킷·역할 없음 확인 | 2에 포함(꼭 함) |
 
@@ -46,7 +46,7 @@ run_id               = "<YYYYMMDD>"
 expires_on           = "<YYYY-MM-DD, 다음 날>"
 EOF
 terraform init
-terraform plan -out=test.tfplan       # 읽기만(자원을 만들지 않음, 로컬 state). 10개 추가·0 변경·0 삭제인지 본다 → 자원 목록·요약만 #618에 남기고 승인을 받는다(계정 번호·ARN은 가림)
+terraform plan -out=test.tfplan       # 읽기만(자원을 만들지 않음, 로컬 state). 9개 추가·0 변경·0 삭제인지 본다 → 자원 목록·요약만 #618에 남기고 승인을 받는다(계정 번호·ARN은 가림)
 terraform apply test.tfplan           # 승인 뒤에만
 ```
 
@@ -72,15 +72,22 @@ aws s3api head-bucket --bucket homestamp-photos-test-<run_id>   # 404면 끝
 | # | 확인 | 기대 |
 |---|---|---|
 | 1 | 건너뛰던 실제 S3 시험 4개: `cd back && ./gradlew test --tests '*S3UploadPostSignerS3Test' --tests '*PhotoObjectRepositoryS3Test'` | 4개 통과(건너뜀 0) |
-| 2 | 로컬 화면(`http://localhost:5173`)의 업로드 표로 사진 올리기 → 제출 | `photos/`에 원본·썸네일 두 키, presigned GET으로 받아짐 |
-| 3 | 개인정보 사진 지우기 → 작업자 한 번(2와 같은 날) | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
+| 2 | 스크립트로 올리기: 로컬 앱 API로 업로드 표를 받아 그 presigned POST 필드를 **바꾸지 않고** `curl --form-string`으로 보냄 → 사진 등록 API로 제출 | `photos/`에 원본·썸네일 두 키, presigned GET으로 받아짐 |
+| 3 | 개인정보 사진 지우기 → 작업자 한 번(1일 만료 전, 2와 같은 날 끝냄) | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
 | 4 | 지우기 전에 받아 둔 **기존 주소**로 다시 받기, API로 다시 조회 | 403/404, 응답에 주소 없음·`erased` |
-| 5 | 일부 실패·다시 시도: 사람이 버킷 정책으로 썸네일 키의 `DeleteObject`를 잠시 거부 | 원본만 지워지고 줄은 대기, 시도 수·다음 시각이 늘어남(1m → 2m…). 거부를 풀면 다음 실행에 둘 다 없음·`DONE`(없는 키 지우기는 성공) |
+| 5 | 일부 실패·다시 시도: 사람이 **팀 IAM 키로** 버킷 정책에 썸네일 키 `DeleteObject` 거부 문장을 더함(아래 "시험 5의 자격 증명") | 원본만 지워지고 줄은 대기, 시도 수·다음 시각이 늘어남(1m → 2m…). 거부를 풀면 다음 실행에 둘 다 없음·`DONE`(없는 키 지우기는 성공) |
 | 6 | 잘못된 키: payload가 `photos/` 밖인 줄 | 지우지 않고 `FAILED`, `homestamp.photo.erase.failed` 1 |
 | 7 | 멈춘 줄 다시 가져가기: 지우는 중(`SENDING`)에 앱을 멈추고 `app.outbox.recovery.stale-after`를 짧게(시험만) | 다른 앱이 다시 가져가 `DONE` |
 | 8 | **두 앱 동시 실행**(블루/그린 겹침): 같은 DB·버킷에 앱 둘, 지우기 20건 | 줄마다 `DONE` 한 번, `FAILED` 0, 두 앱 로그의 처리 줄 ID가 겹치지 않음(`SKIP LOCKED`). 겹쳐도 지우기는 같은 결과(이미 없는 키는 성공) |
 | 9 | 멈춤: 한쪽 앱만 `paused=true` | 그 앱은 줄을 가져가지 않고 `worker.off = 1`, 다른 앱이 처리 |
 | 10 | 개인정보: 시험 뒤 버킷 목록 | 만든 이미지 말고 다른 객체가 없음. destroy 뒤 버킷 없음 |
+
+### 시험 5의 자격 증명
+
+시험 역할에는 `PutBucketPolicy`가 없다(일부러 주지 않음). 그래서 **시험 5만** 팀 IAM 사용자 키로 하고, 나머지는 시험 역할 세션만 쓴다.
+- 버킷 정책은 통째로 바뀐다. 지금 정책을 `aws s3api get-bucket-policy`로 받아 **`DenyInsecureTransport` 문장을 그대로 둔 채** 썸네일 키 하나에 대한 `s3:DeleteObject` 거부 문장(주체는 시험 역할)만 더해 올린다
+- 확인이 끝나면 바로 `terraform apply`(같은 설정, 정책을 Terraform 값으로 되돌림)로 거부를 풀고 6부터 잇는다. 시간이 모자라면 되돌리지 않고 바로 `terraform destroy`
+- 시험 5를 하는 동안의 거부 문장은 이 시험 버킷에만 걸리고 운영 버킷 정책은 보지도 바꾸지도 않는다
 
 ## 하지 않는 것
 

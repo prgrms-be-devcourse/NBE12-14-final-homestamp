@@ -73,19 +73,6 @@ resource "aws_s3_bucket_versioning" "test" {
   }
 }
 
-# 로컬 화면(Vite 개발 서버)에서 브라우저가 presigned POST로 바로 올리는 시험(README 2번)을 위해 이 시험 버킷에만 둔다.
-# 운영 버킷 CORS(infra/terraform/s3.tf)는 우리 도메인만이고 localhost를 넣지 않는다
-resource "aws_s3_bucket_cors_configuration" "test" {
-  bucket = aws_s3_bucket.test.id
-  cors_rule {
-    allowed_origins = ["http://localhost:5173"]
-    allowed_methods = ["POST", "GET", "HEAD"]
-    allowed_headers = ["*"]
-    expose_headers  = ["ETag"]
-    max_age_seconds = 3600
-  }
-}
-
 # 시험 데이터는 하루를 넘기지 않는다(접두사와 상관없이 모두)
 resource "aws_s3_bucket_lifecycle_configuration" "test" {
   bucket = aws_s3_bucket.test.id
