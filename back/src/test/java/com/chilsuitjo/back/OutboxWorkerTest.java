@@ -227,6 +227,36 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 사흘_넘는_보류가_풀린_뒤_한_번_닿지_못해도_보류_기간만큼_포기하지_않는다() {
+    // #639 A 리뷰: 보류 동안 꺼내지 않은 줄이 풀리자마자 RETRY 한 번으로 최종 실패(다시 보내기·혼자 진행)가 되지 않게
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '4 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    jdbc.update(
+        "INSERT INTO sms_send_hold (id, reason, started_at, released_at) VALUES"
+            + " (gen_random_uuid(), 'PROVIDER_CONFIG', CURRENT_TIMESTAMP - INTERVAL '4 days',"
+            + " CURRENT_TIMESTAMP - INTERVAL '1 minute')");
+    try {
+      worker.runOnce();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+      assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+
+    // 보류가 없던 줄은 지금처럼 기한이 지나면 포기한다
+    UUID other = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '4 days' WHERE dedupe_key = ?",
+        "sms:" + other);
+    worker.runOnce();
+    assertThat(outboxStatus(other)).isEqualTo("FAILED");
+  }
+
+  @Test
   void 이번_판_안에서_보류가_시작되면_남은_줄은_꺼내지_않는다() {
     UUID first = enqueue();
     UUID second = enqueue();

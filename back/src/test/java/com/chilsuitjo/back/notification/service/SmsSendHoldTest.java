@@ -87,6 +87,21 @@ class SmsSendHoldTest {
   }
 
   @Test
+  void 겹친_보류_시간만_센다() {
+    Instant t = Instant.parse("2026-12-01T00:00:00Z");
+    start(t);
+    release(t.plusSeconds(3600), t.plusSeconds(3600));
+    start(t.plusSeconds(7200));
+
+    assertThat(hold.heldBetween(t.minusSeconds(60), t.plusSeconds(1800)))
+        .isEqualTo(java.time.Duration.ofMinutes(30));
+    assertThat(hold.heldBetween(t, t.plusSeconds(10800)))
+        .as("풀린 보류 1시간 + 아직 풀리지 않은 보류는 끝 시각까지 1시간")
+        .isEqualTo(java.time.Duration.ofHours(2));
+    assertThat(hold.heldBetween(t.plusSeconds(3600), t.plusSeconds(7200))).isZero();
+  }
+
+  @Test
   void 보류_상태를_읽지_못하면_보류로_본다() {
     SmsSendHoldRepository broken = mock(SmsSendHoldRepository.class);
     when(broken.existsActive()).thenThrow(new DataAccessResourceFailureException("db down"));

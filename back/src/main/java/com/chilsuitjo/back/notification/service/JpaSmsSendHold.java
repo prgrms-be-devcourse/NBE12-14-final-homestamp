@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -51,6 +52,14 @@ public class JpaSmsSendHold implements SmsSendHold {
       log.error("문자 보류 상태를 읽지 못해 보류로 봄: error={}", e.getClass().getName());
       return true;
     }
+  }
+
+  @Override
+  public Duration heldBetween(Instant from, Instant to) {
+    if (!from.isBefore(to)) {
+      return Duration.ZERO;
+    }
+    return Duration.ofNanos(holds.heldMicrosBetween(from, to) * 1_000);
   }
 
   /**

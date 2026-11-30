@@ -491,7 +491,7 @@ public class OutboxWorker {
         }
         case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
-          if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
+          if (next.isAfter(giveUpDeadline(row, notice, now))) {
             if (noticeId == null) {
               UUID savedNoticeId =
                   row.noticeId().orElseThrow(() -> new IllegalStateException("문자 작업에 통지 ID가 없어요"));
@@ -522,6 +522,21 @@ public class OutboxWorker {
    * 며칠 미룬 문자가 처음 보내는 날 한 번 닿지 못했다고 바로 최종 실패(→ 다시 보내기·혼자 진행, 03 1-1)가 되지 않게. 미룬 시간은 업체 장애가 아니다. 다시
    * 시도하던 줄의 미루기는 기준을 옮기지 않는다({@link #hold}).
    */
+  /**
+   * 포기 기한: 기준 시각 + 업체 장애 기한 + 그 사이 전체 문자 보류로 꺼내지 않은 시간. 보류 기록을 읽지 못하면 이번에는 포기하지 않는다(모르는 채로 최종 실패를
+   * 만들지 않음, 다음 시도에서 다시 본다).
+   */
+  private Instant giveUpDeadline(Outbox row, Notice known, Instant now) {
+    Instant base = giveUpBase(row, known);
+    try {
+      return base.plus(giveUpAfter).plus(sendHold.heldBetween(base, now));
+    } catch (RuntimeException e) {
+      log.warn(
+          "문자 보류 기간을 읽지 못해 이번에는 포기하지 않음: outbox={}, error={}", row.getId(), e.getClass().getName());
+      return Instant.MAX;
+    }
+  }
+
   private Instant giveUpBase(Outbox row, Notice known) {
     // 미룬 적이 있을 때만 scheduled_for를 본다: 넣을 때 scheduled_for = 통지를 만든 시각이라, 그보다 뒤여야 미룬 끝이다
     Notice target =
