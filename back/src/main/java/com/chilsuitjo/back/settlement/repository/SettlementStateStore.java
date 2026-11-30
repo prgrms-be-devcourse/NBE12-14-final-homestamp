@@ -108,6 +108,14 @@ public class SettlementStateStore {
 
   /** 이 정산의 열린(기다림·미확인) 끝내기 요청. */
   Optional<RequestView> openRequest(RequestTarget target) {
+    return openRequest(waitQuery, target);
+  }
+
+  /**
+   * 이 정산의 열린(기다림·미확인) 끝내기 요청. {@link SettlementChanges}가 이 빈 없이 쓴다(보증금 head가 {@code
+   * SettlementChanges}를 쓰고, 이 빈은 {@code ProposalService}를 써서 빈 고리가 생기지 않게).
+   */
+  static Optional<RequestView> openRequest(WaitQuery waitQuery, RequestTarget target) {
     return waitQuery
         .latest(RequestKind.SETTLE_FINISH, target)
         .filter(

@@ -2,10 +2,12 @@ package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
 
@@ -34,7 +36,7 @@ public interface ProposalService {
    *     받는다(decisions 2026-11-29). 기다리는 안이 없으면 새 제안이다: 미정·이견이면 합의 대기, 합의됨·비용 없음이면 합의는 그대로이고 새 안은
    *     바꾸자는 안이다(MONEY-3d). 기다리는 안이 내 안이면 [바꾸기]다: 새 제안 행({@code replaces_id} = 이전 안, 회차 그대로)이 기다리는
    *     안이 되고 상태·합의는 그대로이며 응답 요청은 같은 요청에 묶인다(MONEY-3f). 상대 안이 기다리는 중이면 역제안이라 아직 받지 않는다. 지금은 수리비
-   *     부담({@code REPAIR_BURDEN})만 받는다.
+   *     부담({@code REPAIR_BURDEN})과 보증금({@code DEPOSIT}, 줄은 {@code DEPOSIT} 하나·금액 1 이상)만 받는다.
    * @param cmd 금액 줄·비용 없음·사유·본 안
    * @return 만든 제안 ID와 재요청 여부. {@link ProposalResult#agenda()}는 {@code null}이다(만드는 행동의 응답은 만든 ID만,
    *     06 4-0)
@@ -152,4 +154,13 @@ public interface ProposalService {
    */
   AgendaStatus statusAsSeen(
       UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /**
+   * 제안 하나의 요약(낸 측·금액 합·시각). 읽기만 한다. 안건 주인이 head가 가리키는 기다리는 안·합의한 안을 화면에 보일 때 부른다(정산의 보증금, SET-1).
+   *
+   * @param roomRecordId 제안이 속한 호실 기록 ID
+   * @param proposalId 제안 ID
+   * @return 요약. 없는 제안이거나 다른 호실의 제안이면 비어 있다
+   */
+  Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId);
 }
