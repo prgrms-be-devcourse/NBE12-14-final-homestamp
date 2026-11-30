@@ -27,7 +27,8 @@ import org.springframework.stereotype.Service;
  * 재통지 작업자(06 NOTI-5a, 03 1-1 "48시간 응답 없음 → 재통지"). 저장된 재통지 기한({@code renotify_due_at})이 지난 기다리는 요청마다
  * 서버 행동 {@code RENOTIFY}를 pipeline으로 남기고, 같은 트랜잭션에서 재통지 문자를 아웃박스에 넣는다({@link RenotifyStateStore}).
  * 문자는 {@link OutboxWorker}가 보내고, 전달되거나 열리면 {@link NoticeWaitStart#reached}가 미확인 기한을 적는다. 재통지를 만들거나
- * 보낸 것만으로는 미확인 기한이 생기지 않고, 재통지가 실패해도 미확인으로 바꾸지 않는다(미확인 작업자 {@code MARK_UNCONFIRMED}는 아직 없음).
+ * 보낸 것만으로는 미확인 기한이 생기지 않고, 재통지가 실패해도 미확인으로 바꾸지 않는다(미확인은 미확인 기한이 지난 뒤 {@code UnconfirmedWorker}가
+ * 만든다).
  *
  * <p><b>대상.</b> 기한은 첫 통지가 닿을 때만 생긴다({@code ResponseRequest.startWaiting}). 그래서 전달 증거가 없는 요청은 후보가
  * 아니다. 요청 종류로 거르지 않는다(03 1-1 "모든 응답 필요"). 거르는 것은 호실 단계·자리·링크다({@link RenotifyStateStore#check}). 응답
