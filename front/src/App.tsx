@@ -449,6 +449,13 @@ function HomeStampApp({
       .loadRoom({ accountId }, route.roomId)
       .catch((e) => toast(errorMessage(e)))
   }, [api, accountId, route.roomId, listing, inRoom])
+  // 퇴거·정산 화면에 들어가면 그 호실의 정산만 받아요(GET /api/rooms/{id}/settlement, #509). 홈·호실 받기는 정산을 받지 않아요.
+  // 화면 안에서 행동한 뒤에는 기록 API가 그 호실의 정산을 다시 받아요
+  const inCheckout = page === "checkout"
+  useEffect(() => {
+    if (!accountId || !route.roomId || !inCheckout) return
+    void api.records.loadSettlement({ accountId }, route.roomId)
+  }, [api, accountId, route.roomId, inCheckout])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
   const myRooms = db.rooms.filter((r) => {
     const s = sideOf(r, accountId)

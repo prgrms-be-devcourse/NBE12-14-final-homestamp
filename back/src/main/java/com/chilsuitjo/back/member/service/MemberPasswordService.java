@@ -6,6 +6,9 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.member.entity.Member;
 import com.chilsuitjo.back.member.repository.MemberRepository;
 import com.chilsuitjo.back.member.rule.MemberStatus;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +23,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * 비밀번호 변경·재설정에서 회원 쪽 일(06 ACC-4a·5b). 토큰 폐기는 부르는 쪽(auth {@code PasswordService})이 같은 트랜잭션에서 한다. 신원
- * 칸이라 행동 기록을 남기지 않고, 바뀌었으면 커밋 뒤 내부 기록만 남긴다(05 0장·2-3). 알림(문자·서비스 안 알림)은 보낼 길이 정해지면 더한다(#261).
+ * 칸이라 행동 기록을 남기지 않고, 바뀌었으면 커밋 뒤 내부 기록만 남긴다(05 0장·2-3).
+ *
+ * <p>바뀌면 그 회원에게 서비스 안 알림 {@link InAppTopic#PASSWORD_CHANGED}를 같은 트랜잭션에 남긴다. 저장이 실패하면 예외가 그대로 올라가
+ * 변경·토큰 폐기도 되돌아간다(#606, #370 A-5). "비밀번호가 바뀌었어요" 문자는 D의 계정 보안 문자 발송기가 커밋 뒤에 보낸다(#261, 아직 없음).
  */
 @Service
 @RequiredArgsConstructor
@@ -30,6 +36,7 @@ public class MemberPasswordService {
 
   private final MemberRepository members;
   private final PasswordEncoder passwordEncoder;
+  private final InAppNotifier inAppNotifier;
 
   /**
    * 현재 비밀번호를 확인하고 새 비밀번호로 바꾼다(06 ACC-4a). 해시 확인과 새 해시 만들기는 이 안에서 하고, 행 잠금은 마지막 {@code
@@ -54,6 +61,7 @@ public class MemberPasswordService {
     }
     member.changePasswordHash(passwordEncoder.encode(newPassword));
     members.flush();
+    notifyChanged(memberId);
     logAfterCommit("비밀번호 변경", memberId);
   }
 
@@ -70,8 +78,17 @@ public class MemberPasswordService {
         members.findByPhone(phone).filter(m -> m.getStatus() == MemberStatus.ACTIVE);
     member.ifPresent(m -> m.changePasswordHash(passwordHash));
     members.flush();
-    member.ifPresent(m -> logAfterCommit("비밀번호 재설정", m.getId()));
+    // 회원이 없는 번호(ACC-5c)는 바꾼 것이 없어 알리지 않는다
+    member.ifPresent(m -> {
+      notifyChanged(m.getId());
+      logAfterCommit("비밀번호 재설정", m.getId());
+    });
     return member.map(Member::getId);
+  }
+
+  /** 비밀번호가 바뀐 회원에게 계정 알림을 남긴다(03 L). 부르는 쪽 트랜잭션 안이다. */
+  private void notifyChanged(UUID memberId) {
+    inAppNotifier.notify(InfoCommand.account(memberId, InAppTopic.PASSWORD_CHANGED));
   }
 
   /**
