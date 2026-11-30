@@ -49,15 +49,15 @@ public class PasswordService {
    */
   public void change(UUID memberId, UUID currentFamilyId, PasswordChangeRequest request) {
     checkLimit.consume(memberId);
-    Optional<String> phone =
+    String phone =
         transaction.execute(status -> {
           Optional<String> verified =
               members.change(memberId, request.currentPassword(), request.newPassword());
           tokens.revokeOthers(memberId, currentFamilyId);
-          return verified;
+          return verified.orElse(null);
         });
-    // 커밋된 뒤다. 예외를 던지지 않는다(#261)
-    accountSecuritySms.passwordChanged(phone == null ? null : phone.orElse(null));
+    // 커밋된 뒤다. 인증된 번호가 없으면(null) 보내지 않는다. 예외를 던지지 않는다(#261)
+    accountSecuritySms.passwordChanged(phone);
   }
 
   /**
