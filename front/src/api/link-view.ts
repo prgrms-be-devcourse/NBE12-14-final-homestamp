@@ -78,6 +78,15 @@ export function viewLink(token: string): Promise<LinkView> {
   return sent
 }
 
+// 문자 그만 받기(NOTI-8a). 무효가 된 링크에서도 받고, 없는 토큰만 LINK_INVALID예요. 성공은 늘 같은 빈 응답(204)이라
+// 화면은 받은 번호가 회원인지·무엇을 했는지 알 수 없어요(06 4-4). 같은 링크를 다시 보내도 서버가 한 번으로 다뤄 멱등 키는 보내지 않아요.
+export function stopLink(token: string): Promise<void> {
+  return request<void>("POST", endpoints.linkStop, {
+    body: { token },
+    idempotent: false,
+  })
+}
+
 // 문자 링크는 `/l#토큰`이에요. 토큰은 주소 끝 조각(#)에 있어 서버·접속 로그로 가지 않아요(04 11장, 06 LINK-2b)
 export const LINK_VIEW_PATH = "/l"
 

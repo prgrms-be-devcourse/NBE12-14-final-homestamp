@@ -1,6 +1,7 @@
 import type {
   Ack,
   CauseClaim,
+  Money,
   PhotoServerState,
   ProgressNote,
   Repair,
@@ -162,6 +163,15 @@ const ACK: Record<AckState, Ack> = {
   NEED_MORE: "보충 요청",
   DISPUTE: "이견",
   UNCONFIRMED: "상대 미확인",
+}
+
+// 수리비 상태(백엔드 MoneyStatus). 모르는 값이면 미정으로 둬요
+const MONEY: Record<string, Money> = {
+  UNDECIDED: "미정",
+  PENDING: "합의 대기",
+  AGREED: "합의됨",
+  DISPUTE: "이견",
+  NO_COST: "비용 없음",
 }
 
 // 열린 응답 요청 하나(06 4-6 목록 waiting, 백엔드 RepairCaseList.Waiting). 금액 확인은 서버가 빼서 오지 않아요
@@ -383,6 +393,7 @@ function repairBase(
     description: "",
     status: statusOf(b),
     ack: ACK[b.defect.ack],
+    moneyStatus: MONEY[b.money.status] ?? "미정",
     author: toRole(b.registeredBy),
     // 목록에는 사진이 없어요. 상세는 repairFromDetail이 사진 카드와 받은 주소로 채워요(#366)
     photos: [],
