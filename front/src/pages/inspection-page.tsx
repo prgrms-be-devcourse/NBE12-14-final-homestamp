@@ -8,11 +8,11 @@ import {
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { useState, type ReactNode } from "react"
-import { Camera, Plus } from "lucide-react"
+import { Camera, Lock, Plus, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { Panel, Status } from "@/components/common/blocks"
+import { Panel } from "@/components/common/blocks"
 import { EmptyState } from "@/components/common/states"
 import { Notice } from "@/components/common/notice"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
@@ -53,8 +53,9 @@ import {
   finishSoloInspection,
   inspectionStatus,
   kindLabel,
+  lockedAlone,
   lockedAloneAwaiting,
-  lockedText,
+  lockedWithNoDefects,
   lockInspectionAlone,
   sessionOf,
   startInspection,
@@ -167,30 +168,12 @@ export function InspectionPage({
   const reach = confirmReach(room)
   // 입주 점검 시작 때 입주일을 물을지: 호실 입주일이 비어 있을 때만(INSP-2b). 목업은 이때만 시작 버튼을 줘요
   const askMoveInDate = !room.since
+  // 혼자 기록(상대 없이 잠갔거나 아직 상대가 없음): 머리말에 한 번만 알리고 항목마다 붙이지 않아요
+  const soloView = lockedAlone(session) || isAlone(room)
   const itemActions = (i: Inspection) =>
     available.inspectionItem(i, role, { readOnly })
   // 점검 하자 항목: 썸네일 + 지금 기록(제목·부위·설명·상태)만. 이견·사진 추가·고친 이력은 항목의 '경과'에서 펼쳐 봐요.
   // 입주 점검 항목 카드 겉모양(흰 카드 · 안쪽 여백). 안쪽 배치는 rec-item 규칙 그대로
-  // 문서 9장 [반드시]: 빠뜨린 하자 버튼 바로 아래 ④ 안내 한 줄(살면서 생긴 하자는 점검이 아니라 수리 건). 입주 점검에서만, 수리 건을 만들 수 있을 때(거주 중)만 누를 수 있어요
-  const missingHint =
-    page === "inspection" ? (
-      <p className="basis-full text-right text-[13px] leading-[1.6] text-sub max-md:text-left">
-        ⓘ 살면서 생기거나 나빠진 하자는{" "}
-        {room.status === "거주 중" ? (
-          <Button
-            variant="link"
-            size="sm"
-            className="inline-flex min-h-0 p-0 align-baseline text-[13px]"
-            onClick={() => open("repair")}
-          >
-            [수리 건 만들기]
-          </Button>
-        ) : (
-          "[수리 건 만들기]"
-        )}
-        로 남겨 주세요
-      </p>
-    ) : null
   const inspectionCard =
     "min-w-0 self-start rounded-[16px] border border-line bg-white [&>.rec-item]:p-4 max-md:[&>.rec-item]:p-3.5"
   const inspectionContent = (i: Inspection) => (
@@ -208,17 +191,19 @@ export function InspectionPage({
       <div className="rec-body">
         <div className="rec-head pr-10">
           <h3>{i.title}</h3>
-          <StatusTag>
-            {i.publication === "draft"
-              ? i.solo
-                ? "작성 중 · 혼자 남긴 기록"
-                : "작성 중"
-              : i.solo
-                ? "혼자 남긴 기록(상대 확인 없음)"
-                : lockedAloneAwaiting(session, i)
+          {/* 작성 중·혼자 기록은 점검 머리말에 한 번만 보여요. 항목에는 상대가 답한 것(확인·보충·이견)과 확인 기다림만(테스트 피드백 14) */}
+          {i.publication !== "draft" &&
+            !i.solo &&
+            !(
+              soloView &&
+              (lockedAloneAwaiting(session, i) || i.ack === "확인 대기")
+            ) && (
+              <StatusTag>
+                {lockedAloneAwaiting(session, i)
                   ? `${sideName(other(i.author))} 확인 없음`
                   : ackText(i.ack)}
-          </StatusTag>
+              </StatusTag>
+            )}
         </div>
         <small className="rec-meta">
           {i.zone} · {i.kind === "in" ? "입주 기존 하자" : "퇴거 점검 하자"} ·{" "}
@@ -349,12 +334,7 @@ export function InspectionPage({
               : 0
         const steps = out
           ? ["퇴거 점검", "거주 종료", "정산 항목 · 보증금 확인", "정산 완료"]
-          : [
-              "부위별 기록 작성",
-              "상대 확인 요청",
-              "확인 · 이견 정리",
-              "기준 기록 잠김",
-            ]
+          : ["부위별 기록 작성", "상대 확인 요청", "확인 · 이견 정리", "끝남"]
         return (
           <Card className="mb-5 min-w-0 gap-3 rounded-[18px] border border-line bg-white py-4 shadow-[0_1px_2px_#1f2a330a] ring-0">
             <CardContent className="space-y-3 px-5 max-md:px-4">
@@ -363,13 +343,26 @@ export function InspectionPage({
                   {out ? "퇴거 점검" : "입주 점검"}
                 </strong>
                 {out && <StatusTag>{room.status}</StatusTag>}
+                {/* 지금 어디까지 왔나 한 꼬리표만. 누가 썼는지·잠김 같은 말은 빼고, 끝나면 자물쇠로 보여요(테스트 피드백 14) */}
+                {moveIn === "잠김" && (
+                  <Lock size={14} className="text-sub" aria-label="잠김" />
+                )}
                 <StatusTag>
-                  {moveIn === "없음"
-                    ? `${kindLabel(sessKind)} 점검 시작 전`
-                    : `${kindLabel(sessKind)} 점검 · ${session!.author} 기준 기록 · ${moveIn}`}
+                  {moveIn === "잠김"
+                    ? lockedWithNoDefects(session)
+                      ? "끝남 · 하자 없음"
+                      : "끝남"
+                    : moveIn === "없음"
+                      ? "시작 전"
+                      : moveIn === "확인 요청"
+                        ? "확인 기다리는 중"
+                        : "작성 중"}
                 </StatusTag>
-                {inspectionLocked && (
-                  <StatusTag>{lockedText(session)}</StatusTag>
+                {soloView && moveIn !== "없음" && (
+                  <span className="inline-flex h-6 items-center gap-1 rounded-full border border-dashed border-line-strong bg-white px-2 text-xs font-bold text-sub">
+                    <User size={12} aria-hidden />
+                    혼자 기록
+                  </span>
                 )}
                 {room.since && (
                   <span className="text-[13px] text-sub">
@@ -503,43 +496,37 @@ export function InspectionPage({
             : "퇴거 점검 · 같은 부위 비교"
         }
         action={
-          inspectionLocked ? (
-            <div className="actions">
-              <Status>{lockedText(session)}</Status>
-              {has("items") && (
+          inspectionLocked
+            ? has("items") && (
                 <Button variant="outline" onClick={() => setMissingOpen(true)}>
                   <Plus />
                   빠뜨린 하자 더하기
                 </Button>
-              )}
-              {has("items") && missingHint}
-            </div>
-          ) : addsMissing ? (
-            has("items") && (
-              <div className="flex flex-col items-end gap-1">
-                <Button variant="outline" onClick={() => setMissingOpen(true)}>
-                  <Plus />
-                  빠뜨린 하자 더하기
-                </Button>
-                {missingHint}
-              </div>
-            )
-          ) : (
-            has("items") && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setKind(page === "inspection" ? "in" : "out")
-                  open("inspection")
-                }}
-              >
-                <Plus />
-                {page === "inspection"
-                  ? "입주 당시 기록 남기기"
-                  : "점검 기록 추가"}
-              </Button>
-            )
-          )
+              )
+            : addsMissing
+              ? has("items") && (
+                  <Button
+                    variant="outline"
+                    onClick={() => setMissingOpen(true)}
+                  >
+                    <Plus />
+                    빠뜨린 하자 더하기
+                  </Button>
+                )
+              : has("items") && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setKind(page === "inspection" ? "in" : "out")
+                      open("inspection")
+                    }}
+                  >
+                    <Plus />
+                    {page === "inspection"
+                      ? "입주 당시 기록 남기기"
+                      : "점검 기록 추가"}
+                  </Button>
+                )
         }
       >
         {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 안내만 */}
@@ -782,6 +769,11 @@ export function InspectionPage({
         <MissingDefectDialog
           open={missingOpen}
           kind={page === "inspection" ? "in" : "out"}
+          onRepair={
+            page === "inspection" && room.status === "거주 중"
+              ? () => open("repair")
+              : undefined
+          }
           db={db}
           room={room}
           role={role}
