@@ -28,6 +28,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -469,6 +471,113 @@ class RepairProposalApiTest {
     assertThat(caseRow()).containsEntry("current_proposal_id", after);
   }
 
+  // ---- 연결 전 상대: 제안은 혼자 남고 응답 요청은 없다(03 1-4 "연결 전 상대" ②, 불변식 20) ----
+
+  /**
+   * 자리가 비었거나 초대만 한(연결 전) 상대에게는 돈의 확인 요청을 만들지 않는다. 제안은 남고 head도 새 안을 가리킨다(연결 전에도 혼자 제안할 수 있고 요청·문자만
+   * 없다). 지불의 금액 확인 요청과 같은 조건이다({@code RepairPaymentApiTest}).
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"EMPTY", "INVITED"})
+  void 상대가_연결된_회원이_아니면_제안은_남고_응답_요청은_열지_않는다(String status) throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    disconnectLandlord(status);
+
+    UUID proposal =
+        idOf(
+            propose(tenant, "p1", split(60_000, 22_000))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", proposal);
+    assertThat(proposalRow(proposal)).containsEntry("proposed_by_side", "TENANT");
+    assertThat(action(proposal, "PROPOSE")).containsEntry("actor_side", "TENANT");
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL)).isEmpty();
+  }
+
+  @Test
+  void MONEY_3f_연결_전_상대에게_낸_안을_바꿔도_응답_요청은_열지_않는다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    disconnectLandlord("INVITED");
+    UUID before = idOf(propose(tenant, "p1", split(82_000, 0)).andReturn());
+
+    UUID after =
+        idOf(
+            propose(tenant, "p2", seen(split(60_000, 22_000), before))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", after);
+    assertThat(proposalRow(after)).containsEntry("replaces_id", before).containsEntry("round", 1);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL)).isEmpty();
+  }
+
+  @Test
+  void MONEY_3g_연결_전_상대에게_낸_안도_철회할_수_있고_요청은_남지_않는다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    disconnectLandlord("INVITED");
+    UUID proposal = idOf(propose(tenant, "p1", split(60_000, 22_000)).andReturn());
+
+    mvc.perform(
+            post("/api/proposals/{id}/withdraw", proposal)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "w1"))
+        .andExpect(status().isOk());
+
+    assertThat(caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(caseRow().get("current_proposal_id")).isNull();
+    // 제안은 B 행이라 철회해도 지우지 않는다(05 proposal ⑤)
+    assertThat(countProposals()).isEqualTo(1);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL)).isEmpty();
+  }
+
+  /**
+   * 상대가 공유를 그만둔 동안에는 그 사람에게 새 확인 요청을 만들지 않는다(03 B). 상대의 중단은 남은 사람의 행동을 막지 않으므로 제안은 남는다. 지불의 금액 확인
+   * 요청과 같은 조건이다(#314 (iii)).
+   */
+  @Test
+  void 상대가_공유를_그만둔_동안_낸_제안은_남고_응답_요청은_열지_않는다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    stopLandlordSharing();
+
+    UUID proposal =
+        idOf(
+            propose(tenant, "p1", split(60_000, 22_000))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", proposal);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL)).isEmpty();
+  }
+
+  /**
+   * 미확인이 된 내 안을 바꾸면 평소에는 같은 요청이 다시 기다림이 된다(06 MONEY-3f). 상대가 그 뒤 공유를 그만뒀으면 다시 기다리게 하지 않는다: 기한을 새로
+   * 걸면 그만둔 사람에게 다시 묻는 것이라서다(03 B, #314 CONS-3 병합 조건 2의 proposal {@code restart}). 미확인 요청은 공유 중단으로
+   * 닫히지 않으니(A-6은 기다림만 닫음) 그대로 남는다.
+   */
+  @Test
+  void MONEY_3f_상대가_공유를_그만둔_뒤_미확인_안을_바꾸면_요청은_미확인_그대로다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    UUID before = idOf(propose(tenant, "p1", split(82_000, 0)).andReturn());
+    waits.markUnconfirmed(agendaRequest(), RequestKind.PROPOSAL);
+    stopLandlordSharing();
+
+    UUID after =
+        idOf(
+            propose(tenant, "p2", seen(split(60_000, 22_000), before))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", after);
+    assertThat(proposalRow(after)).containsEntry("replaces_id", before);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.UNCONFIRMED);
+  }
+
   @Test
   void 두_측이_동시에_첫_제안을_보내면_먼저_저장된_것만_남고_뒤_것은_409() throws Exception {
     payments.confirmed(room, repair, tenant, landlord, 82_000);
@@ -715,6 +824,26 @@ class RepairProposalApiTest {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(e);
     }
+  }
+
+  /**
+   * 집주인 자리를 연결 전으로 되돌린다({@code EMPTY} 자리 없음처럼, {@code INVITED} 초대만 함). 기준 금액은 연결된 상대가 맞아요를 눌러야
+   * 만들어지므로 그 뒤에 부른다.
+   */
+  private void disconnectLandlord(String status) {
+    jdbc.update(
+        "UPDATE state.party SET status = ?, member_id = NULL, connected_at = NULL"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        status,
+        room);
+  }
+
+  /** 집주인이 지금 공유를 그만둔 것으로 둔다(연결된 회원 그대로, 03 B). */
+  private void stopLandlordSharing() {
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = clock_timestamp()"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
   }
 
   private RequestTarget agendaRequest() {

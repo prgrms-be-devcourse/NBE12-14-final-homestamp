@@ -24,8 +24,15 @@ public enum InAppTopic {
   PHOTO_MARKED_WRONG(InAppKind.INFO, true),
 
   /**
+   * 같이 확인된 지불의 합이 바뀌어 수리비 부담 안건이 움직였다(03 E "(자동) 지불 합계 변경", 06 MONEY-3b·3e): 합의가 풀렸거나 합이 맞지 않는 기다리던
+   * 안이 "금액이 바뀌어 닫힘"으로 닫혔다. 누구의 차례도 아니라 응답 요청·문자 없이 알려 줌만 두 사람에게 간다(#484 D 리뷰). 호실 알림이고 대상은 그 수리
+   * 건이다. {@code PaymentAmountConfirmed}를 낸 행동(지불 확인)과 같은 트랜잭션에 저장하고, 저장이 실패하면 그 행동도 함께 되돌아간다(#224).
+   */
+  REPAIR_TOTAL_CHANGED(InAppKind.INFO, true),
+
+  /**
    * 내가 보낸 확인 요청에 상대가 답하지 않아 미확인이 됐다(03 1-1 "미확인", K-11). 호실 알림이고 대상은 그 요청의 대상이다. 미확인 처리({@code
-   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V21).
+   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V23).
    */
   REQUEST_UNCONFIRMED(InAppKind.INFO, true);
 
