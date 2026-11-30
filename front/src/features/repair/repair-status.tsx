@@ -63,9 +63,10 @@ export function RepairBadges({
               : "처리 완료(둘 다 확인)"}
           </Status>
         )}
-        {(!compact || r.ackDispute) && (
-          <Status>{`하자 · ${ackText(r.ack)}`}</Status>
-        )}
+        {(!compact || r.ackDispute) &&
+          !(solo === "상대 없음" && r.ack === "확인 대기") && (
+            <Status>{`하자 · ${ackText(r.ack)}`}</Status>
+          )}
         {r.waits?.ack === "재통지" && <Status>하자 확인 재통지됨</Status>}
         {!compact && r.startFlag && <Status>{r.startFlag}</Status>}
         {r.closeBy && (

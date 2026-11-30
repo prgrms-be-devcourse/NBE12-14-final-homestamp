@@ -51,6 +51,8 @@ export function roomSoloReason(room: Room): SoloReason | undefined {
     return "상대 없음"
   return undefined
 }
+// 아직 상대가 없어 혼자 기록 중(초대 전·거절). 상대의 확인을 기다린다는 표시는 이때 의미가 없어 숨기고, 연결되면 다시 보여요(테스트 피드백 13)
+export const isAlone = (room: Room) => roomSoloReason(room) === "상대 없음"
 export function soloReasonFor(
   room: Room,
   repair: Repair,

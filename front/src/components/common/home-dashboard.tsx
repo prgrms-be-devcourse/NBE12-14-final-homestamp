@@ -7,6 +7,7 @@ import { Stamp } from "@/components/common/stamp"
 import type { Event, Notice, Repair, Role, Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
 import { theirWaits } from "@/lib/turn"
+import { isAlone } from "@/lib/repair-rules"
 import { moneySettled, nextForMe, repairStage } from "@/lib/repair-stage"
 import { cn } from "cn"
 import {
@@ -104,6 +105,7 @@ export function RepairListItem({
   role,
   stale,
   action,
+  alone,
 }: {
   r: Repair
   onOpen: () => void
@@ -114,11 +116,13 @@ export function RepairListItem({
   stale?: string
   // 줄 오른쪽 버튼(진행 상황 묻기 등). 있으면 화살표 대신 둬요
   action?: ReactNode
+  // 그 호실에 아직 상대가 없으면 확인 기다림을 보이지 않아요
+  alone?: boolean
 }) {
   const turn = role ? nextForMe(r, role) : undefined
   // 상대의 답을 기다리는 요청(서버 목록 waiting, 06 4-6). 목업은 없음
   const waits = role ? theirWaits(r, role) : []
-  const stage = repairStage(r)
+  const stage = repairStage(r, alone)
   const done = r.status === "처리 완료"
   const lead: { tone: StatusTone; text: string } = turn
     ? { tone: "turn", text: `내 차례 · ${statusText(turn)}` }
@@ -408,6 +412,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
               <div className="flex flex-col gap-2">
                 {stale.map((r) => (
                   <RepairListItem
+                    alone={isAlone(room)}
                     key={r.id}
                     r={r}
                     role={role}
@@ -436,6 +441,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
                 {moneyLeft.slice(0, 3).map((r) => (
                   <div key={r.id} className="flex flex-col gap-2">
                     <RepairListItem
+                      alone={isAlone(room)}
                       r={r}
                       role={role}
                       onOpen={() => p.onOpenRepair(r.id)}
@@ -466,6 +472,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
                 <div className="flex flex-col gap-2">
                   {recent.map((r) => (
                     <RepairListItem
+                      alone={isAlone(room)}
                       key={r.id}
                       r={r}
                       role={role}

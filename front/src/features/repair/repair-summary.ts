@@ -69,6 +69,12 @@ export function repairSummary(
       title: "하자를 확인했어요",
       body: "수리를 시작하면 진행 상황이 기록으로 남아요.",
     }
+  // 혼자 기록 중이면 기다릴 상대가 없어요. 다음 할 일(수리 시작)만 알려요
+  if (solo === "상대 없음" && r.author === role)
+    return {
+      title: "하자를 기록했어요",
+      body: "고치기 시작하면 [수리 시작]을 눌러 주세요. 상대를 초대하면 이 기록을 보여 주고 확인을 받을 수 있어요.",
+    }
   return r.author === role
     ? {
         title: `${them} 답 기다림${days ? ` · ${days}일째` : ""}`,

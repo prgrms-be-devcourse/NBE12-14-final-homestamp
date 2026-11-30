@@ -23,7 +23,7 @@ import { repairSummary } from "@/features/repair/repair-summary"
 import { cn } from "cn"
 import { moneyLabel } from "@/lib/activity"
 import { myTurn } from "@/lib/turn"
-import { roomSoloReason, soloReasonText } from "@/lib/repair-rules"
+import { isAlone, roomSoloReason, soloReasonText } from "@/lib/repair-rules"
 import { other } from "@/data/demo"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
@@ -342,17 +342,20 @@ export function RepairDetail(p: RepairDetailProps) {
         aria-label="상태 요약"
         className="divide-y divide-line rounded-[18px] border border-line bg-white px-4 py-3.5 shadow-[0_1px_2px_#1f2a330a] md:px-5"
       >
-        <div className={row}>
-          <span className={rowLabel}>하자</span>
-          <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-            <StatusTag raw tone={ackTone[r.ack]}>
-              {r.ack === "상대 미확인"
-                ? `${ackText(r.ack)} · 72시간 동안 답이 오지 않았어요`
-                : ackText(r.ack)}
-            </StatusTag>
+        {/* 혼자 기록 중이면 하자 줄(확인 기다림)은 기다릴 상대가 없어 숨겨요. 연결되면 다시 보여요(테스트 피드백 13) */}
+        {!(isAlone(room) && r.ack === "확인 대기") && (
+          <div className={row}>
+            <span className={rowLabel}>하자</span>
+            <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              <StatusTag raw tone={ackTone[r.ack]}>
+                {r.ack === "상대 미확인"
+                  ? `${ackText(r.ack)} · 72시간 동안 답이 오지 않았어요`
+                  : ackText(r.ack)}
+              </StatusTag>
+            </div>
+            {r.ack === "확인됨" && <Stamp seed={r.id} size={36} />}
           </div>
-          {r.ack === "확인됨" && <Stamp seed={r.id} size={36} />}
-        </div>
+        )}
         <div className={row}>
           <span className={rowLabel}>수리</span>
           <div className="flex min-w-0 flex-1 flex-col gap-2">

@@ -18,6 +18,7 @@ import { monthDay } from "@/lib/words"
 
 // 하자·수리 목록과 수리비(돈) 목록. 같은 목록을 탭과 검색으로 걸러 보여 줘요.
 export function RepairsPage({
+  alone = false,
   page,
   role,
   repairs,
@@ -34,6 +35,8 @@ export function RepairsPage({
 }: {
   page: "repairs" | "money"
   role: Role
+  // 지금 호실에 아직 상대가 없나(확인 기다림을 숨겨요)
+  alone?: boolean
   repairs: Repair[]
   // 목업의 "N일째"는 경과 기록으로 세요(서버 모드는 수리 건의 lastActionAt)
   events: Event[]
@@ -148,6 +151,7 @@ export function RepairsPage({
               key={r.id}
               r={r}
               role={role}
+              alone={alone}
               thumb={
                 <PhotoGallery
                   title={r.title}

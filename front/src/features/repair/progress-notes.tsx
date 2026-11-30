@@ -21,9 +21,12 @@ function dateOf(at: string) {
 
 function NoteView({
   n,
+  alone,
   children,
 }: {
   n: ProgressNote
+  // 아직 상대가 없으면 상대 확인 기다림을 보이지 않아요(테스트 피드백 13)
+  alone?: boolean
   children?: React.ReactNode
 }) {
   return (
@@ -43,7 +46,7 @@ function NoteView({
           layout="compact"
         />
       )}
-      {n.asksCheck && !n.response && (
+      {n.asksCheck && !n.response && !alone && (
         <p className="muted text-sm">
           {sideName(n.by === "임차인" ? "임대인" : "임차인")} 확인 기다림 ·
           상황이 바뀌었어요
@@ -67,6 +70,7 @@ export function ProgressNotes({
   canAsk,
   onCommand,
   writeToken = 0,
+  alone = false,
 }: {
   repair: Repair
   role: Role
@@ -77,6 +81,8 @@ export function ProgressNotes({
   onCommand: (call: RepairCommand) => Promise<string | undefined>
   // 바뀔 때마다 남기기 창을 열어요(지금 할 일 버튼·수리 시작 뒤 물음에서)
   writeToken?: number
+  // 이 호실에 아직 상대가 없나
+  alone?: boolean
 }) {
   const [mode, setMode] = useState<"write" | "answer" | null>(null)
   const [noteId, setNoteId] = useState("")
@@ -124,7 +130,7 @@ export function ProgressNotes({
       {notes.length ? (
         <ul className="m-0 list-none p-0">
           {notes.map((n) => (
-            <NoteView key={n.id} n={n}>
+            <NoteView key={n.id} n={n} alone={alone}>
               {n.canRespond && (
                 <div className="actions">
                   <Button

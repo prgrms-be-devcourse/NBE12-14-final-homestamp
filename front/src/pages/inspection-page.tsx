@@ -1,3 +1,4 @@
+import { isAlone } from "@/lib/repair-rules"
 import {
   inspectionIdIn,
   notInSpec,
@@ -739,6 +740,7 @@ export function InspectionPage({
                             key={x.id}
                             r={x}
                             role={role}
+                            alone={isAlone(room)}
                             onOpen={() => detail(x.id)}
                           />
                         )),

@@ -96,7 +96,7 @@ import {
   type RepairPrefill,
 } from "@/features/repair/repair-create-form"
 import { AccountPanel } from "@/features/member/account-panel"
-import { syncRepairSettlements } from "@/lib/repair-rules"
+import { syncRepairSettlements, isAlone } from "@/lib/repair-rules"
 import {
   inspectionStatus,
   sessionOf,
@@ -1581,6 +1581,7 @@ function HomeStampApp({
                     <RepairsPage
                       page={page}
                       role={role}
+                      alone={isAlone(room)}
                       repairs={repairs}
                       moneyLeft={moneyLeft}
                       openCount={openCount}

@@ -1,4 +1,5 @@
 import type { RecordRequest } from "@/api/records"
+import { isAlone } from "@/lib/repair-rules"
 import { useRef, useState, type ReactNode } from "react"
 import { ClipboardCheck, MessageSquareText, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -439,6 +440,7 @@ export function RepairDetailPage({
                 canAsk={has("ask-progress")}
                 onCommand={command}
                 writeToken={noteToken}
+                alone={isAlone(room)}
               />
             </div>
           ) : undefined
