@@ -144,7 +144,7 @@ nginx가 죽어도 앱 컨테이너는 그대로다. `docker compose --env-file 
 
 ## 10. 요청 제한 켜기 (IP별 `limit_req`, 시험 운전부터)
 
-IP별 요청 제한(04 3-2)은 네 경로만 정확히 같은 주소로 잡는다: `/api/auth/login`, `/api/auth/phone-verifications`(인증 문자 보내기), `/api/me/password`, `/api/public/links/view`. 수치(`nginx.conf`의 `rate`, 템플릿의 `burst`)는 **팀 합의 전 초기 후보**다. 바꾸면 이 런북과 04 3-2를 같이 고친다.
+IP별 요청 제한(04 3-2)은 여섯 경로만 정확히 같은 주소로 잡는다: `/api/auth/login`, `/api/auth/phone-verifications`(인증 문자 보내기), `/api/me/password`, `/api/auth/reset-password`, `/api/public/links/view`·`/api/public/links/stop`(이 둘은 한 영역을 합산). 탈퇴는 잡지 않는다(04 3-2). 수치(`nginx.conf`의 `rate`, 템플릿의 `burst`)는 **팀 합의 전 초기 후보**다. 바꾸면 이 런북과 04 3-2를 같이 고친다.
 
 **지금 운영의 `homestamp.env`에는 `LIMIT_REQ_DRY_RUN`이 없다.** 새 `render.sh`는 이 값이 없거나 `on`·`off`가 아니면 아무것도 쓰지 않고 2로 끝난다(모르게 바로 막기 시작하지 않게). 그래서 **값 추가 → 파일 교체 → render** 순서를 지킨다. 이전 `render.sh`는 모르는 키를 읽지 않으므로 값을 먼저 넣어도 지금 설정에는 영향이 없다.
 
@@ -172,4 +172,4 @@ curl -s -o /dev/null -w '%{http_code}\n' https://homestamp.cloud/api/   # 배포
 ```sh
 mkdir -p /tmp/hs-nginx-work && infra/nginx/test/local-test.sh /tmp/hs-nginx-work   # 빈 폴더를 준다
 ```
-운영과 같은 nginx 이미지·설정·컨테이너 보안 옵션으로, 시험용 자체 CA 인증서를 써서 확인한다(95개): HTTP 전용 모드·ACME·모르는 Host 끊기, HTTPS 체인·이름·TLS 1.2/1.3·1.1 거절·모르는 SNI 거절, 화면·SPA·캐시·공용 `/assets/`(릴리스 안 assets 404)·`/version.json`(`no-store`, 없으면 404)·reload 없는 `current` 전환, Actuator·점 파일 막기, 보안 헤더·HSTS 기본 꺼짐·`/api/`에서 앱 헤더 중복 없음(가짜 앱이 Spring Security 기본 헤더를 낸다)·503에도 보안 헤더, API 경로·가짜 X-Forwarded-* 덮어쓰기·413, 블루/그린 전환·실패 시 유지, 앱 꺼짐 503. 요청 제한(10장): 네 경로의 통과 수와 429 Problem Details·`Retry-After`·헤더, 제한된 요청이 앱에 닿지 않음, `//`·`%XX`·GET 변형도 같이 셈, 가짜 전달 헤더로 못 풂, 다른 IP는 따로, 제한 밖 API·앱이 낸 429는 그대로, reload·전환에 이어지고 재시작에 비워짐, 시험 운전은 막지 않고 로그만, 값이 없거나 틀리면 render 실패. 실제 Let's Encrypt·DNS·EC2·systemd는 시험하지 않는다.
+운영과 같은 nginx 이미지·설정·컨테이너 보안 옵션으로, 시험용 자체 CA 인증서를 써서 확인한다(101개): HTTP 전용 모드·ACME·모르는 Host 끊기, HTTPS 체인·이름·TLS 1.2/1.3·1.1 거절·모르는 SNI 거절, 화면·SPA·캐시·공용 `/assets/`(릴리스 안 assets 404)·`/version.json`(`no-store`, 없으면 404)·reload 없는 `current` 전환, Actuator·점 파일 막기, 보안 헤더·HSTS 기본 꺼짐·`/api/`에서 앱 헤더 중복 없음(가짜 앱이 Spring Security 기본 헤더를 낸다)·503에도 보안 헤더, API 경로·가짜 X-Forwarded-* 덮어쓰기·413, 블루/그린 전환·실패 시 유지, 앱 꺼짐 503. 요청 제한(10장): 여섯 경로의 통과 수(재설정은 비밀번호 변경과 따로, 그만 받기는 링크 조회와 합산, 탈퇴는 세지 않음)와 429 Problem Details·`Retry-After`·헤더, 제한된 요청이 앱에 닿지 않음, `//`·`%XX`·GET 변형도 같이 셈, 가짜 전달 헤더로 못 풂, 다른 IP는 따로, 제한 밖 API·앱이 낸 429는 그대로, reload·전환에 이어지고 재시작에 비워짐, 시험 운전은 막지 않고 로그만, 값이 없거나 틀리면 render 실패. 실제 Let's Encrypt·DNS·EC2·systemd는 시험하지 않는다.
