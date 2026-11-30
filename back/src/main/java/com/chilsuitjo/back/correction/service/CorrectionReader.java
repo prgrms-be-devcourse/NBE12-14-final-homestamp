@@ -70,7 +70,8 @@ public class CorrectionReader {
         continue;
       }
       if (canOpen == null) {
-        canOpen = store.canOpenConfirm(roomRecordId);
+        // 다시 요청은 고친 측만 하므로(규칙이 본다) 보는 측 기준으로 한 번 묻는다. 상대가 공유를 그만뒀거나 탈퇴했으면 버튼이 빠진다(#569)
+        canOpen = side != null && store.canAskConfirm(roomRecordId, side);
       }
       CorrectionState state =
           CorrectionState.forResubmitting(
