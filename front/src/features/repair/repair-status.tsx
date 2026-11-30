@@ -6,7 +6,7 @@ import {
   type ComponentType,
 } from "react"
 import { DetailMoreContext } from "@/features/repair/detail-more"
-import { Camera, Clock, RotateCcw, Wrench } from "lucide-react"
+import { Camera, Clock, RotateCcw, StickyNote, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Status } from "@/components/common/blocks"
@@ -164,6 +164,10 @@ interface ActionsProps {
   onCommand: (call: RepairCommand) => Promise<string | undefined>
   onOpen: (m: "after") => void
   onRecur: (r: Repair) => void
+  // 진행 상황 남기기 창을 열어요(진행 상황 칸을 찾아가지 않고 지금 할 일 버튼에서 바로, 테스트 피드백 12)
+  onProgress?: () => void
+  // 수리를 시작한 뒤 다음 할 일(진행 상황 남기기)을 이어서 물어요
+  onStarted?: () => void
 }
 export function RepairActions({
   r,
@@ -173,6 +177,8 @@ export function RepairActions({
   onCommand,
   onOpen,
   onRecur,
+  onProgress,
+  onStarted,
 }: ActionsProps) {
   const [mode, setMode] = useState<"notyet" | "reopen" | "close-ack" | null>(
     null,
@@ -208,7 +214,10 @@ export function RepairActions({
       key: "start",
       label: "수리 시작",
       icon: Wrench,
-      onClick: () => exec((api, s) => api.start(s, r.id)),
+      onClick: () =>
+        exec((api, s) => api.start(s, r.id)).then((e) => {
+          if (!e) onStarted?.()
+        }),
     })
   if (has("close-alone") && !r.closeBy && solo)
     acts.push({
@@ -276,6 +285,15 @@ export function RepairActions({
       icon: Camera,
       outline: true,
       onClick: () => onOpen("after"),
+    })
+  // 고치는 중에는 [진행 상황 남기기]를 두 번째 큰 버튼으로(첫째는 끝내기·다 고쳤어요)
+  if (has("progress-notes") && onProgress && r.status === "처리 중")
+    acts.splice(Math.min(1, acts.length), 0, {
+      key: "note",
+      label: "진행 상황 남기기",
+      icon: StickyNote,
+      outline: true,
+      onClick: onProgress,
     })
   const register = useContext(DetailMoreContext)
   const big = register ? acts.slice(0, 2) : acts

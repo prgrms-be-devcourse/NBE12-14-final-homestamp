@@ -453,6 +453,8 @@ export function RepairDetail(p: RepairDetailProps) {
               {showPhotos && p.photoSettings}
             </CardContent>
           </Card>
+          {/* 진행 상황은 지금 할 일 바로 아래에서 이어서 봐요(테스트 피드백 12) */}
+          {p.progress && <div className="max-lg:order-1">{p.progress}</div>}
           {/* 원인 설명은 상태 설명 바로 뒤 "왜 생겼나"로 이어서 봐요(테스트 피드백 7) */}
           {p.causes && <div className="max-lg:order-1">{p.causes}</div>}
           {/* 지난 이력은 접어 둬요(08-화면-기본-틀 0장 원칙 1) */}
@@ -512,7 +514,6 @@ export function RepairDetail(p: RepairDetailProps) {
               </Card>
             </div>
           )}
-          {side("progress", p.progress, "max-lg:order-5")}
           {side("extra", p.extra, "max-lg:order-6")}
         </div>
       </div>

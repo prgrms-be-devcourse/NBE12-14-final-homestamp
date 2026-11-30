@@ -1,12 +1,14 @@
 import type { RecordRequest } from "@/api/records"
-import { useRef, type ReactNode } from "react"
-import {
-  ClipboardCheck,
-  MessageSquareText,
-  ShieldCheck,
-  StickyNote,
-} from "lucide-react"
+import { useRef, useState, type ReactNode } from "react"
+import { ClipboardCheck, MessageSquareText, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Empty, Status, Timeline } from "@/components/common/blocks"
 import { Fold } from "@/components/common/fold"
 import { Notice } from "@/components/common/notice"
@@ -128,6 +130,9 @@ export function RepairDetailPage({
   serverOnly = false,
 }: RepairDetailPageProps) {
   const correctionsRef = useRef<RepairCorrectionsHandle>(null)
+  // 진행 상황 남기기 창 열기 신호와 수리 시작 뒤 이어서 묻기(테스트 피드백 12)
+  const [noteToken, setNoteToken] = useState(0)
+  const [askNote, setAskNote] = useState(false)
   // 수리 건은 API(GET /api/repair-cases/{id})로 읽고, 버튼은 응답의 availableActions로만 그려요.
   // 목업 동안은 다른 도메인(지불·고치기 등)이 기록을 바꾸면 db가 바뀌어 다시 불러와요.
   const { view, run, error } = useRepairCase(
@@ -183,344 +188,378 @@ export function RepairDetailPage({
     return <LoadingState />
   }
   return (
-    <RepairDetail
-      r={r}
-      room={room}
-      role={role}
-      events={evs}
-      isGuest={isGuest}
-      backLabel={`${room.name} 수리 기록`}
-      onBack={onBack}
-      notices={
-        <>
-          <RepairBadges
-            compact
-            r={r}
-            room={db.rooms.find((x) => x.id === r.roomId) || room}
-            repairs={
-              isGuest ? [] : db.repairs.filter((x) => x.roomId === r.roomId)
-            }
-            onOpenRepair={isGuest ? undefined : onOpenRepair}
-          />
-          {!isGuest && room.status !== "거주 중" && (
-            <Notice>
-              거주 종료 시점의 수리 상태예요. 돈·정산 기록은 계속할 수 있어요.
-            </Notice>
-          )}
-        </>
-      }
-      gallery={
-        <>
-          <h3 className="mb-2.5 text-lg font-bold">수리 전 사진</h3>
-          {!isGuest ||
-          (!r.hidden && !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
-            <>
-              <PhotoGallery
-                title={`${r.title} · 수리 전`}
-                photos={beforePhotos(r, isGuest).main}
-                masks={beforeMasks(r, isGuest)}
-                art={r.art}
-                description={
-                  isGuest ? safeSharedText(r.description) : r.description
-                }
-                layout="strip"
-              />
-              <WrongPhotos
-                photos={beforePhotos(r, isGuest).wrong}
-                masks={beforePhotos(r, isGuest).wrongMasks}
-              />
-            </>
-          ) : (
-            <Empty text="등록한 사람이 링크에서 사진을 숨겼어요." />
-          )}
-          {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
-            <section>
-              <h3 className="mt-[22px] mb-2.5 text-lg font-bold">
-                수리 후 사진
-              </h3>
-              {r.afterRecords?.length
-                ? r.afterRecords.map((record) => (
-                    <div key={record.id} className="after-record">
-                      <h4>{record.title}</h4>
-                      <p className="muted">
-                        등록일 {record.at} · 등록자 {sideName(record.by)}
-                      </p>
-                      <PhotoGallery
-                        title={record.title}
-                        description={
-                          isGuest
-                            ? safeSharedText(record.description)
-                            : record.description
-                        }
-                        photos={
-                          isGuest
-                            ? visibleAfter(r, record.id, record.photos)
-                            : record.photos
-                        }
-                        masks={afterMasks(r, record.id, record.photos, isGuest)}
-                        layout="strip"
-                      />
-                    </div>
-                  ))
-                : null}
-              {Boolean(
-                r.afterPhotos?.some(
-                  (photo) =>
-                    !r.afterRecords?.some((record) =>
-                      record.photos.includes(photo),
-                    ),
-                ),
-              ) && (
-                <>
-                  <p className="muted">
-                    기존 수리 후 기록 · 등록일·등록자 정보 없음
-                  </p>
-                  <PhotoGallery
-                    title={`${r.title} · 수리 후`}
-                    photos={r.afterPhotos!.filter(
-                      (photo) =>
-                        !r.afterRecords?.some((record) =>
-                          record.photos.includes(photo),
-                        ),
-                    )}
-                    layout="strip"
-                  />
-                </>
-              )}
-            </section>
-          )}
-          <RepairMaskedNotes
-            r={r}
-            role={role}
-            readOnly={!canAct}
-            onAction={onAction}
-          />
-        </>
-      }
-      description={
-        <>
-          <RecordDescription
-            text={isGuest ? safeSharedText(r.description) : r.description}
-          />
-          {afterConfirmPhotos(r) > 0 && (
-            <p className="fix-note">
-              확인 뒤 추가한 사진 {afterConfirmPhotos(r)}장이 함께 있어요.
-              추가한 내역은 경과에서 볼 수 있어요.
-            </p>
-          )}
-        </>
-      }
-      actions={
-        actions.length ? (
-          <RepairActions
+    <>
+      <RepairDetail
+        r={r}
+        room={room}
+        role={role}
+        events={evs}
+        isGuest={isGuest}
+        backLabel={`${room.name} 수리 기록`}
+        onBack={onBack}
+        notices={
+          <>
+            <RepairBadges
+              compact
+              r={r}
+              room={db.rooms.find((x) => x.id === r.roomId) || room}
+              repairs={
+                isGuest ? [] : db.repairs.filter((x) => x.roomId === r.roomId)
+              }
+              onOpenRepair={isGuest ? undefined : onOpenRepair}
+            />
+            {!isGuest && room.status !== "거주 중" && (
+              <Notice>
+                거주 종료 시점의 수리 상태예요. 돈·정산 기록은 계속할 수 있어요.
+              </Notice>
+            )}
+          </>
+        }
+        gallery={
+          <>
+            <h3 className="mb-2.5 text-lg font-bold">수리 전 사진</h3>
+            {!isGuest ||
+            (!r.hidden &&
+              !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
+              <>
+                <PhotoGallery
+                  title={`${r.title} · 수리 전`}
+                  photos={beforePhotos(r, isGuest).main}
+                  masks={beforeMasks(r, isGuest)}
+                  art={r.art}
+                  description={
+                    isGuest ? safeSharedText(r.description) : r.description
+                  }
+                  layout="strip"
+                />
+                <WrongPhotos
+                  photos={beforePhotos(r, isGuest).wrong}
+                  masks={beforePhotos(r, isGuest).wrongMasks}
+                />
+              </>
+            ) : (
+              <Empty text="등록한 사람이 링크에서 사진을 숨겼어요." />
+            )}
+            {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
+              <section>
+                <h3 className="mt-[22px] mb-2.5 text-lg font-bold">
+                  수리 후 사진
+                </h3>
+                {r.afterRecords?.length
+                  ? r.afterRecords.map((record) => (
+                      <div key={record.id} className="after-record">
+                        <h4>{record.title}</h4>
+                        <p className="muted">
+                          등록일 {record.at} · 등록자 {sideName(record.by)}
+                        </p>
+                        <PhotoGallery
+                          title={record.title}
+                          description={
+                            isGuest
+                              ? safeSharedText(record.description)
+                              : record.description
+                          }
+                          photos={
+                            isGuest
+                              ? visibleAfter(r, record.id, record.photos)
+                              : record.photos
+                          }
+                          masks={afterMasks(
+                            r,
+                            record.id,
+                            record.photos,
+                            isGuest,
+                          )}
+                          layout="strip"
+                        />
+                      </div>
+                    ))
+                  : null}
+                {Boolean(
+                  r.afterPhotos?.some(
+                    (photo) =>
+                      !r.afterRecords?.some((record) =>
+                        record.photos.includes(photo),
+                      ),
+                  ),
+                ) && (
+                  <>
+                    <p className="muted">
+                      기존 수리 후 기록 · 등록일·등록자 정보 없음
+                    </p>
+                    <PhotoGallery
+                      title={`${r.title} · 수리 후`}
+                      photos={r.afterPhotos!.filter(
+                        (photo) =>
+                          !r.afterRecords?.some((record) =>
+                            record.photos.includes(photo),
+                          ),
+                      )}
+                      layout="strip"
+                    />
+                  </>
+                )}
+              </section>
+            )}
+            <RepairMaskedNotes
+              r={r}
+              role={role}
+              readOnly={!canAct}
+              onAction={onAction}
+            />
+          </>
+        }
+        description={
+          <>
+            <RecordDescription
+              text={isGuest ? safeSharedText(r.description) : r.description}
+            />
+            {afterConfirmPhotos(r) > 0 && (
+              <p className="fix-note">
+                확인 뒤 추가한 사진 {afterConfirmPhotos(r)}장이 함께 있어요.
+                추가한 내역은 경과에서 볼 수 있어요.
+              </p>
+            )}
+          </>
+        }
+        actions={
+          actions.length ? (
+            <RepairActions
+              r={r}
+              room={room}
+              role={role}
+              actions={actions}
+              onCommand={command}
+              onOpen={onOpenModal}
+              onRecur={onRecur}
+              onProgress={() => setNoteToken((t) => t + 1)}
+              onStarted={() => setAskNote(true)}
+            />
+          ) : undefined
+        }
+        corrections={
+          <RepairCorrections
+            ref={correctionsRef}
             r={r}
             room={room}
             role={role}
-            actions={actions}
-            onCommand={command}
-            onOpen={onOpenModal}
-            onRecur={onRecur}
-          />
-        ) : undefined
-      }
-      corrections={
-        <RepairCorrections
-          ref={correctionsRef}
-          r={r}
-          room={room}
-          role={role}
-          readOnly={readOnly}
-          guest={isGuest}
-          onAction={onAction}
-          onCommand={command}
-          correctionActionsOf={(c, list) =>
-            available.correction(c, role, list, {
-              guest: isGuest,
-              readOnly,
-            })
-          }
-        />
-      }
-      timeline={
-        <>
-          {!isGuest && (r.notifyLog?.length || r.linkViews) ? (
-            <div className="note mb-4">
-              <strong>보낸 알림 상태</strong>
-              {r.notifyLog?.map((n, k) => (
-                <p key={k}>
-                  ● {plainText(n.label)} · {n.at}
-                </p>
-              ))}
-              <p>{r.ack === "확인됨" ? "● 확인" : "○ 확인 · 대기 중"}</p>
-              <small className="muted block">
-                링크로 본 횟수 {r.linkViews || 0}회 · ‘보냈어요’는 문자 업체가
-                받았다는 뜻이고 상대가 읽었다는 보장은 아니에요.
-              </small>
-            </div>
-          ) : null}
-          <Timeline compact events={evs} stripTitle={r.title} />
-          <CorrectionHistory
-            list={r.corrections || []}
-            edits={r.edits}
-            stageOf={(c) => r.waits?.[`fix:${c.id}`]}
+            readOnly={readOnly}
             guest={isGuest}
-          />
-        </>
-      }
-      money={
-        !isGuest ? (
-          <CostAgreement
-            repair={r}
-            room={room}
-            role={role}
-            readOnly={readOnly}
             onAction={onAction}
-            bare
-          />
-        ) : undefined
-      }
-      payments={
-        !isGuest ? (
-          <RepairPayments
-            r={r}
-            room={room}
-            role={role}
-            readOnly={readOnly}
-            onAction={onAction}
-            actionsOf={(p) =>
-              available.payment(p, role, { guest: isGuest, readOnly })
+            onCommand={command}
+            correctionActionsOf={(c, list) =>
+              available.correction(c, role, list, {
+                guest: isGuest,
+                readOnly,
+              })
             }
-            prefill={moneyPrefill}
-            onPrefillUsed={onPrefillUsed}
-            bare
           />
-        ) : undefined
-      }
-      causes={
-        !isGuest ? (
-          <Fold
-            title="원인 설명"
-            count={r.causes?.length ?? 0}
-            icon={<MessageSquareText size={16} />}
-            className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
-          >
-            <CauseNotes
-              repair={r}
-              role={role}
-              readOnly={!has("cause-notes")}
-              onCommand={command}
+        }
+        timeline={
+          <>
+            {!isGuest && (r.notifyLog?.length || r.linkViews) ? (
+              <div className="note mb-4">
+                <strong>보낸 알림 상태</strong>
+                {r.notifyLog?.map((n, k) => (
+                  <p key={k}>
+                    ● {plainText(n.label)} · {n.at}
+                  </p>
+                ))}
+                <p>{r.ack === "확인됨" ? "● 확인" : "○ 확인 · 대기 중"}</p>
+                <small className="muted block">
+                  링크로 본 횟수 {r.linkViews || 0}회 · ‘보냈어요’는 문자 업체가
+                  받았다는 뜻이고 상대가 읽었다는 보장은 아니에요.
+                </small>
+              </div>
+            ) : null}
+            <Timeline compact events={evs} stripTitle={r.title} />
+            <CorrectionHistory
+              list={r.corrections || []}
+              edits={r.edits}
+              stageOf={(c) => r.waits?.[`fix:${c.id}`]}
+              guest={isGuest}
             />
-          </Fold>
-        ) : undefined
-      }
-      progress={
-        !isGuest ? (
-          <Fold
-            title="진행 상황"
-            count={r.progressNotes?.length ?? 0}
-            icon={<StickyNote size={16} />}
-            className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
-          >
-            <ProgressNotes
+          </>
+        }
+        money={
+          !isGuest ? (
+            <CostAgreement
               repair={r}
+              room={room}
               role={role}
-              canNote={has("progress-notes")}
-              canAsk={has("ask-progress")}
-              onCommand={command}
+              readOnly={readOnly}
+              onAction={onAction}
+              bare
             />
-          </Fold>
-        ) : undefined
-      }
-      sameZone={
-        !isGuest && (sameZoneItems.length > 0 || sameZonePhotos.length > 0) ? (
-          <Fold
-            title="같은 부위의 입주 기록"
-            count={sameZoneItems.length + sameZonePhotos.length}
-            icon={<ClipboardCheck size={16} />}
-            className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
-          >
-            <div className="space-y-3">
-              {sameZonePhotos.map((p) => (
-                <div key={p.id}>{renderPartPhoto(p)}</div>
-              ))}
-              {sameZoneItems.map((i) => (
-                <div className="comparison-record" key={i.id}>
-                  <PhotoGallery
-                    title={i.title}
-                    description={i.description}
-                    photos={i.photos}
-                    masks={itemMasks(i)}
-                    art={i.art}
-                    layout="compact"
-                  />
-                  <div>
-                    <strong>{i.title}</strong>
-                    <RecordDescription text={i.description} />
-                    <Status>
-                      {i.publication === "draft"
-                        ? i.solo
-                          ? "작성 중 · 혼자 남긴 기록"
-                          : "작성 중"
-                        : i.solo
-                          ? "혼자 남긴 기록(상대 확인 없음)"
-                          : ackText(i.ack)}
-                    </Status>
-                    {i.author === role && i.publication !== "draft" && (
-                      <Button
-                        variant="link"
-                        onClick={() => onCopyShareLink("inspection", i.id)}
-                      >
-                        공유 링크 복사
-                      </Button>
-                    )}
-                    {i.late && (
-                      <small className="mt-2 block muted">
-                        입주 후 등록 · 입주 당시 상태와 다를 수 있어요.
-                      </small>
-                    )}
-                    {i.afterEnd && (
-                      <small className="mt-2 block muted">
-                        거주 종료 뒤 추가된 기록이에요.
-                      </small>
-                    )}
-                  </div>
-                </div>
-              ))}
+          ) : undefined
+        }
+        payments={
+          !isGuest ? (
+            <RepairPayments
+              r={r}
+              room={room}
+              role={role}
+              readOnly={readOnly}
+              onAction={onAction}
+              actionsOf={(p) =>
+                available.payment(p, role, { guest: isGuest, readOnly })
+              }
+              prefill={moneyPrefill}
+              onPrefillUsed={onPrefillUsed}
+              bare
+            />
+          ) : undefined
+        }
+        causes={
+          !isGuest ? (
+            <Fold
+              title="원인 설명"
+              count={r.causes?.length ?? 0}
+              icon={<MessageSquareText size={16} />}
+              className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
+            >
+              <CauseNotes
+                repair={r}
+                role={role}
+                readOnly={!has("cause-notes")}
+                onCommand={command}
+              />
+            </Fold>
+          ) : undefined
+        }
+        progress={
+          // 고치는 중이거나 남긴 게 있으면 접지 않고 지금 할 일 바로 아래에 보여요(테스트 피드백 12)
+          !isGuest &&
+          (r.status === "처리 중" || (r.progressNotes?.length ?? 0) > 0) ? (
+            <div>
+              <ProgressNotes
+                repair={r}
+                role={role}
+                canNote={has("progress-notes")}
+                canAsk={has("ask-progress")}
+                onCommand={command}
+                writeToken={noteToken}
+              />
             </div>
-          </Fold>
-        ) : undefined
-      }
-      extra={
-        !isGuest ? (
-          <p className="svc-note">
-            <ShieldCheck size={16} aria-hidden />
-            하자를 확인해도 비용을 누가 낼지는 따로 정해요. HomeStamp는 누가
-            맞는지 판단하지 않아요.
-          </p>
-        ) : undefined
-      }
-      photoSettings={
-        canAct ? (
-          <PhotoVisibility r={r} role={role} onAction={onAction} />
-        ) : undefined
-      }
-      onEdit={
-        has("corrections")
-          ? () => correctionsRef.current?.openEdit()
-          : undefined
-      }
-      onAddPhotos={
-        has("photos") && r.author === role
-          ? () => correctionsRef.current?.openPhotos()
-          : undefined
-      }
-      onNewRepair={canAddRepair ? () => onOpenModal("repair") : undefined}
-      onShare={onInvite}
-      onCopyLink={
-        !isGuest && room.status === "거주 중"
-          ? () => onCopyShareLink("repair", r.id)
-          : undefined
-      }
-    />
+          ) : undefined
+        }
+        sameZone={
+          !isGuest &&
+          (sameZoneItems.length > 0 || sameZonePhotos.length > 0) ? (
+            <Fold
+              title="같은 부위의 입주 기록"
+              count={sameZoneItems.length + sameZonePhotos.length}
+              icon={<ClipboardCheck size={16} />}
+              className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
+            >
+              <div className="space-y-3">
+                {sameZonePhotos.map((p) => (
+                  <div key={p.id}>{renderPartPhoto(p)}</div>
+                ))}
+                {sameZoneItems.map((i) => (
+                  <div className="comparison-record" key={i.id}>
+                    <PhotoGallery
+                      title={i.title}
+                      description={i.description}
+                      photos={i.photos}
+                      masks={itemMasks(i)}
+                      art={i.art}
+                      layout="compact"
+                    />
+                    <div>
+                      <strong>{i.title}</strong>
+                      <RecordDescription text={i.description} />
+                      <Status>
+                        {i.publication === "draft"
+                          ? i.solo
+                            ? "작성 중 · 혼자 남긴 기록"
+                            : "작성 중"
+                          : i.solo
+                            ? "혼자 남긴 기록(상대 확인 없음)"
+                            : ackText(i.ack)}
+                      </Status>
+                      {i.author === role && i.publication !== "draft" && (
+                        <Button
+                          variant="link"
+                          onClick={() => onCopyShareLink("inspection", i.id)}
+                        >
+                          공유 링크 복사
+                        </Button>
+                      )}
+                      {i.late && (
+                        <small className="mt-2 block muted">
+                          입주 후 등록 · 입주 당시 상태와 다를 수 있어요.
+                        </small>
+                      )}
+                      {i.afterEnd && (
+                        <small className="mt-2 block muted">
+                          거주 종료 뒤 추가된 기록이에요.
+                        </small>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Fold>
+          ) : undefined
+        }
+        extra={
+          !isGuest ? (
+            <p className="svc-note">
+              <ShieldCheck size={16} aria-hidden />
+              하자를 확인해도 비용을 누가 낼지는 따로 정해요. HomeStamp는 누가
+              맞는지 판단하지 않아요.
+            </p>
+          ) : undefined
+        }
+        photoSettings={
+          canAct ? (
+            <PhotoVisibility r={r} role={role} onAction={onAction} />
+          ) : undefined
+        }
+        onEdit={
+          has("corrections")
+            ? () => correctionsRef.current?.openEdit()
+            : undefined
+        }
+        onAddPhotos={
+          has("photos") && r.author === role
+            ? () => correctionsRef.current?.openPhotos()
+            : undefined
+        }
+        onNewRepair={canAddRepair ? () => onOpenModal("repair") : undefined}
+        onShare={onInvite}
+        onCopyLink={
+          !isGuest && room.status === "거주 중"
+            ? () => onCopyShareLink("repair", r.id)
+            : undefined
+        }
+      />
+      {/* 수리를 시작하면 다음 할 일을 이어서 물어요(설문처럼 한 장면씩, 테스트 피드백 12) */}
+      <Dialog open={askNote} onOpenChange={(o) => !o && setAskNote(false)}>
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>수리를 시작했어요</DialogTitle>
+            <DialogDescription>
+              지금 상태를 사진과 한 줄로 남겨 두면, 언제 무엇을 했는지 나중에
+              바로 보여요.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              onClick={() => {
+                setAskNote(false)
+                setNoteToken((t) => t + 1)
+              }}
+            >
+              진행 상황 남기기
+            </Button>
+            <Button variant="outline" onClick={() => setAskNote(false)}>
+              나중에
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

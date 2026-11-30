@@ -66,6 +66,7 @@ export function ProgressNotes({
   canNote,
   canAsk,
   onCommand,
+  writeToken = 0,
 }: {
   repair: Repair
   role: Role
@@ -74,6 +75,8 @@ export function ProgressNotes({
   canAsk: boolean
   // 수리 건 API로 보내요(POST /repair-cases/{id}/progress-notes·ask-progress, /progress-notes/{id}/respond)
   onCommand: (call: RepairCommand) => Promise<string | undefined>
+  // 바뀔 때마다 남기기 창을 열어요(지금 할 일 버튼·수리 시작 뒤 물음에서)
+  writeToken?: number
 }) {
   const [mode, setMode] = useState<"write" | "answer" | null>(null)
   const [noteId, setNoteId] = useState("")
@@ -82,6 +85,23 @@ export function ProgressNotes({
   const [photos, setPhotos] = useState<string[]>([])
   const [photoError, setPhotoError] = useState("")
   const [error, setError] = useState("")
+  const openWrite = () => {
+    setAsksCheck(false)
+    setPhotos([])
+    setPhotoError("")
+    setError("")
+    setMode("write")
+  }
+  // 밖에서 연 신호(writeToken)가 아직 닫히지 않았으면 창을 열어 둬요. 닫으면 그 신호를 본 것으로 해요
+  const [seenToken, setSeenToken] = useState(writeToken)
+  const tokenOpen = canNote && writeToken !== seenToken
+  const closeWrite = () => {
+    setMode(null)
+    setSeenToken(writeToken)
+    setAsksCheck(false)
+    setPhotos([])
+    setPhotoError("")
+  }
   const notes = repair.progressNotes || []
   const counterpart = sideName(role === "임차인" ? "임대인" : "임차인")
   const exec = async (call: RepairCommand) => {
@@ -136,16 +156,7 @@ export function ProgressNotes({
       {(canNote || canAsk) && (
         <div className="actions mt-3">
           {canNote && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                setAsksCheck(false)
-                setPhotos([])
-                setPhotoError("")
-                setError("")
-                setMode("write")
-              }}
-            >
+            <Button variant="outline" onClick={openWrite}>
               + 진행 상황 남기기
             </Button>
           )}
@@ -167,11 +178,11 @@ export function ProgressNotes({
         </p>
       )}
       <ActionDialog
-        open={mode === "write"}
+        open={mode === "write" || tokenOpen}
         title="진행 상황 남기기"
         description="지금 상황을 더해요. 남긴 진행 상황은 고칠 수 없어요."
         submitLabel="남기기"
-        onClose={() => setMode(null)}
+        onClose={closeWrite}
         onSubmit={(f) => {
           const text = String(f.get("text") || "").trim()
           // 글이나 사진 하나 이상(06 4-6 EVIDENCE_REQUIRED)
