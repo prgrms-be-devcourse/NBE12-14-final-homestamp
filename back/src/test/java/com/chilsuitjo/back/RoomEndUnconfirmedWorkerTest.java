@@ -144,6 +144,30 @@ class RoomEndUnconfirmedWorkerTest {
   }
 
   @Test
+  void 상대가_공유를_그만둬도_거주_종료_요청은_미확인이_되고_거주_종료가_적용된다() {
+    // 거주 종료 요청은 그만둔 사람도 답하는 예외라(03 B, #621 RequestReach.blockedBySharingStop) 건너뛰지 않는다
+    jdbc.update(
+        "UPDATE party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(now.minus(Duration.ofDays(1))),
+        room);
+    UUID request = endRequest("LANDLORD", now.minusSeconds(60));
+
+    worker.runOnce(50);
+
+    assertThat(requestRow(request))
+        .containsEntry("status", "CLOSED")
+        .containsEntry("closed_reason", "ROOM_ENDED")
+        .containsEntry("solo_reason", "UNCONFIRMED");
+    assertThat(
+            jdbc.queryForObject("SELECT status FROM room_record WHERE id = ?", String.class, room))
+        .isEqualTo("ENDED");
+    assertThat(actions())
+        .extracting(x -> x.get("type"))
+        .containsExactly("MARK_UNCONFIRMED", "MOVE_OUT");
+  }
+
+  @Test
   void 기록이_어긋나_적용할_수_없으면_미확인_전환_행동_알림이_모두_되돌아간다() {
     // 가장 최근 거주 종료 요청이 세입자 측이다(집주인 측 요청이 아님): 리스너가 거절해 전부 되돌아간다
     UUID request = endRequest("TENANT", now.minusSeconds(60));
