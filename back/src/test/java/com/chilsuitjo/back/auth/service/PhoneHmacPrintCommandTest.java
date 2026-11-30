@@ -3,7 +3,6 @@ package com.chilsuitjo.back.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -43,17 +42,12 @@ class PhoneHmacPrintCommandTest {
   }
 
   @Test
-  void 앱과_같은_정규화와_키로_만든_값을_목록_형식으로만_낸다() throws Exception {
+  void 앱과_같은_정규화와_키로_만든_값을_목록_형식으로만_낸다() {
     PhoneHmacs app =
         new PhoneHmacService(
             new VerificationKeys("test-code-key", "test-ticket-key", "test-phone-key"));
 
-    int code =
-        run(
-            PhoneHmacPrintCommand.read(
-                new ByteArrayInputStream(
-                    "010-1234-5678\n\n01098765432\n010 1234 5678\n"
-                        .getBytes(StandardCharsets.UTF_8))));
+    int code = run(List.of("010-1234-5678", "", "01098765432", "010 1234 5678"));
 
     assertThat(code).isZero();
     assertThat(out().strip())

@@ -2,13 +2,8 @@ package com.chilsuitjo.back.auth.service;
 
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
-import java.io.BufferedReader;
 import java.io.Console;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -74,15 +69,6 @@ public final class PhoneHmacPrintCommand {
       Arrays.fill(line, ' ');
     }
     return run(args, lines, out, err);
-  }
-
-  static List<String> read(InputStream in) throws IOException {
-    BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-    List<String> lines = new ArrayList<>();
-    for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-      lines.add(line);
-    }
-    return lines;
   }
 
   /**
