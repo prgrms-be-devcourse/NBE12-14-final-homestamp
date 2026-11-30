@@ -57,10 +57,8 @@ class PhotoAttachCommandTest {
 
   @Test
   void 가린_사본에는_원본이_있어야_한다() {
-    assertThatThrownBy(
-            () ->
-                PhotoAttachCommand.redactedCopy(
-                    null, null, PhotoStage.BEFORE, "t", AT, true, null))
+    assertThatThrownBy(() ->
+            PhotoAttachCommand.redactedCopy(null, null, PhotoStage.BEFORE, "t", AT, true, null))
         .isInstanceOf(NullPointerException.class);
   }
 }

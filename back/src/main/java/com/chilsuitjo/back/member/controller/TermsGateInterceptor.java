@@ -27,9 +27,9 @@ class TermsGateInterceptor implements HandlerInterceptor {
    * 회원 문자 링크 열기({@code /api/me/notices/{id}/open})도 알림 읽음과 같은 전달 증거이고 응답은 호실·대상 ID뿐이라 받는다(#548 A 답,
    * NOTI-3c). 가린 사본 올리기(업로드 표)는 새 기록이라 막는다. 번호 변경({@code POST /api/me/phone})은 목록에 없어 막는다.
    *
-   * <p>사진 지우기에 가린 사본을 함께 보내면({@code redactedUpload}, 사본 등록) 새 사진을 올리는 일이라 {@code upload-tickets}와 같이
-   * 막는다. 본문을 봐야 해서 이 주소는 빼 두고 {@code PhotoActionService.erase}가 판단한다(#338 리뷰 4). 사본이 필요하면 약관을 확인한 뒤
-   * [지우고 가린 사본 올리기]를 한다.
+   * <p>사진 지우기에 가린 사본을 함께 보내면({@code redactedUpload}, 사본 등록) 새 사진을 올리는 일이라 {@code upload-tickets}와
+   * 같이 막는다. 본문을 봐야 해서 이 주소는 빼 두고 {@code PhotoActionService.erase}가 판단한다(#338 리뷰 4). 사본이 필요하면 약관을
+   * 확인한 뒤 [지우고 가린 사본 올리기]를 한다.
    */
   static final List<String> EXEMPT =
       List.of(

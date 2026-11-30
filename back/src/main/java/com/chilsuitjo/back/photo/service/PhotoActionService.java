@@ -71,7 +71,8 @@ public class PhotoActionService {
    * 붙인다(PHO-5d). 정산 완료·합류 전 기록·공유 중단에도 된다(PHO-5c, {@code ActionType.ERASE_PHOTO}).
    *
    * <p>바뀐 약관을 확인하기 전에도 지우기는 받지만(CONS-4b 권리 행사), 가린 사본은 새 사진을 올리는 일이라 {@code upload-tickets}와 같이
-   * {@code TERMS_UPDATE_REQUIRED}로 막는다. 본문을 봐야 해서 {@code TermsGateInterceptor}는 이 주소를 빼 두고 여기서 판단한다(#338 리뷰 4).
+   * {@code TERMS_UPDATE_REQUIRED}로 막는다. 본문을 봐야 해서 {@code TermsGateInterceptor}는 이 주소를 빼 두고 여기서
+   * 판단한다(#338 리뷰 4).
    *
    * <p>응답은 파이프라인이 끝난 뒤 DB에서 읽는다. 같은 키로 다시 오면 저장을 다시 하지 않으므로, 처음 요청의 지운 시각·사본 ID를 그대로 돌려주기 위해서다.
    */
