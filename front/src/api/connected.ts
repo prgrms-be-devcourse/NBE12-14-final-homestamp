@@ -23,6 +23,14 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/repair-cases\/[^/]+\/(ask-progress|progress-notes)$/,
   },
   { method: "POST", path: /^\/api\/progress-notes\/[^/]+\/respond$/ },
+  // 수리 건 고친 내용: 고치기·응답·다시 요청·거두기·모두 확인(06 4-6, REP-7, #345).
+  // 점검·지불 고친 내용은 그 상세가 서버 availableActions에 corrections를 주지 않아 버튼이 없어요
+  { method: "POST", path: /^\/api\/corrections$/ },
+  {
+    method: "POST",
+    path: /^\/api\/corrections\/[^/]+\/(respond|resubmit|withdraw)$/,
+  },
+  { method: "POST", path: /^\/api\/corrections\/accept-all$/ },
   // 호실 만들기·내 호실 목록·호실 상세(06 4-3, ROOM-1·2, #232)
   { method: "POST", path: /^\/api\/rooms$/ },
   { method: "GET", path: /^\/api\/rooms$/ },
@@ -76,7 +84,7 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/settlements\/[^/]+$/ },
   // 정산 끝내기 제안·확인·아직 안 끝났어요·혼자 끝내기(06 4-8, SET-5, #442). 버튼은 서버가 availableActions에 줄 때만 보여요.
   // 보증금·항목은 요청 본문이 서버와 맞춰지면 더해요
-  // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기(POST /api/corrections)는 고치기 연결 때 더해요
+  // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기는 주소(POST /api/corrections)는 열렸지만 정산 화면에 아직 버튼이 없어요
   { method: "POST", path: /^\/api\/settlements\/[^/]+\/transfers$/ },
   { method: "POST", path: /^\/api\/settlement-transfers\/[^/]+\/respond$/ },
   {

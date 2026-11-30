@@ -104,6 +104,12 @@ public class RepairQueryService {
    */
   static final String PHOTOS = "photos";
 
+  /**
+   * 내용(부위·제목·설명) 고치기의 {@code availableActions} 이름(06 4-6 {@code POST /api/corrections}, REP-7). 고치기
+   * 규칙({@code CorrectionTransitions})과 같은 판단이다: 등록한 측만, 처리 완료(양측)가 아닐 때.
+   */
+  static final String CORRECTIONS = "corrections";
+
   /** 고친 내용의 버튼 이름(06 4-6 {@code corrections/{id}/respond}·{@code withdraw}·{@code accept-all}). */
   static final String RESPOND = "respond";
 
@@ -212,8 +218,10 @@ public class RepairQueryService {
     List<ActionEntry> visible = visibleActions(row, sight);
     // 탈퇴(departed)면 asOf가 null이라 다시 쌓지 않는다: 남은 사람의 행동이 기댄 실제 상태가 줄어든 이력 위에서 깨지지 않게(#294 리뷰)
     RepairState shown = asOf == null ? state : Replay.fold(rules, visible);
-    if (state.status() == RepairStatus.IN_PROGRESS) {
-      // 혼자 종료 버튼은 실제 혼자 종료와 같은 판단(06 4-0). 측마다 달라 상세에서만 채운다
+    if (state.status() == RepairStatus.IN_PROGRESS
+        || (state.status() == RepairStatus.CLOSE_WAIT && gate.side() == state.closeRequestedBy())) {
+      // 혼자 종료 버튼은 실제 혼자 종료와 같은 판단(06 4-0). 측마다 달라 상세에서만 채운다.
+      // 종료 확인 대기면 요청한 측만 본다(답할 상대가 탈퇴했을 때만 열림, #551)
       state = state.withCanCloseAlone(store.canCloseAlone(row, gate.side()));
     }
     RepairContent content =
@@ -238,6 +246,13 @@ public class RepairQueryService {
         && gate.rejection(ActionType.ADD_PHOTO).isEmpty()
         && store.canAddPhotos(row, gate.side())) {
       actions.add(PHOTOS);
+    }
+    // 고치기도 수리 진행과 따로다. 등록한 측만, 호실 단위 거절(공유를 그만둔 사람 포함)과 처리 완료(양측, REP-7k)를 실제 요청과 같게 본다
+    if (gate.side() != null
+        && gate.side() == row.getCreatedBySide()
+        && gate.rejection(ActionType.CORRECT).isEmpty()
+        && !(row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH)) {
+      actions.add(CORRECTIONS);
     }
     RoomAccess viewer = access.require(roomRecordId, memberId);
     List<RepairCaseDetail.Correction> corrections =
