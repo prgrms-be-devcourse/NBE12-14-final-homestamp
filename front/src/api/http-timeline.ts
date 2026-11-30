@@ -148,6 +148,14 @@ const isItem = (it: unknown): it is TimelineItemBody => {
       typeof x.reason === "string")
   )
 }
+// [혼자 잠그기]로 잠근 점검(LOCK payload lockReason SOLO, 06 INSP-1g)은 점검 화면(lib/inspection-rules lockedText)과 같은 뜻으로
+// "단독 기록(상대 확인 없음)"을 붙여요. 서버가 잠근 것(ALL_RESOLVED·NO_ITEMS)은 측이 없어 "서버 자동"이 남긴 "점검 잠금"으로 보여요(#505)
+const SOLO_LOCK_NOTE = "단독 기록(상대 확인 없음)"
+const lockNote = (it: TimelineItemBody) =>
+  it.type === "LOCK" && it.payload?.lockReason === "SOLO"
+    ? SOLO_LOCK_NOTE
+    : undefined
+
 // 수리 건 제목을 못 찾았을 때(수리 건 목록만 실패한 첫 받기 등)의 대상 이름
 const REPAIR_SUBJECT = "수리 건"
 
@@ -171,7 +179,7 @@ export function eventsFromTimeline(
       typeof it.payload?.answer === "string"
         ? ANSWER_LABEL[it.payload.answer]
         : undefined
-    const text = [actionLabel(it.type), answer, it.reason?.trim()]
+    const text = [actionLabel(it.type), answer, lockNote(it), it.reason?.trim()]
       .filter(Boolean)
       .join(" · ")
     return {

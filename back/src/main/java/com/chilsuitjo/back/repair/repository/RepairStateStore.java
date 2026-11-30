@@ -450,14 +450,22 @@ public class RepairStateStore {
    * 없다(#219).
    */
   private void answerProgressCheck(ActionCommand command) {
-    answerProgressCheck(command.target().id(), command.actor().side());
+    answerProgressCheck(command.roomRecordId(), command.target().id(), command.actor().side());
   }
 
   /**
-   * 행동 대상이 수리 건이 아닌 저장 방법(원인 설명 남기기·응답, {@code CauseNoteStateStore})이 부모 수리 건의 진행 상황 묻기를 닫을 때 쓴다(06
-   * REP-6c). 규칙은 {@link #answerProgressCheck(ActionCommand)}와 같다.
+   * 행동 대상이 수리 건이 아닌 저장 방법(원인 설명 남기기·응답 {@code CauseNoteStateStore}, 바뀐 상황 응답 {@code
+   * SituationStateStore})이 부모 수리 건의 진행 상황 묻기를 닫을 때 쓴다(06 REP-6c). 규칙은 {@link
+   * #answerProgressCheck(ActionCommand)}와 같다.
+   *
+   * <p><b>공유를 그만둔 사람이 남긴 것은 답이 아니다</b>(#314 B 답 5번, #569). 그만둔 동안 남긴 진행 상황·사진 등은 그 사람만 보는 기록이라(03 B
+   * "그만둔 사람이 할 수 있는 것") 물은 상대는 볼 수 없다. 그래서 행동한 측의 공유 중단 제한이 살아 있으면 요청을 닫지 않는다. 부르는 저장 방법이 여럿이라 빠뜨리지
+   * 않게 여기 한 곳에서 막는다. 상대가 탈퇴해 제한이 풀렸으면({@code RoomParties#mySharingStoppedApplies}) 평소처럼 닫는다.
    */
-  void answerProgressCheck(UUID repairCaseId, PartySide side) {
+  void answerProgressCheck(UUID roomRecordId, UUID repairCaseId, PartySide side) {
+    if (parties.read(roomRecordId, side).mySharingStoppedApplies()) {
+      return;
+    }
     waits.answered(
         RequestTarget.of(TargetKind.REPAIR_CASE, repairCaseId), RequestKind.PROGRESS_CHECK, side);
   }
@@ -602,10 +610,19 @@ public class RepairStateStore {
     /**
      * 처리 완료(○○ 확인)로 바꾸고 혼자 진행 이유를 payload {@code solo_reason}에 남긴다(05 2-3, {@code SoloReason}). 요청은
      * 만들지 않는다. 상대에게 가는 서비스 안 알림(문자 없음)은 알리기 PR에서 붙인다. 보류·이견이 열린 채면 강행 표시도 남긴다.
+     *
+     * <p>종료 확인 대기에서 끝내면(답할 상대가 탈퇴함, #551) 아직 열린 종료 확인 요청을 상대 탈퇴로 닫는다. 보통은 탈퇴의 {@code closeAll}이 이미
+     * 닫아 아무것도 하지 않는다. 상대가 탈퇴한 뒤 연 종료 요청은 닫는 곳이 없어 여기서 닫는다(그대로 두면 처리 완료인데 요청이 기다림으로 남음).
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
-      row(command).changeProgress(next.status(), next.closedBy());
+      RepairCase row = row(command);
+      boolean fromCloseWait = row.getStatus() == RepairStatus.CLOSE_WAIT;
+      row.changeProgress(next.status(), next.closedBy());
+      if (fromCloseWait) {
+        waits.close(
+            closeRequest(command), RequestKind.CLOSE_CONFIRM, ClosedReason.COUNTERPART_WITHDRAWN);
+      }
       answerProgressCheck(command);
       SavedState saved = SavedState.unchanged().withPayload(SOLO_REASON, check.reason().name());
       return RepairTransitions.openObjection(command.type(), next)

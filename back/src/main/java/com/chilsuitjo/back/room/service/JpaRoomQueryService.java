@@ -5,6 +5,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.room.dto.MemberRoom;
 import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.dto.RoomPartView;
+import com.chilsuitjo.back.room.dto.WithdrawalImpact;
 import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
@@ -12,6 +13,7 @@ import com.chilsuitjo.back.room.repository.RoomRecordRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -39,12 +41,17 @@ public class JpaRoomQueryService implements RoomQueryService {
   private final PartViews partViews;
   private final RoomRecordRepository rooms;
   private final PartyRepository parties;
+  private final WithdrawalRooms withdrawalRooms;
 
   public JpaRoomQueryService(
-      PartViews partViews, RoomRecordRepository rooms, PartyRepository parties) {
+      PartViews partViews,
+      RoomRecordRepository rooms,
+      PartyRepository parties,
+      WithdrawalRooms withdrawalRooms) {
     this.partViews = partViews;
     this.rooms = rooms;
     this.parties = parties;
+    this.withdrawalRooms = withdrawalRooms;
   }
 
   /**
@@ -65,6 +72,37 @@ public class JpaRoomQueryService implements RoomQueryService {
     return mine.stream()
         .map(room -> memberRoom(new RoomSeats(room, seatsByRoom.get(room.getId())), memberId))
         .toList();
+  }
+
+  /**
+   * 탈퇴 처리({@link RoomWithdrawalService})와 같은 범위·판단({@link WithdrawalRooms#fatesOf})으로 호실마다 한 칸에 센다.
+   * 상대 수는 공동 기록 호실의 상대 자리 회원을 겹치지 않게 센다.
+   */
+  @Override
+  @Transactional(readOnly = true)
+  public WithdrawalImpact withdrawalImpact(UUID memberId) {
+    List<UUID> shared = new ArrayList<>();
+    List<UUID> unsettledShared = new ArrayList<>();
+    Set<UUID> counterparts = new HashSet<>();
+    int solo = 0;
+    int bothWithdrawn = 0;
+    for (WithdrawalRooms.Fated fated : withdrawalRooms.fatesOf(memberId)) {
+      switch (fated.fate()) {
+        case SOLO -> solo++;
+        case BOTH_WITHDRAWN -> bothWithdrawn++;
+        case SHARED -> {
+          RoomRecord room = fated.room();
+          shared.add(room.getId());
+          if (!room.isSettled()) {
+            unsettledShared.add(room.getId());
+          }
+          if (fated.counterpart().getMemberId() != null) {
+            counterparts.add(fated.counterpart().getMemberId());
+          }
+        }
+      }
+    }
+    return new WithdrawalImpact(shared, unsettledShared, counterparts.size(), solo, bothWithdrawn);
   }
 
   private static MemberRoom memberRoom(RoomSeats seats, UUID memberId) {
