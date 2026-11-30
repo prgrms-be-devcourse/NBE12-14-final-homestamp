@@ -21,16 +21,20 @@ import org.springframework.stereotype.Component;
  *
  * <p>정산 완료·합류 전 기록·내 공유 중단은 pipeline이 먼저 막는다(09 3-1 순서 3).
  *
- * <p>지금은 입주·퇴거 점검 시작(INSP-1a·2·3), 확인 요청(INSP-1f), 서버 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자
- * 잠그기({@code LOCK}, INSP-1g)만 있다. 퇴거 점검 마침({@code FINISH_INSPECTION})은 그 기능을 만들 때 더하고, 그 전까지 다른 행동은
- * {@code INVALID_STATE}다.
+ * <p>지금은 입주·퇴거 점검 시작(INSP-1a·2·3), 확인 요청(INSP-1f), 미확인 처리({@code MARK_UNCONFIRMED}, 서버), 서버
+ * 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자 잠그기({@code LOCK}, INSP-1g)만 있다. 퇴거 점검 마침({@code
+ * FINISH_INSPECTION})은 그 기능을 만들 때 더하고, 그 전까지 다른 행동은 {@code INVALID_STATE}다.
  */
 @Component
 public class InspectionTransitions implements Transitions<InspectionState> {
 
   /** 점검 상태를 바꾸는 행동. 보이는 범위를 다시 계산할 때({@code Replay.fold}) 이 행동만 넣는다. */
   public static final Set<ActionType> CHANGES =
-      Set.of(ActionType.START_INSPECTION, ActionType.REQUEST_INSPECTION_CONFIRM, ActionType.LOCK);
+      Set.of(
+          ActionType.START_INSPECTION,
+          ActionType.REQUEST_INSPECTION_CONFIRM,
+          ActionType.MARK_UNCONFIRMED,
+          ActionType.LOCK);
 
   /** 작성 중이 이만큼 지나면 상대도 확인 요청을 보낼 수 있다({@code inspection.draft.stale-after}, 06 0-1). */
   private final Duration draftStaleAfter;
@@ -55,6 +59,7 @@ public class InspectionTransitions implements Transitions<InspectionState> {
     return switch (action.type()) {
       case START_INSPECTION -> start(now, action);
       case REQUEST_INSPECTION_CONFIRM -> requestConfirm(now, action);
+      case MARK_UNCONFIRMED -> markUnconfirmed(now);
       // 서버 LOCK(주체 측 없음)은 항목 응답으로 잠김, 회원 LOCK은 혼자 잠그기뿐이다(#392). 회원 LOCK의 payload에는 늘 solo_reason이
       // 있어 측으로 나눈 것과 "solo_reason이 있으면 SOLO"는 같은 구분이다. 회원 LOCK 경로를 새로 더하면 여기서 나눈다
       case LOCK -> action.actorSide() == null ? lock(now) : lockAlone(now);
@@ -206,6 +211,20 @@ public class InspectionTransitions implements Transitions<InspectionState> {
       throw new BusinessException(ErrorCode.INVALID_STATE);
     }
     return now.withStatus(InspectionStatus.REQUESTED);
+  }
+
+  /**
+   * 미확인 처리({@code MARK_UNCONFIRMED}, 서버, D 미확인 작업자가 남김): 점검 상태는 그대로다. 그 방향의 확인 기다림 항목이 상대 미확인이 되는
+   * 것은 항목 규칙({@link InspectionItemTransitions})이 같은 행동으로 다시 계산하고, 그래서 잠기면 뒤따르는 {@code LOCK}이 상태를
+   * 옮긴다(#392 Q1, #460). 행동 흐름에 넣는 것은 {@code LOCK}보다 앞선 원인이 재계산에 보이게 하려는 것이다(decisions 2026-11-28).
+   *
+   * <p>작성 중(상대가 더한 항목의 방향)·확인 요청·잠김(잠긴 뒤 더한 항목의 방향) 어느 때나 생길 수 있어 점검이 있기만 하면 받는다.
+   */
+  private static InspectionState markUnconfirmed(InspectionState now) {
+    if (!now.exists()) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    return now;
   }
 
   /**
