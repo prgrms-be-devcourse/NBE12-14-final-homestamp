@@ -152,14 +152,18 @@ public class OutboxWorker {
             == SmsMode.DISABLED;
   }
 
+  /** 이번 판에 업체가 우리 설정 때문에 요청을 받지 않았나({@code HELD}). 그러면 남은 줄은 다음 판으로 미룬다. */
+  private volatile boolean heldThisRun;
+
   /**
    * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 전체 신규 문자 보류 중이면({@link SmsSendHold}) 줄마다 꺼내기 전에
-   * 보고 멈춘다: 줄은 대기 그대로 남고 시도 수도 늘지 않는다. 이미 업체에 넘긴 줄의 전달 결과 조회는 이 작업자가 아니라 계속 돈다.
+   * 보고 멈춘다: 줄은 대기 그대로 남고 시도 수도 늘지 않는다. 이미 업체에 넘긴 줄의 전달 결과 조회는 이 작업자가 아니라 계속 돈다. 업체가 설정 오류({@code
+   * HELD})로 답하면 전체 보류를 시작하고 이번 판도 멈춘다(보류 시작이 실패해도 이번 판은 멈춤).
    */
   public int runOnce() {
     int processed = 0;
-    // 줄마다 꺼내기 전에 본다: 이번 판 안에서 보류가 시작되면 남은 줄을 업체에 넘기지 않는다
-    while (processed < batchSize && !sendHold.isHeld()) {
+    heldThisRun = false;
+    while (processed < batchSize && !heldThisRun && !sendHold.isHeld()) {
       UUID outboxId = claim();
       if (outboxId == null) {
         break;
@@ -304,7 +308,9 @@ public class OutboxWorker {
       return;
     }
     SmsSendResult result = send(notice.get(), phone.get(), address, memberLink);
-    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
+    // HELD도 업체가 인증·권한 단계에서 받지 않아 접수되지 않았다: 다시 시도마다 세면 설정을 고칠 때까지 번호·계정·전체 한도가 바닥난다(#623 A 답)
+    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT
+        || result.outcome() == SmsSendResult.Outcome.HELD) {
       giveBack(outboxId, taken);
     }
     finish(outboxId, notice.get().getId(), result);
@@ -489,6 +495,18 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         }
+        case HELD -> {
+          // 운영 설정 오류(#623 (가)): 포기하지 않고 마지막 간격으로 계속 다시 시도한다. 설정을 고치면 알아서 나가고, 요청이 닫히면 기존 취소 규칙이
+          // 끝낸다. 포기 기준을 이번 시각으로 옮겨(deferTo) 설정이 틀렸던 기간이 업체 장애 기한을 쓰지 않게 한다. 통지는 발송 요청됨 그대로("곧
+          // 보낼게요")
+          heldThisRun = true;
+          Notice target =
+              notice != null ? notice : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
+          if (target != null) {
+            target.deferTo(now);
+          }
+          row.retryAt(now.plus(retryDelays.getLast()));
+        }
         case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
           if (next.isAfter(giveUpDeadline(row, notice, now))) {
@@ -504,8 +522,7 @@ public class OutboxWorker {
             }
             row.markFailed();
             // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
-            // 다시 보내기·문자가
-            // 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
+            // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
             if (notice != null && !sendingDisabled) {
               notice.markFailed(now);
             }
