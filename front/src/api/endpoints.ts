@@ -46,6 +46,7 @@ export const endpoints = {
   invitations: "/api/invitations",
   // 가입 전 링크 열람(S-16, LINK-1). 토큰은 주소에 두지 않고 본문으로 보내요(06 LINK-2b)
   linkView: "/api/public/links/view",
+  linkStop: "/api/public/links/stop",
   connect: (pid: string) => `/api/invitations/${id(pid)}/connect`,
   rejectInvitation: (pid: string) => `/api/invitations/${id(pid)}/reject`,
   roomInfo: (rid: string) => `/api/rooms/${id(rid)}/info`,
