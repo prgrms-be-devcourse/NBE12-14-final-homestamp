@@ -233,10 +233,12 @@ describe("정산 항목", () => {
     submit(/제안 보내기/)
     const [request] = commit.mock.calls[0] as [ApiRequest]
     expect(request.path).toBe(endpoints.settlementAction("r1", "items"))
-    expect(request.body).toMatchObject({
-      title: "관리비",
+    // 06 4-8 items 본문: {direction(DEDUCT·ADD), category, amount, reason}
+    expect(request.body).toEqual({
+      direction: "DEDUCT",
+      category: "관리비",
       amount: 30000,
-      direction: "차감",
+      reason: "퇴거 월",
     })
   })
 })
