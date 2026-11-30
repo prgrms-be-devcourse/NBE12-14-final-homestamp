@@ -50,6 +50,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -68,6 +72,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * <pre>
  * 한도 → 준비(표 검사 → 파일 검사 → 확인 줄 커밋 → 조건부 복사) → 저장(카드 + 확인 줄 삭제) → 커밋 뒤 pending/ 삭제
  * </pre>
+ *
+ * <p>파일 검사와 복사는 사진마다 가상 스레드로 동시에 한다(#275). 10장이 차례로 3.2초 걸리던 S3 몫이 0.4초쯤으로 준다(개인 버킷 실측 p50).
  *
  * <p><b>알려진 한계</b>: 지금은 모든 단계가 부르는 쪽(pipeline) 트랜잭션 안에서 돈다. 그래서 S3를 부르는 동안 호실 잠금과 DB 연결을 쥐고, 확인 줄은
  * 연결을 하나 더 써서({@code REQUIRES_NEW}) 먼저 커밋한다. 기본값을 켜기 전에 배포 환경에서 재 본 뒤 동시 검사와 트랜잭션 밖 준비로 고친다. 그때 옮기기
@@ -200,10 +206,7 @@ public class JpaPhotoService implements PhotoService {
       pending.add(result.pending());
     }
 
-    List<Checked> checked = new ArrayList<>(pending.size());
-    for (Pending photo : pending) {
-      checked.add(inspect(photo));
-    }
+    List<Checked> checked = atOnce(pending, this::inspect);
     if (ticketRejection != null) {
       throw ticketRejection;
     }
@@ -217,10 +220,54 @@ public class JpaPhotoService implements PhotoService {
             .toList(),
         now,
         now.plus(checkAfter));
-    for (Checked photo : checked) {
-      copy(photo);
-    }
+    // 모든 사진이 검사를 통과한 뒤에야 복사한다(04 5-1 "모든 사진 검사 → 모두 조건부 복사")
+    atOnce(
+        checked,
+        photo -> {
+          copy(photo);
+          return photo;
+        });
     return checked;
+  }
+
+  /**
+   * 사진마다 가상 스레드 하나로 동시에 한다(04 5-1). 모두 끝날 때까지 기다린 뒤, 실패가 있으면 <b>목록에서 가장 앞</b> 사진의 실패를 던진다(06 4-10).
+   * 먼저 끝난 실패가 아니다: 결과를 목록 순서로 읽으니 처음 만난 실패가 가장 앞 사진의 것이다.
+   *
+   * <p>작업은 S3만 부른다. 가상 스레드는 부르는 쪽 트랜잭션·영속성 컨텍스트(스레드에 묶임)를 넘겨받지 않으므로, 여기서 DB를 쓰면 안 된다.
+   */
+  private static <T, R> List<R> atOnce(List<T> photos, Function<T, R> work) {
+    List<R> results = new ArrayList<>(photos.size());
+    RuntimeException first = null;
+    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      List<Future<R>> running =
+          photos.stream().map(photo -> executor.submit(() -> work.apply(photo))).toList();
+      for (Future<R> result : running) {
+        try {
+          results.add(result.get());
+        } catch (ExecutionException e) {
+          if (first == null) {
+            first = unwrap(e);
+          }
+        }
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("사진 검사·복사를 기다리다 끊겼어요", e);
+    }
+    if (first != null) {
+      throw first;
+    }
+    return results;
+  }
+
+  /** 작업이 던진 예외를 그대로 꺼낸다. {@code Error}는 감싸지 않고 다시 던진다. */
+  private static RuntimeException unwrap(ExecutionException e) {
+    return switch (e.getCause()) {
+      case RuntimeException runtime -> runtime;
+      case Error error -> throw error;
+      default -> new IllegalStateException(e.getCause());
+    };
   }
 
   /** 표 한 장의 결과. 문제가 있으면 {@code problem}, 없으면 {@code pending}. */
