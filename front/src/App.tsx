@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { clearTakenAt } from "@/lib/photos"
 import { Plus, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -39,6 +45,11 @@ import { RepairsPage } from "@/pages/repairs-page"
 import { SharePage, type SharedKind } from "@/pages/share-page"
 import { LinkViewPage } from "@/features/link/link-view-page"
 import { isLinkViewPath } from "@/api/link-view"
+import {
+  MemberSmsLinkPage,
+  type MemberLinkIntent,
+} from "@/features/link/member-sms-link-page"
+import { memberNoticeIdOf } from "@/api/member-sms-link"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
@@ -173,6 +184,10 @@ export default function App() {
   // 문자 링크(/l#토큰, S-16)로 들어왔는지. 가입·로그인을 마치거나 [받은 초대 보기]를 누르면 링크 화면을 닫고 홈으로 가요
   const [linkOpen, setLinkOpen] = useState(isLinkViewPath)
   const [authMode, setAuthMode] = useState<"signup" | "login">("signup")
+  // 회원 문자 링크(/r/{통지 ID}, NOTI-3c)로 들어왔는지. 로그인 전에는 주소를 그대로 두어 로그인 뒤 같은 통지를 열어요.
+  // 돌아올 주소는 /r/{UUID} 모양만 받아요(memberNoticeIdOf). 화면을 떠나면 open 응답으로 만든 앱 주소로 바꿔요
+  const [memberNoticeId, setMemberNoticeId] = useState(() => memberNoticeIdOf())
+  const [memberIntent, setMemberIntent] = useState<MemberLinkIntent>()
   // 쓰는 중에 세션이 끝나 로그인 화면으로 보낼 때의 안내(LOGIN_REQUIRED·REFRESH_REUSED 문구)
   const [ended, setEnded] = useState<string>()
   useEffect(() => {
@@ -198,6 +213,8 @@ export default function App() {
         setAccount(null)
         setAuthOpen(true)
         setEnded(e.message)
+        // 회원 문자 링크에서 로그인 전에 고른 것은 다시 로그인하면 묻지 않고 링크 화면부터 보여요
+        setMemberIntent(undefined)
       }),
     [auth],
   )
@@ -207,6 +224,12 @@ export default function App() {
     replaceUrl(null, "", "/")
     setLinkOpen(false)
   }
+  // 회원 문자 링크 화면을 닫고 앱 주소로 가요. 뒤로 가기로 링크 화면에 돌아오지 않게 주소를 바꿔 써요
+  const leaveMemberLink = useCallback((path: string) => {
+    replaceUrl(null, "", path)
+    setMemberNoticeId(undefined)
+    setMemberIntent(undefined)
+  }, [])
   const retryRestore = () => {
     setRestoreError(undefined)
     setRestoreTry((n) => n + 1)
@@ -241,6 +264,48 @@ export default function App() {
         )}
       </div>
     )
+  // 회원 문자 링크(/r/)는 로그인해야 열려요. 로그인 전에는 내용 없이 로그인·문자 그만 받기만 보여요(#533)
+  if (memberNoticeId) {
+    if (!account && authOpen)
+      return (
+        <AuthScreen
+          key="member-link"
+          auth={auth}
+          initialMode="login"
+          backLabel="문자 링크 화면으로"
+          onDone={(a) => {
+            setAccount(a)
+            setAuthOpen(false)
+            setEnded(undefined)
+          }}
+          onBack={() => {
+            setAuthOpen(false)
+            setEnded(undefined)
+            setMemberIntent(undefined)
+          }}
+          notice={
+            ended ??
+            "문자로 받은 기록을 보려면 로그인해 주세요. 문자를 받은 번호로 가입한 계정이에요."
+          }
+        />
+      )
+    return (
+      <MemberSmsLinkPage
+        noticeId={memberNoticeId}
+        account={account}
+        api={api}
+        intent={memberIntent}
+        onLogin={(intent) => {
+          setMemberIntent(intent)
+          setAuthOpen(true)
+        }}
+        onUpdateAccount={async (patch) => {
+          setAccount(await auth.updateAccount(patch))
+        }}
+        onLeave={leaveMemberLink}
+      />
+    )
+  }
   if (!account && (!(link || linkOpen) || authOpen))
     return (
       <AuthScreen
