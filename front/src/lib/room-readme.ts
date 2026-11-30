@@ -55,6 +55,8 @@ const ANSWER: Record<string, string> = {
   NEED_MORE: "보류",
   DISPUTE: "이견",
 }
+// 아직 답이 없음(PENDING)·미확인(UNCONFIRMED)은 상태 칸이 이미 뜻을 전해서 응답으로 붙이지 않아요
+const NO_ANSWER = new Set(["PENDING", "UNCONFIRMED"])
 
 // 기록에 든 글은 사람이 쓴 것이라 모두 이스케이프해요(파일을 열 때 스크립트가 돌지 않게)
 const esc = (v: unknown) =>
@@ -134,7 +136,8 @@ ${photos ? `<div class="photos">${photos}</div>` : ""}
 }
 
 function correctionRow(c: PendingCorrectionBody) {
-  const answer = c.answer ? (ANSWER[c.answer] ?? c.answer) : ""
+  const answer =
+    c.answer && !NO_ANSWER.has(c.answer) ? (ANSWER[c.answer] ?? c.answer) : ""
   return `<tr>
 <td>${esc(when(c.createdAt))}</td>
 <td>${esc(targetText(c.target))}<br><code>${esc(c.field)}</code></td>
