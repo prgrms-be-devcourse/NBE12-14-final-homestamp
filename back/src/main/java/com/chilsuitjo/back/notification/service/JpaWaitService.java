@@ -23,6 +23,7 @@ import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestReach;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.rule.SoloRule;
@@ -116,6 +117,11 @@ public class JpaWaitService implements WaitService, WaitQuery {
       }
       return new RequestHandle(request.getId(), false);
     }
+    RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
+    if (RequestReach.receiverGone(parties)) {
+      // 탈퇴한 상대는 돌아오지 않아 답할 사람이 없다(03 L). 만들면 통지도 끝도 없는 기다림이 남는다(#314). 행동은 부르는 쪽 그대로 남는다
+      return RequestHandle.notOpened();
+    }
     ResponseRequest created =
         requests.save(
             new ResponseRequest(
@@ -124,8 +130,14 @@ public class JpaWaitService implements WaitService, WaitQuery {
                 command.target(),
                 command.requestedBySide(),
                 requestContext.at()));
-    notifyConnectedCounterpart(command, created);
+    notifyConnectedCounterpart(command, parties, created);
     return new RequestHandle(created.getId(), true);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public boolean canAsk(UUID roomRecordId, RequestKind kind, PartySide requestedBySide) {
+    return RequestReach.canAskNow(counterparts.read(roomRecordId, requestedBySide), kind);
   }
 
   /**
@@ -153,8 +165,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
    * <p>고친 내용 확인도 새 요청이면 첫 통지가 간다. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4 "미확인 뒤 다시 고침")은 미확인이 된 같은 요청을 다시
    * 기다림으로 돌릴 때({@link #restart}의 {@code rewait}, {@code created=false})의 규칙이라 이 길에 오지 않는다.
    */
-  private void notifyConnectedCounterpart(OpenRequestCommand command, ResponseRequest request) {
-    RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
+  private void notifyConnectedCounterpart(
+      OpenRequestCommand command, RoomParties parties, ResponseRequest request) {
     PartyFacts recipient = parties.counterpart();
     if (recipient.presence() != PartyPresence.CONNECTED
         || recipient.partyId() == null
