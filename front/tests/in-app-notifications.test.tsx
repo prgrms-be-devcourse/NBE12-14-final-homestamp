@@ -64,6 +64,19 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("상대가 연결했어요 · 이제 함께 확인할 수 있어요")
   })
+  test("비밀번호가 바뀌면 호실 없는 계정 알림 문구이고 이동할 기록은 없다", () => {
+    const [n] = toNotices([
+      body({
+        kind: "SERVICE",
+        topic: "PASSWORD_CHANGED",
+        roomRecordId: null,
+        target: null,
+      }),
+    ])
+    expect(n.roomId).toBe("")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toBe("비밀번호가 바뀌었어요")
+  })
   test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
     const list = toNotices([
       body({ id: "a", kind: "INFO", topic: "SOMETHING_NEW", target: null }),
@@ -74,6 +87,20 @@ describe("서버 알림 → 화면 알림", () => {
       "새 소식이 있어요",
       "서비스 안내가 있어요",
       "기록에 확인할 일이 있어요",
+    ])
+  })
+  test("사진 지우기 알림은 하루 묶음 개수를 보이고, 개수가 없으면 한 장 문구다", () => {
+    const erased = (count?: number | null) =>
+      body({ kind: "INFO", topic: "PHOTO_ERASED", target: null, count })
+    expect(
+      toNotices([erased(1), erased(3), erased(null), erased()]).map(
+        (n) => n.title,
+      ),
+    ).toEqual([
+      "상대가 개인정보 때문에 사진을 지웠어요",
+      "상대가 개인정보 때문에 사진 3장을 지웠어요",
+      "상대가 개인정보 때문에 사진을 지웠어요",
+      "상대가 개인정보 때문에 사진을 지웠어요",
     ])
   })
   test("배열이 아니면 빈 목록", () => {
