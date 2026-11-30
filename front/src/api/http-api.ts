@@ -10,6 +10,7 @@ import type { HttpRequest } from "./http-client"
 import { createHttpAnswers } from "./http-answers"
 import { listAllRooms, roomFromSummary } from "./http-rooms"
 import { toNotices } from "./http-notifications"
+import type { NoticeOpened } from "./member-sms-link"
 
 // 백엔드 연결용 구현. 응답 본문 형식이 아직 정의되지 않은 곳은 연결 때 아래 변환 함수에서 화면 모델로 맞춥니다.
 const toRegions = (body: unknown) => body as Region[]
@@ -44,6 +45,12 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
     },
     async readNotification(_s, id) {
       await request("POST", endpoints.readNotification(id), {
+        idempotent: false,
+      })
+    },
+    // 다시 불러도 같은 답이라 멱등 키를 보내지 않아요(06 4-1, 알림 읽음과 같음)
+    async openMemberNotice(_s, id) {
+      return request<NoticeOpened>("POST", endpoints.openNotice(id), {
         idempotent: false,
       })
     },

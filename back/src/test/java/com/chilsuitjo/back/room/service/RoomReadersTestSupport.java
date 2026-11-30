@@ -48,17 +48,30 @@ abstract class RoomReadersTestSupport {
   }
 
   UUID party(UUID room, String side, UUID memberId, String status, Instant sharingStoppedAt) {
+    return party(room, side, memberId, status, sharingStoppedAt, null);
+  }
+
+  /** 초대 번호({@code invite_phone})까지 넣는다. 번호가 없으면 null. */
+  UUID party(
+      UUID room,
+      String side,
+      UUID memberId,
+      String status,
+      Instant sharingStoppedAt,
+      String invitePhone) {
     UUID id = UUID.randomUUID();
     jdbc.update(
         """
         INSERT INTO state.party
-          (id, room_record_id, side, member_id, status, sharing_stopped_at, created_at, version)
-        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 0)
+          (id, room_record_id, side, member_id, invite_phone, status, sharing_stopped_at,
+           created_at, version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 0)
         """,
         id,
         room,
         side,
         memberId,
+        invitePhone,
         status,
         sharingStoppedAt == null ? null : java.sql.Timestamp.from(sharingStoppedAt));
     return id;

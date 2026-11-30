@@ -420,6 +420,10 @@ export interface Settlement {
   excludeProposal?: { by: Role; reason: string; at: string }
   excluded?: boolean
   excludeHistory?: { by: Role; reason: string; at: string; result: string }[]
+  // HTTP: 서버가 준 이 항목의 행동(06 4-8 items[].availableActions + 기다리는 안의 행동, http-settlement-view가 화면 이름으로 바꿔요)
+  availableActions?: string[]
+  // HTTP: 답을 기다리는 안의 서버 ID(동의·이견·거두기 주소와 바꾸기·빼기의 seenProposalId). 없으면 기다리는 안이 없어요. 목업에는 없어요
+  server?: { proposalId?: string }
 }
 export interface Room {
   id: string
@@ -486,12 +490,17 @@ export interface Room {
   // 없으면 아직 받지 못했어요(받는 중이거나 받기가 실패함). 목업에는 없어요.
   settlement?: SettlementServerState | null
 }
-// 정산 머리와 송금(06 4-8 GET /api/settlements/{id}). 보증금 금액·항목은 그 기능을 연결할 때 칸을 더해요(#442)
+// 정산 머리·보증금·항목·송금(06 4-8 GET /api/settlements/{id})
 export interface SettlementServerState {
   // 서버의 정산 ID(요청 주소에 써요)
   id: string
   // 보증금 확인 상태(05 settlement.deposit_status). 화면 말은 "보증금 확인 전"/"둘 다 확인"(08 10장)
   depositStatus: "NOT_ENTERED" | "PENDING" | "AGREED" | "DISPUTE"
+  // 둘 다 확인한 보증금(없으면 null)과 답을 기다리는 금액(없으면 null, SET-1)
+  depositAgreed: number | null
+  depositWaiting: AmountOffer | null
+  // 정산 항목(SET-2). 넣은 순서예요. 화면은 이 목록을 정산 항목으로 써요(http-records가 state.settlements로 옮겨요)
+  items: Settlement[]
   // 정산 모습 번호. 끝내기 확인 때 본 번호(seenVersionNo)로 보내요(SET-5e)
   snapshotNo: number
   createdAt: string

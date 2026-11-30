@@ -190,21 +190,59 @@ class SoloRuleTest {
     assertThat(check).isEqualTo(SoloCheck.notYet(null));
   }
 
-  @Test
-  void 수신_거부와_문자_끔으로는_열지_않는다() {
-    // optedOut 출처가 정해지지 않았고(#100), 문자 끔은 수신 거부가 아니다(03 K)
-    PartyFacts optedOutNoSms =
-        new PartyFacts(
-            UUID.randomUUID(), UUID.randomUUID(), PartyPresence.CONNECTED, null, false, true, null);
+  @ParameterizedTest
+  @EnumSource(
+      value = RequestKind.class,
+      names = {"DEFECT_CONFIRM", "INSPECTION_CONFIRM"})
+  void 문자를_그만_받아_번호를_비운_초대됨_자리면_수신_거부로_바로_혼자_진행한다(RequestKind kind) {
+    // 03 1-1 ②, #83 7258751441: 번호가 비어 다시 초대하기 전에는 알릴 길이 없다. 성립 시각은 없다
+    assertThat(SoloRule.direct(parties(optedOut()), kind))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.OPTED_OUT));
+  }
 
-    assertThat(SoloRule.direct(parties(optedOutNoSms), RequestKind.CLOSE_CONFIRM))
+  @Test
+  void 수신_거부도_수리_종료는_혼자_하지_않고_거주_종료와_정산_끝내기는_연결_전이_먼저다() {
+    assertThat(SoloRule.direct(parties(optedOut()), RequestKind.CLOSE_CONFIRM))
         .isEqualTo(SoloCheck.notYet(null));
+    assertThat(SoloRule.direct(parties(optedOut()), RequestKind.END_REQUEST))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED));
+    assertThat(SoloRule.direct(parties(optedOut()), RequestKind.SETTLE_FINISH))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.NOT_CONNECTED));
+    assertThat(SoloRule.direct(parties(optedOut()), RequestKind.CORRECTION_CONFIRM))
+        .isEqualTo(SoloCheck.notYet(null));
+  }
+
+  @Test
+  void 회원의_문자_끔은_수신_거부가_아니다() {
+    // 03 K: smsEnabled=false인 연결된 상대는 서비스 안 알림을 받는다
+    PartyFacts smsOff =
+        new PartyFacts(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            PartyPresence.CONNECTED,
+            null,
+            false,
+            false,
+            null);
+
+    assertThat(SoloRule.direct(parties(smsOff), RequestKind.DEFECT_CONFIRM))
+        .isEqualTo(SoloCheck.notYet(null));
+  }
+
+  private static PartyFacts optedOut() {
+    return new PartyFacts(UUID.randomUUID(), null, PartyPresence.INVITED, null, false, true, null);
   }
 
   @ParameterizedTest
   @EnumSource(
       value = SoloReason.class,
-      names = {"NO_COUNTERPART", "NOT_CONNECTED", "COUNTERPART_WITHDRAWN", "INVITE_REJECTED"},
+      names = {
+        "NO_COUNTERPART",
+        "NOT_CONNECTED",
+        "COUNTERPART_WITHDRAWN",
+        "INVITE_REJECTED",
+        "OPTED_OUT"
+      },
       mode = EnumSource.Mode.EXCLUDE)
   void 성립_시각_없이_돌려줄_수_없는_이유는_계약_위반이다(SoloReason reason) {
     assertThatThrownBy(() -> SoloRule.requireDirectContract(SoloCheck.allowedBecause(reason)))
@@ -216,7 +254,13 @@ class SoloRuleTest {
   @ParameterizedTest
   @EnumSource(
       value = SoloReason.class,
-      names = {"NO_COUNTERPART", "NOT_CONNECTED", "COUNTERPART_WITHDRAWN", "INVITE_REJECTED"})
+      names = {
+        "NO_COUNTERPART",
+        "NOT_CONNECTED",
+        "COUNTERPART_WITHDRAWN",
+        "INVITE_REJECTED",
+        "OPTED_OUT"
+      })
   void 상대가_행동할_수_없는_이유는_성립_시각이_없어도_된다(SoloReason reason) {
     assertThat(SoloRule.requireDirectContract(SoloCheck.allowedBecause(reason)).allowed()).isTrue();
   }
@@ -245,5 +289,36 @@ class SoloRuleTest {
         new PartyFacts(
             UUID.randomUUID(), UUID.randomUUID(), PartyPresence.CONNECTED, null, true, false, null);
     return new RoomParties(RoomPhase.LIVING, mine, counterpart);
+  }
+
+  @org.junit.jupiter.api.Test
+  void 문자가_가지_않음은_다시_보낸_통지의_최종_실패이고_기다림_전이며_거주_종료와_수리_종료에는_없다() {
+    java.time.Instant at = java.time.Instant.parse("2026-11-30T01:00:00Z");
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, at))
+        .isEqualTo(SoloCheck.allowedSince(SoloReason.SMS_UNDELIVERED, at));
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, false, at).allowed())
+        .as("처음 통지의 실패")
+        .isFalse();
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, null).allowed())
+        .as("다시 보낸 것이 아직 실패 아님")
+        .isFalse();
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, true, true, at).allowed())
+        .as("기다림 시작 뒤")
+        .isFalse();
+    for (RequestKind kind :
+        java.util.List.of(
+            RequestKind.END_REQUEST,
+            RequestKind.CLOSE_CONFIRM,
+            RequestKind.AMOUNT_CONFIRM,
+            RequestKind.PROPOSAL)) {
+      org.assertj.core.api.Assertions.assertThat(
+              SoloRule.undelivered(kind, false, true, at).allowed())
+          .as(kind.name())
+          .isFalse();
+    }
   }
 }

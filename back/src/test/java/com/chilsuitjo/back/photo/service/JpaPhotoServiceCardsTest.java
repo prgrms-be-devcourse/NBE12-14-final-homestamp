@@ -45,7 +45,7 @@ class JpaPhotoServiceCardsTest extends PhotoAttachTestSupport {
     assertThat(first.markedWrongAt()).isNull();
     assertThat(first.redactedFromPhotoId()).isNull();
     assertThat(first.erased()).isNull();
-    assertThat(first.availableActions()).containsExactly("hide-on-link", "mark-wrong");
+    assertThat(first.availableActions()).containsExactly("hide-on-link", "mark-wrong", "erase");
   }
 
   @Test

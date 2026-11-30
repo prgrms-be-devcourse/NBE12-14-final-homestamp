@@ -88,7 +88,8 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
         .andExpect(jsonPath("$.code").value("INVALID_STATE"));
     var ownerCard =
         photos.cards(tenantAccess(), List.of(caseTarget())).get(caseTarget()).getFirst();
-    assertThat(ownerCard.availableActions()).containsExactly("hide-on-link", "unmark-wrong");
+    assertThat(ownerCard.availableActions())
+        .containsExactly("hide-on-link", "unmark-wrong", "erase");
     assertThat(ownerCard.markedWrongAt()).isEqualTo(NOW);
     assertThat(
             photos
@@ -180,8 +181,11 @@ class PhotoActionApiTest extends PhotoAttachTestSupport {
     change(photo, tenant, "mark-wrong", "settled")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("SETTLED"));
+    // 정산 완료 뒤 사진 행동은 지우기만(decisions 2026-11-17), 지운 사진은 버튼이 없다
     assertThat(photos.cards(access.require(room, tenant), List.of(caseTarget())).get(caseTarget()))
-        .allSatisfy(card -> assertThat(card.availableActions()).isEmpty());
+        .allSatisfy(card ->
+            assertThat(card.availableActions())
+                .isEqualTo(card.id().equals(erased) ? List.of() : List.of("erase")));
     assertThat(actionTypes(photo)).isEmpty();
     assertThat(actionTypes(erased)).isEmpty();
   }

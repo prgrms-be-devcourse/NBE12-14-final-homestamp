@@ -14,12 +14,16 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.dto.SoloCheck;
 import com.chilsuitjo.back.notification.dto.SoloQuery;
+import com.chilsuitjo.back.notification.entity.Notice;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
+import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.CloseAllScope;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestReach;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.rule.SoloRule;
@@ -55,8 +59,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       미확인 기한이 생기지만, 미확인 작업자가 없어 요청은 {@code WAITING}에서 넘어가지 않는다
  *   <li>재통지가 닿은 뒤 기한 다시 세기: 고친 내용 확인·제안만 미확인 기한을 그 시각부터 72시간으로 다시 정하고(03 1-4·03 E, 미확인 뒤 다시 기다림
  *       포함), 그 밖의 종류는 저장한 기한 그대로다({@link ResponseRequest#recount})
- *   <li>{@link #closeAll}: 상대 탈퇴와 거주 종료(#370 B-1)만 닫고, 공유 중단·정산 완료는 #113에서 정하기 전이라 {@code
- *       UnsupportedOperationException}이다
+ *   <li>{@link #closeAll}: 상대 탈퇴·거주 종료(#370 B-1)·정산 완료·공유 중단(#370 Q4)을 {@link CloseAllScope} 범위대로
+ *       닫고, 그 밖의 이유는 {@code UnsupportedOperationException}이다
  *   <li>{@link #closeRequestedBy}: 초대 거절(#392)만 받아 요청한 측 하나의 열린 요청을 닫는다. 이 이유는 {@code closeAll}로
  *       넘기면 {@code IllegalArgumentException}이다(양방향으로 닫히지 않게)
  * </ul>
@@ -73,6 +77,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   private final RoomGateReader rooms;
   private final NoticeOutbox outbox;
   private final InAppResponseNotices inApp;
+  private final NoticeRepository notices;
   private final Duration renotifyAfter;
   private final Duration unconfirmedAfter;
 
@@ -83,6 +88,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
       RoomGateReader rooms,
       NoticeOutbox outbox,
       InAppResponseNotices inApp,
+      NoticeRepository notices,
       @Value("${app.wait.renotify:48h}") Duration renotifyAfter,
       @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
     this.requests = requests;
@@ -91,6 +97,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
     this.rooms = rooms;
     this.outbox = outbox;
     this.inApp = inApp;
+    this.notices = notices;
     this.renotifyAfter = WaitDurations.require(renotifyAfter, "app.wait.renotify");
     this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
   }
@@ -110,6 +117,11 @@ public class JpaWaitService implements WaitService, WaitQuery {
       }
       return new RequestHandle(request.getId(), false);
     }
+    RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
+    if (RequestReach.receiverGone(parties)) {
+      // 탈퇴한 상대는 돌아오지 않아 답할 사람이 없다(03 L). 만들면 통지도 끝도 없는 기다림이 남는다(#314). 행동은 부르는 쪽 그대로 남는다
+      return RequestHandle.notOpened();
+    }
     ResponseRequest created =
         requests.save(
             new ResponseRequest(
@@ -118,8 +130,14 @@ public class JpaWaitService implements WaitService, WaitQuery {
                 command.target(),
                 command.requestedBySide(),
                 requestContext.at()));
-    notifyConnectedCounterpart(command, created);
+    notifyConnectedCounterpart(command, parties, created);
     return new RequestHandle(created.getId(), true);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public boolean canAsk(UUID roomRecordId, RequestKind kind, PartySide requestedBySide) {
+    return RequestReach.canAskNow(counterparts.read(roomRecordId, requestedBySide), kind);
   }
 
   /**
@@ -147,8 +165,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
    * <p>고친 내용 확인도 새 요청이면 첫 통지가 간다. "그 기록에 마지막 문자를 보낸 지 7일"(03 1-4 "미확인 뒤 다시 고침")은 미확인이 된 같은 요청을 다시
    * 기다림으로 돌릴 때({@link #restart}의 {@code rewait}, {@code created=false})의 규칙이라 이 길에 오지 않는다.
    */
-  private void notifyConnectedCounterpart(OpenRequestCommand command, ResponseRequest request) {
-    RoomParties parties = counterparts.read(command.roomRecordId(), command.requestedBySide());
+  private void notifyConnectedCounterpart(
+      OpenRequestCommand command, RoomParties parties, ResponseRequest request) {
     PartyFacts recipient = parties.counterpart();
     if (recipient.presence() != PartyPresence.CONNECTED
         || recipient.partyId() == null
@@ -246,7 +264,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   }
 
   /**
-   * 정해진 범위({@link CloseAllScope}: 상대 탈퇴, 거주 종료)만 닫는다. 그 밖의 이유는 #113에서 정하기 전이라 {@code
+   * 정해진 범위({@link CloseAllScope}: 상대 탈퇴, 거주 종료, 정산 완료, 공유 중단)만 닫는다. 그 밖의 이유는 정하기 전이라 {@code
    * UnsupportedOperationException}이다(조용히 0을 돌려주면 닫히지 않은 요청이 남음). 닫힌 시각은 행동 시각이고, 부르는 쪽이 호실을 잠근
    * {@code save} 안에서 부른다.
    */
@@ -339,6 +357,28 @@ public class JpaWaitService implements WaitService, WaitQuery {
       return r.getUnconfirmedDueAt() != null
           ? SoloCheck.allowedSince(reason, r.getUnconfirmedDueAt())
           : SoloCheck.allowedBecause(reason);
+    }
+    if (r.getStatus() == RequestStatus.WAITING) {
+      // 상대가 문자를 그만 받아 번호를 비웠으면 다시 초대하기 전에는 닿을 길이 없어 수신 거부다(03 1-1 ②, #83 (가)). 요청 상태는 기다림 그대로다
+      SoloCheck optedOut =
+          SoloRule.optedOut(
+              counterparts.read(query.roomRecordId(), query.requestedBySide()), r.getKind());
+      if (optedOut.allowed()) {
+        return optedOut;
+      }
+      // 다시 보낸 문자도 최종 실패했으면 문자가 가지 않음(03 1-1 ⑤, NOTI-6a). 요청 상태는 기다림 그대로다(미확인으로 표시하지 않음)
+      Optional<Notice> last = notices.findLastSms(r.getId());
+      SoloCheck undelivered =
+          SoloRule.undelivered(
+              r.getKind(),
+              r.isWaitStarted(),
+              last.map(Notice::isResend).orElse(false),
+              last.filter(n -> n.getStatus() == NoticeStatus.FAILED)
+                  .map(Notice::getFailedAt)
+                  .orElse(null));
+      if (undelivered.allowed()) {
+        return undelivered;
+      }
     }
     return SoloCheck.notYet(r.getUnconfirmedDueAt());
   }

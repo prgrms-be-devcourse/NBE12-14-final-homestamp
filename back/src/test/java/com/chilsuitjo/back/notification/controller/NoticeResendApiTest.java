@@ -2,6 +2,8 @@ package com.chilsuitjo.back.notification.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -113,6 +115,37 @@ class NoticeResendApiTest {
         .containsEntry("actor_side", "TENANT")
         .containsEntry("actor_member_id", tenant)
         .containsEntry("resent", resent.toString());
+  }
+
+  @Test
+  void 보낸_쪽_목록의_resend는_실행과_같은_판단이고_다시_보내면_비거나_받는_쪽에는_없다() throws Exception {
+    UUID request = request("END_REQUEST", "TENANT");
+    UUID failed = notice(request, landlordParty, null, "REQUEST", "SMS", "FAILED");
+
+    sentRequests(tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].requestId").value(request.toString()))
+        .andExpect(jsonPath("$[0].resend").value(failed.toString()));
+
+    // 받는 회원이 문자를 끄면 실행도 막히고 목록에도 버튼이 없다
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+    resend(failed, tenant, "off").andExpect(status().isConflict());
+    jdbc.update("UPDATE state.member SET sms_enabled = true WHERE id = ?", landlord);
+
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(failed.toString()));
+    resend(failed, tenant, "k").andExpect(status().isOk());
+    // 통지마다 한 번이라 다시 보낸 뒤에는 없다
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+    // 받는 쪽 목록에는 그 요청이 없다
+    sentRequests(landlord).andExpect(jsonPath("$", hasSize(0)));
+  }
+
+  private ResultActions sentRequests(UUID memberId) throws Exception {
+    return mvc.perform(
+        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/rooms/{id}/sent-requests", room)
+            .with(loginAs(memberId)));
   }
 
   @Test

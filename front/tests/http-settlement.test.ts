@@ -3,6 +3,7 @@ import { createHttpRecords } from "../src/api/http-records"
 import {
   settlementFromDetail,
   type SettlementDetailBody,
+  type SettlementItemBody,
   type SettlementTransferBody,
 } from "../src/api/http-settlement-view"
 import { httpAvailableActions } from "../src/api/http-available-actions"
@@ -12,6 +13,7 @@ import type { HttpRequest } from "../src/api/http-client"
 import { endpoints } from "../src/api/endpoints"
 import {
   post,
+  proposalIdOf,
   settlementIdIn,
   settlementIdOf,
   transferDirection,
@@ -132,7 +134,7 @@ const change = (request: RecordChange["request"]): RecordChange => ({
 const roomOf = (records: ReturnType<typeof createHttpRecords>) =>
   records.getSnapshot().rooms.find((r) => r.id === ROOM) as Room
 
-test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 송금·끝내기 행동만 남긴다", () => {
+test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 보증금·항목·송금·끝내기 행동만 남긴다", () => {
   expect(
     settlementFromDetail(
       settlement({
@@ -154,7 +156,15 @@ test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 송금·�
     createdAt: "2026-11-27T00:00:00Z",
     unansweredForMe: 2,
     finishRequestedBy: null,
-    availableActions: ["transfers", "finish-confirm", "finish-not-yet"],
+    depositAgreed: null,
+    depositWaiting: null,
+    items: [],
+    availableActions: [
+      "transfers",
+      "finish-confirm",
+      "finish-not-yet",
+      "items",
+    ],
     transfers: [],
     confirmedRefund: 9_800_000,
     confirmedExtra: 30_000,
@@ -347,7 +357,8 @@ test("버튼은 서버가 준 것만 꺼내고, 읽기만 하는 화면이면 �
   ).toEqual([])
 })
 
-test("연결한 정산 API만 서버로 보낸다(보증금·항목·초대·송금 고치기는 연결 전)", () => {
+// 송금 고치기는 고치기 주소(POST /api/corrections)가 수리 건 고치기로 연결됐지만(#345), 정산 화면에 아직 버튼이 없어요
+test("연결한 정산 API만 서버로 보낸다(초대는 연결 전)", () => {
   expect(isConnected("POST", endpoints.openSettlement(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.openSettlement(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.settlement(SETTLEMENT))).toBe(true)
@@ -361,10 +372,190 @@ test("연결한 정산 API만 서버로 보낸다(보증금·항목·초대·송
     expect(isConnected("POST", endpoints.settlementAction(SETTLEMENT, a))).toBe(
       true,
     )
-  for (const a of ["deposit-proposals", "items", "invite"] as const)
+  for (const a of ["deposit-proposals", "items"] as const)
     expect(isConnected("POST", endpoints.settlementAction(SETTLEMENT, a))).toBe(
-      false,
+      true,
     )
+  expect(
+    isConnected("POST", endpoints.settlementAction(SETTLEMENT, "invite")),
+  ).toBe(false)
+  for (const a of ["exclude", "proposals"] as const)
+    expect(isConnected("POST", endpoints.settlementItemAction("i1", a))).toBe(
+      true,
+    )
+  for (const a of ["agree", "dispute", "withdraw"] as const)
+    expect(isConnected("POST", endpoints.proposalAction("p1", a))).toBe(true)
+  // 역제안 주소는 없어졌어요(06 변경 기록 2026-11-29)
+  expect(isConnected("POST", endpoints.proposalAction("p1", "counter"))).toBe(
+    false,
+  )
   expect(isConnected("POST", endpoints.transferRespond("t"))).toBe(true)
-  expect(isConnected("POST", endpoints.corrections)).toBe(false)
+})
+
+// 보증금·정산 항목 연결(06 4-8, SET-1·2, #607)
+const item = (over: Partial<SettlementItemBody> = {}): SettlementItemBody => ({
+  id: "i-1",
+  source: "MANUAL",
+  repairCaseId: null,
+  category: "관리비",
+  status: "PENDING",
+  createdAt: "2026-11-28T00:00:00Z",
+  agreed: null,
+  waiting: {
+    proposalId: "p-1",
+    exclude: false,
+    terms: { direction: "DEDUCT", amount: 120_000, reason: "퇴거 월" },
+    proposedBySide: "LANDLORD",
+    proposedAt: "2026-11-28T00:00:00Z",
+    availableActions: ["agree", "dispute"],
+  },
+  last: null,
+  availableActions: [],
+  ...over,
+})
+
+test("보증금: 둘 다 확인한 금액·답 기다리는 금액과 그 답(agree·dispute)을 정산 행동으로 옮긴다", () => {
+  const v = settlementFromDetail(
+    settlement({
+      depositStatus: "PENDING",
+      deposit: {
+        agreedAmount: 10_000_000,
+        waiting: {
+          proposalId: "dp-1",
+          amount: 12_000_000,
+          proposedBySide: "LANDLORD",
+          proposedAt: "2026-11-28T00:00:00Z",
+          availableActions: ["agree", "dispute"],
+        },
+      },
+      availableActions: ["transfers"],
+    }),
+  )
+  expect(v.depositAgreed).toBe(10_000_000)
+  expect(v.depositWaiting).toMatchObject({
+    id: "dp-1",
+    by: "임대인",
+    amount: 12_000_000,
+    status: "합의 대기",
+  })
+  expect(v.availableActions).toEqual([
+    "transfers",
+    "deposit-agree",
+    "deposit-dispute",
+  ])
+  expect(settlementFromDetail(settlement()).depositWaiting).toBeNull()
+})
+
+test("정산 항목: 기다리는 안의 금액·방향·제안한 측과 답 행동, 안 ID를 옮긴다", () => {
+  const [s] = settlementFromDetail(settlement({ items: [item()] })).items
+  expect(s).toMatchObject({
+    id: "i-1",
+    roomId: ROOM,
+    title: "관리비",
+    amount: 120_000,
+    direction: "차감",
+    status: "합의 대기",
+    by: "임대인",
+    reason: "퇴거 월",
+    availableActions: ["agree", "dispute"],
+    server: { proposalId: "p-1" },
+  })
+  expect(httpAvailableActions.settlementItem(s, "임차인")).toEqual([
+    "agree",
+    "dispute",
+  ])
+})
+
+test("정산 항목: 빼기 안이 기다리면 빼기 제안으로, 그 답은 빼기 쪽 행동 이름으로 바꾼다", () => {
+  const [s] = settlementFromDetail(
+    settlement({
+      items: [
+        item({
+          status: "AGREED",
+          agreed: { direction: "ADD", amount: 50_000, reason: "청소비 반환" },
+          waiting: {
+            proposalId: "p-x",
+            exclude: true,
+            terms: { direction: "ADD", amount: 50_000, reason: "중복" },
+            proposedBySide: "TENANT",
+            proposedAt: "2026-11-29T00:00:00Z",
+            availableActions: ["withdraw"],
+          },
+          availableActions: ["exclude", "proposals"],
+        }),
+      ],
+    }),
+  ).items
+  expect(s).toMatchObject({
+    amount: 50_000,
+    direction: "가산",
+    status: "합의됨",
+    excludeProposal: { by: "임차인", reason: "중복" },
+    availableActions: ["exclude", "proposals", "exclude-withdraw"],
+    server: { proposalId: "p-x" },
+  })
+  expect(s.proposalReason).toBeUndefined()
+})
+
+test("정산 항목: 합의 뒤 바꾸자는 안은 합의 금액을 두고 따로 적고, 제외된 항목은 뺀 항목으로 둔다", () => {
+  const [changed, excluded] = settlementFromDetail(
+    settlement({
+      items: [
+        item({
+          status: "AGREED",
+          agreed: { direction: "DEDUCT", amount: 100_000, reason: "도배" },
+          waiting: {
+            proposalId: "p-c",
+            exclude: false,
+            terms: { direction: "DEDUCT", amount: 80_000, reason: "일부만" },
+            proposedBySide: "TENANT",
+            proposedAt: "2026-11-29T00:00:00Z",
+            availableActions: [],
+          },
+        }),
+        item({
+          id: "i-2",
+          status: "EXCLUDED",
+          waiting: null,
+          last: {
+            proposalId: "p-e",
+            exclude: true,
+            terms: { direction: "DEDUCT", amount: 30_000, reason: "중복" },
+            proposedBySide: "LANDLORD",
+            proposedAt: "2026-11-29T00:00:00Z",
+          },
+        }),
+      ],
+    }),
+  ).items
+  expect(changed).toMatchObject({ amount: 100_000, status: "합의됨" })
+  expect(changed.proposalReason).toBe("바꾸자는 안 −80,000원 · 일부만")
+  expect(excluded.excluded).toBe(true)
+  expect(excluded.server).toEqual({})
+})
+
+test("호실을 받으면 정산 항목을 정산 항목 목록(settlements)으로 옮긴다", async () => {
+  const { request } = fakeServer({
+    opened: true,
+    detail: settlement({ items: [item()] }),
+  })
+  const records = createHttpRecords(request)
+  await records.loadRoom(s, ROOM)
+  expect(records.getSnapshot().settlements.map((x) => x.id)).toEqual(["i-1"])
+})
+
+test("정산 항목·보증금 행동은 서버 안 ID로 보내고, 자리표 안 ID(수리 건 부담)는 보내지 않는다", async () => {
+  const { request, calls } = fakeServer({ opened: true })
+  const records = createHttpRecords(request)
+  await records.loadRoom(s, ROOM)
+  await records.send(s, change(post(endpoints.proposalAction("p-1", "agree"))))
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+    endpoints.proposalAction("p-1", "agree"),
+  ])
+  await expect(
+    records.send(
+      s,
+      change(post(endpoints.proposalAction(proposalIdOf("c-1"), "agree"))),
+    ),
+  ).rejects.toMatchObject({ code: "NOT_CONNECTED" })
 })

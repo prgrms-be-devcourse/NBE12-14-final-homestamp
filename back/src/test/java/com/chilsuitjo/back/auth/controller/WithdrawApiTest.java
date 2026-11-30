@@ -251,6 +251,36 @@ class WithdrawApiTest {
         .isZero();
   }
 
+  @Test
+  void KEEP_4e_탈퇴_전_안내가_센_호실과_탈퇴가_자리를_바꾸는_호실이_같다() throws Exception {
+    UUID shared = room();
+    seat(shared, "TENANT", me, "CONNECTED");
+    seat(shared, "LANDLORD", member(newEmail(), newPhone()), "CONNECTED");
+    connectedOnce(shared);
+    UUID solo = room();
+    seat(solo, "TENANT", me, "CONNECTED");
+    seatInvited(solo, "LANDLORD", newPhone());
+    UUID bothWithdrawn = room();
+    seat(bothWithdrawn, "TENANT", me, "CONNECTED");
+    seat(bothWithdrawn, "LANDLORD", member(newEmail(), newPhone()), "WITHDRAWN");
+    connectedOnce(bothWithdrawn);
+
+    mvc.perform(get("/api/me/withdraw-preview").with(loginAs(me)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.sharedRooms").value(1))
+        .andExpect(jsonPath("$.soloRooms").value(1))
+        .andExpect(jsonPath("$.deletedOnBothWithdrawn").value(1));
+    withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
+
+    // 안내의 세 칸 합(3)이 탈퇴가 자리를 바꾼 호실과 같다(같은 WithdrawalRooms 범위, #461)
+    assertThat(
+            jdbc.queryForList(
+                "SELECT room_record_id FROM state.party WHERE member_id = ? AND status = 'WITHDRAWN'",
+                UUID.class,
+                me))
+        .containsExactlyInAnyOrder(shared, solo, bothWithdrawn);
+  }
+
   // ---- 임시 막음: 공유를 그만둔 적 있는 호실(#314) ----
 
   @Test
@@ -520,6 +550,14 @@ class WithdrawApiTest {
         id,
         REGION);
     return id;
+  }
+
+  /** 상대 측 회원이 연결된 적 있는 호실로 만든다(06 KEEP-4a의 반대). */
+  private void connectedOnce(UUID room) {
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP"
+            + " WHERE id = ?",
+        room);
   }
 
   private void seat(UUID room, String side, UUID memberId, String seatStatus) {

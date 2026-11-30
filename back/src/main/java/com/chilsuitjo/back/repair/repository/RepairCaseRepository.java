@@ -17,6 +17,10 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
   /** 그 호실의 수리 건. 다른 호실의 ID면 비어 있다(남의 기록은 있는지도 알 수 없게, ROOM-2a). */
   Optional<RepairCase> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
 
+  /** 이 측이 등록했고 아직 상대에게 보인 적 없는 수리 건(탈퇴 때 보인 시각 채우기, {@code RepairWithdrawalService}). */
+  List<RepairCase> findByRoomRecordIdAndCreatedBySideAndFirstShownAtIsNull(
+      UUID roomRecordId, PartySide createdBySide);
+
   /**
    * 수리 건 ID만 받는 API(06 4-6 {@code /api/repair-cases/{id}/...})가 잠글 호실을 찾는다. 호실 기록 칸은 바뀌지 않아 잠금 전에
    * 읽어도 된다. 당사자 확인은 그 뒤 pipeline 잠금({@code RoomGateReader})이 하고, 없는 ID와 남의 ID는 둘 다 {@code
@@ -24,6 +28,11 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
    */
   @Query("select c.roomRecordId from RepairCase c where c.id = :id")
   Optional<UUID> findRoomRecordIdById(@Param("id") UUID id);
+
+  /**
+   * 그 호실의 수리 건 모두, 등록한 순서(시각, 같으면 ID). 초대 때 확인 요청을 열 건을 고를 때 쓴다({@code JpaRepairsAwaitingConfirm}).
+   */
+  List<RepairCase> findByRoomRecordIdOrderByCreatedAtAscIdAsc(UUID roomRecordId);
 
   /**
    * 호실의 수리 건 목록 첫 쪽(06 4-6), 새것부터(등록 시각, 같으면 ID). 보는 사람 측이 등록한 건은 모두, 상대 측이 등록한 건은 {@code

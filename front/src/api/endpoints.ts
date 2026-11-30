@@ -15,6 +15,9 @@ export const endpoints = {
   me: "/api/me",
   // 비밀번호 변경(ACC-4a)
   password: "/api/me/password",
+  // 탈퇴·탈퇴 전 안내(KEEP-4c·4e)
+  withdraw: "/api/me/withdraw",
+  withdrawPreview: "/api/me/withdraw-preview",
   // 바뀐 약관·확인 항목 다시 확인(CONS-4)
   agreements: "/api/me/agreements",
   // 4-2 홈·알림
@@ -22,6 +25,8 @@ export const endpoints = {
   notifications: "/api/me/notifications",
   unreadCount: "/api/me/notifications/unread-count",
   readNotification: (nid: string) => `/api/me/notifications/${id(nid)}/read`,
+  // 회원 문자 링크 /r/{통지 ID} 열기(NOTI-3c, #548)
+  openNotice: (nid: string) => `/api/me/notices/${id(nid)}/open`,
   sharing: "/api/me/sharing",
   // 4-3 호실과 참여
   // 법정동 찾기·단계 선택(호실 만들기, ROOM-1)

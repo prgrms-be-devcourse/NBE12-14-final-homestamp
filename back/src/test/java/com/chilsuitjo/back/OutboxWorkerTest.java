@@ -390,6 +390,26 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 문자가_꺼진_동안_앞_단계_장애로_포기해도_통지는_최종_실패가_아니다() {
+    // 업체를 부른 적이 없으니 업체 실패가 아니다. 최종 실패는 다시 보내기·문자가 가지 않음(혼자 진행, 03 1-1 ⑤)의 근거라 열면 안 된다(#539)
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    NoticeRepository failingOnce = mock(NoticeRepository.class, delegatesTo(noticeRepository));
+    doThrow(new IllegalStateException("일시적 조회 실패")).when(failingOnce).findById(noticeId);
+    SmsGateway never = mock(SmsGateway.class);
+
+    workerWith(recipients, failingOnce, never, "disabled").runOnce();
+
+    verifyNoInteractions(never);
+    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(notice(noticeId).get("failed_at")).isNull();
+    assertThat(notice(noticeId).get("sent_at")).isNull();
+  }
+
+  @Test
   void 결과_저장_중_통지_잠금이_실패하면_부분_커밋하지_않는다() {
     UUID noticeId = enqueue();
     jdbc.update(
@@ -519,6 +539,29 @@ class OutboxWorkerTest {
         deliveryPollSchedule,
         sendGate,
         "fake");
+  }
+
+  private OutboxWorker workerWith(
+      RecipientDirectory directory,
+      NoticeRepository repository,
+      SmsGateway sender,
+      String smsMode) {
+    return new OutboxWorker(
+        outboxRepository,
+        repository,
+        inviteLinks,
+        linkAddresses,
+        directory,
+        smsOptOuts,
+        sender,
+        clock,
+        transactionManager,
+        50,
+        List.of(Duration.ofMinutes(1)),
+        Duration.ofDays(3),
+        deliveryPollSchedule,
+        sendGate,
+        smsMode);
   }
 
   private OutboxWorker workerWith(RecipientDirectory directory, NoticeRepository repository) {

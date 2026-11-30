@@ -129,6 +129,31 @@ class RepairWaitJpaFlowTest {
   }
 
   @Test
+  void 상대가_탈퇴한_뒤의_종료_요청은_행동만_남고_확인_요청은_만들지_않는다() throws Exception {
+    UUID caseId = register();
+    act(caseId, tenant, "start", null).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+
+    // 종료 요청 행동과 종료 확인 대기 상태는 남고(사실 기록), 돌아오지 않는 상대에게 기다림은 만들지 않는다(#314, 03 L)
+    assertThat(actionAt(caseId, "REQUEST_CLOSE")).isNotNull();
+    assertThat(requests(caseId, "CLOSE_CONFIRM")).isEmpty();
+    assertThat(waitQuery.awaiting(room, PartySide.LANDLORD))
+        .extracting(RequestView::kind)
+        .doesNotContain(RequestKind.CLOSE_CONFIRM);
+    // 요청이 없어도 자리 상태(탈퇴)로 혼자 종료가 열리고 실제로 끝난다(#560, SoloRule.direct)
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.availableActions", hasItem("close-alone")));
+    act(caseId, tenant, "close-alone", null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DONE"));
+  }
+
+  @Test
   void 수리_목록_waiting과_상세_closeRequest가_실제_DB_요청으로_채워진다() throws Exception {
     // 가짜가 아니라 JpaWaitService가 주는 값이 repair 응답까지 오는지(#339, #344 리뷰)
     UUID caseId = register();
@@ -223,6 +248,84 @@ class RepairWaitJpaFlowTest {
     assertThat(row).containsEntry("status", "WAITING").containsEntry("requested_by_side", "TENANT");
   }
 
+  // ---- 상대 공유 중단·탈퇴 중 요청(#569, #314 (iii)): 사실은 남기고 요청만 열지 않거나, 물음만 있는 행동은 막는다
+
+  @Test
+  void 상대가_공유를_그만둔_동안_종료_요청은_종료_확인_대기로_남고_확인_요청은_열지_않는다() throws Exception {
+    UUID caseId = register();
+    act(caseId, tenant, "start", null).andExpect(status().isOk());
+    stopSharing(PartySide.LANDLORD, Timestamp.from(Instant.now().minusSeconds(60)));
+
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+
+    assertThat(caseStatus(caseId)).isEqualTo("CLOSE_WAIT");
+    assertThat(requests(caseId, "CLOSE_CONFIRM")).isEmpty();
+  }
+
+  @Test
+  void 상대가_공유를_그만둔_동안_진행_상황_묻기는_막히고_버튼도_빠진다() throws Exception {
+    UUID caseId = register();
+    act(caseId, tenant, "start", null).andExpect(status().isOk());
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", hasItem("ask-progress")));
+    stopSharing(PartySide.LANDLORD, Timestamp.from(Instant.now().minusSeconds(60)));
+
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", not(hasItem("ask-progress"))));
+    act(caseId, tenant, "ask-progress", null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    assertThat(requests(caseId, "PROGRESS_CHECK")).isEmpty();
+  }
+
+  @Test
+  void 상대가_탈퇴했으면_진행_상황_묻기와_상황이_바뀌었어요는_막히고_진행_상황_글은_남는다() throws Exception {
+    UUID caseId = register();
+    act(caseId, landlord, "respond", "{\"answer\":\"ACK\",\"seenVersionNo\":1}")
+        .andExpect(status().isOk());
+    act(caseId, tenant, "start", null).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    act(caseId, tenant, "ask-progress", null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    // 답할 사람이 없는 "확인 기다림"이 남지 않게 [상황이 바뀌었어요]는 막는다(#590 D 리뷰)
+    act(caseId, tenant, "progress-notes", "{\"text\":\"구멍이 더 커졌어요\",\"asksCheck\":true}")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    act(caseId, tenant, "progress-notes", "{\"text\":\"구멍이 더 커졌어요\",\"asksCheck\":false}")
+        .andExpect(status().isCreated());
+  }
+
+  @Test
+  void 상대가_공유를_그만둔_동안_고친_내용은_남고_확인_요청은_열지_않는다() throws Exception {
+    UUID caseId = register();
+    // 고친 내용은 같이 확인한(도장 찍힌) 기록에만 생긴다
+    act(caseId, landlord, "respond", "{\"answer\":\"ACK\",\"seenVersionNo\":1}")
+        .andExpect(status().isOk());
+    stopSharing(PartySide.LANDLORD, Timestamp.from(Instant.now().minusSeconds(60)));
+
+    mvc.perform(
+            post("/api/corrections")
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "correct-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"targetKind\":\"REPAIR_CASE\",\"targetId\":\""
+                        + caseId
+                        + "\",\"changes\":[{\"field\":\"title\",\"newValue\":\"천장 물샘\"}],"
+                        + "\"reason\":\"제목을 잘못 적었어요\"}"))
+        .andExpect(status().isOk());
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.correction_request WHERE repair_case_id = ?",
+                Integer.class,
+                caseId))
+        .isEqualTo(1);
+    assertThat(requests(caseId, "CORRECTION_CONFIRM")).isEmpty();
+  }
+
   @Test
   void 원인_행동의_트랜잭션이_되돌아가면_요청도_남지_않는다() {
     TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -264,6 +367,15 @@ class RepairWaitJpaFlowTest {
         kind);
   }
 
+  private String caseStatus(UUID caseId) {
+    return jdbc.queryForObject(
+        "SELECT status FROM state.repair_case WHERE id = ?", String.class, caseId);
+  }
+
+  private ResultActions detail(UUID caseId, UUID memberId) throws Exception {
+    return mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(memberId)));
+  }
+
   /** 세입자가 시작하고 종료를 요청해 둔 수리 건. */
   private UUID requestedClose() throws Exception {
     UUID caseId = register();
@@ -281,7 +393,7 @@ class RepairWaitJpaFlowTest {
         side.name());
   }
 
-  /** 공유 중단 {@code closeAll}이 할 닫기를 직접 넣는다(아직 구현 전, #370 A-6). */
+  /** 공유 중단 {@code closeAll}이 할 닫기를 직접 넣는다(범위는 #370 Q4로 들어갔고 부르는 쪽은 A의 CONS-3 PR). */
   private void closeCloseRequest(UUID caseId, Timestamp at) {
     int updated =
         jdbc.update(

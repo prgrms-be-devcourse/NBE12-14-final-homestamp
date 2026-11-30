@@ -137,6 +137,17 @@ export interface AccountPatch {
   name?: string
   smsEnabled?: boolean
 }
+// 탈퇴 전 안내(06 KEEP-4e, 4-1 GET /api/me/withdraw-preview, #461).
+// 호실은 한 칸에만 세요: 혼자 쓴 기록(soloRooms) → 상대도 탈퇴(deletedOnBothWithdrawn) → 공동 기록(sharedRooms).
+// counterparts는 sharedRooms의 상대 회원 수(같은 사람은 한 번), openRepairs는 sharedRooms 중 정산 완료가 아닌
+// 호실에서 내가 볼 수 있는 미완료 수리 건 수예요.
+export interface WithdrawPreview {
+  sharedRooms: number
+  counterparts: number
+  soloRooms: number
+  deletedOnBothWithdrawn: number
+  openRepairs: number
+}
 export interface SignupInput {
   email: string
   password: string
@@ -179,6 +190,12 @@ export interface AuthApi {
   // 비밀번호 재설정(06 4-1 POST /api/auth/reset-password, ACC-5b). RESET 인증 표로 부르고 모든 기기가 로그아웃돼요.
   // 그 번호를 인증한 회원이 없어도 가입 여부를 따로 알리지 않고 CODE_EXPIRED예요(ACC-5c)
   resetPassword(phoneToken: string, newPassword: string): Promise<void>
+  // 탈퇴(06 4-1 POST /api/me/withdraw, KEEP-4c). 비밀번호를 다시 받아 보내고, 성공하면 모든 기기 토큰이 폐기돼
+  // 이 기기의 토큰도 지워요. 틀리면 PASSWORD_MISMATCH, 같은 회원의 연결이 계속 끼어들면 VERSION_CONFLICT예요
+  withdraw(password: string): Promise<void>
+  // 탈퇴 전 안내(06 4-1 GET /api/me/withdraw-preview, KEEP-4e). 읽기만 하고 행동을 남기지 않아요.
+  // 화면은 이 안내를 불러온 뒤에만 [탈퇴하기]를 열어요
+  withdrawPreview(): Promise<WithdrawPreview>
 }
 
 // 임시(개발용) 고정 인증번호. 서버 없이 개발할 때(createLocalAuth)만 쓰여요.
@@ -217,6 +234,8 @@ export const VERIFY_CODE_TTL_MS = 5 * 60_000
 export const VERIFY_RESEND_INTERVAL_S = 60
 export const VERIFY_DAILY_PER_PHONE = 5
 export const VERIFY_ATTEMPTS_MAX = 5
+// 06 0-1 password.check.daily.member: 비밀번호 바꾸기·탈퇴의 지금 비밀번호 확인을 합쳐 하루에 이만큼(맞았든 틀렸든 셈, #269)
+export const PASSWORD_CHECK_DAILY_MEMBER = 10
 // 가입 확인 항목의 문구 판(06 4-1 ageTextVersion·termsTextVersion·privacyNoticeTextVersion).
 // 서버에 지금 판을 정한 곳이 아직 없어 v1로 보내고, 정식 관리는 CONS-4에서 해요(#208).
 export const ACK_TEXT_VERSIONS = {
@@ -322,6 +341,18 @@ export function createHttpAuth({
         idempotent: false,
       })
     },
+    // 탈퇴(06 4-1): 204. 행동 기록이 아니라 Idempotency-Key를 보내지 않아요(06 4-0).
+    // 서버가 모든 기기 토큰을 폐기해서, 성공하면 로그아웃처럼 이 기기의 토큰을 지워요
+    async withdraw(password) {
+      await request<void>("POST", endpoints.withdraw, {
+        body: { password },
+        idempotent: false,
+      })
+      token.set(undefined)
+    },
+    // 탈퇴 전 안내(06 4-1): 200 + 호실 수·진행 중인 수리 건 수. 읽기라 Idempotency-Key가 없어요
+    withdrawPreview: () =>
+      request<WithdrawPreview>("GET", endpoints.withdrawPreview),
     // 인증 문자(06 4-1): 서버는 201 + 인증 ID(id)만 줘요. 만료 시각은 받은 때부터 verify.code.ttl(5분)로 계산해요.
     // 가입·인증 문자는 행동 기록을 남기지 않아 Idempotency-Key를 보내지 않아요(06 4-0).
     async requestPhoneCode(phone, purpose = "SIGNUP") {
@@ -480,6 +511,25 @@ export function createLocalAuth(): AuthApi {
     const id = signedIn().id
     return accounts.find((a) => a.id === id)!
   }
+  // 서버처럼 비밀번호를 보기 전에 세고, 넘으면 다음 날 0시까지 RATE_LIMITED(#269)
+  const passwordChecks = new Map<string, { day: string; count: number }>()
+  const countPasswordCheck = (a: LocalAccount) => {
+    const now = new Date()
+    const day = now.toDateString()
+    const c = passwordChecks.get(a.id)
+    const count = c && c.day === day ? c.count : 0
+    if (count >= PASSWORD_CHECK_DAILY_MEMBER) {
+      const nextDay = new Date(now)
+      nextDay.setHours(24, 0, 0, 0)
+      throw new ApiError({
+        status: 429,
+        code: "RATE_LIMITED",
+        detail: "잠시 뒤에 다시 해 주세요",
+        retryAfter: Math.ceil((nextDay.getTime() - now.getTime()) / 1000),
+      })
+    }
+    passwordChecks.set(a.id, { day, count: count + 1 })
+  }
   return {
     mode: "mock",
     getToken: () => current?.id,
@@ -624,6 +674,7 @@ export function createLocalAuth(): AuthApi {
     },
     async changePassword(currentPassword, newPassword) {
       const a = signedInAccount()
+      countPasswordCheck(a)
       if (a.password !== currentPassword)
         fail("PASSWORD_MISMATCH", "지금 비밀번호가 맞지 않아요")
       if (!validPassword(newPassword))
@@ -645,5 +696,27 @@ export function createLocalAuth(): AuthApi {
     async logout() {
       current = null
     },
+    // 탈퇴: 서버처럼 비밀번호가 비었거나 틀리면 PASSWORD_MISMATCH, 성공하면 계정을 지우고 로그인 전으로 돌아가요
+    async withdraw(password) {
+      const a = signedInAccount()
+      countPasswordCheck(a)
+      if (!password || a.password !== password)
+        fail("PASSWORD_MISMATCH", "비밀번호가 맞지 않아요")
+      accounts.splice(accounts.indexOf(a), 1)
+      current = null
+    },
+    // 서버 없이 개발할 때는 상대가 연결된 적 있는지·상대가 탈퇴했는지를 알 수 없어, 06 KEEP-4e 예시와 같은 고정 값을 줘요
+    async withdrawPreview() {
+      signedIn()
+      return { ...DEV_WITHDRAW_PREVIEW }
+    },
   }
+}
+// 임시(개발용) 탈퇴 전 안내 값(06 KEEP-4e: 3호실 중 2호실에 세입자 연결)
+export const DEV_WITHDRAW_PREVIEW: WithdrawPreview = {
+  sharedRooms: 2,
+  counterparts: 2,
+  soloRooms: 1,
+  deletedOnBothWithdrawn: 0,
+  openRepairs: 1,
 }
