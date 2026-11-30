@@ -375,10 +375,7 @@ export function CostAgreement({
               >
                 제안 거두기
               </Button>
-              <p className="muted">
-                내 제안입니다. 상대가 같은 안에 동의해야 합의돼요. 응답 전에는
-                거둘 수 있어요.
-              </p>
+              <p className="muted">내 제안이에요. 상대가 동의하면 합의돼요.</p>
             </>
           )}
           {(p?.status !== "합의 대기" || p.totalChanged) &&

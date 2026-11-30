@@ -625,9 +625,9 @@ export function InspectionPage({
                 {/* 상대가 더한 항목에 답이 남았으면 "하자 기록 없음" 확인만으로는 잠기지 않아요. 두 조건을 함께 알려요(03 H, #409) */}
                 {counterpartItemsAwaitingAnswer(session, inspectionItems)
                   ? moveInMine
-                    ? "하자 기록 없음으로 확인을 요청했어요. 상대가 하자 기록 없음을 확인하고, 상대가 더한 항목에 내가 답하면 점검이 잠겨요."
+                    ? "하자 기록 없음으로 확인을 요청했어요."
                     : has("confirm-all")
-                      ? "상대가 하자 기록 없음으로 확인을 요청했어요. 내가 하자 기록 없음을 확인하고, 내가 더한 항목에 상대가 답하면 점검이 잠겨요."
+                      ? "상대가 하자 기록 없음으로 확인을 요청했어요."
                       : "하자 기록 없음을 확인했어요. 내가 더한 항목에 상대가 답하면 점검이 잠겨요."
                   : moveInMine
                     ? "하자 기록 없음으로 확인을 요청했어요. 상대가 확인하면 잠겨요."
@@ -641,16 +641,13 @@ export function InspectionPage({
                     ? reach === "none"
                       ? `빠진 하자는 [+ 빠뜨린 하자 더하기]로 더할 수 있어요. ${addedItemAnswerText(reach)}`
                       : `상대가 항목마다 확인·이견을 남기면 점검이 잠겨요. 빠진 하자는 [+ 빠뜨린 하자 더하기]로 더해요. ${addedItemAnswerText(reach)}`
-                    : "상대가 항목마다 확인·이견을 남기면 점검이 잠겨요. 하자는 이제 고치기로 덧붙이고, 부위 사진은 계속 올릴 수 있어요."
-                  : "항목마다 확인·이견을 남기거나 ‘남은 항목 모두 확인’을 눌러 주세요. 빠진 하자는 [+ 빠뜨린 하자 더하기]로 더해요."}
+                    : "상대가 항목마다 답하면 점검이 잠겨요."
+                  : "항목마다 답하거나 ‘남은 항목 모두 확인’을 눌러 주세요."}
               </small>
             )}
           </div>
         }
-        <p className="muted mb-5">
-          하자는 상대가 확인하고, 부위 사진은 등록 시각만 남아요. 적지 않은
-          부위는 ‘기록 없음’이에요.
-        </p>
+        <p className="muted mb-5">적지 않은 부위는 ‘기록 없음’으로 남아요.</p>
         {page === "inspection" ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] items-start gap-4">
             {partPhotos
@@ -760,8 +757,7 @@ export function InspectionPage({
             )}
             {inspectionLocked && (
               <small className="muted">
-                잠긴 점검의 항목은 고치기로 바꿔요. 빠진 하자는 ‘빠뜨린 하자
-                더하기’, 기존 항목의 고치기는 각 항목 카드에서 해요.
+                잠긴 점검은 항목 카드의 고치기로 바꿔요.
               </small>
             )}
           </div>
@@ -790,8 +786,8 @@ export function InspectionPage({
         room.creator === role && (
           <Panel className="mb-5" title="정산 초대 링크">
             <p className="muted mb-3">
-              거주 중에 연결되지 않은 상대에게 정산 확인을 요청해요. 링크에는
-              금액·항목 없이 ‘퇴거 정산 확인 요청이 있어요’와 가입하기만 보여요.
+              연결 전 상대에게 정산 확인을 요청해요. 링크에는 금액이 보이지
+              않아요.
             </p>
             {activeSettlementLink(room) && (
               <p className="muted mb-2">
@@ -859,8 +855,7 @@ export function InspectionPage({
         )}
       {page === "checkout" && room.endUnconfirmed && (
         <Notice className="mb-5">
-          거주 종료 · 세입자 확인 없음 · 72시간 동안 답이 오지 않아 집주인 쪽이
-          혼자 남겼어요.
+          거주 종료 · 세입자 답이 없어 집주인이 혼자 남겼어요.
         </Notice>
       )}
       {/* HTTP: 정산은 서버에서 받은 것만 보여요(06 4-8, #442). 아직 열지 않았으면(404) [정산 열기] */}

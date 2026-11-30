@@ -450,9 +450,8 @@ export function RepairActions({
         </div>
         {closeAck === CLOSE_WITHOUT_ACK && (
           <p className="muted">
-            수리 종료만 확인해요. 하자에 더 필요한 게 있거나 사실과 다르면 하자
-            줄의 [아니에요]로 따로 남겨 주세요. 정산이 끝나기 전까지 남길 수
-            있어요.
+            수리 끝만 확인해요. 하자가 사실과 다르면 하자 줄의 [아니에요]로
+            남겨요.
           </p>
         )}
       </ActionDialog>

@@ -504,10 +504,7 @@ export function InspectionItemCorrections({
           </div>
         )}
         {!direct && i.corrections?.some((c) => c.status === "확인 대기") && (
-          <p className="fix-note">
-            확인을 기다리는 고친 내용이 채워져 있어요. 다시 고친 칸은 이전 고친
-            내용이 ‘새로 고쳐서 바뀜’으로 닫히고, 확인 요청은 하나로 묶여요.
-          </p>
+          <p className="fix-note">확인을 기다리는 고친 내용이 채워져 있어요.</p>
         )}
         <p className="fix-notice">
           {draft
@@ -520,7 +517,7 @@ export function InspectionItemCorrections({
       <ActionDialog
         open={mode === "photos"}
         title="사진 추가"
-        description="사진은 바꾸지 않고 더하기만 해요. 기존 사진은 그대로 남고, 같이 확인한 뒤라면 ‘확인 뒤 추가’로 표시돼요."
+        description="사진은 더하기만 해요."
         submitLabel="사진 추가"
         onClose={() => setMode(null)}
         onSubmit={() =>

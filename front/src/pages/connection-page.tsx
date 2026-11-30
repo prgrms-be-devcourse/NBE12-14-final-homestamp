@@ -89,8 +89,8 @@ export function ConnectionPage({
           <div className="actions">
             {room.connection === "거절됨" && room.creator === role && (
               <p className="muted">
-                상대가 ‘제 집이 아니에요’로 거절했어요. 같은 번호로는 다시
-                초대할 수 없으니 번호를 변경한 뒤 초대해 주세요.
+                상대가 ‘제 집이 아니에요’로 거절했어요. 다른 번호로 초대해
+                주세요.
               </p>
             )}
             {(room.inviteLinks?.length ?? 0) > 0 && (

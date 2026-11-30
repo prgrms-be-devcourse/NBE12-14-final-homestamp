@@ -172,9 +172,6 @@ export function RepairCreateForm({
           placeholder="예: 지난주 비 온 뒤부터 천장 모서리에 손바닥만 한 물 자국이 생겼어요. 비가 오면 커져요."
           maxLength={2000}
         />
-        <small className="text-[13px] text-sub">
-          언제부터, 얼마나 큰지, 어떨 때 심해지는지 적으면 상대가 바로 알아봐요.
-        </small>
       </div>
       <PhotoField
         label="수리 전 사진"
@@ -186,8 +183,7 @@ export function RepairCreateForm({
       <Fold title="원인을 알면 남기기 · 선택">
         <div className="space-y-3">
           <p className="muted text-sm">
-            왜 생겼는지 아는 대로 남겨 두면 나중에 수리비를 나눌 때 근거가 돼요.
-            HomeStamp는 원인을 판정하지 않아요.
+            아는 대로 남기면 수리비를 나눌 때 근거가 돼요.
           </p>
           <div className="field">
             <label>근거 종류</label>

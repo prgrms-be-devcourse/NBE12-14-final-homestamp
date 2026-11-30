@@ -121,8 +121,7 @@ function ServerInviteForm({
       {!ready && (
         <Notice>
           <ReadyTag className="mr-2" />
-          상대 초대는 아직 준비 중이에요. 지금은 혼자 기록을 남겨 둘 수 있고,
-          준비되면 남긴 기록을 그대로 보여 줄 수 있어요.
+          상대 초대는 준비 중이에요. 지금은 혼자 기록할 수 있어요.
         </Notice>
       )}
       {ready && !invitable && (

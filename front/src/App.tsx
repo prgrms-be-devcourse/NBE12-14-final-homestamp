@@ -1804,9 +1804,7 @@ function HomeStampApp({
             <DialogDescription>{pending?.text}</DialogDescription>
           </DialogHeader>
           <p className="muted">
-            거주 종료 뒤에는 새 수리 건을 추가할 수 없어요. 정산 완료 뒤에는
-            모든 기록이 읽기 전용으로 보존됩니다. 이견과 이전 기록은 그대로
-            남아요.
+            정산이 끝나면 모든 기록은 읽기만 할 수 있어요.
           </p>
           <div className="actions">
             <Button variant="outline" onClick={() => setPending(null)}>

@@ -73,14 +73,14 @@ export function repairSummary(
   if (solo === "상대 없음" && r.author === role)
     return {
       title: "하자를 기록했어요",
-      body: "고치기 시작하면 [수리 시작]을 눌러 주세요. 상대를 초대하면 이 기록을 보여 주고 확인을 받을 수 있어요.",
+      body: "고치기 시작하면 [수리 시작]을 눌러 주세요.",
     }
   return r.author === role
     ? {
         title: `${them} 답 기다림${days ? ` · ${days}일째` : ""}`,
         body: solo
           ? soloReasonText[solo]
-          : "확인 전에도 수리를 시작할 수 있어요. 시작하면 “상대 확인 전 수리 시작”으로 남아요.",
+          : "확인 전에도 수리를 시작할 수 있어요.",
       }
     : {
         title: "하자 내용을 확인해 주세요",
