@@ -44,8 +44,8 @@ public class CorrectionCloser {
   }
 
   /**
-   * 호실의 확인 전 고친 내용(기다림·미확인)을 모두 닫는다(정산 완료, 06 SET-5f). 고친 내용 확인 요청은 같은 트랜잭션의 {@code
-   * WaitService.closeAll}이 함께 닫는다. 닫은 개수를 돌려준다.
+   * 호실의 확인 전 고친 내용(기다림·미확인)을 모두 닫는다(정산 완료 06 SET-5f, 초대 거절 #436). 고친 내용 확인 요청은 같은 트랜잭션의 {@code
+   * WaitService.closeAll}(정산 완료)·{@code closeRequestedBy}(초대 거절)가 함께 닫는다. 닫은 개수를 돌려준다.
    */
   public int closeAllInRoom(UUID roomRecordId, ClosedReason reason) {
     List<CorrectionRequest> open =
