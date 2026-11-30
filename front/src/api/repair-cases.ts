@@ -15,8 +15,8 @@ export interface RepairCaseView {
 // 응답 두 버튼(08 2장): ACK = 맞아요, NEED_MORE = 보류, DISPUTE = 이견(사실과 달라요)
 export type RespondAnswer = "ACK" | "NEED_MORE" | "DISPUTE"
 
-// 하자 등록 본문(POST /api/rooms/{id}/repair-cases). 사진은 지금 화면 값(data URL)이고,
-// 백엔드가 생기면 업로드 표(upload-tickets, PHO-1) 번호로 바뀌어요.
+// 하자 등록 본문(POST /api/rooms/{id}/repair-cases). 사진은 화면 값(data URL)이고,
+// HTTP 구현이 먼저 올려 업로드 표(upload-tickets, PHO-1)로 바꿔 보내요.
 export interface NewRepairCase {
   title: string
   // 그 호실의 부위(06 4-6 roomPartId). 숨긴 부위·꺼 둔 설비·가전은 VALIDATION_FAILED
