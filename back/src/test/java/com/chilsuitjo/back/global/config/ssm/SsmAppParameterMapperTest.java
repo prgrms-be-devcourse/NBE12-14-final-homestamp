@@ -359,12 +359,16 @@ class SsmAppParameterMapperTest {
         new SsmConfigParameter(PREFIX + "app.sms.solapi.api-secret", "s-value", "SecureString"));
     parameters.add(
         new SsmConfigParameter(PREFIX + "app.sms.solapi.sender", "0212345678", "SecureString"));
+    parameters.add(
+        new SsmConfigParameter(
+            PREFIX + "app.sms.solapi.allowlist", "a".repeat(64), "SecureString"));
 
     SsmAppParameterMapper.Mapped mapped = SsmAppParameterMapper.map(parameters);
 
     assertEquals("k-value", mapped.properties().get("app.sms.solapi.api-key"));
     assertEquals("s-value", mapped.properties().get("app.sms.solapi.api-secret"));
     assertEquals("0212345678", mapped.properties().get("app.sms.solapi.sender"));
+    assertEquals("a".repeat(64), mapped.properties().get("app.sms.solapi.allowlist"));
     assertEquals(List.of(), mapped.ignoredKeys());
   }
 
@@ -379,6 +383,14 @@ class SsmAppParameterMapperTest {
     List<SsmConfigParameter> blank = requiredParameters();
     blank.add(new SsmConfigParameter(PREFIX + "app.sms.solapi.api-key", " ", "SecureString"));
     assertThrows(IllegalStateException.class, () -> SsmAppParameterMapper.map(blank));
+
+    // 허용 목록(번호 HMAC)도 평문 String으로는 받지 않는다(#635)
+    List<SsmConfigParameter> plainAllowlist = requiredParameters();
+    plainAllowlist.add(
+        new SsmConfigParameter(PREFIX + "app.sms.solapi.allowlist", "a".repeat(64), "String"));
+    IllegalStateException allowlistType =
+        assertThrows(IllegalStateException.class, () -> SsmAppParameterMapper.map(plainAllowlist));
+    assertEquals("SSM 앱 설정 형식이 올바르지 않다: app.sms.solapi.allowlist", allowlistType.getMessage());
   }
 
   @Test

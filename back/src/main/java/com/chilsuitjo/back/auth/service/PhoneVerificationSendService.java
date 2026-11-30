@@ -5,6 +5,7 @@ import com.chilsuitjo.back.auth.rule.VerificationPurpose;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.rule.VerificationSendResult;
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +39,7 @@ public class PhoneVerificationSendService {
 
   private final PhoneVerificationService verifications;
   private final VerificationSmsSender sender;
+  private final SmsRecipientScope scope;
 
   /**
    * 인증번호를 만들어 문자로 보내고 인증 ID를 돌려준다.
@@ -48,6 +50,12 @@ public class PhoneVerificationSendService {
    *     VALIDATION_FAILED})
    */
   public UUID send(String rawPhone, VerificationPurpose purpose) {
+    // 운영 문자 범위(#588) 밖이면 인증번호를 만들기 전에 거절한다: 인증 행·하루 횟수·sms-total을 쓰지 않아 되돌릴 것이 없다. 오류는 기존
+    // SMS_SEND_FAILED라 허용 목록 여부를 드러내지 않는다
+    if (!scope.allows(rawPhone)) {
+      log.warn("인증 문자를 보내지 않음(운영 문자 범위 밖): 목적 {}", purpose);
+      throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
+    }
     IssuedCode issued = verifications.issue(rawPhone, purpose);
     VerificationSendResult result = sender.send(issued.phone(), issued.code());
     switch (result) {
