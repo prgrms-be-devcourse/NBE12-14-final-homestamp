@@ -450,14 +450,22 @@ public class RepairStateStore {
    * 없다(#219).
    */
   private void answerProgressCheck(ActionCommand command) {
-    answerProgressCheck(command.target().id(), command.actor().side());
+    answerProgressCheck(command.roomRecordId(), command.target().id(), command.actor().side());
   }
 
   /**
-   * 행동 대상이 수리 건이 아닌 저장 방법(원인 설명 남기기·응답, {@code CauseNoteStateStore})이 부모 수리 건의 진행 상황 묻기를 닫을 때 쓴다(06
-   * REP-6c). 규칙은 {@link #answerProgressCheck(ActionCommand)}와 같다.
+   * 행동 대상이 수리 건이 아닌 저장 방법(원인 설명 남기기·응답 {@code CauseNoteStateStore}, 바뀐 상황 응답 {@code
+   * SituationStateStore})이 부모 수리 건의 진행 상황 묻기를 닫을 때 쓴다(06 REP-6c). 규칙은 {@link
+   * #answerProgressCheck(ActionCommand)}와 같다.
+   *
+   * <p><b>공유를 그만둔 사람이 남긴 것은 답이 아니다</b>(#314 B 답 5번, #569). 그만둔 동안 남긴 진행 상황·사진 등은 그 사람만 보는 기록이라(03 B
+   * "그만둔 사람이 할 수 있는 것") 물은 상대는 볼 수 없다. 그래서 행동한 측의 공유 중단 제한이 살아 있으면 요청을 닫지 않는다. 부르는 저장 방법이 여럿이라 빠뜨리지
+   * 않게 여기 한 곳에서 막는다. 상대가 탈퇴해 제한이 풀렸으면({@code RoomParties#mySharingStoppedApplies}) 평소처럼 닫는다.
    */
-  void answerProgressCheck(UUID repairCaseId, PartySide side) {
+  void answerProgressCheck(UUID roomRecordId, UUID repairCaseId, PartySide side) {
+    if (parties.read(roomRecordId, side).mySharingStoppedApplies()) {
+      return;
+    }
     waits.answered(
         RequestTarget.of(TargetKind.REPAIR_CASE, repairCaseId), RequestKind.PROGRESS_CHECK, side);
   }

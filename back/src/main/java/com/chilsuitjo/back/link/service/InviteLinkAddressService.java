@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class InviteLinkAddressService implements LinkAddresses {
 
   static final String PATH = "/l#";
+  static final String MEMBER_PATH = "/r/";
 
   private final LinkRepository links;
   private final LinkTokenKeys tokenKeys;
@@ -60,6 +61,11 @@ public class InviteLinkAddressService implements LinkAddresses {
         .findById(linkId)
         .filter(link -> sendable(link, roomRecordId, recipientPartyId))
         .map(link -> origin + PATH + tokenKeys.token(link.getId()));
+  }
+
+  @Override
+  public String memberAddress(UUID noticeId) {
+    return origin + MEMBER_PATH + Objects.requireNonNull(noticeId, "noticeId");
   }
 
   private boolean sendable(Link link, UUID roomRecordId, UUID recipientPartyId) {

@@ -152,6 +152,7 @@ public class OutboxWorker {
     boolean optedOut;
     Optional<String> address = Optional.empty();
     boolean linkUnsendable = false;
+    boolean memberLink = false;
     try {
       Outbox row = outbox.findById(outboxId).orElse(null);
       if (row == null) {
@@ -183,7 +184,8 @@ public class OutboxWorker {
         skipWhileDisabled(outboxId, notice.get().getId());
         return;
       }
-      phone = phoneOf(recipients.resolve(notice.get().getRecipientPartyId()));
+      Recipient recipient = recipients.resolve(notice.get().getRecipientPartyId());
+      phone = phoneOf(recipient);
       // 수신 거부는 서비스 전체에서 그 번호로 보내지 않는다(03 K "수신 중단"). 넣을 때가 아니라 업체를 부르기 직전에 다시 본다: 넣은 뒤 거부한 번호에
       // 가지 않게(decisions 2026-11-27 수신 거부 조회 "발송 직전 재확인"). 조회가 실패하면 예외라 아래에서 보내지 않고 다시 시도로 둔다(false로
       // 바꾸지 않음)
@@ -196,6 +198,13 @@ public class OutboxWorker {
             linkAddresses.inviteAddress(
                 notice.get().getRoomRecordId(), linkId, notice.get().getRecipientPartyId());
         linkUnsendable = address.isEmpty();
+      } else if (phone.isPresent()
+          && !optedOut
+          && recipient instanceof Recipient.VerifiedMember
+          && notice.get().getResponseRequestId() != null) {
+        // 연결된 회원의 요청 문자에는 토큰 없는 /r/ 주소를 붙인다(NOTI-3c, 08 13장 ③). 로그인한 받는 사람만 연다
+        address = Optional.of(linkAddresses.memberAddress(notice.get().getId()));
+        memberLink = true;
       }
     } catch (RuntimeException e) {
       log.warn("보내기 전 단계 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
@@ -249,7 +258,7 @@ public class OutboxWorker {
       }
       return;
     }
-    SmsSendResult result = send(notice.get(), phone.get(), address);
+    SmsSendResult result = send(notice.get(), phone.get(), address, memberLink);
     if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
       giveBack(outboxId, taken);
     }
@@ -380,13 +389,17 @@ public class OutboxWorker {
     log.warn("문자 발송이 꺼져 있어(app.sms.mode=disabled) 보내지 않음: notice={}", noticeId);
   }
 
-  private SmsSendResult send(Notice notice, String phone, Optional<String> address) {
+  private SmsSendResult send(
+      Notice notice, String phone, Optional<String> address, boolean memberLink) {
     // 본문은 업체를 부르기 전에 만든다. 여기서 실패하면 업체에 닿지 않았으니 결과 모름이 아니라 다시 시도로 둔다
     String text;
     try {
       text =
           address
-              .map(value -> NoticeText.of(notice.getKind(), value))
+              .map(value ->
+                  memberLink
+                      ? NoticeText.ofMember(notice.getKind(), value)
+                      : NoticeText.of(notice.getKind(), value))
               .orElseGet(() -> NoticeText.of(notice.getKind()));
     } catch (RuntimeException e) {
       log.warn("문자 본문을 만들지 못함, 다시 시도: notice={}, error={}", notice.getId(), e.getClass().getName());
