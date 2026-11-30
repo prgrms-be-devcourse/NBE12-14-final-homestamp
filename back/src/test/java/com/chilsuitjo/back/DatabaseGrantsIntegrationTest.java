@@ -897,11 +897,11 @@ class DatabaseGrantsIntegrationTest {
     prepareDatabasePrivileges(db);
     migrate(db);
     assertEquals(
-        "29",
+        "30",
         scalarAsAdmin(
             db,
             "SELECT max(version::int)::text FROM public.flyway_schema_history WHERE success AND version IS NOT NULL"),
-        "이 테스트가 쓰는 DB 버전은 V29");
+        "이 테스트가 쓰는 DB 버전은 V30");
     return db;
   }
 

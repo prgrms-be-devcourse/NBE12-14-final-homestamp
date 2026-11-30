@@ -61,7 +61,14 @@ public enum InAppTopic {
    * 안에 없어(판은 배포로 바뀜) 로그인·재발급이 커밋된 뒤 따로 연 트랜잭션에서 "알린 판 기록"과 함께 저장한다. 실패하면 그 둘만 되돌아가고 인증은
    * 성공한다(decisions 2026-11-29, #332, V29).
    */
-  PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false);
+  PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false),
+
+  /**
+   * 이 계정의 비밀번호가 바뀌었다(06 ACC-4a 변경·ACC-5b 재설정, 03 L). 내가 하지 않은 변경을 알아채게 하는 계정 알림이라 호실·대상·요청 ID가 없고
+   * 묶지 않는다. 원인 행동이 서비스 안에 있어 변경·재설정과 같은 트랜잭션에 저장하고, 실패하면 변경도 되돌아간다(#606). 문자는 D의 계정 보안 문자 발송기
+   * 몫이다(#261, V30).
+   */
+  PASSWORD_CHANGED(InAppKind.SERVICE, false);
 
   private final InAppKind kind;
   private final boolean roomScoped;
