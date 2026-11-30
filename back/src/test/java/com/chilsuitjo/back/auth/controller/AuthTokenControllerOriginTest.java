@@ -57,7 +57,7 @@ class AuthTokenControllerOriginTest {
 
   @Test
   void 컨트롤러를_만들_때_확인해_앱이_시작하지_않는다() {
-    assertThatThrownBy(() -> new AuthTokenController(null, null, "https://homestamp.cloud/"))
+    assertThatThrownBy(() -> new AuthTokenController(null, null, null, "https://homestamp.cloud/"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("https://homestamp.cloud/");
   }
