@@ -36,8 +36,16 @@ public record ProposalState(AgendaState head, Waiting waiting, Draft draft, Agre
    * @param proposedBy 낸 측
    * @param total 줄 금액의 합. {@code proposal}에는 합계 칸이 없어서 {@code load}가 {@code proposal_line}을 더해 채운다
    * @param noCost 비용 없음 안인지
+   * @param exclude 정산 항목 빼기 안인지(동의하면 제외됨, 03 I)
    */
-  public record Waiting(UUID id, PartySide proposedBy, long total, boolean noCost) {}
+  public record Waiting(
+      UUID id, PartySide proposedBy, long total, boolean noCost, boolean exclude) {
+
+    /** 빼기가 아닌 안(수리비 부담·보증금, 정산 항목 금액). */
+    public Waiting(UUID id, PartySide proposedBy, long total, boolean noCost) {
+      this(id, proposedBy, total, noCost, false);
+    }
+  }
 
   /**
    * 합의한 안의 요약. 바탕 금액이 바뀔 때 합의를 풀지 보려고 읽는다(03 1-2 "합의가 풀리는 유일한 경우").

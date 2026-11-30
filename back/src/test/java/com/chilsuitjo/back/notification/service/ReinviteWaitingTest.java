@@ -518,7 +518,8 @@ class ReinviteWaitingTest {
               noticeId);
           Notice notice = notices.findForUpdate(noticeId).orElseThrow();
           jdbc.update(
-              "UPDATE state.notice SET status = 'DELIVERED',"
+              // 취소된 통지를 늦게 닿은 것으로 꾸미는 준비라 취소 시각도 비운다(V21 CHECK: 취소 시각은 취소한 통지에만)
+              "UPDATE state.notice SET status = 'DELIVERED', cancelled_at = NULL,"
                   + " sent_at = COALESCE(sent_at, ?), delivered_at = COALESCE(delivered_at, ?)"
                   + " WHERE id = ?",
               Timestamp.from(at),
