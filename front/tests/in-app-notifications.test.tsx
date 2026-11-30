@@ -56,6 +56,14 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toMatch(/번호 인증이 풀렸어요/)
   })
+  test("상대가 연결하면 이름 없는 호실 알림 문구이고 이동할 기록은 없다", () => {
+    const [n] = toNotices([
+      body({ kind: "INFO", topic: "COUNTERPART_CONNECTED", target: null }),
+    ])
+    expect(n.roomId).toBe("room-1")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toBe("상대가 연결했어요 · 이제 함께 확인할 수 있어요")
+  })
   test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
     const list = toNotices([
       body({ id: "a", kind: "INFO", topic: "SOMETHING_NEW", target: null }),
