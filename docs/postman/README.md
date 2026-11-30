@@ -40,7 +40,7 @@
 
 수리 진행 순서 예: 하자 등록(나) → 수리 시작(누구든) → 종료 요청(나) → 종료 확인 또는 아직 안 됐어요(상대). 종료 확인 본문의 `alsoAckDefect`는 하자가 아직 확인 기다림일 때 하자 맞아요까지 함께 남긴다(`seenVersionNo`는 상세의 `content.no`).
 
-하자 등록·보충의 `uploadTickets`는 실제 업로드(#112) 전이라 가짜 사진 창구가 아무 글자나 받는다. 본문의 `{{$guid}}`가 보낼 때마다 새 값을 만든다. 하자 등록은 사진이 한 장 이상 있어야 한다(없으면 `PHOTO_REQUIRED`).
+기본 설정(`photo.service=fake`)에서 하자 등록·보충의 `uploadTickets`는 임시 문자열을 받는다. 본문의 `{{$guid}}`가 보낼 때마다 새 값을 만든다. 실제 사진을 붙이려면 아래 "사진" 절을 따른다. 하자 등록은 사진이 한 장 이상 있어야 한다(없으면 `PHOTO_REQUIRED`).
 
 ## 가입·로그인 (01 auth · member)
 
@@ -132,9 +132,17 @@
 ## 사진 (06 photo)
 
 - **사진 업로드 표 발급**은 실제 S3 폼을 주므로 서버에 `PHOTO_S3_BUCKET`과 AWS 자격 증명이 있어야 한다
-- **사진 주소 받기**는 사진 줄을 DB에서 읽는다. 기본값(`photo.service=fake`)으로 붙인 사진은 메모리에만 있어서 어떤 ID를 넣어도 404 `NOT_FOUND`다. 주소까지 보려면 `photo.service=jpa`와 버킷을 준비한 서버에서 사진을 붙인 뒤 보낸다
-- `photoId`는 **호실 기록**(`GET /api/rooms/{{roomId}}/timeline`)의 `items[].photos[].photoId`에서 골라 Variables에 직접 넣는다. 여러 장을 한 번에 받으려면 본문의 `photoIds`에 ID를 더한다(1~50장, 같은 ID 두 번 ✕)
+- **사진 주소 받기**와 사진 상태 변경은 DB에 등록한 사진을 쓴다. `photo.service=jpa`로 서버를 띄우고, 발급 응답의 `original`·`thumb` 폼으로 JPEG 두 파일을 S3에 올린 뒤 `ticket`을 **하자등록** 본문의 `uploadTickets`에 넣어 사진을 붙인다. 기본값(`photo.service=fake`)으로 붙인 사진은 이 요청에서 404 `NOT_FOUND`다
+- **수리 건 상세**의 `photos[].id` 또는 **호실 기록**(`GET /api/rooms/{{roomId}}/timeline`)의 `items[].photos[].photoId`에서 사진 ID를 골라 Variables의 `photoId`에 넣는다. 주소를 여러 장 한 번에 받으려면 본문의 `photoIds`에 ID를 더한다(1~50장, 같은 ID 두 번 ✕)
 - 볼 수 없는 사진이 한 장이라도 섞이면 요청 전체가 404다. 상대 측 토큰으로 상대의 작성 중 점검 사진을 넣어 보면 확인할 수 있다
+
+### 사진 공개·표시 바꾸기
+
+사진을 올린 회원의 토큰으로 같은 `photoId`에 다음 순서로 보낸다. 네 요청 모두 본문 없이 200과 `{photoId, hiddenOnLink, markedWrongAt}`을 돌려준다.
+
+- **사진 링크에서 숨기기** → **사진 링크에 다시 보이기**. `hiddenOnLink`가 `true` → `false`로 바뀐다. 링크에서 숨겨도 회원 화면에는 계속 보인다.
+- **잘못 올린 사진 표시** → **잘못 올린 사진 표시 떼기**. `markedWrongAt`이 표시 시각 → `null`로 바뀐다.
+- 새 멱등 키로 이미 적용된 상태를 요청하면 409 `INVALID_STATE`다. 볼 수 있는 상대 사진을 바꾸면 403 `NOT_UPLOADER`다.
 
 ## 변수
 
@@ -152,7 +160,7 @@
 | `regionParent` | 단계 선택의 윗 단계 코드(2·5자리) | **법정동 단계 선택**을 보내면 자동 |
 | `roomId` | 호실 ID | **호실 만들기**를 보내면 자동(비어 있으면 **내 호실 목록**도 채움) |
 | `roomCursor` | 호실 목록 다음 쪽 커서 | **내 호실 목록**을 보내면 자동 |
-| `photoId` | 사진 ID | 직접(위 "사진", 호실 기록의 `photos[].photoId`) |
+| `photoId` | 사진 ID | 직접(수리 건 상세의 `photos[].id` 또는 호실 기록의 `items[].photos[].photoId`) |
 | `partId` | 부위 ID | **부위 목록**·**부위 추가**를 보내면 자동 |
 | `togglePartId` | 켜고 끌 수 있는 부위(설비·가전) ID | **부위 목록**을 보내면 자동 |
 | `repairCaseId` | 수리 건 ID | **하자 등록**을 보내면 자동 |
