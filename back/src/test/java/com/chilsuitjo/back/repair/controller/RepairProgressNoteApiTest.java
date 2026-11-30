@@ -301,9 +301,9 @@ class RepairProgressNoteApiTest {
   void 상세에_진행_상황_버튼이_보이고_물은_뒤에는_양쪽_모두_묻기가_빠진다() throws Exception {
     UUID caseId = started();
 
-    // 등록한 세입자: 하자 버튼 없이 수리 진행 다음에 진행 상황 버튼이 온다
+    // 등록한 세입자: 하자 버튼 없이 수리 진행 다음에 진행 상황 버튼이 오고, 끝에 사진 추가·고치기가 있다
     detail(caseId, tenant)
-        .andExpect(jsonPath("$.availableActions.length()").value(5))
+        .andExpect(jsonPath("$.availableActions.length()").value(6))
         .andExpect(jsonPath("$.availableActions[0]").value("request-close"))
         .andExpect(jsonPath("$.availableActions[1]").value("ask-progress"))
         .andExpect(jsonPath("$.availableActions[2]").value("progress-notes"))
@@ -312,7 +312,7 @@ class RepairProgressNoteApiTest {
 
     // 누가 물었든 한 건에 7일에 한 번이라 양쪽 모두 묻기가 빠진다
     detail(caseId, tenant)
-        .andExpect(jsonPath("$.availableActions.length()").value(4))
+        .andExpect(jsonPath("$.availableActions.length()").value(5))
         .andExpect(jsonPath("$.availableActions[1]").value("progress-notes"))
         .andExpect(jsonPath("$.availableActions[2]").value("cause-notes"));
     detail(caseId, landlord)
