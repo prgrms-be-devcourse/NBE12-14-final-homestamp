@@ -2,7 +2,6 @@ package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
-import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
@@ -117,9 +116,11 @@ public class RoomWithdrawalService {
     }
     // 자리를 바꾸기 전에, 탈퇴 삭제 ①보다 먼저 공개 시각을 채운다(#580). 지금은 위 임시 막음 때문에 닿지 않는다
     seats.forEach((roomId, ofRoom) ->
-        revealSide(ofRoom, memberId)
-            .ifPresent(side ->
-                shownOnWithdrawal.forEach(each -> each.markShownOnWithdrawal(roomId, side, at))));
+        revealingSeat(ofRoom, memberId)
+            .ifPresent(withdrawer ->
+                shownOnWithdrawal.forEach(each ->
+                    each.markShownOnWithdrawal(
+                        roomId, withdrawer.getSide(), withdrawer.getSharingStoppedAt(), at))));
     seats.values().stream()
         .flatMap(List::stream)
         .filter(party -> memberId.equals(party.getMemberId()))
@@ -137,21 +138,21 @@ public class RoomWithdrawalService {
   }
 
   /**
-   * 이 호실에서 공개 시각을 채울 측({@link ShownOnWithdrawal}): 상대 자리가 지금 공유를 그만둔 채면 탈퇴하는 측, 아니면 없음. 상대가 그만두지
-   * 않았으면 탈퇴자의 보인 적 없는 머리는 초안이고(05 2-10 ①), 상대가 그만뒀다가 다시 공유했으면 그때 이미 채워졌다(05 2-10 "`first_shown_at`은
-   * 실제로 보이게 된 시각에 채운다").
+   * 이 호실에서 공개 시각을 채울 탈퇴자 자리({@link ShownOnWithdrawal}): 상대 자리가 지금 공유를 그만둔 채면 탈퇴하는 자리, 아니면 없음. 상대가
+   * 그만두지 않았으면 탈퇴자의 보인 적 없는 머리는 초안이고(05 2-10 ①), 상대가 그만뒀다가 다시 공유했으면 그때 이미 채워졌다(05 2-10
+   * "`first_shown_at`은 실제로 보이게 된 시각에 채운다"). 탈퇴자도 그만둔 채면 그 시각({@code sharing_stopped_at})이 탈퇴 기준
+   * 시각으로 구현에 간다.
    */
-  static Optional<PartySide> revealSide(List<Party> ofRoom, UUID memberId) {
+  static Optional<Party> revealingSeat(List<Party> ofRoom, UUID memberId) {
     Optional<Party> mine =
         ofRoom.stream()
             .filter(party -> memberId.equals(party.getMemberId()))
             .filter(Party::isOccupied)
             .findFirst();
     return mine.filter(withdrawer ->
-            ofRoom.stream()
-                .anyMatch(party ->
-                    party.getSide() != withdrawer.getSide()
-                        && party.getStatus() == PartyStatus.SHARING_STOPPED))
-        .map(Party::getSide);
+        ofRoom.stream()
+            .anyMatch(party ->
+                party.getSide() != withdrawer.getSide()
+                    && party.getStatus() == PartyStatus.SHARING_STOPPED));
   }
 }
