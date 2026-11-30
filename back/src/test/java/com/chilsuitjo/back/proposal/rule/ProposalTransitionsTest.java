@@ -35,6 +35,49 @@ class ProposalTransitionsTest {
   private final ProposalTransitions rules = new ProposalTransitions();
 
   @Test
+  void 기다리는_안이_없으면_새_제안만_가능하다() {
+    ProposalState now =
+        new ProposalState(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 0L), null);
+
+    assertThat(rules.available(now, PartySide.TENANT)).containsExactly(ActionType.PROPOSE);
+    assertThat(rules.available(now, null)).isEmpty();
+    assertThat(rules.available(rules.initial(), PartySide.TENANT)).isEmpty();
+  }
+
+  @Test
+  void 내_안은_바꾸거나_거두고_상대_안에는_동의하거나_이견을_남긴다() {
+    ProposalState now =
+        waitingFor(UUID.randomUUID(), PartySide.LANDLORD, 82_000, false, null, 82_000L);
+
+    assertThat(rules.available(now, PartySide.LANDLORD))
+        .containsExactly(ActionType.PROPOSE, ActionType.WITHDRAW);
+    assertThat(rules.available(now, PartySide.TENANT))
+        .containsExactly(ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+  }
+
+  @Test
+  void 기다리는_안의_합이_기준_금액과_다르면_이견만_남길_수_있다() {
+    ProposalState now =
+        waitingFor(UUID.randomUUID(), PartySide.LANDLORD, 82_000, false, null, 92_000L);
+
+    assertThat(rules.available(now, PartySide.TENANT)).containsExactly(ActionType.DISPUTE_PROPOSAL);
+  }
+
+  @Test
+  void 합의_없는_정산_항목은_낸_측도_철회할_수_없다() {
+    UUID proposal = UUID.randomUUID();
+    AgendaRef item = new AgendaRef(AgendaKind.SETTLEMENT_ITEM, UUID.randomUUID());
+    ProposalState now =
+        new ProposalState(
+            new AgendaState(ROOM, item, AgendaStatus.PENDING, proposal, null, null),
+            new ProposalState.Waiting(proposal, PartySide.LANDLORD, 1_000, false));
+
+    assertThat(rules.available(now, PartySide.LANDLORD)).containsExactly(ActionType.PROPOSE);
+    assertThat(rules.available(now, PartySide.TENANT))
+        .containsExactly(ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+  }
+
+  @Test
   @Tag("invariant-02")
   void 상대가_기다리는_안에_동의하면_합의된다() {
     UUID proposal = UUID.randomUUID();
