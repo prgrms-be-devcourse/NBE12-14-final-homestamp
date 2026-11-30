@@ -50,12 +50,15 @@ export function AuthScreen({
   auth,
   onDone,
   onBack,
+  backLabel = "공유받은 기록으로",
   initialMode = "login",
   notice,
 }: {
   auth: AuthApi
   onDone: (a: Account) => void
   onBack?: () => void
+  // 뒤로 가기 버튼 문구. 회원 문자 링크(/r/)는 "문자 링크 화면으로"
+  backLabel?: string
   initialMode?: Exclude<Mode, "reset">
   notice?: string
 }) {
@@ -102,7 +105,7 @@ export function AuthScreen({
               onClick={onBack}
             >
               <ArrowLeft />
-              공유받은 기록으로
+              {backLabel}
             </Button>
           )}
           <CardTitle className="text-2xl font-bold">

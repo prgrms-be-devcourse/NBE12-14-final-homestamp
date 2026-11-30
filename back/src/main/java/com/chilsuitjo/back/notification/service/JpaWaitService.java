@@ -359,6 +359,13 @@ public class JpaWaitService implements WaitService, WaitQuery {
           : SoloCheck.allowedBecause(reason);
     }
     if (r.getStatus() == RequestStatus.WAITING) {
+      // 상대가 문자를 그만 받아 번호를 비웠으면 다시 초대하기 전에는 닿을 길이 없어 수신 거부다(03 1-1 ②, #83 (가)). 요청 상태는 기다림 그대로다
+      SoloCheck optedOut =
+          SoloRule.optedOut(
+              counterparts.read(query.roomRecordId(), query.requestedBySide()), r.getKind());
+      if (optedOut.allowed()) {
+        return optedOut;
+      }
       // 다시 보낸 문자도 최종 실패했으면 문자가 가지 않음(03 1-1 ⑤, NOTI-6a). 요청 상태는 기다림 그대로다(미확인으로 표시하지 않음)
       Optional<Notice> last = notices.findLastSms(r.getId());
       SoloCheck undelivered =
