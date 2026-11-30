@@ -275,7 +275,7 @@ class PaymentRespondApiTest {
             connection -> {
               ScriptUtils.executeSqlScript(
                   connection,
-                  new ClassPathResource("db/migration/V33__stamp_observed_payment_versions.sql"));
+                  new ClassPathResource("db/migration/V34__stamp_observed_payment_versions.sql"));
               return null;
             });
 
