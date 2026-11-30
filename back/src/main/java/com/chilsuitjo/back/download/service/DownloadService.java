@@ -63,7 +63,8 @@ public class DownloadService {
         ActionVisibility.cutoff(
             room.mine().sharingStoppedAt(),
             room.counterpart().sharingStoppedAt(),
-            room.counterpart().withdrawn());
+            room.counterpart().withdrawn(),
+            room.departedCutoff());
     List<ActionEntry> all = actions.findByRoom(roomRecordId);
     List<ActionEntry> visible = ActionVisibility.select(all, viewer.side(), cutoff);
 

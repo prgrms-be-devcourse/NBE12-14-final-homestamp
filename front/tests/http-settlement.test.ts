@@ -230,6 +230,7 @@ test("송금 기록·응답은 06 4-8 모양으로 보낸다(방향 REFUND/EXTRA
   const server = fakeServer({ opened: true })
   const records = createHttpRecords(server.request)
   await records.load(s)
+  await records.loadSettlement(s, ROOM)
   const sid = settlementIdIn(roomOf(records))
   await records.send(
     s,
@@ -271,25 +272,87 @@ test("송금 기록·응답은 06 4-8 모양으로 보낸다(방향 REFUND/EXTRA
   expect(transferDirection("추가 송금")).toBe("EXTRA")
 })
 
-test("호실을 받을 때 정산도 받고, 아직 열지 않았으면(404) null이다", async () => {
+const settlementGets = (calls: { method: string; path: string }[]) =>
+  calls.filter(
+    (c) => c.method === "GET" && c.path === endpoints.openSettlement(ROOM),
+  ).length
+
+test("홈에서는 정산을 받지 않는다: 호실 목록·호실 받기는 정산 상세를 부르지 않고 settlement는 undefined다(#509)", async () => {
+  const server = fakeServer({ opened: true })
+  const records = createHttpRecords(server.request)
+  await records.load(s)
+  await records.loadRoom(s, ROOM)
+  expect(settlementGets(server.calls)).toBe(0)
+  expect(roomOf(records).settlement).toBeUndefined()
+  // 받기 전이라 버튼이 없어요
+  expect(httpAvailableActions.settlement(roomOf(records), "임차인")).toEqual([])
+})
+
+test("정산 화면에 들어가면 그 호실의 정산을 받고, 아직 열지 않았으면(404) null이다", async () => {
   const opts = { opened: false }
   const records = createHttpRecords(fakeServer(opts).request)
   await records.load(s)
+  await records.loadSettlement(s, ROOM)
   expect(roomOf(records).settlement).toBeNull()
 
   opts.opened = true
-  await records.loadRoom(s, ROOM)
+  await records.loadSettlement(s, ROOM)
   expect(roomOf(records).settlement?.id).toBe(SETTLEMENT)
   expect(settlementIdIn(roomOf(records))).toBe(SETTLEMENT)
+  // 뒤에 호실을 다시 받아도 받아 둔 정산을 둬요
+  await records.load(s)
+  await records.loadRoom(s, ROOM)
+  expect(roomOf(records).settlement?.id).toBe(SETTLEMENT)
 })
 
-test("정산 받기만 실패하면 앞서 받은 정산을 둔다(호실은 그대로 받는다)", async () => {
+test("호실보다 정산을 먼저 받아도(정산 화면으로 바로 들어옴) 호실을 받으면 그 정산을 붙인다", async () => {
+  const records = createHttpRecords(fakeServer({ opened: true }).request)
+  await records.loadSettlement(s, ROOM)
+  await records.loadRoom(s, ROOM)
+  expect(roomOf(records).settlement?.id).toBe(SETTLEMENT)
+})
+
+test("정산 받기가 실패하면 앞서 받은 정산을 두고 던지지 않는다", async () => {
   const opts: { opened: boolean; settlementFail?: Error } = { opened: true }
   const records = createHttpRecords(fakeServer(opts).request)
   await records.load(s)
+  await records.loadSettlement(s, ROOM)
   opts.settlementFail = new Error("연결 끊김")
-  await records.loadRoom(s, ROOM)
+  await records.loadSettlement(s, ROOM)
   expect(roomOf(records).settlement?.id).toBe(SETTLEMENT)
+})
+
+test("송금·끝내기 뒤에는 그 호실의 정산만 다시 받는다", async () => {
+  const server = fakeServer({
+    opened: true,
+    detail: settlement({ availableActions: ["transfers", "finish"] }),
+  })
+  const records = createHttpRecords(server.request)
+  await records.load(s)
+  await records.loadSettlement(s, ROOM)
+  const sid = settlementIdIn(roomOf(records))
+  const before = settlementGets(server.calls)
+  await records.send(
+    s,
+    change(
+      post(endpoints.settlementAction(sid, "transfers"), {
+        direction: "REFUND",
+        amount: 1,
+        paidOn: "2026-11-30",
+      }),
+    ),
+  )
+  expect(settlementGets(server.calls)).toBe(before + 1)
+  await records.send(s, change(post(endpoints.settlementAction(sid, "finish"))))
+  expect(settlementGets(server.calls)).toBe(before + 2)
+})
+
+test("정산을 받지 않은 호실의 다른 행동 뒤에는 정산을 받지 않는다", async () => {
+  const server = fakeServer({ opened: true })
+  const records = createHttpRecords(server.request)
+  await records.load(s)
+  await records.send(s, change(post(endpoints.proposalAction("p-1", "agree"))))
+  expect(settlementGets(server.calls)).toBe(0)
 })
 
 test("정산 열기를 보낸 뒤 호실의 정산을 다시 받는다", async () => {
@@ -318,6 +381,7 @@ test("상대가 먼저 열었으면(SETTLEMENT_EXISTS) 그 정산을 다시 받�
   const opts = { opened: false, fail: exists }
   const records = createHttpRecords(fakeServer(opts).request)
   await records.load(s)
+  await records.loadSettlement(s, ROOM)
   expect(roomOf(records).settlement).toBeNull()
 
   opts.opened = true
@@ -350,6 +414,7 @@ test("버튼은 서버가 준 것만 꺼내고, 읽기만 하는 화면이면 �
     }).request,
   )
   await records.load(s)
+  await records.loadSettlement(s, ROOM)
   const room = roomOf(records)
   expect(httpAvailableActions.settlement(room, "임차인")).toEqual(["finish"])
   expect(
@@ -534,13 +599,15 @@ test("정산 항목: 합의 뒤 바꾸자는 안은 합의 금액을 두고 따�
   expect(excluded.server).toEqual({})
 })
 
-test("호실을 받으면 정산 항목을 정산 항목 목록(settlements)으로 옮긴다", async () => {
+test("정산을 받으면 정산 항목을 정산 항목 목록(settlements)으로 옮긴다", async () => {
   const { request } = fakeServer({
     opened: true,
     detail: settlement({ items: [item()] }),
   })
   const records = createHttpRecords(request)
   await records.loadRoom(s, ROOM)
+  expect(records.getSnapshot().settlements).toEqual([])
+  await records.loadSettlement(s, ROOM)
   expect(records.getSnapshot().settlements.map((x) => x.id)).toEqual(["i-1"])
 })
 
