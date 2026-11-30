@@ -20,8 +20,8 @@ import org.springframework.stereotype.Service;
  *
  * <ul>
  *   <li>{@code SENT}: 보냈다
- *   <li>{@code FAILED}: 문자 업체가 실패로 답했다. 행을 지워 하루 횟수·다시 받기 간격에 세지 않고({@code sms-total}은 되돌리지 않음)
- *       {@code SMS_SEND_FAILED}로 답한다
+ *   <li>{@code FAILED}: 문자 업체가 실패로 답했다. 행을 지워 하루 횟수에 세지 않고(다시 받기 간격은 그대로 센다, #638. {@code
+ *       sms-total}은 되돌리지 않음) {@code SMS_SEND_FAILED}로 답한다
  *   <li>{@code NOT_SENT}: 요청이 업체로 나가지 않은 것이 확실하다. {@code FAILED}처럼 행을 지우고 {@code SMS_SEND_FAILED}로
  *       답하며, 이 시도에 센 {@code sms-total}도 센 날짜 줄에서 되돌린다(decisions 2026-11-29 문자 한도 ②)
  *   <li>{@code UNKNOWN}: 시간 안에 답이 없었다. 실제로 갔을 수 있어 보낸 것으로 보고 인증번호를 그대로 둔다

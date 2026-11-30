@@ -606,9 +606,9 @@ function PhoneCodeStep({
           setResendAt(
             Date.now() + (e.retryAfter ?? VERIFY_RESEND_INTERVAL_S) * 1000,
           )
-        // 보내지 못했으면 바로 다시 받을 수 있어요(ACC-1j)
+        // 보내지 못해도 다시 받기 간격은 서버가 세요(ACC-1i, #638)
         if (e instanceof ApiError && e.code === "SMS_SEND_FAILED")
-          setResendAt(0)
+          setResendAt(Date.now() + VERIFY_RESEND_INTERVAL_S * 1000)
         if (e instanceof ApiError && e.code === "DAILY_LIMIT")
           setDailyLimit(true)
         setNow(Date.now())

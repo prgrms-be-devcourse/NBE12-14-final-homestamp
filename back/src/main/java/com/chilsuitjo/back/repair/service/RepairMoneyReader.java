@@ -1,0 +1,198 @@
+package com.chilsuitjo.back.repair.service;
+
+import com.chilsuitjo.back.action.dto.RoomGate;
+import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.payment.dto.PaymentView;
+import com.chilsuitjo.back.payment.dto.PaymentsSeen;
+import com.chilsuitjo.back.payment.service.PaymentDetailReader;
+import com.chilsuitjo.back.photo.dto.PhotoCard;
+import com.chilsuitjo.back.photo.dto.PhotoTarget;
+import com.chilsuitjo.back.photo.rule.PhotoTargetType;
+import com.chilsuitjo.back.photo.service.PhotoService;
+import com.chilsuitjo.back.proposal.dto.AgendaHead;
+import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.ProposalView;
+import com.chilsuitjo.back.proposal.rule.AgendaKind;
+import com.chilsuitjo.back.proposal.service.ProposalService;
+import com.chilsuitjo.back.repair.dto.RepairCaseDetail;
+import com.chilsuitjo.back.repair.entity.RepairCase;
+import com.chilsuitjo.back.repair.repository.RepairAgendaHeadStore;
+import com.chilsuitjo.back.repair.rule.MoneyStatus;
+import com.chilsuitjo.back.repair.rule.RepairSight;
+import com.chilsuitjo.back.room.dto.RoomAccess;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+/**
+ * 수리 건 상세의 돈 영역(06 4-6 {@code money}, S-13, #545). 지불은 payment가, 부담 안은 돈 안건 장치(proposal)가 주고 여기서
+ * 조립한다({@code repair → payment}·{@code repair → proposal}, 09 3장). 읽기만 하고 {@link
+ * RepairQueryService#detail}의 읽기 트랜잭션 안에서 돈다.
+ *
+ * <p>보이는 범위는 상세의 다른 영역과 같은 {@link RepairSight}다. 공유를 그만둔 뒤({@code asOf})에는 상태와 세 안을 보이는 제안 행동만으로 다시
+ * 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고, 지불의 응답도 보이는 응답으로 다시 정한다. 그
+ * 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head 그대로, 상세 Javadoc).
+ *
+ * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 호실 단위 거절은 {@code
+ * RoomGate.rejection}, 기다리는 안의 답·거둠은 그 안이 지금 기다리는 안일 때만, 부담 제안은 기다리는 안이 없거나 내 안일 때만(상대 안이 기다리면
+ * 역제안이라 아직 {@code INVALID_STATE}, {@code ProposalTransitions}), 지불 응답은 {@code
+ * AnswerSupport.canAnswer}.
+ */
+@Component
+@RequiredArgsConstructor
+class RepairMoneyReader {
+
+  static final String PAYMENTS = "payments";
+  static final String PROPOSALS = "proposals";
+  static final String RESPOND = "respond";
+  static final String AGREE = "agree";
+  static final String DISPUTE = "dispute";
+  static final String WITHDRAW = "withdraw";
+
+  private final ProposalService proposals;
+  private final PaymentDetailReader payments;
+  private final PhotoService photos;
+
+  /**
+   * 보는 사람에게 보이는 돈 영역.
+   *
+   * @param row 수리 건
+   * @param gate 보는 사람의 호실 단위 판단
+   * @param sight 보이는 범위
+   * @param current 지금(다시 계산하지 않을 때 보이는) 부담 상태
+   * @param viewer 사진 창구에 넘길 보는 사람의 권한
+   */
+  RepairCaseDetail.Money read(
+      RepairCase row, RoomGate gate, RepairSight sight, MoneyStatus current, RoomAccess viewer) {
+    PartySide side = gate.side();
+    UUID room = row.getRoomRecordId();
+    AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId());
+    boolean recount = sight.asOf() != null;
+    MoneyStatus status = current;
+    UUID currentId = row.getCurrentProposalId();
+    UUID agreedId = row.getAgreedProposalId();
+    if (recount) {
+      AgendaHead head = proposals.headAsSeen(room, agenda, sight::sees);
+      status = RepairAgendaHeadStore.toMoneyStatus(head.status());
+      currentId = head.currentProposalId();
+      agreedId = head.agreedProposalId();
+    }
+    List<ProposalView> all = proposals.views(room, agenda);
+    Map<UUID, ProposalView> byId =
+        all.stream().collect(Collectors.toMap(ProposalView::id, Function.identity()));
+    ProposalView realWaiting =
+        row.getCurrentProposalId() == null ? null : byId.get(row.getCurrentProposalId());
+
+    RepairCaseDetail.ProposalTerms agreed = agreedId == null ? null : terms(view(byId, agreedId));
+    RepairCaseDetail.ProposalWaiting waiting =
+        currentId == null ? null : waiting(view(byId, currentId), realWaiting, gate);
+    RepairCaseDetail.ProposalTerms last =
+        agreed == null && waiting == null ? lastSeen(all, sight) : null;
+
+    PaymentsSeen seen = payments.asSeen(room, row.getId(), side, sight::sees, recount);
+    List<RepairCaseDetail.Payment> paymentViews = paymentsOf(seen.payments(), gate, viewer);
+
+    List<String> actions = new ArrayList<>();
+    if (side != null && gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
+      actions.add(PAYMENTS);
+    }
+    if (side != null
+        && gate.rejection(ActionType.PROPOSE).isEmpty()
+        && (realWaiting == null || realWaiting.proposedBy() == side)) {
+      actions.add(PROPOSALS);
+    }
+    return new RepairCaseDetail.Money(
+        status, seen.confirmedTotal(), paymentViews, agreed, waiting, last, List.copyOf(actions));
+  }
+
+  /** 기다리는 안. 답·거둠 버튼은 보이는 안이 지금 기다리는 안일 때만 준다(다시 계산한 안은 지금 누를 수 없을 수 있음). */
+  private static RepairCaseDetail.ProposalWaiting waiting(
+      ProposalView shown, ProposalView real, RoomGate gate) {
+    PartySide side = gate.side();
+    List<String> answers = new ArrayList<>();
+    if (side != null && real != null && real.id().equals(shown.id())) {
+      if (shown.proposedBy() != side) {
+        if (gate.rejection(ActionType.AGREE).isEmpty()) {
+          answers.add(AGREE);
+        }
+        if (gate.rejection(ActionType.DISPUTE_PROPOSAL).isEmpty()) {
+          answers.add(DISPUTE);
+        }
+      } else if (gate.rejection(ActionType.WITHDRAW).isEmpty()) {
+        // 수리비 안은 합의가 없어도 거둘 수 있다(MONEY-3g, 정산 항목과 다름)
+        answers.add(WITHDRAW);
+      }
+    }
+    return new RepairCaseDetail.ProposalWaiting(
+        shown.id(),
+        shown.lines(),
+        shown.noCost(),
+        shown.proposedBy(),
+        shown.createdAt(),
+        shown.round(),
+        List.copyOf(answers));
+  }
+
+  /** 보이는 마지막 안(내가 낸 안이거나 보이는 범위 안에서 낸 안). 보이는 안이 없으면 null. */
+  private static RepairCaseDetail.ProposalTerms lastSeen(
+      List<ProposalView> all, RepairSight sight) {
+    for (int i = all.size() - 1; i >= 0; i--) {
+      ProposalView view = all.get(i);
+      if (sight.sees(view.proposedBy(), view.createdAt())) {
+        return terms(view);
+      }
+    }
+    return null;
+  }
+
+  private List<RepairCaseDetail.Payment> paymentsOf(
+      List<PaymentView> views, RoomGate gate, RoomAccess viewer) {
+    if (views.isEmpty()) {
+      return List.of();
+    }
+    List<PhotoTarget> targets =
+        views.stream()
+            .<PhotoTarget>map(v -> new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()))
+            .toList();
+    Map<PhotoTarget, List<PhotoCard>> cards = photos.cards(viewer, targets);
+    boolean canRespond = gate.rejection(ActionType.RESPOND_AMOUNT).isEmpty();
+    List<RepairCaseDetail.Payment> result = new ArrayList<>();
+    for (PaymentView v : views) {
+      result.add(
+          new RepairCaseDetail.Payment(
+              v.id(),
+              new RepairCaseDetail.PaymentParty(v.payerKind().name(), v.payerLabel()),
+              new RepairCaseDetail.PaymentParty(v.payeeKind().name(), v.payeeLabel()),
+              v.amount(),
+              v.paidOn(),
+              v.evidenceKind(),
+              v.recordedBy(),
+              v.versionNo(),
+              v.response(),
+              v.confirmedAmount(),
+              v.createdAt(),
+              cards.getOrDefault(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()), List.of()),
+              canRespond && v.respondable() ? List.of(RESPOND) : List.of()));
+    }
+    return result;
+  }
+
+  private static ProposalView view(Map<UUID, ProposalView> byId, UUID id) {
+    ProposalView view = byId.get(id);
+    if (view == null) {
+      throw new IllegalStateException("head가 가리키는 안이 없어요: " + id);
+    }
+    return view;
+  }
+
+  private static RepairCaseDetail.ProposalTerms terms(ProposalView view) {
+    return new RepairCaseDetail.ProposalTerms(
+        view.id(), view.lines(), view.noCost(), view.proposedBy(), view.createdAt());
+  }
+}
