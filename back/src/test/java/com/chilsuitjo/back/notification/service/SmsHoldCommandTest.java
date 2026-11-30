@@ -7,6 +7,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
@@ -95,12 +96,32 @@ class SmsHoldCommandTest {
   @Test
   void 인자가_틀리면_DB에_닿지_않고_멈춘다() {
     assertThat(run(SmsHoldCommand.RELEASE + "=not-an-id")).isEqualTo(2);
-    assertThat(
-            SmsHoldCommand.run(
-                new String[] {SmsHoldCommand.START, SmsHoldCommand.STATUS},
-                new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8)))
-        .isEqualTo(2);
+    // DB 주소를 주지 않아(닿지 못하면 1) 2가 나오면 DB에 붙기 전에 멈춘 것이다
+    for (String[] args :
+        List.of(
+            new String[] {SmsHoldCommand.START, SmsHoldCommand.STATUS},
+            new String[] {"--sms-hold-stat"},
+            new String[] {SmsHoldCommand.RELEASE, UUID.randomUUID().toString()},
+            new String[] {SmsHoldCommand.START, "--sms-hold-foo"},
+            new String[] {"--sms-hold-releasex=" + UUID.randomUUID()})) {
+      assertThat(
+              SmsHoldCommand.run(
+                  args,
+                  new PrintStream(out, true, StandardCharsets.UTF_8),
+                  new PrintStream(err, true, StandardCharsets.UTF_8)))
+          .as(String.join(" ", args))
+          .isEqualTo(2);
+    }
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM state.sms_send_hold", Long.class))
+        .isZero();
+  }
+
+  @Test
+  void 잘못_친_이름도_앱_기동으로_넘어가지_않고_명령으로_본다() {
+    assertThat(SmsHoldCommand.isRequested(new String[] {"--sms-hold-stat"})).isTrue();
+    assertThat(SmsHoldCommand.isRequested(new String[] {"--sms-hold-release", "x"})).isTrue();
+    assertThat(SmsHoldCommand.isRequested(new String[] {"--spring.profiles.active=prod"}))
+        .isFalse();
   }
 
   @Test

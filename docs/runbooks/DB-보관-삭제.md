@@ -158,7 +158,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 ## 전체 문자 보류 (`state.sms_send_hold`, #623)
 
-- **보고 아는 것**: 지표 `homestamp.sms.send.hold = 1`(보류 중), `homestamp.sms.send.hold.read.failed`(상태를 못 읽어 보류로 본 횟수). 보류 중에는 아웃박스 문자가 `PENDING`으로 쌓이고(시도 수 그대로) 인증 문자는 `SMS_SEND_FAILED`로 거절된다. 이미 업체에 넘긴 문자의 전달 결과 조회는 계속 돈다
+- **보고 아는 것**: 지표 `homestamp.sms.send.hold = 1`(보류 중), `homestamp.sms.send.hold.read.failed`(상태를 못 읽어 보류로 본 횟수)., `homestamp.sms.send.hold.unsaved = 1`(설정 오류 보류를 DB에 저장하지 못해 **그 앱만** 멈춘 상태. 다시 저장될 때까지 그 앱은 아웃박스·인증 문자를 보내지 않음. 전체 보류가 걸린 것이 아니므로 DB 연결을 먼저 본다) 보류 중에는 아웃박스 문자가 `PENDING`으로 쌓이고(시도 수 그대로) 인증 문자는 `SMS_SEND_FAILED`로 거절된다. 이미 업체에 넘긴 문자의 전달 결과 조회는 계속 돈다
 - **확인 SQL**(사람 읽기 역할): `SELECT reason, started_at, released_at FROM state.sms_send_hold ORDER BY started_at DESC LIMIT 5;`
 - **시작**: 업체가 운영 설정 오류(`Refused(CONFIG)`: 403 인증 코드 셋·권한·IP 문구)로 거절하면 앱이 `PROVIDER_CONFIG`로 스스로 시작한다(아웃박스·인증 문자 모두). 서명 재사용·결과 모름·그 밖 거절·운영 문자 범위 밖 차단은 시작하지 않는다. 손으로 멈출 때는 운영 이미지 일회성 실행 `--sms-hold-start`(`MANUAL`, 이미 걸려 있으면 그대로). `disabled` 재배포는 대기 줄을 끝내 버리므로 긴급 중단으로 쓰지 않는다
 - **푸는 법**: 원인을 고친 판의 배포가 끝나고 **운영이 정상인 것을 확인한 뒤**, `--sms-hold-status`로 지금 걸린 보류 ID를 보고 `--sms-hold-release=<그 ID>`를 돌린다(두 번째 사람이 상태 출력과 ID를 함께 확인하고 이슈에 남김). 앱은 기동할 때 보류를 풀지 않는다(새 판이 실패해도 발송이 다시 시작되지 않음). 그 ID가 이미 풀렸거나 그 뒤 새 보류가 걸렸으면 아무것도 바꾸지 않고 종료 3. DB에 닿지 못하면 종료 1이고 보류는 그대로다. 일회성 실행은 앱과 같은 이미지·같은 DB 설정(SSM)으로 돌리고 웹·작업자를 띄우지 않는다(정확한 실행 줄은 인프라 세션)

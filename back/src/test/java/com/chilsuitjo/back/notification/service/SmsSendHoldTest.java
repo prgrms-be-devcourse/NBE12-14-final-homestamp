@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 전체 신규 문자 보류(#623 전체 보류 계약, V33). 실제 PostgreSQL에서 한 줄 규칙과 푸는 기준을 본다. */
@@ -90,10 +91,45 @@ class SmsSendHoldTest {
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
     JpaSmsSendHold failing =
-        new JpaSmsSendHold(broken, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC), registry);
+        new JpaSmsSendHold(
+            broken,
+            Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
+            registry,
+            mock(PlatformTransactionManager.class));
 
     assertThat(failing.isHeld()).isTrue();
     assertThat(registry.get("homestamp.sms.send.hold.read.failed").counter().count()).isEqualTo(1);
+  }
+
+  @Test
+  void 설정_오류_보류를_저장하지_못하면_이_앱만_보류로_보고_저장될_때까지_다시_저장한다() {
+    SmsSendHoldRepository flaky = mock(SmsSendHoldRepository.class);
+    when(flaky.existsActive()).thenReturn(false);
+    when(flaky.startIfNoneActive(
+            org.mockito.ArgumentMatchers.eq("PROVIDER_CONFIG"), org.mockito.ArgumentMatchers.any()))
+        .thenThrow(new DataAccessResourceFailureException("db down"))
+        .thenThrow(new DataAccessResourceFailureException("db down"))
+        .thenReturn(1);
+    SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    JpaSmsSendHold local =
+        new JpaSmsSendHold(
+            flaky,
+            Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
+            registry,
+            mock(PlatformTransactionManager.class));
+
+    local.startForProviderConfig();
+
+    // 저장하지 못했지만 이 앱은 보류다(업체를 다시 부르지 않음). 전체 보류로는 치지 않는다
+    assertThat(registry.get("homestamp.sms.send.hold.unsaved").gauge().value()).isEqualTo(1);
+    assertThat(local.isHeld()).isTrue();
+    assertThat(registry.get("homestamp.sms.send.hold.start.failed").counter().count()).isEqualTo(2);
+    // 세 번째 저장이 되면 DB 보류로 넘어가고 이 앱만의 기억은 지운다
+    assertThat(local.isHeld()).isTrue();
+    assertThat(registry.get("homestamp.sms.send.hold.unsaved").gauge().value()).isZero();
+    org.mockito.Mockito.verify(flaky, org.mockito.Mockito.times(3))
+        .startIfNoneActive(
+            org.mockito.ArgumentMatchers.eq("PROVIDER_CONFIG"), org.mockito.ArgumentMatchers.any());
   }
 
   private void start(Instant at) {

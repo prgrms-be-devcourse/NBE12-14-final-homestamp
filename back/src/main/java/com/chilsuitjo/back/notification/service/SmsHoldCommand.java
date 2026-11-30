@@ -30,6 +30,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *       않음)
  * </ul>
  *
+ * <p>{@code --sms-hold}로 시작하는 인자가 하나라도 있으면 앱을 띄우지 않고 이 명령으로 본다. 그 가운데 아는 명령이 정확히 하나가 아니면 DB에 붙기 전에
+ * 종료 2다.
+ *
  * <p>종료 코드: 0 성공, 3 바꿀 것이 없음(풀 보류가 아님), 2 인자 오류, 1 DB 오류(보류는 그대로 남는다). 번호·비밀값은 다루지 않는다.
  */
 public final class SmsHoldCommand {
@@ -40,9 +43,11 @@ public final class SmsHoldCommand {
 
   private SmsHoldCommand() {}
 
+  /** 이 접두어로 시작하는 인자가 하나라도 있으면 늘 이 명령이다. 잘못 친 이름이 앱 기동(웹·작업자)으로 넘어가지 않게 한다. */
+  static final String PREFIX = "--sms-hold";
+
   public static boolean isRequested(String[] args) {
-    return Arrays.stream(args)
-        .anyMatch(a -> a.equals(STATUS) || a.equals(START) || a.startsWith(RELEASE + "="));
+    return Arrays.stream(args).anyMatch(a -> a.startsWith(PREFIX));
   }
 
   public static int execute(String[] args) {
@@ -50,11 +55,13 @@ public final class SmsHoldCommand {
   }
 
   static int run(String[] args, PrintStream out, PrintStream err) {
-    List<String> commands =
-        Arrays.stream(args)
-            .filter(a -> a.equals(STATUS) || a.equals(START) || a.startsWith(RELEASE))
-            .toList();
-    if (commands.size() != 1) {
+    List<String> commands = Arrays.stream(args).filter(a -> a.startsWith(PREFIX)).toList();
+    // 아는 명령 정확히 하나만. 잘못 친 이름(--sms-hold-stat)·띄어 쓴 해제(--sms-hold-release <ID>)·섞인 모르는 인자는 DB에 붙기 전에
+    // 멈춘다
+    if (commands.size() != 1
+        || !(commands.getFirst().equals(STATUS)
+            || commands.getFirst().equals(START)
+            || commands.getFirst().startsWith(RELEASE + "="))) {
       err.println("명령은 하나만: " + STATUS + ", " + START + ", " + RELEASE + "=<보류 ID>");
       return 2;
     }
