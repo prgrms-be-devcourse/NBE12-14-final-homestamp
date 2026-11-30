@@ -87,11 +87,16 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.payments[0].versionNo").value(1))
         .andExpect(jsonPath("$.money.payments[0].response").value("ACK"))
         .andExpect(jsonPath("$.money.payments[0].confirmedAmount").value(82_000))
+        .andExpect(jsonPath("$.money.payments[0].confirmStrength").value("BOTH"))
+        .andExpect(jsonPath("$.money.payments[0].responseReason").value(nullValue()))
+        .andExpect(jsonPath("$.money.payments[0].respondedAt").value(notNullValue()))
         .andExpect(jsonPath("$.money.payments[0].availableActions", empty()))
         .andExpect(jsonPath("$.money.payments[1].id").value(pending.toString()))
         .andExpect(jsonPath("$.money.payments[1].amount").value(10_000))
         .andExpect(jsonPath("$.money.payments[1].response").value("PENDING"))
         .andExpect(jsonPath("$.money.payments[1].confirmedAmount").value(nullValue()))
+        .andExpect(jsonPath("$.money.payments[1].confirmStrength").value("ONE_SIDE"))
+        .andExpect(jsonPath("$.money.payments[1].respondedAt").value(nullValue()))
         .andExpect(jsonPath("$.money.payments[1].photos", empty()))
         .andExpect(jsonPath("$.money.payments[1].availableActions", contains("respond")))
         .andExpect(jsonPath("$.money.agreed").value(nullValue()))
@@ -170,6 +175,28 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.waiting.noCost").value(true))
         .andExpect(jsonPath("$.money.waiting.lines", empty()))
         .andExpect(jsonPath("$.money.waiting.availableActions", contains("withdraw")));
+  }
+
+  @Test
+  void 지불에_남긴_이견의_사유와_시각이_보이고_합계에는_들지_않는다() throws Exception {
+    // 보류·이견은 지불마다 응답과 사유가 따로 보인다(03 1-2 "금액", 03 F)
+    UUID payment = recordPayment(f.tenant, "m1", 30_000);
+    mvc.perform(
+            post("/api/payments/{id}/respond", payment)
+                .with(loginAs(f.landlord))
+                .header("Idempotency-Key", "r1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"answer\":\"DISPUTE\",\"reason\":\"영수증과 금액이 달라요\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.payments[0].response").value("DISPUTE"))
+        .andExpect(jsonPath("$.money.payments[0].responseReason").value("영수증과 금액이 달라요"))
+        .andExpect(jsonPath("$.money.payments[0].respondedAt").value(notNullValue()))
+        .andExpect(jsonPath("$.money.payments[0].confirmStrength").value("ONE_SIDE"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0))
+        .andExpect(jsonPath("$.money.pendingTotal").value(0));
   }
 
   @Test

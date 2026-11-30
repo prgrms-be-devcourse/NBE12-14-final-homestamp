@@ -61,7 +61,8 @@ public class PaymentDetailReader {
    * 응답할 때 {@code PaymentStateStore}가 막는 범위와 같음). {@code recount}면(공유를 그만둔 뒤, 상세의 {@code asOf}) 응답도
    * 보이는 금액 응답 행동({@code RESPOND_AMOUNT})의 마지막 답으로 다시 정한다: 내 지불에 상대가 그 시각 뒤 단 답은 보이지 않고 확인 전으로
    * 보인다(03 6-6 9번, 불변식 18). 맞아요는 바꿀 수 없어 마지막 답이 곧 그 시각의 답이고, 확인 금액은 그 답이 본 판({@code
-   * seen_version_no})의 금액이다(그 뒤 고쳐 다시 확인한 판은 보이지 않음). 아니면 지금 응답과 같이 확인한 판 그대로다.
+   * seen_version_no})의 금액이다(그 뒤 고쳐 다시 확인한 판은 보이지 않음). 아니면 지금 응답과 같이 확인한 판 그대로다. 응답 사유·시각은 어느 쪽이든
+   * 보이는 마지막 응답 행동의 것이다.
    *
    * <p>{@link PaymentView#respondable()}은 실제 응답과 같은 판단({@code AnswerSupport.canAnswer})을 지금 상태로
    * 본다(상세의 {@code availableActions} 원칙).
@@ -83,11 +84,10 @@ public class PaymentDetailReader {
     if (visible.rows().isEmpty()) {
       return new PaymentsSeen(List.of(), 0, 0);
     }
+    // 응답 사유·시각은 보이는 마지막 응답 행동에서 읽는다(공유를 그만둔 뒤에는 응답 자체도 이 행동으로 다시 정함)
     Map<UUID, ActionEntry> lastAnswers = new HashMap<>();
-    if (recount) {
-      for (ActionEntry answer : visibleAnswers(roomRecordId, visible.rows(), sees)) {
-        lastAnswers.put(answer.target().id(), answer);
-      }
+    for (ActionEntry answer : visibleAnswers(roomRecordId, visible.rows(), sees)) {
+      lastAnswers.put(answer.target().id(), answer);
     }
     List<PaymentView> views = new ArrayList<>();
     long confirmedTotal = 0;
@@ -133,6 +133,8 @@ public class PaymentDetailReader {
               current.getNo(),
               response,
               confirmedAmount,
+              response == PaymentResponse.PENDING || answer == null ? null : answer.reason(),
+              response == PaymentResponse.PENDING || answer == null ? null : answer.createdAt(),
               respondable,
               row.getCreatedAt()));
     }

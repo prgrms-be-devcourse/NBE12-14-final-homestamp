@@ -6,6 +6,7 @@ import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
+import com.chilsuitjo.back.payment.rule.ConfirmStrength;
 import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.proposal.dto.MoneyLine;
@@ -269,6 +270,9 @@ public record RepairCaseDetail(
    * @param versionNo 지금 판 번호(응답의 {@code seenVersionNo})
    * @param response 확인 전 / 맞아요 / 보류 / 이견
    * @param confirmedAmount 맞아요면 같이 확인한 금액, 아니면 null
+   * @param confirmStrength 확인 강도(05 2-5): 맞아요면 양측 확인, 아니면 보이는 증빙 사진이 있으면 증빙, 없으면 한쪽 기록
+   * @param responseReason 보류·이견 사유(03 F). 응답 전이거나 사유가 없으면 null
+   * @param respondedAt 응답을 남긴 시각. 응답 전이면 null
    * @param createdAt 기록한 시각
    * @param photos 증빙 사진(단계 {@code EVIDENCE}). 보이는 범위는 사진 창구가 거른다
    * @param availableActions {@code respond}(상대가 남긴 지불이고 맞아요 전)
@@ -284,6 +288,9 @@ public record RepairCaseDetail(
       int versionNo,
       PaymentResponse response,
       Long confirmedAmount,
+      ConfirmStrength confirmStrength,
+      String responseReason,
+      Instant respondedAt,
       Instant createdAt,
       List<PhotoCard> photos,
       List<String> availableActions) {}

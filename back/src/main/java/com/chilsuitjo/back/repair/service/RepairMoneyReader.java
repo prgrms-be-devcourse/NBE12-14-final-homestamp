@@ -5,6 +5,8 @@ import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.dto.PaymentView;
 import com.chilsuitjo.back.payment.dto.PaymentsSeen;
+import com.chilsuitjo.back.payment.rule.ConfirmStrength;
+import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
@@ -198,6 +200,8 @@ class RepairMoneyReader {
     boolean canRespond = gate.rejection(ActionType.RESPOND_AMOUNT).isEmpty();
     List<RepairCaseDetail.Payment> result = new ArrayList<>();
     for (PaymentView v : views) {
+      List<PhotoCard> evidence =
+          cards.getOrDefault(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()), List.of());
       result.add(
           new RepairCaseDetail.Payment(
               v.id(),
@@ -210,8 +214,12 @@ class RepairMoneyReader {
               v.versionNo(),
               v.response(),
               v.confirmedAmount(),
+              // 확인 강도는 보이는 사진·응답으로 정한다(공유 중단 뒤 맞아요가 보이지 않으면 양측 확인으로 보이지 않음)
+              ConfirmStrength.of(!evidence.isEmpty(), v.response() == PaymentResponse.ACK),
+              v.responseReason(),
+              v.respondedAt(),
               v.createdAt(),
-              cards.getOrDefault(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()), List.of()),
+              evidence,
               canRespond && v.respondable() ? List.of(RESPOND) : List.of()));
     }
     return result;
