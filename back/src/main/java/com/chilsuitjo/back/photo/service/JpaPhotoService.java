@@ -307,7 +307,7 @@ public class JpaPhotoService implements PhotoService {
 
   private List<PhotoDigest> save(PhotoAttachCommand command, List<Checked> checked) {
     RoomAccess uploader = command.uploader();
-    int order = counts.nextSortOrder(uploader.roomRecordId(), command.target());
+    int order = firstSortOrder(command);
     List<PhotoDigest> digests = new ArrayList<>(checked.size());
     List<String> pendingKeys = new ArrayList<>();
     for (Checked photo : checked) {
@@ -328,6 +328,24 @@ public class JpaPhotoService implements PhotoService {
     return List.copyOf(digests);
   }
 
+  /**
+   * 보통 사진은 대상의 맨 뒤, 가린 사본은 원본의 순서(06 PHO-5d "같은 자리"). 같은 순서끼리는 ID 순이라 v7 ID인 사본은 지운 흔적 바로 뒤에
+   * 선다({@link #PHOTO_ORDER}). 원본이 다른 호실·다른 대상이면 지우기 StateStore가 이미 검사한 값과 어긋난 것이라 부르는 쪽 버그다.
+   */
+  private int firstSortOrder(PhotoAttachCommand command) {
+    UUID roomRecordId = command.uploader().roomRecordId();
+    UUID originalId = command.redactedFromPhotoId();
+    if (originalId == null) {
+      return counts.nextSortOrder(roomRecordId, command.target());
+    }
+    return photos
+        .findByIdAndRoomRecordId(originalId, roomRecordId)
+        .filter(original -> original.target().equals(command.target()))
+        .map(Photo::getSortOrder)
+        .orElseThrow(
+            () -> new IllegalArgumentException("가린 사본은 같은 호실·같은 대상의 원본에 붙여요: " + originalId));
+  }
+
   private static Photo card(PhotoAttachCommand command, Checked photo, int sortOrder) {
     RoomAccess uploader = command.uploader();
     Pending pending = photo.pending();
@@ -337,7 +355,7 @@ public class JpaPhotoService implements PhotoService {
               uploader.roomRecordId(),
               ref.type(),
               ref.id(),
-              null,
+              command.redactedFromPhotoId(),
               command.stage(),
               uploader.side(),
               pending.claims().deviceTakenAt(),
@@ -353,7 +371,7 @@ public class JpaPhotoService implements PhotoService {
               uploader.roomRecordId(),
               part.inspectionId(),
               part.roomPartId(),
-              null,
+              command.redactedFromPhotoId(),
               command.stage(),
               uploader.side(),
               pending.claims().deviceTakenAt(),

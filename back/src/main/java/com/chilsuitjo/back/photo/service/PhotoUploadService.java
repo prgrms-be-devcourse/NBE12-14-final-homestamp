@@ -9,7 +9,6 @@ import com.chilsuitjo.back.photo.dto.UploadTicketsResponse;
 import com.chilsuitjo.back.photo.repository.UploadPostSigner;
 import com.chilsuitjo.back.photo.rule.PhotoUploadFileRules;
 import com.chilsuitjo.back.room.rule.PartyStatus;
-import com.chilsuitjo.back.room.rule.RoomStatus;
 import com.chilsuitjo.back.room.service.RoomAccessService;
 import java.time.Clock;
 import java.time.Duration;
@@ -81,13 +80,8 @@ public class PhotoUploadService {
     if (room.myStatus() == PartyStatus.WITHDRAWN) {
       throw new BusinessException(ErrorCode.NOT_FOUND);
     }
-    if (room.roomStatus() == RoomStatus.SETTLED) {
-      throw new BusinessException(ErrorCode.SETTLED);
-    }
-    if (room.joinedIntoRoomId() != null) {
-      throw new BusinessException(ErrorCode.JOINED_RECORD);
-    }
-    // 거주 종료 뒤에도 퇴거 점검·정산 증빙이 가능하므로 붙일 대상의 제한은 제출 때 확인한다.
+    // 호실 상태(거주 종료·정산 완료·합류 전 기록)는 보지 않는다. 표에는 붙일 대상이 없어서, 붙이는 행동이 RoomGate로 본다.
+    // 정산 완료·합류 전 기록에서도 가린 사본(ERASE_PHOTO의 redactedUpload)은 올려야 한다(06 PHO-5c·5d).
     for (var file : request.files()) {
       validateFile(file.originalBytes(), file.originalSha256());
       validateFile(file.thumbBytes(), file.thumbSha256());

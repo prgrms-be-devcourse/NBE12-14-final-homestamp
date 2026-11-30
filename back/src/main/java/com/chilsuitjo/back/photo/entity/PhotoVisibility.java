@@ -19,8 +19,8 @@ import lombok.NoArgsConstructor;
  * 사진 공개 상태({@code state.photo_visibility}, 05 2-8, C 테이블). 사진 하나에 한 행이고, 링크에서 숨김·잘못 올린 사진 표시·파일 지움을
  * 담는다. 사진 카드({@link Photo})는 고칠 수 없어서 바뀌는 칸을 여기에 둔다.
  *
- * <p>새 행은 숨기지 않고 표시·지움도 없는 상태로 시작한다. 링크 공개와 잘못 올림 표시는 {@code PhotoVisibilityStateStore}가 PHO-3·9
- * 행동을 남길 때 바꾼다.
+ * <p>새 행은 숨기지 않고 표시·지움도 없는 상태로 시작한다. 링크 공개·잘못 올림 표시·지움은 {@code PhotoVisibilityStateStore}가
+ * PHO-3·5·9 행동을 남길 때 바꾼다.
  *
  * <p>{@code released_at}만 예외다. 점검 확인 요청({@code REQUEST_INSPECTION_CONFIRM})이 그 점검의 사진을 한꺼번에 채우므로
  * 엔티티 메서드 없이 {@code PhotoTargetRepository.releaseByTargets}(네이티브 일괄 UPDATE)가 바꾼다. "한 번 채우면 바꾸지 않음"은
@@ -103,5 +103,27 @@ public class PhotoVisibility {
   public void changePresentation(PhotoPresentation next) {
     hiddenOnLink = next.hiddenOnLink();
     markedWrongAt = next.markedWrongAt();
+  }
+
+  /**
+   * 사진 파일을 지운 사실을 남긴다(불변식 16). 한 번만 채우고 되돌리지 않는다. 링크 숨김·잘못 올림 표시는 그대로 둔다. 지운 뒤 어떤 주소도 내주지 않는 것은 읽는
+   * 쪽({@code JpaPhotoService}·{@code PhotoViewService})이 이 칸으로 지킨다. 이미 지운 사진을 다시 지우려는 요청은 전이 규칙이
+   * {@code ALREADY_ERASED}로 먼저 막으므로, 여기까지 오면 부르는 쪽 버그다.
+   *
+   * @param at 행동 시각({@code ActionRequestContext.at()})
+   * @param reason 지운 이유. 올린 사람이 지우면 {@link EraseReason#PRIVACY}
+   */
+  public void erase(Instant at, EraseReason reason) {
+    if (at == null || reason == null) {
+      throw new IllegalArgumentException("지운 시각과 이유는 필수입니다");
+    }
+    if (erasedAt != null) {
+      throw new IllegalStateException("이미 지운 사진이에요: " + photoId);
+    }
+    if (at.isBefore(createdAt)) {
+      throw new IllegalArgumentException("붙이기 전에 지울 수는 없어요");
+    }
+    erasedAt = at;
+    eraseReason = reason;
   }
 }

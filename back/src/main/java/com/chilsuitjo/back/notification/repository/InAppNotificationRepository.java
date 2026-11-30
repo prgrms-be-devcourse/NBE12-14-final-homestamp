@@ -13,6 +13,33 @@ import org.springframework.data.repository.query.Param;
 /** 서비스 안 알림 저장소. 읽기는 모두 받는 회원으로 거르고, 만료된 줄은 보이지 않는다(삭제는 만료 정리 작업 몫). */
 public interface InAppNotificationRepository extends JpaRepository<InAppNotification, UUID> {
 
+  /**
+   * 하루 묶음 알림 한 줄(NOTI-7b). 같은 회원·같은 묶음 키가 있으면 새 줄 없이 개수를 +1 하고 다시 안 읽음으로 둔다(새 사실이라 배지에 다시 뜬다. 읽음은
+   * 확인이 아님, 03 K). 만든 시각·만료는 첫 줄 그대로다. 동시에 와도 {@code ux_in_app_group}(V1)이 한 줄로 모은다. 원인 업무의 트랜잭션
+   * 안에서만 부른다.
+   */
+  @Modifying
+  @Query(
+      value =
+          """
+          INSERT INTO state.in_app_notification AS n
+            (id, room_record_id, member_id, kind, topic, group_key, group_count,
+             expires_at, created_at, version)
+          VALUES (:id, :room, :memberId, :kind, :topic, :groupKey, 1, :expiresAt, :now, 0)
+          ON CONFLICT (member_id, group_key) WHERE group_key IS NOT NULL DO UPDATE
+            SET group_count = n.group_count + 1, read_at = NULL, version = n.version + 1
+          """,
+      nativeQuery = true)
+  void upsertDigest(
+      @Param("id") UUID id,
+      @Param("room") UUID roomRecordId,
+      @Param("memberId") UUID memberId,
+      @Param("kind") String kind,
+      @Param("topic") String topic,
+      @Param("groupKey") String groupKey,
+      @Param("now") Instant now,
+      @Param("expiresAt") Instant expiresAt);
+
   /** 회원의 만료 전 알림. 응답 필요가 먼저, 같은 종류 안에서는 새것부터(같으면 ID, 06 4-2 "응답 필요 먼저"). */
   @Query(
       """

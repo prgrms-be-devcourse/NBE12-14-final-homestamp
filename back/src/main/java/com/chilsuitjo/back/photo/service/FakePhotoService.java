@@ -94,7 +94,7 @@ public class FakePhotoService implements PhotoService {
               null,
               false,
               null,
-              null,
+              command.redactedFromPhotoId(),
               null,
               List.of());
       String originalSha256 = fakeSha256(ticket);

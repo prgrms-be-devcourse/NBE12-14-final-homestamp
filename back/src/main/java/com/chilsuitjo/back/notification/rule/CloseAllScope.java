@@ -19,8 +19,12 @@ import java.util.Set;
  *   <li>정산 완료({@code SETTLED}, 06 SET-5f): 그 호실의 열린 요청(기다림·미확인) 모두, 양방향. 종류는 전부여야 한다
  *   <li>초대 거절({@code INVITE_REJECTED}, #392): 초대한 측이 요청한 열린 요청(기다림·미확인), 모든 종류. <b>한 방향</b>이라
  *       {@code WaitService.closeRequestedBy}로만 닫는다({@link #oneWay}). 거절한 측이 요청한 것·이미 답한 요청은 그대로다
- *   <li>공유 중단 등 그 밖의 이유: #113에서 정하기 전이라 {@code UnsupportedOperationException}. 초대 거절을 방향 없는 {@code
- *       closeAll}로 넘기면 {@code IllegalArgumentException}이다
+ *   <li>공유 중단({@code SHARING_STOPPED}, CONS-3 A-6, #314·#370 Q4): 거주 종료 요청({@code END_REQUEST})을 뺀
+ *       모든 종류, 양방향(03 B·6-2 "기다리던 일반 확인 요청 닫힘(유효한 거주 종료 요청은 유지)"). 진행 상황 묻기는 열린 것(기다림·미확인) 모두, 나머지는
+ *       기다림만 닫는다. 미확인은 결과가 정해진 늦은 답이라 남기지만, 미확인 진행 상황 묻기는 그만둔 사람의 나만 보는 진행 상황·사진이 답으로 바꿔 상대가 볼 수 없는
+ *       답이 생기므로 함께 닫는다. 종류는 거주 종료 요청을 뺀 전부여야 한다
+ *   <li>그 밖의 이유: 정하기 전이라 {@code UnsupportedOperationException}. 초대 거절을 방향 없는 {@code closeAll}로 넘기면
+ *       {@code IllegalArgumentException}이다
  * </ul>
  *
  * <p>닫힌 요청은 다시 열리지 않는다. 거주 종료 뒤에도 정산 완료 전까지 기록 화면에서 늦게 답할 수 있지만(03 1-4 "72시간 뒤"), 그 답은 그 기록의 행동이고
@@ -37,6 +41,9 @@ public final class CloseAllScope {
           RequestKind.PROGRESS_CHECK, OPEN,
           RequestKind.SITUATION_CHECK, OPEN,
           RequestKind.CLOSE_CONFIRM, EnumSet.of(RequestStatus.WAITING));
+
+  private static final Set<RequestKind> SHARING_STOPPED_KINDS =
+      EnumSet.complementOf(EnumSet.of(RequestKind.END_REQUEST));
 
   private CloseAllScope() {}
 
@@ -81,6 +88,15 @@ public final class CloseAllScope {
         }
         yield ROOM_ENDED;
       }
+      case SHARING_STOPPED -> {
+        if (!kinds.equals(SHARING_STOPPED_KINDS)) {
+          throw new IllegalArgumentException("공유 중단은 거주 종료 요청을 뺀 모든 종류를 함께 닫아요: " + kinds);
+        }
+        Map<RequestKind, Set<RequestStatus>> scope = new EnumMap<>(RequestKind.class);
+        kinds.forEach(kind -> scope.put(kind, EnumSet.of(RequestStatus.WAITING)));
+        scope.put(RequestKind.PROGRESS_CHECK, OPEN);
+        yield scope;
+      }
       default ->
           throw new UnsupportedOperationException(
               "closeAll " + reason + "은 #113에서 닫는 범위를 정한 뒤 구현해요");
@@ -90,6 +106,11 @@ public final class CloseAllScope {
   /** 요청한 측 하나만 닫는 이유인가. 이 이유는 방향 없는 {@code closeAll}로 닫지 않는다(양방향으로 닫히는 것을 막음). */
   public static boolean oneWay(ClosedReason reason) {
     return reason == ClosedReason.INVITE_REJECTED;
+  }
+
+  /** 공유 그만두기 저장이 넘길 종류(거주 종료 요청을 뺀 전부). */
+  public static Set<RequestKind> sharingStoppedKinds() {
+    return EnumSet.copyOf(SHARING_STOPPED_KINDS);
   }
 
   /** 거주 종료 저장이 넘길 종류(넷 모두). */
