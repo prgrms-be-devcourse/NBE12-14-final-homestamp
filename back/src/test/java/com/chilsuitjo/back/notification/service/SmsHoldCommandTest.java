@@ -109,6 +109,8 @@ class SmsHoldCommandTest {
               SmsHoldCommand.STATUS, "--spring.datasource.url=jdbc:postgresql://x/other"
             },
             new String[] {SmsHoldCommand.START, "--spring.config.location=/tmp/x.yml"},
+            // 다른 일회성 명령과 섞어도(#652 --print-phone-hmac) 어느 쪽 명령도 돌지 않는다
+            new String[] {SmsHoldCommand.STATUS, "--print-phone-hmac"},
             new String[] {})) {
       assertThat(
               SmsHoldCommand.run(
