@@ -357,25 +357,40 @@ class OutboxWorkerTest {
   }
 
   @Test
-  void 설정_오류가_3일_이어지면_실패가_아니라_보내기_전_취소로_끝낸다() {
-    // 최종 실패는 문자가 가지 않음·다시 보내기·혼자 진행의 근거다(03 1-1 ⑤). 받는 사람 탓이 아니라 열지 않고, 발송 요청됨에 남겨 "곧 보낼게요"가
-    // 계속 보이지도 않게 한다
+  void 설정_오류는_3일이_지나도_포기하지_않고_고친_뒤_한_번_닿지_못해도_바로_실패하지_않는다() {
+    // #623 (가): 포기하면 첫 통지 없는 기다림이 남아 되살릴 길이 없다. 설정이 틀린 기간은 업체 장애 기한을 쓰지 않는다
     gateway.respondWith(SmsSendResult.Outcome.HELD);
     UUID noticeId = enqueue();
     jdbc.update(
         "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
         "sms:" + noticeId);
+    jdbc.update(
+        "UPDATE notice SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days',"
+            + " scheduled_for = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE id = ?",
+        noticeId);
 
     worker.runOnce();
 
-    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
-    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
     assertThat(
             jdbc.queryForObject(
-                "SELECT cancelled_at IS NOT NULL AND failed_at IS NULL FROM notice WHERE id = ?",
+                "SELECT next_attempt_at > CURRENT_TIMESTAMP + INTERVAL '14 minutes' FROM outbox"
+                    + " WHERE dedupe_key = ?",
                 Boolean.class,
-                noticeId))
+                "sms:" + noticeId))
+        .as("마지막 간격(15분)으로 다시 시도")
         .isTrue();
+
+    // 설정을 고친 뒤 업체가 한 번 닿지 못해도(RETRY) 3일이 지난 줄이라고 바로 최종 실패가 되지 않는다
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
   }
 
   @Test

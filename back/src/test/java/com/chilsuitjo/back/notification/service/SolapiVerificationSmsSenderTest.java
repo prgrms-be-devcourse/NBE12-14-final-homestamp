@@ -66,11 +66,11 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
-  void 공식_문서의_403_인증_오류는_접수되지_않아_FAILED이고_보낸_것으로_세지_않는다() {
+  void 공식_문서의_403_인증_오류는_접수되지_않아_NOT_SENT이고_전체_한도도_되돌린다() {
     solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
 
     assertThat(sender(Duration.ofSeconds(2)).send(PHONE, CODE))
-        .isEqualTo(VerificationSendResult.FAILED);
+        .isEqualTo(VerificationSendResult.NOT_SENT);
   }
 
   @Test

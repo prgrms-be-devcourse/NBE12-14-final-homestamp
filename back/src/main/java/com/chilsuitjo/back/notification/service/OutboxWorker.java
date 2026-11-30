@@ -266,7 +266,9 @@ public class OutboxWorker {
       return;
     }
     SmsSendResult result = send(notice.get(), phone.get(), address, memberLink);
-    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
+    // HELD도 업체가 인증·권한 단계에서 받지 않아 접수되지 않았다: 다시 시도마다 세면 설정을 고칠 때까지 번호·계정·전체 한도가 바닥난다(#623 A 답)
+    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT
+        || result.outcome() == SmsSendResult.Outcome.HELD) {
       giveBack(outboxId, taken);
     }
     finish(outboxId, notice.get().getId(), result);
@@ -451,10 +453,19 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         }
-        case RETRY, NOT_SENT, HELD -> {
-          if (result.outcome() == SmsSendResult.Outcome.HELD) {
-            heldThisRun = true;
+        case HELD -> {
+          // 운영 설정 오류(#623 (가)): 포기하지 않고 마지막 간격으로 계속 다시 시도한다. 설정을 고치면 알아서 나가고, 요청이 닫히면 기존 취소 규칙이
+          // 끝낸다. 포기 기준을 이번 시각으로 옮겨(deferTo) 설정이 틀렸던 기간이 업체 장애 기한을 쓰지 않게 한다. 통지는 발송 요청됨 그대로("곧
+          // 보낼게요")
+          heldThisRun = true;
+          Notice target =
+              notice != null ? notice : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
+          if (target != null) {
+            target.deferTo(now);
           }
+          row.retryAt(now.plus(retryDelays.getLast()));
+        }
+        case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
           if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
             if (noticeId == null) {
@@ -466,16 +477,6 @@ public class OutboxWorker {
                 row.markDone();
                 return;
               }
-            }
-            if (result.outcome() == SmsSendResult.Outcome.HELD) {
-              // 업체가 우리 설정(키·권한·IP) 때문에 요청을 받지 않아 접수되지 않았다. 받는 사람의 실패가 아니라 최종 실패(문자가 가지 않음·다시
-              // 보내기·혼자 진행)로 두지 않고, 발송 요청됨으로 남겨 "곧 보낼게요"가 계속 보이지도 않게 보내기 전 취소로 끝낸다(문자 줄과 통지 함께)
-              row.markCancelledBeforeSend();
-              if (notice != null) {
-                notice.markCancelled(now);
-              }
-              log.error("솔라피 설정 오류가 이어져 문자를 보내기 전 취소로 끝냄(설정 확인): outbox={}", outboxId);
-              return;
             }
             row.markFailed();
             // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
