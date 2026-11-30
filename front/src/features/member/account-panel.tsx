@@ -17,6 +17,7 @@ import {
 } from "@/api/auth"
 import { maskPhone } from "@/lib/phone"
 import { ACKNOWLEDGEMENT_LABELS } from "@/features/member/terms-text"
+import { passwordCheckLimitedMessage } from "@/features/member/password-check-text"
 import { WithdrawSection } from "@/features/member/withdraw-section"
 
 const KINDS = Object.keys(ACKNOWLEDGEMENT_LABELS) as AcknowledgementKind[]
@@ -38,12 +39,14 @@ export const TERMS_FIRST_MESSAGE =
 export const ACCOUNT_CONFLICT_MESSAGE =
   "그사이 다른 곳에서 계정 정보가 바뀌었어요. 다시 해 주세요."
 
+// RATE_LIMITED는 비밀번호 바꾸기의 지금 비밀번호 확인 한도에서만 와요(#269)
 const accountError = (e: unknown) =>
-  e instanceof ApiError && e.code === "TERMS_UPDATE_REQUIRED"
+  passwordCheckLimitedMessage(e) ??
+  (e instanceof ApiError && e.code === "TERMS_UPDATE_REQUIRED"
     ? TERMS_FIRST_MESSAGE
     : e instanceof ApiError && e.code === "VERSION_CONFLICT"
       ? ACCOUNT_CONFLICT_MESSAGE
-      : errorMessage(e)
+      : errorMessage(e))
 
 type Editing = "name" | "password" | null
 type Busy = "logout" | "name" | "sms" | "password"
