@@ -108,8 +108,9 @@ public class RoomEndActions {
   }
 
   /**
-   * 집주인 측이 혼자 남긴 거주 종료의 이유({@code MOVE_OUT} payload {@code solo_reason}). 세입자 측 [이사했어요]·"맞아요"로 끝났거나
-   * 아직 거주 중이면 null. 거주 종료를 되돌리는 전이가 없어 호실의 {@code MOVE_OUT}은 많아야 하나다({@code RoomTransitions}).
+   * 집주인 측이 혼자 남긴 거주 종료의 이유({@code MOVE_OUT} payload {@code solo_reason}). 거주 종료 요청이 미확인이 되어 서버가
+   * 적용했으면 {@code UNCONFIRMED}(딸린 서버 {@code MOVE_OUT}, #370 A-10). 세입자 측 [이사했어요]·"맞아요"로 끝났거나 아직 거주
+   * 중이면 null. 거주 종료를 되돌리는 전이가 없어 호실의 {@code MOVE_OUT}은 많아야 하나다({@code RoomTransitions}).
    */
   public static String endSoloReason(List<ActionEntry> roomActions) {
     return roomActions.stream()
