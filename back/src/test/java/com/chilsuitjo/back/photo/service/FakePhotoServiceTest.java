@@ -230,7 +230,7 @@ class FakePhotoServiceTest {
 
     assertThat(service.cards(tenant, List.of(repairCase)).get(repairCase)).containsExactly(card);
     assertThat(service.linkPhotos(tenant.roomRecordId(), List.of(repairCase)).get(repairCase))
-        .containsExactly(new LinkPhoto(card.id(), repairCase, 0, null, null, null, erased));
+        .containsExactly(new LinkPhoto(card.id(), repairCase, 0, null, null, null, erased, null));
   }
 
   @Test

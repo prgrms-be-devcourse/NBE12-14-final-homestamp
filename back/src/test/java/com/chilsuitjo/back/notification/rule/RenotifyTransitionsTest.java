@@ -19,7 +19,7 @@ class RenotifyTransitionsTest {
   @Test
   void 재통지_행동은_잠근_뒤_정한_재통지를_바꾸지_않고_그대로_넘긴다() {
     RenotifyPlan plan =
-        new RenotifyPlan(
+        RenotifyPlan.invited(
             UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
 
     assertThat(RenotifyTransitions.INSTANCE.apply(plan, renotify())).isSameAs(plan);

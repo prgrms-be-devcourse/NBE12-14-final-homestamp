@@ -19,6 +19,13 @@ export type RepairAction =
   | "corrections" // 고치기
   | "recur" // 같은 곳 재발 · 새 수리 건
 
+// 사진 하나(06 4-5 PhotoCard.availableActions, POST /api/photos/{id}/…). 올린 사람에게만 와요
+export type PhotoAction =
+  | "hide-on-link" // 링크에서 숨김(PHO-3)
+  | "show-on-link" // 링크에 다시 공개
+  | "mark-wrong" // 잘못 올린 사진 표시(PHO-9)
+  | "unmark-wrong" // 잘못 올린 사진 표시 떼기
+
 // 지불 하나(수리 건 상세 응답 안의 지불마다, POST /api/payments/{id}/respond · /supplement, POST /api/corrections)
 export type PaymentAction =
   | "respond" // 금액 응답(맞아요 / 아니에요 · 더 필요해요)
@@ -32,6 +39,7 @@ export type InspectionAction =
   | "request-confirm" // 확인 요청
   | "confirm-all" // 남은 항목 모두 맞아요(하자 기록 없음 확인 포함)
   | "finish-alone" // 상대 없이 혼자 마치기(06 4장 API 표에는 아직 없음)
+  | "lock-alone" // 확인 요청 중 상대 사정으로 혼자 잠그기(POST /api/inspections/{id}/lock-alone, INSP-1g)
 
 // 점검 항목 하나(POST /api/inspection-items/{id}/respond · /supplement, POST /api/corrections)
 export type InspectionItemAction =

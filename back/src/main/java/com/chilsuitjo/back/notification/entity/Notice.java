@@ -166,6 +166,16 @@ public class Notice {
   }
 
   /**
+   * 밤 보류나 하루 한도로 보낼 시각을 미뤘다(05 {@code scheduled_for}). 보내기 전({@code REQUESTED})에만 적는다. 상태는 그대로라
+   * 실패·무응답이 아니다.
+   */
+  public void deferTo(Instant at) {
+    if (status == NoticeStatus.REQUESTED) {
+      this.scheduledFor = Objects.requireNonNull(at, "at");
+    }
+  }
+
+  /**
    * 보내기 전에 취소했다(#100 U2, 번호를 고쳐 다시 초대). 다른 전이처럼 발송 요청됨({@code REQUESTED})에서만 바뀌고, 그 밖이면 그대로 둔다.
    * 바뀌었는지를 돌려준다.
    *
@@ -284,6 +294,23 @@ public class Notice {
     deliveryPollToken = null;
     deliveryPollStartedAt = null;
     deliveryPollProtectedUntil = null;
+    return true;
+  }
+
+  /**
+   * 회원이 서비스 안 알림을 열었다(06 NOTI-3c, 05 {@code notice} "알림 확인"). 서비스 안 알림 통지({@code IN_APP})의 {@code
+   * REQUESTED}만 {@code VIEWED}가 되고 바뀌었는지를 돌려준다. {@code delivered_at}은 적지 않는다(업체가 확인한 문자 전달만 담는다).
+   * 문자 통지는 이것으로 바꾸지 않는다(문자 링크를 연 증거가 아님).
+   *
+   * @param at 서버가 읽음 요청을 받은 시각(알림의 {@code read_at}과 같음)
+   */
+  public boolean markInAppViewed(Instant at) {
+    Objects.requireNonNull(at, "at");
+    if (channel != NoticeChannel.IN_APP || status != NoticeStatus.REQUESTED) {
+      return false;
+    }
+    this.status = NoticeStatus.VIEWED;
+    this.viewedAt = at;
     return true;
   }
 

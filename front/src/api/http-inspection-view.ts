@@ -75,6 +75,7 @@ const INSPECTION_ACTIONS: readonly InspectionAction[] = [
   "items",
   "request-confirm",
   "confirm-all",
+  "lock-alone",
 ]
 const ITEM_ACTIONS: readonly InspectionItemAction[] = ["respond", "supplement"]
 const only = <A extends string>(list: readonly A[], names: readonly string[]) =>

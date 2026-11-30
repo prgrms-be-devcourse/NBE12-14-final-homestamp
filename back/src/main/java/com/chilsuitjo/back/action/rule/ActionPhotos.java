@@ -24,6 +24,14 @@ public final class ActionPhotos {
 
   private ActionPhotos() {}
 
+  /** 사진의 링크 공개 또는 잘못 올림 표시를 바꾸는 행동(PHO-3·9). */
+  public static boolean changesPresentation(ActionType type) {
+    return switch (type) {
+      case HIDE_PHOTO, SHOW_PHOTO, MARK_PHOTO_WRONG, UNMARK_PHOTO_WRONG -> true;
+      default -> false;
+    };
+  }
+
   /**
    * 지운 사진의 흔적(불변식 16).
    *
