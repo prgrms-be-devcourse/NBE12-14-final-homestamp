@@ -95,6 +95,23 @@ public class InspectionStateStore {
   }
 
   /**
+   * 퇴거 점검 마침(06 4-7 {@code finish}, INSP-3)의 저장 방법. 점검 행은 바꾸지 않는다(점검은 거주 종료와 따로 잠김, 03 H). 행동 기록
+   * {@code FINISH_INSPECTION}만 남고, 거주 종료·거주 종료 요청은 같은 요청의 다음 단계가 남긴다.
+   */
+  public StateStore<InspectionState> finishing() {
+    return new Finishing();
+  }
+
+  /**
+   * 거주 종료 뒤인지({@code roomEnded})를 담은 이 점검 행의 지금 상태. 상세 조회의 [점검 마침] 버튼과 실제 점검 마침이 같은 값을 쓴다(06 4-0
+   * "서버의 같은 함수"). 거주 종료는 호실 단계라 어느 측으로 읽어도 같다.
+   */
+  public InspectionState currentForFinish(Inspection row) {
+    RoomPhase phase = parties.read(row.getRoomRecordId(), row.getAuthorSide()).phase();
+    return current(row).withRoomEnded(phase != RoomPhase.LIVING);
+  }
+
+  /**
    * 이 측이 지금 이 점검을 혼자 잠글 수 있으면 그 이유(03 H "잠기는 조건", #392). 판단은 이렇다.
    *
    * <ol>
@@ -315,6 +332,20 @@ public class InspectionStateStore {
             new OpenRequestCommand(
                 command.roomRecordId(), RequestKind.INSPECTION_CONFIRM, target, author));
       }
+      return SavedState.unchanged();
+    }
+  }
+
+  private final class Finishing implements StateStore<InspectionState> {
+
+    @Override
+    public InspectionState load(ActionCommand command) {
+      return currentForFinish(row(command));
+    }
+
+    /** 점검 행은 그대로다. 이 행동은 판을 보지 않아 내용 지문이 없다(안내서 3-3). */
+    @Override
+    public SavedState save(ActionCommand command, InspectionState next) {
       return SavedState.unchanged();
     }
   }
