@@ -138,6 +138,10 @@ if [[ \$1 == stop ]]; then for a in "\$@"; do after "$W/flags/stop-fail-\$a" && 
 if [[ \$1 == container && \$2 == inspect && "\$*" == *'{{.State.Running}}'* ]]; then
   for a in "\$@"; do after "$W/flags/inspect-fail-\$a" && { echo "mock: inspect 실패" >&2; exit 1; }; done
 fi
+# always-: 점검 기록과 상관없이 늘 실패
+if [[ \$1 == container && \$2 == inspect && "\$*" == *'{{.State.Running}}'* ]]; then
+  for a in "\$@"; do [[ -e "$W/flags/inspect-fail-always-\$a" ]] && { echo "mock: inspect 실패" >&2; exit 1; }; done
+fi
 exec /usr/local/bin/docker "\$@"
 EOF
 chmod 0755 "$W/shim/docker"
@@ -486,6 +490,11 @@ rm -f "$W/flags/inspect-fail-$T-app-green"
 if grep -q "멈춘 것을 확인하지 못한 앱이 있습니다: $T-app-green\." "$(lastout)"; then ok "출력: 확인하지 못한 이전 판 이름"; else bad "출력: 이전 판 이름 ($(tail -3 "$(lastout)"))"; fi
 expect "inspect 실패 뒤: 점검 그대로, 새 blue는 멈춤 확인, green 같은 컨테이너" "$(active) $(state blue) $(state green) $(docker container inspect -f '{{.Id}}' $T-app-green)" "127.0.0.1:18089 exited exited $green_id"
 expect "깃발이 없으면 같은 실패가 18(앞 두 17은 덮개 때문)" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 18
+
+touch "$W/flags/inspect-fail-always-$T-app-green"
+expect "점검 중 배포: 이전 판 앱이 멈춘 것을 확인하지 못하면 4(시작 전)" "$(ROLLBACK=unsafe deploy "$IMG_v3")" 4
+rm -f "$W/flags/inspect-fail-always-$T-app-green"
+expect "4 뒤: 점검 그대로, 새 blue 만들지 않음(멈춘 채)" "$(active) $(state blue) $(cimage blue)" "127.0.0.1:18089 exited $IMG_api404"
 
 echo "== 17c. 점검에서 고친 이미지 → 정상으로(점검 기록 지움, 이전 판 앱은 멈춘 채 남김)"
 # 점검으로 바꾼 뒤 앱을 멈추기 전에 끊긴 배포 흉내: 이전 판 green이 트래픽 없이 돈다

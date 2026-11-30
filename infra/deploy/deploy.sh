@@ -166,6 +166,16 @@ read_active() {
 c_field() { docker container inspect -f "$2" "$1" 2>/dev/null || true; }
 c_exists() { docker container inspect "$1" >/dev/null 2>&1; }
 c_running() { [[ "$(c_field "$1" '{{.State.Running}}')" == true ]]; }
+# 멈추고 멈춘 것을 확인한다. 컨테이너가 없으면 멈춘 것, 목록·inspect가 실패하거나 Running이 false가 아니면 1
+stop_confirmed() {
+  local n="$1" ids running
+  ids="$(docker container ls -a -q --filter "name=^/${n}\$" 2>/dev/null)" || return 1
+  [[ -n $ids ]] || return 0
+  docker stop -t "$STOP_TIMEOUT" "$n" >/dev/null 2>&1 || true
+  running="$(docker container inspect -f '{{.State.Running}}' "$n" 2>/dev/null)" || return 1
+  [[ $running == false ]]
+}
+
 
 if [[ $mode == status ]]; then
   [[ -z $image ]] || die $EXIT_USAGE "--status에는 이미지를 주지 않습니다"
@@ -306,11 +316,11 @@ if [[ $active == maintenance ]]; then
   target=${BASH_REMATCH[2]}
   log "API 점검 중입니다(이전 판 슬롯=$old_slot). 실패했던 슬롯($target)에 새 앱을 띄우고 이전 판 앱은 되돌리지 않습니다"
   # 점검에서는 이전 판 앱이 트래픽을 받지 않는다. 돌고 있으면(점검으로 바꾼 뒤 멈추기 전에 끊긴 배포, 손으로 띄움) 예약 작업만 도니 멈춘다.
-  # 점검에서 나온 성공은 9단계에서 이 앱을 멈추지 않으므로(upstream이 점검 주소라 이전 앱으로 보지 않음) 여기서 멈춘다
-  if [[ $old_slot != none ]] && c_running "$(slot_name "$old_slot")"; then
-    log "점검 중인데 이전 판 앱($(slot_name "$old_slot"))이 돌고 있어 멈춥니다"
-    docker stop -t "$STOP_TIMEOUT" "$(slot_name "$old_slot")" >/dev/null ||
-      die $EXIT_STATE "점검 중 돌고 있는 이전 판 앱을 멈추지 못했습니다. 아무것도 바꾸지 않았습니다. 손으로 멈춘 뒤 다시 배포하세요(런북 \"API 점검\")"
+  # 멈춘 것을 확인하지 못하면 아무것도 바꾸지 않고 4. 9단계에서 점검을 끝낼 때 한 번 더 확인한다
+  if [[ $old_slot != none ]]; then
+    if c_running "$(slot_name "$old_slot")"; then log "점검 중인데 이전 판 앱($(slot_name "$old_slot"))이 돌고 있어 멈춥니다"; fi
+    stop_confirmed "$(slot_name "$old_slot")" ||
+      die $EXIT_STATE "점검 중 이전 판 앱($(slot_name "$old_slot"))이 멈춘 것을 확인하지 못했습니다. 아무것도 바꾸지 않았습니다. 손으로 멈추고 확인한 뒤 다시 배포하세요(런북 \"API 점검\")"
   fi
 else
   # upstream이 기준이다: 점검 주소가 아니면 남은 점검 기록은 끝난 것이다(점검 전환이 실패해 17로 끝난 경우 등)
@@ -503,16 +513,6 @@ fi
 # API 점검으로 바꾼다(이전 판이 되돌리기 대상이 아님). 실패한 새 앱과 이전 판 앱을 모두 멈춘다(지우지 않음):
 # 새 앱은 확인에 실패했고, 이전 판 앱의 예약 작업은 새 판이 쓴 값을 읽지 못해 거듭 실패하거나 잘못 판단할 수 있다.
 # 멈춘 동안 아웃박스·기다림 줄은 대기로 남는다. 멈춘 컨테이너는 unless-stopped라 재부팅해도 뜨지 않는다
-# 멈추고 멈춘 것을 확인한다. 컨테이너가 없으면 멈춘 것, 목록·inspect가 실패하거나 Running이 false가 아니면 1
-stop_confirmed() {
-  local n="$1" ids running
-  ids="$(docker container ls -a -q --filter "name=^/${n}\$" 2>/dev/null)" || return 1
-  [[ -n $ids ]] || return 0
-  docker stop -t "$STOP_TIMEOUT" "$n" >/dev/null 2>&1 || true
-  running="$(docker container inspect -f '{{.State.Running}}' "$n" 2>/dev/null)" || return 1
-  [[ $running == false ]]
-}
-
 enter_maintenance() {
   local rc=0
   step=maintenance
@@ -563,7 +563,11 @@ log "전환 확인: $target"
 step=finish
 if [[ $in_maintenance == true ]]; then
   rm -f "$maint_file"
-  log "API 점검을 끝냈습니다(이전 판 슬롯 $old_slot의 멈춘 앱은 그대로 남김)"
+  # 점검에서는 upstream이 점검 주소라 아래 "이전 앱 멈추기"가 이전 판 앱을 보지 않는다. 시작할 때 멈췄어도 그 사이 누가 띄웠을 수 있어 다시 확인한다
+  if [[ $old_slot != none ]] && ! stop_confirmed "$(slot_name "$old_slot")"; then
+    die $EXIT_ROLLBACK "새 판($target)으로 바꿔 점검을 끝냈지만 이전 판 앱($(slot_name "$old_slot"))이 멈춘 것을 확인하지 못했습니다. 예약 작업이 함께 돌 수 있으니 손으로 멈추고 확인하세요(런북 \"API 점검\")"
+  fi
+  log "API 점검을 끝냈습니다(이전 판 슬롯 $old_slot의 앱은 멈춘 채 남김)"
 fi
 if [[ $active == blue || $active == green ]] && c_exists "$(slot_name "$active")"; then
   docker stop -t "$STOP_TIMEOUT" "$(slot_name "$active")" >/dev/null || log "경고: 이전 앱을 멈추지 못했습니다"
