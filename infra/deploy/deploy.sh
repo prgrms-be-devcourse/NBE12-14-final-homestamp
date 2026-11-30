@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # HomeStamp 블루/그린 배포 실행기(앱 EC2). CD가 SSM 문서로 부른다(04 9-2, 런북 docs/runbooks/배포-블루그린.md).
 #
-#   deploy.sh [--config 파일] <IMAGE_REPOSITORY>@sha256:<64자>   배포
-#   deploy.sh [--config 파일] --status                           지금 상태 보기
+#   deploy.sh [--config 파일] --previous-rollback safe|unsafe <IMAGE_REPOSITORY>@sha256:<64자>   배포
+#   deploy.sh [--config 파일] --status                                                         지금 상태 보기
+#
+# --previous-rollback(기본값 없음, 빠지면 아무것도 바꾸기 전에 2): 지금 판(이전 판)이 이번 배포로 DB에 생길 수 있는 값을 모두 읽어
+#   되돌려도 되는지. 근거는 04 8장 "저장하는 enum 값 추가"와 배포 대장이다. unsafe면 전환 뒤 확인이 실패해도 이전 판으로 되돌리지 않고
+#   API 점검(503)으로 둔다(18). 점검 중에 하는 배포는 값과 상관없이 실패하면 다시 점검이다
 #
 # 순서: 잠금 → 활성 슬롯 → 이미지 받기 → --migrate → --apply-grants → 비활성 슬롯에 새 앱 → 헬스 체크
-#       → nginx 전환 → 전환 뒤 확인(실패하면 이전 슬롯으로 되돌림) → 이전 앱 멈춤 → 기록 → 잠금 해제
+#       → nginx 전환 → 전환 뒤 확인(실패하면 safe는 이전 슬롯으로 되돌림, unsafe·점검 중은 API 점검) → 이전 앱 멈춤 → 기록 → 잠금 해제
 #
 # - 활성 슬롯은 nginx upstream 파일이 가리키는 주소로만 판단한다(트래픽이 실제로 가는 곳)
 # - DB 변경(Migration·GRANT)은 어떤 실패에서도 되돌리지 않는다. 스키마는 이전 앱과도 맞게 쓴다(04 8장)
@@ -15,14 +19,15 @@
 #
 # 종료 코드: 0 성공·이미 배포됨 | 2 인자·설정 | 3 다른 배포 중 | 4 활성 슬롯을 알 수 없음 | 5 이전 Migration 컨테이너가 아직 실행 중
 #            10 이미지 | 11 --migrate(비밀 폴더 검사·실패·시간 초과) | 12 --apply-grants(실패·시간 초과) | 13 새 앱 시작 | 14 헬스 체크 | 15 nginx 전환(이전 앱 유지)
-#            16 전환 뒤 확인 실패(되돌림 시도) | 17 되돌리기 실패(두 앱 모두 남김, 손으로 복구) | 129·130·143 신호로 중단
+#            16 전환 뒤 확인 실패(safe: 되돌림) | 17 되돌리기·점검 전환 실패(두 앱 모두 남김, 손으로 복구)
+#            18 전환 뒤 확인 실패, 이전 판은 되돌리기 대상이 아님 → API 점검(503, 두 앱 멈춤, 고친 이미지로 다시 배포) | 129·130·143 신호로 중단
 set -euo pipefail
 set +x
 umask 027
 
 readonly EXIT_USAGE=2 EXIT_BUSY=3 EXIT_STATE=4 EXIT_LEFTOVER=5
 readonly EXIT_IMAGE=10 EXIT_MIGRATE=11 EXIT_GRANTS=12 EXIT_START=13 EXIT_HEALTH=14
-readonly EXIT_SWITCH=15 EXIT_VERIFY=16 EXIT_ROLLBACK=17
+readonly EXIT_SWITCH=15 EXIT_VERIFY=16 EXIT_ROLLBACK=17 EXIT_MAINTENANCE=18
 
 log() { printf '%s deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() {
@@ -36,6 +41,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 config="$here/deploy.env"
 mode=deploy
 image=""
+previous_rollback=""
 while (($#)); do
   case "$1" in
     --config)
@@ -46,6 +52,11 @@ while (($#)); do
     --status)
       mode=status
       shift
+      ;;
+    --previous-rollback)
+      (($# >= 2)) || die $EXIT_USAGE "--previous-rollback 뒤에 safe 또는 unsafe가 없습니다"
+      previous_rollback=$2
+      shift 2
       ;;
     -*) die $EXIT_USAGE "모르는 옵션입니다" ;;
     *)
@@ -59,9 +70,11 @@ done
 # ---- 설정: KEY=value 줄만 읽는다(source 하지 않음). 비밀값은 넣지 않는 파일이다
 KEYS="IMAGE_REPOSITORY BLUE_PORT GREEN_PORT NAME_PREFIX MIGRATION_UID MIGRATION_SECRETS_DIR UPSTREAM_FILE SWITCH_CMD
 POST_SWITCH_URL POST_SWITCH_RESOLVE POST_SWITCH_EXPECT STATE_DIR LOCK_FILE HEALTH_TIMEOUT APP_MEMORY STOP_TIMEOUT
-MIGRATE_TIMEOUT GRANTS_TIMEOUT VERIFY_TIMEOUT"
+MIGRATE_TIMEOUT GRANTS_TIMEOUT VERIFY_TIMEOUT MAINTENANCE_PORT"
 BLUE_PORT=8081
 GREEN_PORT=8082
+# API 점검 주소의 포트: 아무 앱도 듣지 않는 127.0.0.1 포트. nginx가 연결하지 못해 /api/ 전체에 503 Problem Details를 준다(@api_unavailable)
+MAINTENANCE_PORT=8089
 NAME_PREFIX=homestamp-app
 MIGRATION_SECRETS_DIR=/etc/homestamp/migration
 UPSTREAM_FILE=/opt/homestamp/nginx/run/upstream/upstream.conf
@@ -99,6 +112,9 @@ check IMAGE_REPOSITORY "$IMAGE_REPOSITORY" '^[a-z0-9]([a-z0-9._:-]*[a-z0-9])?(/[
 check BLUE_PORT "$BLUE_PORT" '^[1-9][0-9]{3,4}$'
 check GREEN_PORT "$GREEN_PORT" '^[1-9][0-9]{3,4}$'
 ((BLUE_PORT != GREEN_PORT && BLUE_PORT <= 65535 && GREEN_PORT <= 65535)) || die $EXIT_USAGE "BLUE_PORT·GREEN_PORT가 잘못됐습니다"
+check MAINTENANCE_PORT "$MAINTENANCE_PORT" '^[1-9][0-9]{3,4}$'
+((MAINTENANCE_PORT != BLUE_PORT && MAINTENANCE_PORT != GREEN_PORT && MAINTENANCE_PORT <= 65535)) ||
+  die $EXIT_USAGE "MAINTENANCE_PORT는 BLUE_PORT·GREEN_PORT와 다른 포트여야 합니다"
 check NAME_PREFIX "$NAME_PREFIX" '^[a-z][a-z0-9-]{0,40}$'
 check MIGRATION_UID "$MIGRATION_UID" '^[1-9][0-9]*:[1-9][0-9]*$'
 for key in MIGRATION_SECRETS_DIR UPSTREAM_FILE SWITCH_CMD STATE_DIR LOCK_FILE; do
@@ -131,7 +147,7 @@ slot_port() { if [[ $1 == blue ]]; then echo "$BLUE_PORT"; else echo "$GREEN_POR
 slot_name() { echo "$NAME_PREFIX-$1"; }
 other_slot() { if [[ $1 == blue ]]; then echo green; else echo blue; fi; }
 
-# upstream 파일의 server 주소 하나 → blue/green/none. 그 밖이면 unknown
+# upstream 파일의 server 주소 하나 → blue/green/maintenance(API 점검)/none. 그 밖이면 unknown
 read_active() {
   [[ -e $UPSTREAM_FILE ]] || {
     echo none
@@ -142,6 +158,7 @@ read_active() {
   case "$servers" in
     "127.0.0.1:$BLUE_PORT") echo blue ;;
     "127.0.0.1:$GREEN_PORT") echo green ;;
+    "127.0.0.1:$MAINTENANCE_PORT") echo maintenance ;;
     *) echo unknown ;;
   esac
 }
@@ -149,6 +166,16 @@ read_active() {
 c_field() { docker container inspect -f "$2" "$1" 2>/dev/null || true; }
 c_exists() { docker container inspect "$1" >/dev/null 2>&1; }
 c_running() { [[ "$(c_field "$1" '{{.State.Running}}')" == true ]]; }
+# 멈추고 멈춘 것을 확인한다. 컨테이너가 없으면 멈춘 것, 목록·inspect가 실패하거나 Running이 false가 아니면 1
+stop_confirmed() {
+  local n="$1" ids running
+  ids="$(docker container ls -a -q --filter "name=^/${n}\$" 2>/dev/null)" || return 1
+  [[ -n $ids ]] || return 0
+  docker stop -t "$STOP_TIMEOUT" "$n" >/dev/null 2>&1 || true
+  running="$(docker container inspect -f '{{.State.Running}}' "$n" 2>/dev/null)" || return 1
+  [[ $running == false ]]
+}
+
 
 if [[ $mode == status ]]; then
   [[ -z $image ]] || die $EXIT_USAGE "--status에는 이미지를 주지 않습니다"
@@ -163,12 +190,16 @@ if [[ $mode == status ]]; then
   done
   if [[ -f $STATE_DIR/last.json ]]; then echo "last: $(cat "$STATE_DIR/last.json")"; fi
   if [[ -f $STATE_DIR/in-progress.json ]]; then echo "in-progress(끝나지 않은 배포): $(cat "$STATE_DIR/in-progress.json")"; fi
+  if [[ -f $STATE_DIR/maintenance.json ]]; then echo "maintenance(API 점검 기록): $(cat "$STATE_DIR/maintenance.json")"; fi
   exit 0
 fi
 
 [[ -n $image ]] || die $EXIT_USAGE "배포할 이미지가 없습니다"
 [[ $image == "$IMAGE_REPOSITORY@sha256:"* && ${image#"$IMAGE_REPOSITORY@sha256:"} =~ ^[0-9a-f]{64}$ ]] ||
   die $EXIT_USAGE "이미지는 $IMAGE_REPOSITORY@sha256:<64자>만 받습니다(태그만으로는 배포하지 않음)"
+# 이전 판을 되돌려도 되는지는 배포마다 사람이 정해 넘긴다. 모르게 되돌리지 않도록 기본값을 두지 않는다
+[[ $previous_rollback == safe || $previous_rollback == unsafe ]] ||
+  die $EXIT_USAGE "--previous-rollback safe|unsafe가 필요합니다(04 8장, 런북 \"이전 판 되돌리기 판단\")"
 
 # ---- 잠금: 배포 전체를 직렬화한다. 기다리지 않고 거절한다(CD가 다시 실행). 프로세스가 끝나면 커널이 풀어 준다
 mkdir -p "$(dirname "$LOCK_FILE")"
@@ -186,7 +217,9 @@ result=failed
 prev_slot=none
 prev_running=false
 rolled_back=false
+maintenance=false
 interrupted=0
+maint_file="$STATE_DIR/maintenance.json"
 
 append() {
   printf '%s\n' "$1" >>"$history"
@@ -213,9 +246,9 @@ finish() {
   ((rc == 0)) || failed_step="\"$step\""
   active="$(read_active)"
   local record
-  record="$(printf '{"deploy_id":"%s","image":"%s","started_at":"%s","finished_at":"%s","result":"%s","exit_code":%d,"failed_step":%s,"prev_slot":"%s","prev_running":%s,"active_slot":"%s","rolled_back":%s,"db_changes_rolled_back":false}' \
+  record="$(printf '{"deploy_id":"%s","image":"%s","started_at":"%s","finished_at":"%s","result":"%s","exit_code":%d,"failed_step":%s,"prev_slot":"%s","prev_running":%s,"active_slot":"%s","rolled_back":%s,"db_changes_rolled_back":false,"previous_rollback":"%s","maintenance":%s}' \
     "$deploy_id" "$image" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$result" "$rc" "$failed_step" \
-    "$prev_slot" "$prev_running" "$active" "$rolled_back")"
+    "$prev_slot" "$prev_running" "$active" "$rolled_back" "$previous_rollback" "$maintenance")"
   append "$record"
   printf '%s\n' "$record" >"$STATE_DIR/last.json.tmp" && mv "$STATE_DIR/last.json.tmp" "$STATE_DIR/last.json"
   rm -f "$STATE_DIR/in-progress.json"
@@ -233,20 +266,26 @@ log "시작: $deploy_id $image"
 #   응답 코드가 POST_SWITCH_EXPECT(기본 401)이고 nginx가 붙인 X-Homestamp-Upstream(127.0.0.1에서 온 요청에만, 앱이 보낸
 #   같은 이름은 nginx가 지움)이 정확히 한 줄로 그 슬롯 주소일 때만 통과한다. 이전 슬롯의 401, nginx 자신의 404·503,
 #   헤더 없음·여러 줄·다른 주소는 통과하지 못한다. 매번 새 연결(curl 새 실행)로 VERIFY_TIMEOUT초 안에서 다시 묻는다
-verify() { # <슬롯>
+# API 점검(maintenance)은 같은 방식으로 503과 점검 주소를 본다: nginx가 연결하지 못해 @api_unavailable로 답했다는 뜻이다(앱의 503이 아님)
+verify() { # <슬롯|maintenance>
   [[ "$(read_active)" == "$1" ]] || return 1
-  local want hdr code got n deadline=$((SECONDS + VERIFY_TIMEOUT))
+  local want hdr code got n deadline=$((SECONDS + VERIFY_TIMEOUT)) expect=$POST_SWITCH_EXPECT
   local args=(-sS -o /dev/null -D - --max-time 5)
-  want="127.0.0.1:$(slot_port "$1")"
+  if [[ $1 == maintenance ]]; then
+    want="127.0.0.1:$MAINTENANCE_PORT"
+    expect=503
+  else
+    want="127.0.0.1:$(slot_port "$1")"
+  fi
   [[ -z $POST_SWITCH_RESOLVE ]] || args+=(--resolve "$POST_SWITCH_RESOLVE")
   while :; do
     hdr="$(curl "${args[@]}" "$POST_SWITCH_URL" 2>/dev/null | tr -d '\r' || true)"
     code="$(awk 'NR==1{print $2}' <<<"$hdr")"
     n="$(grep -ci '^x-homestamp-upstream:' <<<"$hdr" || true)"
     got="$(grep -i '^x-homestamp-upstream:' <<<"$hdr" | head -n 1 | cut -d: -f2- | tr -d ' ' || true)"
-    [[ $code == "$POST_SWITCH_EXPECT" && $n == 1 && $got == "$want" ]] && return 0
+    [[ $code == "$expect" && $n == 1 && $got == "$want" ]] && return 0
     if ((SECONDS >= deadline)); then
-      log "전환 뒤 확인 실패($1): 응답 ${code:-없음}, 답한 앱 ${got:-알 수 없음}(헤더 ${n:-0}줄), 기대 $POST_SWITCH_EXPECT·$want"
+      log "전환 뒤 확인 실패($1): 응답 ${code:-없음}, 답한 앱 ${got:-알 수 없음}(헤더 ${n:-0}줄), 기대 $expect·$want"
       return 1
     fi
     sleep 1
@@ -262,17 +301,43 @@ healthy() { # <포트>: /actuator/health가 VERIFY_TIMEOUT초 안에 200 + UP
 
 # ---- 1. 활성 슬롯
 active="$(read_active)"
-[[ $active != unknown ]] || die $EXIT_STATE "upstream이 blue·green 주소가 아닙니다. 손으로 확인하세요(런북 복구)"
+[[ $active != unknown ]] || die $EXIT_STATE "upstream이 blue·green·점검 주소가 아닙니다. 손으로 확인하세요(런북 복구)"
 prev_slot=$active
-if [[ $active == none ]]; then
-  target=blue
+in_maintenance=false
+# 이전 판의 슬롯(점검으로 들어갈 때 기록하고, 점검 중 배포는 이 슬롯을 건드리지 않는다)
+old_slot=$active
+if [[ $active == maintenance ]]; then
+  # 점검 중: 어느 슬롯이 이전 판인지는 점검 기록으로만 안다. 없거나 모양이 다르면 추측하지 않는다
+  m="$(cat "$maint_file" 2>/dev/null || true)"
+  [[ $m =~ \"prev_slot\":\"(blue|green|none)\",\"failed_slot\":\"(blue|green)\" ]] ||
+    die $EXIT_STATE "API 점검 중인데 점검 기록($maint_file)이 없거나 형식이 아닙니다. 손으로 확인하세요(런북 \"API 점검\")"
+  in_maintenance=true
+  old_slot=${BASH_REMATCH[1]}
+  target=${BASH_REMATCH[2]}
+  log "API 점검 중입니다(이전 판 슬롯=$old_slot). 실패했던 슬롯($target)에 새 앱을 띄우고 이전 판 앱은 되돌리지 않습니다"
+  # 점검에서는 이전 판 앱이 트래픽을 받지 않는다. 돌고 있으면(점검으로 바꾼 뒤 멈추기 전에 끊긴 배포, 손으로 띄움) 예약 작업만 도니 멈춘다.
+  # 멈춘 것을 확인하지 못하면 아무것도 바꾸지 않고 4. 9단계에서 점검을 끝낼 때 한 번 더 확인한다
+  if [[ $old_slot != none ]]; then
+    if c_running "$(slot_name "$old_slot")"; then log "점검 중인데 이전 판 앱($(slot_name "$old_slot"))이 돌고 있어 멈춥니다"; fi
+    stop_confirmed "$(slot_name "$old_slot")" ||
+      die $EXIT_STATE "점검 중 이전 판 앱($(slot_name "$old_slot"))이 멈춘 것을 확인하지 못했습니다. 아무것도 바꾸지 않았습니다. 손으로 멈추고 확인한 뒤 다시 배포하세요(런북 \"API 점검\")"
+  fi
 else
-  target="$(other_slot "$active")"
-  if c_running "$(slot_name "$active")"; then prev_running=true; fi
+  # upstream이 기준이다: 점검 주소가 아니면 남은 점검 기록은 끝난 것이다(점검 전환이 실패해 17로 끝난 경우 등)
+  if [[ -f $maint_file ]]; then
+    log "점검 기록이 남아 있지만 upstream이 점검 주소가 아닙니다. 기록을 지웁니다"
+    rm -f "$maint_file"
+  fi
+  if [[ $active == none ]]; then
+    target=blue
+  else
+    target="$(other_slot "$active")"
+    if c_running "$(slot_name "$active")"; then prev_running=true; fi
+  fi
 fi
 target_name="$(slot_name "$target")"
 target_port="$(slot_port "$target")"
-log "활성=$active(실행 중=$prev_running) → 새 슬롯=$target(127.0.0.1:$target_port)"
+log "활성=$active(실행 중=$prev_running) → 새 슬롯=$target(127.0.0.1:$target_port), 이전 판 되돌리기=$previous_rollback"
 
 for once in migrate grants; do
   n="$NAME_PREFIX-$once"
@@ -297,7 +362,8 @@ if [[ $prev_running == true && "$(c_field "$(slot_name "$active")" '{{.Config.Im
   other_name="$(slot_name "$(other_slot "$active")")"
   if c_running "$other_name"; then
     log "확인을 통과했고, 멈춘 배포가 남긴 이전 슬롯 앱이 실행 중입니다. 멈춥니다(지우지 않음)"
-    docker stop -t "$STOP_TIMEOUT" "$other_name" >/dev/null || log "경고: 이전 앱을 멈추지 못했습니다"
+    stop_confirmed "$other_name" ||
+      die $EXIT_ROLLBACK "활성 슬롯($active)은 확인을 통과했지만 이전 슬롯 앱($other_name)이 멈춘 것을 확인하지 못했습니다. 정상 배포로 보지 않습니다. 예약 작업이 함께 돌 수 있으니 손으로 멈추고 확인하세요(런북 \"종료 코드\" 17)"
   fi
   result=noop
   log "같은 이미지가 활성 슬롯에서 실행 중이고 확인을 통과했습니다. 새로 배포하지 않습니다"
@@ -445,10 +511,40 @@ if ! "$SWITCH_CMD" "127.0.0.1:$target_port"; then
   die $EXIT_SWITCH "nginx 전환이 실패했습니다. 이전 앱을 그대로 둡니다"
 fi
 
+# API 점검으로 바꾼다(이전 판이 되돌리기 대상이 아님). 실패한 새 앱과 이전 판 앱을 모두 멈춘다(지우지 않음):
+# 새 앱은 확인에 실패했고, 이전 판 앱의 예약 작업은 새 판이 쓴 값을 읽지 못해 거듭 실패하거나 잘못 판단할 수 있다.
+# 멈춘 동안 아웃박스·기다림 줄은 대기로 남는다. 멈춘 컨테이너는 unless-stopped라 재부팅해도 뜨지 않는다
+enter_maintenance() {
+  local rc=0
+  step=maintenance
+  # 점검 포트에서 무언가 답하면 그 답이 사용자에게 나간다. 연결 거절(curl 7)일 때만 들어간다
+  curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$MAINTENANCE_PORT/" 2>/dev/null || rc=$?
+  ((rc == 7)) || die $EXIT_ROLLBACK "점검 포트 $MAINTENANCE_PORT에 연결이 거절되지 않습니다(curl $rc). 점검으로 바꾸지 않고 두 앱을 남깁니다(런북 \"손으로 되돌리기\")"
+  # 기록 없이 점검 주소로 바꾸면 다음 배포가 이전 판을 모른다(4). 쓰지 못하면 바꾸지 않고 17
+  { printf '{"deploy_id":"%s","prev_slot":"%s","failed_slot":"%s","entered_at":"%s","image":"%s"}\n' \
+    "$deploy_id" "$old_slot" "$target" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" >"$maint_file.tmp" &&
+    mv "$maint_file.tmp" "$maint_file" && chmod 0640 "$maint_file"; } 2>/dev/null ||
+    die $EXIT_ROLLBACK "점검 기록($maint_file)을 쓰지 못해 점검으로 바꾸지 않았습니다. upstream은 새 슬롯이고 두 앱을 남깁니다(런북 \"손으로 되돌리기\")"
+  if "$SWITCH_CMD" "127.0.0.1:$MAINTENANCE_PORT" && verify maintenance; then
+    maintenance=true
+    # 두 앱이 확인된 상태로 멈춰야 18이다. 남은 앱의 예약 작업이 새 판이 쓴 값을 되풀이해 읽지 않게(#626). 확인하지 못하면 남은 것으로 본다
+    local left=()
+    stop_confirmed "$target_name" || left+=("$target_name")
+    if [[ $old_slot == blue || $old_slot == green ]]; then
+      stop_confirmed "$(slot_name "$old_slot")" || left+=("$(slot_name "$old_slot")")
+    fi
+    step=verify
+    ((${#left[@]} == 0)) || die $EXIT_ROLLBACK "API 점검(503)으로 바꿨지만 멈춘 것을 확인하지 못한 앱이 있습니다: ${left[*]}. 예약 작업이 돌 수 있으니 손으로 멈추고 멈춘 것을 확인하세요(런북 \"API 점검\")"
+    die $EXIT_MAINTENANCE "API 점검(503)으로 바꿨습니다. 이전 판($old_slot)은 되돌리기 대상이 아니라 되돌리지 않았고 두 앱이 멈춘 것을 확인했습니다. 고친 이미지로 다시 배포하세요(런북 \"API 점검\")"
+  fi
+  die $EXIT_ROLLBACK "API 점검으로 바꾸지 못했습니다. 두 앱을 모두 남깁니다(런북 \"손으로 되돌리기\")"
+}
+
 # ---- 8. 전환 뒤 확인(verify, 위 정의)
 step=verify
 if ! verify "$target"; then
   log "전환 뒤 확인이 실패했습니다. 이 사이 새 앱이 받은 요청의 DB 변경은 그대로 남습니다"
+  if [[ $in_maintenance == true || $previous_rollback == unsafe ]]; then enter_maintenance; fi
   if [[ $prev_running == true ]]; then
     step=rollback
     # 되돌린 주소만으로 끝내지 않는다: 이전 앱이 nginx를 거쳐 다시 답해야 되돌린 것으로 본다
@@ -464,9 +560,18 @@ if ! verify "$target"; then
 fi
 log "전환 확인: $target"
 
-# ---- 9. 이전 앱은 멈추되 지우지 않는다(빠른 손 복구용, 다음 배포가 이 슬롯을 쓸 때 지움)
+# ---- 9. 이전 앱은 멈추되 지우지 않는다(빠른 손 복구용, 다음 배포가 이 슬롯을 쓸 때 지움). 점검에서 나왔으면 점검 기록을 지운다
 step=finish
-if [[ $active != none ]] && c_exists "$(slot_name "$active")"; then
-  docker stop -t "$STOP_TIMEOUT" "$(slot_name "$active")" >/dev/null || log "경고: 이전 앱을 멈추지 못했습니다"
+if [[ $in_maintenance == true ]]; then
+  rm -f "$maint_file"
+  # 점검에서는 upstream이 점검 주소라 아래 "이전 앱 멈추기"가 이전 판 앱을 보지 않는다. 시작할 때 멈췄어도 그 사이 누가 띄웠을 수 있어 다시 확인한다
+  if [[ $old_slot != none ]] && ! stop_confirmed "$(slot_name "$old_slot")"; then
+    die $EXIT_ROLLBACK "새 판($target)으로 바꿔 점검을 끝냈지만 이전 판 앱($(slot_name "$old_slot"))이 멈춘 것을 확인하지 못했습니다. 예약 작업이 함께 돌 수 있으니 손으로 멈추고 확인하세요(런북 \"API 점검\")"
+  fi
+  log "API 점검을 끝냈습니다(이전 판 슬롯 $old_slot의 앱은 멈춘 채 남김)"
+fi
+# 멈춘 것을 확인하지 못하면 경고로 넘기지 않고 17: 새 판은 정상으로 답하지만 이전 앱의 예약 작업이 함께 돌 수 있다(전체 보류 해제 전 조건, 런북)
+if [[ $active == blue || $active == green ]] && ! stop_confirmed "$(slot_name "$active")"; then
+  die $EXIT_ROLLBACK "새 판($target)으로 바꿨고 정상으로 답하지만 이전 앱($(slot_name "$active"))이 멈춘 것을 확인하지 못했습니다. 정상 배포로 보지 않습니다. 예약 작업이 함께 돌 수 있으니 손으로 멈추고 확인하세요(런북 \"종료 코드\" 17)"
 fi
 exit 0
