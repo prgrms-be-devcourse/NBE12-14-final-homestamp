@@ -98,7 +98,7 @@ public class InspectionStateStore {
    * 이 측이 지금 이 점검을 혼자 잠글 수 있으면 그 이유(03 H "잠기는 조건", #392). 판단은 이렇다.
    *
    * <ol>
-   *   <li>확인 요청 중인 입주 점검이 아니면 없음(상태 규칙은 {@code InspectionTransitions}가 다시 막는다)
+   *   <li>확인 요청 중인 점검(입주·퇴거, #659)이 아니면 없음(상태 규칙은 {@code InspectionTransitions}가 다시 막는다)
    *   <li>상대가 요청한 기다리는({@code WAITING}) 확인 요청이 그 점검에 남아 있으면 없음. 이 측이 답할 요청이라 혼자 진행 이유가 아니고, 되돌릴 수
    *       없는 잠금보다 기다리는 쪽이 안전하다(decisions 2026-11-28)
    *   <li>이 측이 요청한 열린 요청(기다림·미확인)이 있으면 {@code canGoSolo}, 없으면 {@code canGoSoloDirectly}(대신하는 요청은
@@ -111,9 +111,7 @@ public class InspectionStateStore {
    * </ol>
    */
   private Optional<SoloReason> lockAloneReason(Inspection row, PartySide side) {
-    if (side == null
-        || row.getKind() != InspectionKind.MOVE_IN
-        || row.getStatus() != InspectionStatus.REQUESTED) {
+    if (side == null || row.getStatus() != InspectionStatus.REQUESTED) {
       return Optional.empty();
     }
     UUID room = row.getRoomRecordId();

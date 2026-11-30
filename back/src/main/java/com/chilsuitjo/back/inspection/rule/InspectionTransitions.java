@@ -250,10 +250,10 @@ public class InspectionTransitions implements Transitions<InspectionState> {
 
   /**
    * 혼자 잠그기(회원 {@code LOCK}, 06 4-7 {@code lock-alone}, 03 H "잠기는 조건", #392): 확인 요청 → 잠김. 확인 요청 중인
-   * 입주 점검만 되고(퇴거 점검은 INSP-3에서 연결), 아니면 {@code INVALID_STATE}다. 상대 사정으로 혼자 진행할 수 없거나 그 점검에 상대가 요청한
-   * 기다리는 확인 요청이 남았으면 {@code SOLO_NOT_ALLOWED}다. 그 판단은 {@code WaitService.canGoSolo}·{@code
-   * canGoSoloDirectly}의 결과({@code canLockAlone})를 그대로 쓰고 여기서 이유를 다시 거르지 않는다(03 1-1 "함수 하나"). 재계산이라
-   * 모르면 그때 서버가 확인했다고 본다.
+   * 점검만 되고(입주·퇴거 같은 규칙, 퇴거 점검은 거주 종료 뒤에도, #659), 아니면 {@code INVALID_STATE}다. 상대 사정으로 혼자 진행할 수 없거나 그
+   * 점검에 상대가 요청한 기다리는 확인 요청이 남았으면 {@code SOLO_NOT_ALLOWED}다. 그 판단은 {@code
+   * WaitService.canGoSolo}·{@code canGoSoloDirectly}의 결과({@code canLockAlone})를 그대로 쓰고 여기서 이유를 다시
+   * 거르지 않는다(03 1-1 "함수 하나"). 재계산이라 모르면 그때 서버가 확인했다고 본다.
    */
   private static InspectionState lockAlone(InspectionState now) {
     if (!lockAloneState(now)) {
@@ -265,9 +265,9 @@ public class InspectionTransitions implements Transitions<InspectionState> {
     return now.withStatus(InspectionStatus.LOCKED);
   }
 
-  /** 혼자 잠글 수 있는 점검 상태인가: 확인 요청 중인 입주 점검. */
+  /** 혼자 잠글 수 있는 점검 상태인가: 확인 요청 중인 점검(입주·퇴거). */
   private static boolean lockAloneState(InspectionState state) {
-    return state.status() == InspectionStatus.REQUESTED && state.kind() == InspectionKind.MOVE_IN;
+    return state.status() == InspectionStatus.REQUESTED;
   }
 
   /**
