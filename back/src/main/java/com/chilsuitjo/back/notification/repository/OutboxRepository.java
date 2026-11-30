@@ -14,6 +14,11 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+/**
+ * 네이티브 쿼리는 {@code SELECT *}가 아니라 엔티티의 열을 이름으로 적는다(#624). 열을 더하는 Migration이 도는 동안 이전 앱의 서버 준비 문장이 결과
+ * 모양이 바뀌어 {@code cached plan must not change result type}으로 한 번 실패하기 때문이다. 엔티티에 열을 더하면 여기에도
+ * 더한다(빠뜨리면 이 쿼리를 쓰는 테스트가 열을 못 찾아 실패한다).
+ */
 public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
 
   /**
@@ -23,7 +28,8 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   @Query(
       value =
           """
-          SELECT * FROM state.outbox
+          SELECT id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version
+          FROM state.outbox
           WHERE status = 'PENDING' AND kind = 'SMS' AND next_attempt_at <= :now
           ORDER BY next_attempt_at
           LIMIT :limit
@@ -40,7 +46,8 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   @Query(
       value =
           """
-          SELECT * FROM state.outbox
+          SELECT id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version
+          FROM state.outbox
           WHERE status = 'SENDING' AND kind = 'SMS' AND next_attempt_at <= :takenBefore
           ORDER BY next_attempt_at
           LIMIT :limit
@@ -98,7 +105,8 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   @Query(
       value =
           """
-          SELECT * FROM state.outbox
+          SELECT id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version
+          FROM state.outbox
           WHERE kind = 'ORPHAN_CHECK'
             AND ((status = 'PENDING' AND next_attempt_at <= :now)
               OR (status = 'SENDING' AND next_attempt_at <= :staleBefore))

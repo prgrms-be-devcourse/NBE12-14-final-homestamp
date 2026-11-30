@@ -83,7 +83,7 @@ public class InAppNotificationService {
     return new InAppNotificationView(
         n.getId(),
         n.getKind(),
-        n.getTopic(),
+        n.getTopicCode(),
         n.getRoomRecordId(),
         n.getTargetKind() == null ? null : RequestTarget.of(n.getTargetKind(), n.getTargetId()),
         n.getCreatedAt(),
