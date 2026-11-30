@@ -7,20 +7,28 @@ import { MoneyInput } from "@/components/common/money-input"
 import { FormDialog } from "@/components/common/form-dialog"
 import { post, settlementIdOf } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
+import { itemDirectionOf } from "@/api/http-settlement-view"
+import { API_MODE } from "@/config"
 import { uid, type Role } from "@/data/demo"
 import { parseMoney } from "@/lib/money"
 import type { Commit } from "@/lib/record-commands"
 
 // 정산 항목 제안(SET-2). 상대가 동의하기 전에는 계산한 금액에 넣지 않아요.
+// 서버의 정산 항목 넣기(06 4-8 `{direction, category, amount, reason}`)에는 부위 칸이 없어요. 골라도 남지 않으니 HTTP에서는 숨겨요
+const ZONE = API_MODE !== "http"
+
 // zones: 원상복구로 이어 볼 수 있는 이 호실의 부위(점검·부위 사진·수리 건)
+// settlementId: 서버 정산 ID(room.settlement.id). 목업은 자리표(settlementIdOf)를 써요
 export function SettlementItemForm({
   roomId,
+  settlementId,
   role,
   zones,
   commit,
   onCancel,
 }: {
   roomId: string
+  settlementId?: string
   role: Role
   zones: string[]
   commit: Commit
@@ -44,13 +52,18 @@ export function SettlementItemForm({
         }
         const zoneOfItem = zone === "연결 안 함" ? undefined : zone
         commit(
-          post(endpoints.settlementAction(settlementIdOf(roomId), "items"), {
-            title: text("title"),
-            amount,
-            direction,
-            reason: text("description"),
-            zone: zoneOfItem,
-          }),
+          post(
+            endpoints.settlementAction(
+              settlementId ?? settlementIdOf(roomId),
+              "items",
+            ),
+            {
+              direction: itemDirectionOf(direction as "가산" | "차감"),
+              category: text("title"),
+              amount,
+              reason: text("description"),
+            },
+          ),
           `${text("title")} · 정산 항목 제안`,
           (d) =>
             d.settlements.push({
@@ -73,6 +86,7 @@ export function SettlementItemForm({
           id="title"
           name="title"
           placeholder="예: 퇴거 월 관리비"
+          maxLength={30}
           required
         />
       </div>
@@ -95,15 +109,17 @@ export function SettlementItemForm({
         <label htmlFor="description">제안 사유</label>
         <Textarea id="description" name="description" required />
       </div>
-      <div className="field">
-        <label>원상복구 부위 연결 · 선택</label>
-        <Choice
-          label="원상복구 부위"
-          value={zone}
-          values={["연결 안 함", ...zones]}
-          onChange={setZone}
-        />
-      </div>
+      {ZONE && (
+        <div className="field">
+          <label>원상복구 부위 연결 · 선택</label>
+          <Choice
+            label="원상복구 부위"
+            value={zone}
+            values={["연결 안 함", ...zones]}
+            onChange={setZone}
+          />
+        </div>
+      )}
       <Notice>상대가 동의하기 전에는 계산한 금액에 반영하지 않아요.</Notice>
     </FormDialog>
   )

@@ -28,6 +28,14 @@ springdoc:
 app:
   # 한국 시간으로 정해진 규칙(문자 보류 21~08시, 하루 한도의 "하루")만 이 위치로 계산한다
   zone: Asia/Seoul
+  # 앱 연결 풀의 PostgreSQL 제한(#570, DbTimeouts). 걸리면 503 TRY_AGAIN(Retry-After). 마이그레이션 연결(MigrationMode)에는 걸지 않는다.
+  # spring.datasource.hikari.*로 두면 prod SsmProdSettingsGuard가 기동을 막아 app.db로 둔다. 잠금 대기는 문장 실행보다 길 수 없다
+  db:
+    # 호실 잠금(SELECT … FOR UPDATE)을 기다리는 상한. 사람 요청의 트랜잭션은 1초 안쪽이라 3초를 넘게 기다리면 앞 요청이 멈춘 것으로 본다.
+    # 다만 사진 붙이기는 잠금을 쥔 채 S3(검사·복사)를 불러 더 길 수 있어(#275), 그동안 같은 호실의 다른 요청은 TRY_AGAIN을 받을 수 있다(다시 하면 됨)
+    lock-timeout: 3s
+    # 문장 하나의 상한. 작업자 한 묶음(page-size 100)의 문장도 이 안에 끝난다. 문자 업체·S3 호출은 각자 시간 제한이 따로 있다(NOTI-11)
+    statement-timeout: 15s
   link:
     # 같은 링크 열람을 한 줄로 남기는 구간(06 0-1 link.view.dedupe)
     view-dedupe: 10m

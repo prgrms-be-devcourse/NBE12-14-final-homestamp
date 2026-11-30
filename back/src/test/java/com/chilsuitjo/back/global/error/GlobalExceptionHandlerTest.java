@@ -11,12 +11,14 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import jakarta.persistence.OptimisticLockException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -142,6 +144,54 @@ class GlobalExceptionHandlerTest {
     assertThat(logs.list).hasSize(1);
     assertThat(logs.list.getFirst().getFormattedMessage()).isEqualTo("처리하지 못한 예외");
     assertThat(logs.list.getFirst().getThrowableProxy()).isNotNull();
+  }
+
+  @Test
+  void 잠금_대기_제한은_원인_사슬의_SQLState로_찾아_TRY_AGAIN과_Retry_After로_답한다() {
+    // Spring 번역(CannotAcquireLockException)을 거쳐 트랜잭션 예외로 한 번 더 감싸진 모양
+    SQLException sql = new SQLException(SYNTHETIC_DETAIL, GlobalExceptionHandler.LOCK_TIMEOUT);
+    Exception wrapped =
+        new TransactionSystemException("합성 포장", new CannotAcquireLockException("합성 잠금 대기", sql));
+
+    var response = new GlobalExceptionHandler().handleUnexpected(wrapped);
+
+    assertThat(response.getStatusCode().value()).isEqualTo(503);
+    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
+    assertThat(response.getBody()).isNotNull();
+    assertThat(response.getBody().getProperties()).containsEntry("code", "TRY_AGAIN");
+    assertThat(response.getBody().getDetail()).isEqualTo(ErrorCode.TRY_AGAIN.message());
+    assertSafeTimeoutLog("DB_LOCK_TIMEOUT");
+  }
+
+  @Test
+  void 문장_실행_제한도_TRY_AGAIN이다() {
+    SQLException sql = new SQLException(SYNTHETIC_DETAIL, GlobalExceptionHandler.STATEMENT_TIMEOUT);
+
+    var response =
+        new GlobalExceptionHandler().handleUnexpected(new RuntimeException("합성 포장", sql));
+
+    assertThat(response.getStatusCode().value()).isEqualTo(503);
+    assertThat(response.getBody().getProperties()).containsEntry("code", "TRY_AGAIN");
+    assertSafeTimeoutLog("DB_STATEMENT_TIMEOUT");
+  }
+
+  @Test
+  void 다른_SQLState는_지금처럼_INTERNAL_ERROR다() {
+    // 25P02: 실패한 트랜잭션 안에서 계속하다 난 오류. 시간 제한이 아니라 코드 결함이다(#570 D 의견 조건 ①)
+    var response =
+        new GlobalExceptionHandler()
+            .handleUnexpected(new RuntimeException("합성", new SQLException("합성", "25P02")));
+
+    assertThat(response.getStatusCode().value()).isEqualTo(500);
+    assertThat(response.getBody().getProperties()).containsEntry("code", "INTERNAL_ERROR");
+  }
+
+  /** 어느 제한인지만 남기고 SQL·바인딩 값·스택은 남기지 않는다(#125와 같음). */
+  private void assertSafeTimeoutLog(String message) {
+    assertThat(logs.list).hasSize(1);
+    ILoggingEvent event = logs.list.getFirst();
+    assertThat(event.getFormattedMessage()).isEqualTo(message);
+    assertThat(event.getThrowableProxy()).isNull();
   }
 
   private void assertSafeDbLog() {
