@@ -2,7 +2,9 @@ package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.CounterpartWithdrawalNotices;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
 import com.chilsuitjo.back.notification.service.WaitService;
@@ -54,6 +56,7 @@ public class RoomWithdrawalService {
   private final InviteLinks inviteLinks;
   private final SmsCancellation smsCancellation;
   private final List<ShownOnWithdrawal> shownOnWithdrawal;
+  private final CounterpartWithdrawalNotices withdrawalNotices;
 
   /**
    * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다. 범위는 탈퇴 전 안내와 같은 {@link
@@ -81,9 +84,11 @@ public class RoomWithdrawalService {
    *   <li>열린 확인 요청을 양방향·모든 종류 닫는다({@code COUNTERPART_WITHDRAWN})
    *   <li>이 회원이 그 호실에서 발급한 초대·정산 초대 링크를 무효로 한다({@code ISSUER_WITHDRAWN})
    *   <li>2가 돌려준 링크가 담긴 보내지 않은({@code PENDING}) 문자를 취소한다
+   *   <li>남은 사람에게 상대 탈퇴 서비스 안 알림을 남긴다({@link CounterpartWithdrawalNotices}, 06 KEEP-4b, #601).
+   *       받을지(연결된 회원인지·탈퇴 중인지)는 알림 쪽이 본다
    * </ol>
    *
-   * <p>셋 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
+   * <p>넷 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
    *
    * <p><b>임시 막음(#314)</b>: 잠근 호실의 어느 자리에든 공유를 그만둔 시각({@code sharing_stopped_at})이 있으면 아무것도 바꾸지 않고
    * {@link IllegalStateException}을 던져 탈퇴 전체를 되돌린다. 그 호실은 탈퇴자가 중단 동안 남긴 행동을 상태 행에서도 빼야 하는데(03 6-4,
@@ -133,8 +138,18 @@ public class RoomWithdrawalService {
       List<UUID> links =
           inviteLinks.invalidateIssuedBy(roomId, memberId, LinkInvalidReason.ISSUER_WITHDRAWN, at);
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
+      withdrawalNotices.counterpartWithdrew(roomId, withdrawerSide(seats.get(roomId), memberId));
     }
     return true;
+  }
+
+  /** 이 호실에서 탈퇴하는 회원의 자리. {@link #leave}는 그 회원이 앉아 있는 호실만 돌므로 늘 있다. */
+  private static PartySide withdrawerSide(List<Party> ofRoom, UUID memberId) {
+    return ofRoom.stream()
+        .filter(party -> memberId.equals(party.getMemberId()))
+        .findFirst()
+        .orElseThrow()
+        .getSide();
   }
 
   /**
