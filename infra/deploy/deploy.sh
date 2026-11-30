@@ -304,7 +304,14 @@ if [[ $active == maintenance ]]; then
   in_maintenance=true
   old_slot=${BASH_REMATCH[1]}
   target=${BASH_REMATCH[2]}
-  log "API 점검 중입니다(이전 판 슬롯=$old_slot). 실패했던 슬롯($target)에 새 앱을 띄우고 이전 판 앱은 건드리지 않습니다"
+  log "API 점검 중입니다(이전 판 슬롯=$old_slot). 실패했던 슬롯($target)에 새 앱을 띄우고 이전 판 앱은 되돌리지 않습니다"
+  # 점검에서는 이전 판 앱이 트래픽을 받지 않는다. 돌고 있으면(점검으로 바꾼 뒤 멈추기 전에 끊긴 배포, 손으로 띄움) 예약 작업만 도니 멈춘다.
+  # 점검에서 나온 성공은 9단계에서 이 앱을 멈추지 않으므로(upstream이 점검 주소라 이전 앱으로 보지 않음) 여기서 멈춘다
+  if [[ $old_slot != none ]] && c_running "$(slot_name "$old_slot")"; then
+    log "점검 중인데 이전 판 앱($(slot_name "$old_slot"))이 돌고 있어 멈춥니다"
+    docker stop -t "$STOP_TIMEOUT" "$(slot_name "$old_slot")" >/dev/null ||
+      die $EXIT_STATE "점검 중 돌고 있는 이전 판 앱을 멈추지 못했습니다. 아무것도 바꾸지 않았습니다. 손으로 멈춘 뒤 다시 배포하세요(런북 \"API 점검\")"
+  fi
 else
   # upstream이 기준이다: 점검 주소가 아니면 남은 점검 기록은 끝난 것이다(점검 전환이 실패해 17로 끝난 경우 등)
   if [[ -f $maint_file ]]; then
@@ -512,10 +519,11 @@ enter_maintenance() {
   # 점검 포트에서 무언가 답하면 그 답이 사용자에게 나간다. 연결 거절(curl 7)일 때만 들어간다
   curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$MAINTENANCE_PORT/" 2>/dev/null || rc=$?
   ((rc == 7)) || die $EXIT_ROLLBACK "점검 포트 $MAINTENANCE_PORT에 연결이 거절되지 않습니다(curl $rc). 점검으로 바꾸지 않고 두 앱을 남깁니다(런북 \"손으로 되돌리기\")"
-  printf '{"deploy_id":"%s","prev_slot":"%s","failed_slot":"%s","entered_at":"%s","image":"%s"}\n' \
-    "$deploy_id" "$old_slot" "$target" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" >"$maint_file.tmp"
-  mv "$maint_file.tmp" "$maint_file"
-  chmod 0640 "$maint_file"
+  # 기록 없이 점검 주소로 바꾸면 다음 배포가 이전 판을 모른다(4). 쓰지 못하면 바꾸지 않고 17
+  { printf '{"deploy_id":"%s","prev_slot":"%s","failed_slot":"%s","entered_at":"%s","image":"%s"}\n' \
+    "$deploy_id" "$old_slot" "$target" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" >"$maint_file.tmp" &&
+    mv "$maint_file.tmp" "$maint_file" && chmod 0640 "$maint_file"; } 2>/dev/null ||
+    die $EXIT_ROLLBACK "점검 기록($maint_file)을 쓰지 못해 점검으로 바꾸지 않았습니다. upstream은 새 슬롯이고 두 앱을 남깁니다(런북 \"손으로 되돌리기\")"
   if "$SWITCH_CMD" "127.0.0.1:$MAINTENANCE_PORT" && verify maintenance; then
     maintenance=true
     # 두 앱이 확인된 상태로 멈춰야 18이다. 남은 앱의 예약 작업이 새 판이 쓴 값을 되풀이해 읽지 않게(#626). 확인하지 못하면 남은 것으로 본다

@@ -488,7 +488,10 @@ expect "inspect 실패 뒤: 점검 그대로, 새 blue는 멈춤 확인, green �
 expect "깃발이 없으면 같은 실패가 18(앞 두 17은 덮개 때문)" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 18
 
 echo "== 17c. 점검에서 고친 이미지 → 정상으로(점검 기록 지움, 이전 판 앱은 멈춘 채 남김)"
+# 점검으로 바꾼 뒤 앱을 멈추기 전에 끊긴 배포 흉내: 이전 판 green이 트래픽 없이 돈다
+docker start $T-app-green >/dev/null
 expect "고친 이미지(v3) → 0" "$(ROLLBACK=unsafe deploy "$IMG_v3")" 0
+if grep -q "점검 중인데 이전 판 앱($T-app-green)이 돌고 있어 멈춥니다" "$(lastout)"; then ok "점검 중 돌던 이전 판 앱을 시작 전에 멈춤"; else bad "점검 중 이전 판 앱 멈춤 안내"; fi
 expect "upstream = 실패했던 슬롯 blue, nginx 경유 v3" "$(active) $(edge_version)" "127.0.0.1:18081 v3"
 expect "점검 기록 지움" "$([ -e "$W/state/maintenance.json" ] && echo yes || echo no)" no
 expect "이전 판 green은 멈춘 채 같은 컨테이너(손 되돌리기용)" "$(state green) $(docker container inspect -f '{{.Id}}' $T-app-green)" "exited $green_id"
@@ -519,6 +522,14 @@ runner bash "$W/bin/switch" 127.0.0.1:18081 >/dev/null 2>&1
 docker stop -t 5 $T-app-green >/dev/null
 expect "남은 점검 기록은 upstream 기준으로 다음 배포가 지움" "$(ROLLBACK=safe deploy "$IMG_v1") $([ -e "$W/state/maintenance.json" ] && echo yes || echo no)" "0 no"
 if grep -q '점검 기록이 남아 있지만 upstream이 점검 주소가 아닙니다' "$(lastout)"; then ok "출력: 남은 점검 기록을 지운 이유"; else bad "출력: 남은 점검 기록"; fi
+expect "기준 복구: green v1 활성·실행" "$(active) $(state green)" "127.0.0.1:18082 running"
+asroot "mkdir '$W/state/maintenance.json.tmp'"
+expect "점검 기록을 쓰지 못함 → 17(점검으로 바꾸지 않음)" "$(ROLLBACK=unsafe deploy "$IMG_api503")" 17
+asroot "rmdir '$W/state/maintenance.json.tmp'"
+expect "기록 실패 뒤: upstream 새 슬롯 blue, 두 앱 실행, 점검 기록 없음" "$(active) $(state blue) $(state green) $([ -e "$W/state/maintenance.json" ] && echo yes || echo no)" "127.0.0.1:18081 running running no"
+if grep -q '점검 기록(.*)을 쓰지 못해 점검으로 바꾸지 않았습니다' "$(lastout)"; then ok "출력: 점검 기록 실패"; else bad "출력: 점검 기록 실패 ($(tail -3 "$(lastout)"))"; fi
+runner bash "$W/bin/switch" 127.0.0.1:18082 >/dev/null 2>&1
+docker stop -t 5 $T-app-blue >/dev/null
 expect "기준 복구: green v1 활성·실행" "$(active) $(state green)" "127.0.0.1:18082 running"
 
 echo "== 17f. safe는 지금처럼 되돌림(16)"
