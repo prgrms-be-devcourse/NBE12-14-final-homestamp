@@ -66,7 +66,7 @@ function ProposalCard({ p, title }: { p: Proposal; title: string }) {
         p.round,
         sideText(p.by),
         p.at,
-        p.withdrawn ? "거둠" : p.status,
+        p.withdrawn ? "거둠" : p.closed ? "닫힘" : p.status,
       )}
     >
       <p>
@@ -404,7 +404,8 @@ export function CostAgreement({
             >
               {!p
                 ? "수리비 나누기 제안"
-                : server && showWithdraw
+                : server &&
+                    (showWithdraw || (r.changeProposal && changeWithdraw))
                   ? "바꾸기"
                   : p.status === "합의됨" || p.status === "비용 없음"
                     ? "바꾸자는 새 제안"

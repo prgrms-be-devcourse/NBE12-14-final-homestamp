@@ -367,7 +367,8 @@ function moneyOf(
   const waiting = m.waiting
     ? proposalOf(m.waiting, agreed ? "합의 대기" : status, m.waiting.round)
     : undefined
-  // 마지막 안은 이견이면 그 안을 지금 안처럼 보여요. 미정(거둠·금액 바뀜 뒤)이면 지금 안은 없고 이전 제안으로만 보여요
+  // 마지막 안은 이견이면 그 안을 지금 안처럼 보여요. 미정(거둠·금액 바뀜 뒤)이면 지금 안은 없고 이전 제안으로만 보여요.
+  // 거둠인지 금액이 바뀌어 닫혔는지 응답으로 가를 수 없어 "닫힘"으로 보여요(누가 거둔 것처럼 보이지 않게)
   const last = m.last ? proposalOf(m.last, status) : undefined
   const lastShown = last && status !== "미정" ? last : undefined
   const moneyServer: RepairMoneyServerState = {
@@ -383,7 +384,7 @@ function moneyOf(
   return {
     ...(proposal ? { proposal } : {}),
     ...(last && !lastShown
-      ? { proposalHistory: [{ ...last, withdrawn: true }] }
+      ? { proposalHistory: [{ ...last, closed: true }] }
       : {}),
     ...(agreed && waiting ? { changeProposal: waiting } : {}),
     payments: paymentsOf(m.payments ?? [], urls),

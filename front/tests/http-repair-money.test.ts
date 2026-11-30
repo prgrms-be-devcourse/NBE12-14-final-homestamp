@@ -230,13 +230,14 @@ describe("수리비 칸을 화면 모델로 바꿔요", () => {
     expect(disputed.proposal).toMatchObject({ status: "이견" })
     expect(disputed.moneyServer?.proposalId).toBeUndefined()
 
-    const withdrawn = repairFromDetail(
+    const closed = repairFromDetail(
       body({ status: "UNDECIDED", last, availableActions: ["proposals"] }),
     ).repair
-    expect(withdrawn.proposal).toBeUndefined()
-    expect(withdrawn.proposalHistory).toMatchObject([
-      { withdrawn: true, amount: 50000 },
+    expect(closed.proposal).toBeUndefined()
+    expect(closed.proposalHistory).toMatchObject([
+      { closed: true, amount: 50000 },
     ])
+    expect(closed.proposalHistory?.[0].withdrawn).toBeUndefined()
   })
 
   test("지불 증빙 사진도 주소를 받아요", () => {

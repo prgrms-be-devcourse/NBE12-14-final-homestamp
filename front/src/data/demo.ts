@@ -113,6 +113,8 @@ export interface Proposal {
   lines?: BurdenLine[]
   at?: string
   withdrawn?: boolean
+  // HTTP: 서버가 마지막 안(last)으로 준 닫힌 안. 거둠·금액이 바뀌어 닫힘을 응답으로 가를 수 없어 "닫힘"으로만 보여요
+  closed?: boolean
   totalChanged?: boolean
   closedReason?: string
   // 제안 철회 시 되돌릴 직전 상태(없으면 미정)와 그때의 이력 길이
