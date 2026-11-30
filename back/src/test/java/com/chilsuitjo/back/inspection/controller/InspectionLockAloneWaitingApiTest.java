@@ -12,7 +12,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.auth.service.MemberPhoneHmacFill;
 import com.chilsuitjo.back.link.rule.LinkToken;
+import com.chilsuitjo.back.notification.entity.Notice;
+import com.chilsuitjo.back.notification.repository.NoticeRepository;
+import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.notification.service.UnconfirmedWorker;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,15 +32,24 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 기다리는 내 점검 확인 요청이 있어도 수신 거부(03 1-1 ②)·문자가 가지 않음(⑤)이면 [혼자 잠그기]가 열리는지(#83 (가) 7267644597, 06 4-7
  * {@code lock-alone}). 실제 기다림({@code JpaWaitService})·초대·그만 받기·다시 보내기 API와 DB로 본다. 세입자가 기준 측으로 점검을
  * 쓰고 확인 요청을 보낸다. 아웃박스 작업자는 꺼서 문자 결과는 테스트가 정한다.
+ *
+ * <p>혼자 잠근 뒤 기다림 그대로 남은 요청이 나중에 어떻게 끝나는지도 본다(#629 리뷰): 다시 초대해 미확인 작업자가 돌 때와 상대가 늦게 답할 때. 미확인 작업자는
+ * 점검 확인을 켜고({@code InspectionUnconfirmedWorkerTest}와 같음) 테스트가 직접 한 번 돌린다.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(
-    properties = {"test.notification.wait-service=jpa", "app.outbox.worker.enabled=false"})
+    properties = {
+      "test.notification.wait-service=jpa",
+      "app.outbox.worker.enabled=false",
+      "app.wait.unconfirmed-worker.kinds=INSPECTION_CONFIRM"
+    })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class InspectionLockAloneWaitingApiTest {
@@ -43,6 +58,10 @@ class InspectionLockAloneWaitingApiTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private MemberPhoneHmacFill memberHmacFill;
+  @Autowired private UnconfirmedWorker unconfirmedWorker;
+  @Autowired private NoticeWaitStart waitStart;
+  @Autowired private NoticeRepository notices;
+  @Autowired private PlatformTransactionManager transactionManager;
 
   private UUID room;
   private UUID tenant;
@@ -107,13 +126,7 @@ class InspectionLockAloneWaitingApiTest {
     UUID inspection = requestedWith(1);
     stop(landlordSeat, phone);
 
-    mvc.perform(
-            post("/api/rooms/{id}/counterpart-phone", room)
-                .with(loginAs(tenant))
-                .header("Idempotency-Key", "reinvite-" + room)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + newPhone() + "\",\"consentVersion\":\"v1\"}"))
-        .andExpect(status().isOk());
+    reinvite(newPhone());
 
     assertThat(invitePhone(landlordSeat)).isNotNull();
     detail(inspection).andExpect(jsonPath("$.availableActions", not(hasItem("lock-alone"))));
@@ -191,7 +204,160 @@ class InspectionLockAloneWaitingApiTest {
         .andExpect(jsonPath("$.code").value("SOLO_NOT_ALLOWED"));
   }
 
+  // ---- 혼자 잠근 뒤 남은 기다림 ----
+
+  @Test
+  void 혼자_잠근_뒤_다른_번호로_다시_초대해_문자가_닿아도_잠긴_점검의_요청은_새_번호에_잇지_않아_기다림이_시작되지_않는다() throws Exception {
+    String phone = newPhone();
+    UUID landlordSeat = invited(phone);
+    UUID inspection = requestedWith(1);
+    UUID request = myRequest(inspection);
+    stop(landlordSeat, phone);
+    lockAlone(inspection, "solo").andExpect(status().isOk());
+
+    reinvite(newPhone());
+    // 다시 초대가 잇는 것은 확인 요청 중인 점검뿐이다(JpaInspectionsAwaitingConfirm, 잠김 점검은 주지 않음). 새 번호로 간 초대
+    // 문자는 호실 초대라 이 요청에 걸리지 않고, 이 요청의 통지는 모두 옛 번호 링크(REINVITED)다
+    UUID invite = newestLiveSms(room);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT response_request_id FROM state.notice WHERE id = ?", UUID.class, invite))
+        .isNull();
+    assertThat(liveSmsCount(request)).isZero();
+    assertThat(reach(invite, Instant.now())).isFalse();
+    unconfirmedWorker.runOnce(50);
+
+    assertThat(requestValue(request, "status")).isEqualTo("WAITING");
+    assertThat(requestValue(request, "first_notified_at")).isNull();
+    assertThat(actionCount(inspection, "MARK_UNCONFIRMED")).isZero();
+    assertThat(actionCount(inspection, "LOCK")).isEqualTo(1);
+    assertThat(inspectionValue(inspection, "status")).isEqualTo("LOCKED");
+  }
+
+  @Test
+  void 혼자_잠근_점검의_기다리는_요청이_미확인이_되어도_LOCK을_다시_남기지_않고_잠금_그대로다() throws Exception {
+    // 위 테스트대로 지금은 이 요청의 기다림이 시작될 길이 없다. 잠긴 점검을 다시 초대에 잇게 되면(#459) 생길 수 있어,
+    // 기다림이 시작되고 미확인 기한이 지난 상태를 직접 두고 미확인 작업자가 실패 없이 지나가는지 본다(#629 리뷰)
+    String phone = newPhone();
+    UUID landlordSeat = invited(phone);
+    UUID inspection = requestedWith(1);
+    UUID request = myRequest(inspection);
+    stop(landlordSeat, phone);
+    lockAlone(inspection, "solo").andExpect(status().isOk());
+    reinvite(newPhone());
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = now() - interval '4 days',"
+            + " renotify_due_at = now() - interval '2 days',"
+            + " unconfirmed_due_at = now() - interval '1 minute' WHERE id = ?",
+        request);
+
+    unconfirmedWorker.runOnce(50);
+
+    assertThat(requestValue(request, "status")).isEqualTo("UNCONFIRMED");
+    assertThat(actionCount(inspection, "MARK_UNCONFIRMED")).isEqualTo(1);
+    // 잠긴 점검이라 자동 잠금 판단(InspectionLock.decide)이 아무것도 하지 않는다: LOCK은 혼자 잠근 한 줄뿐
+    assertThat(actionCount(inspection, "LOCK")).isEqualTo(1);
+    assertThat(inspectionValue(inspection, "status")).isEqualTo("LOCKED");
+    assertThat(inspectionValue(inspection, "lock_reason")).isEqualTo("SOLO");
+    assertThat(lockPayload(inspection)).contains("\"OPTED_OUT\"");
+    // 같은 기회는 다시 하지 않는다(다음 주기에 같은 실패가 되풀이되지 않음)
+    unconfirmedWorker.runOnce(50);
+    assertThat(actionCount(inspection, "MARK_UNCONFIRMED")).isEqualTo(1);
+  }
+
+  @Test
+  void 혼자_잠근_뒤_상대가_늦게_답하면_답이_남고_요청은_답함으로_닫히며_잠금은_그대로다() throws Exception {
+    UUID landlord = connectedLandlord();
+    UUID inspection = requestedWith(1);
+    UUID request = myRequest(inspection);
+    failResend(failFirstSms(request));
+    lockAlone(inspection, "solo").andExpect(status().isOk());
+    UUID item = firstItem(inspection);
+
+    mvc.perform(
+            post("/api/inspection-items/{id}/respond", item)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "late-" + room)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM state.inspection_item WHERE id = ?", String.class, item))
+        .isEqualTo("ACK");
+    // 그 방향에 확인 기다림 항목이 남지 않아 요청은 답함으로 닫힌다(03 H)
+    assertThat(requestStatus(request)).isEqualTo("ANSWERED");
+    assertThat(actionCount(inspection, "LOCK")).isEqualTo(1);
+    assertThat(inspectionValue(inspection, "status")).isEqualTo("LOCKED");
+    assertThat(inspectionValue(inspection, "lock_reason")).isEqualTo("SOLO");
+    assertThat(lockPayload(inspection)).contains("\"SMS_UNDELIVERED\"");
+  }
+
   // ---- 준비물 ----
+
+  private void reinvite(String phone) throws Exception {
+    mvc.perform(
+            post("/api/rooms/{id}/counterpart-phone", room)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "reinvite-" + room)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"phone\":\"" + phone + "\",\"consentVersion\":\"v1\"}"))
+        .andExpect(status().isOk());
+  }
+
+  /** 이 호실의 문자 통지 가운데 지금 유효한 링크로 간 마지막 것(다시 초대한 새 번호 문자). */
+  private UUID newestLiveSms(UUID roomRecordId) {
+    return jdbc.queryForObject(
+        """
+        SELECT n.id FROM state.notice n JOIN state.link l ON l.id = n.link_id
+        WHERE n.room_record_id = ? AND n.channel = 'SMS' AND l.invalidated_at IS NULL
+        ORDER BY n.created_at DESC, n.id DESC LIMIT 1
+        """,
+        UUID.class,
+        roomRecordId);
+  }
+
+  /** 이 요청에 걸린 문자 통지 가운데 지금 유효한 링크로 간 것의 수. */
+  private int liveSmsCount(UUID request) {
+    return jdbc.queryForObject(
+        """
+        SELECT count(*) FROM state.notice n JOIN state.link l ON l.id = n.link_id
+        WHERE n.response_request_id = ? AND n.channel = 'SMS' AND l.invalidated_at IS NULL
+        """,
+        Integer.class,
+        request);
+  }
+
+  private Object requestValue(UUID request, String column) {
+    return jdbc.queryForObject(
+        "SELECT " + column + " FROM state.response_request WHERE id = ?", Object.class, request);
+  }
+
+  /** 문자가 {@code at}에 전달됐다(전달 결과 조회가 하는 일, {@code ConnectedRenotifyTest}와 같음). */
+  private boolean reach(UUID noticeId, Instant at) {
+    return Boolean.TRUE.equals(
+        new TransactionTemplate(transactionManager)
+            .execute(status -> {
+              waitStart.lockRoomOf(noticeId);
+              Notice notice = notices.findForUpdate(noticeId).orElseThrow();
+              notice.markSent(
+                  "fake-" + noticeId,
+                  at.minusSeconds(2),
+                  at.minusSeconds(1),
+                  at.plus(Duration.ofDays(3)));
+              notice.markDelivered(at);
+              return waitStart.reached(notice, at);
+            }));
+  }
+
+  private int actionCount(UUID inspection, String type) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM record.action WHERE inspection_id = ? AND type = ?",
+        Integer.class,
+        inspection,
+        type);
+  }
 
   /** 집주인 자리를 실제 초대 API로 초대됨으로 만든다. */
   private UUID invited(String phone) throws Exception {
