@@ -60,6 +60,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -110,9 +111,10 @@ public class RepairListService {
    * 시각 {@code RoomParties.departedCutoff()}, decisions 2026-11-30 (라)). 상세가 {@code NOT_FOUND}인 건(공유
    * 중단 뒤 상대가 등록)은 쿼리에서 빼서 쪽 크기가 줄지 않는다. 꺼 둔 설비·가전의 건은 그대로 보인다.
    *
-   * <p>행동은 이 쪽의 수리 건과 그 진행 상황·원인 설명·고친 내용이 대상인 것만 한 번에 읽는다(#289 리뷰: 호실 전체를 읽지 않음).
+   * <p>행동은 이 쪽의 수리 건과 그 진행 상황·원인 설명·고친 내용이 대상인 것만 한 번에 읽는다(#289 리뷰: 호실 전체를 읽지 않음). 상세처럼 읽기 전용
+   * {@code REPEATABLE_READ}로 읽어 한 쪽의 줄들이 한 시점을 보인다.
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public RepairCaseList list(UUID roomRecordId, UUID memberId, String cursor, int size) {
     if (size < 1 || size > MAX_SIZE) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
