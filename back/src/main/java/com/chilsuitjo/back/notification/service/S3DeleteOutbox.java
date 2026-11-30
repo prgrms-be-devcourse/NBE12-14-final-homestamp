@@ -178,7 +178,7 @@ public class S3DeleteOutbox {
       }
       String originalKey = original.asString();
       String thumbKey = thumb.asString();
-      if (!row.getDedupeKey().equals(KEY_PREFIX + originalKey)
+      if (!(KEY_PREFIX + originalKey).equals(row.getDedupeKey())
           || !photoFile(originalKey)
           || !photoFile(thumbKey)
           || originalKey.equals(thumbKey)) {

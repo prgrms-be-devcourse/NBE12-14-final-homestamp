@@ -50,12 +50,12 @@ class S3DeleteWorkerTest {
   void 원본과_썸네일을_지운_뒤에만_끝남이_된다() {
     schedule(NOW);
 
-    S3DeleteWorker.Result result = worker.runOnce(this::remove, NOW);
+    S3DeleteWorker.Result result = worker.runOnce(this::remove, () -> NOW);
 
     assertThat(result).isEqualTo(new S3DeleteWorker.Result(1, 0));
     assertThat(removed).containsExactly(original, thumb);
     assertThat(row()).containsEntry("status", "DONE").containsEntry("attempts", 1);
-    assertThat(worker.runOnce(this::remove, NOW.plusSeconds(3600)).deleted()).isZero();
+    assertThat(worker.runOnce(this::remove, () -> NOW.plusSeconds(3600)).deleted()).isZero();
     assertThat(removed).hasSize(2);
   }
 
@@ -68,12 +68,12 @@ class S3DeleteWorkerTest {
           throw new IllegalStateException("S3 down");
         };
 
-    assertThat(worker.runOnce(thumbFails, NOW)).isEqualTo(new S3DeleteWorker.Result(0, 1));
+    assertThat(worker.runOnce(thumbFails, () -> NOW)).isEqualTo(new S3DeleteWorker.Result(0, 1));
     assertThat(row()).containsEntry("status", "PENDING").containsEntry("attempts", 1);
     assertThat(nextAttemptAt()).isEqualTo(NOW.plus(Duration.ofMinutes(1)));
 
-    assertThat(worker.runOnce(this::remove, NOW.plusSeconds(30)).deleted()).isZero();
-    assertThat(worker.runOnce(this::remove, NOW.plusSeconds(60)).deleted()).isEqualTo(1);
+    assertThat(worker.runOnce(this::remove, () -> NOW.plusSeconds(30)).deleted()).isZero();
+    assertThat(worker.runOnce(this::remove, () -> NOW.plusSeconds(60)).deleted()).isEqualTo(1);
     assertThat(removed).containsExactly(original, original, thumb);
     assertThat(row()).containsEntry("status", "DONE").containsEntry("attempts", 2);
   }
@@ -87,7 +87,7 @@ class S3DeleteWorkerTest {
         (o, t) -> {
           throw new IllegalStateException("S3 down");
         },
-        NOW);
+        () -> NOW);
 
     assertThat(row()).containsEntry("status", "PENDING").containsEntry("attempts", 10);
     assertThat(nextAttemptAt()).isEqualTo(NOW.plus(Duration.ofHours(1)));
@@ -109,10 +109,10 @@ class S3DeleteWorkerTest {
         Timestamp.from(NOW.minus(Duration.ofMinutes(5))),
         key());
 
-    assertThat(worker.runOnce(this::remove, NOW).deleted()).isZero();
+    assertThat(worker.runOnce(this::remove, () -> NOW).deleted()).isZero();
     assertThat(removed).isEmpty();
 
-    assertThat(worker.runOnce(this::remove, NOW.plus(Duration.ofMinutes(6))).deleted())
+    assertThat(worker.runOnce(this::remove, () -> NOW.plus(Duration.ofMinutes(6))).deleted())
         .isEqualTo(1);
     assertThat(removed).containsExactly(original, thumb);
     assertThat(row()).containsEntry("status", "DONE").containsEntry("attempts", 2);
@@ -128,7 +128,7 @@ class S3DeleteWorkerTest {
         key());
     long before = deletes.countFailed();
 
-    assertThat(worker.runOnce(this::remove, NOW)).isEqualTo(new S3DeleteWorker.Result(0, 0));
+    assertThat(worker.runOnce(this::remove, () -> NOW)).isEqualTo(new S3DeleteWorker.Result(0, 0));
 
     assertThat(removed).isEmpty();
     assertThat(row()).containsEntry("status", "FAILED");
@@ -138,13 +138,31 @@ class S3DeleteWorkerTest {
   }
 
   @Test
+  void 중복_방지_키가_비어도_작업자를_멈추지_않고_그_줄만_실패로_둔다() {
+    schedule(NOW);
+    UUID id =
+        jdbc.queryForObject("SELECT id FROM state.outbox WHERE dedupe_key = ?", UUID.class, key());
+    jdbc.update("UPDATE state.outbox SET dedupe_key = NULL WHERE id = ?", id);
+    try {
+      assertThat(worker.runOnce(this::remove, () -> NOW))
+          .isEqualTo(new S3DeleteWorker.Result(0, 0));
+      assertThat(removed).isEmpty();
+      assertThat(
+              jdbc.queryForObject("SELECT status FROM state.outbox WHERE id = ?", String.class, id))
+          .isEqualTo("FAILED");
+    } finally {
+      jdbc.update("DELETE FROM state.outbox WHERE id = ?", id);
+    }
+  }
+
+  @Test
   void 끝나지_않은_줄을_생긴_시각으로_세고_끝난_줄은_세지_않는다() {
     schedule(NOW);
     Instant dayLater = NOW.plus(Duration.ofHours(24)).plusSeconds(1);
     assertThat(deletes.countOverdue(dayLater)).isEqualTo(1);
     assertThat(deletes.countOverdue(NOW)).isZero();
 
-    worker.runOnce(this::remove, NOW);
+    worker.runOnce(this::remove, () -> NOW);
     assertThat(deletes.countOverdue(dayLater)).isZero();
     assertThat(meters.find("homestamp.photo.erase.overdue").gauge()).isNotNull();
   }

@@ -4,8 +4,8 @@ import com.chilsuitjo.back.notification.service.S3DeleteOutbox.DueDelete;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -18,9 +18,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 사진 파일 삭제 작업자(06 PHO-5b, {@link S3DeleteOutbox}). 한 번 돌 때:
  *
  * <ol>
- *   <li>한 트랜잭션: 시각이 된 줄을 잠가 꺼내고({@code SKIP LOCKED}) 지우는 중으로 적어 커밋한다
+ *   <li>한 트랜잭션: 시각이 된 줄 하나를 잠가 꺼내고({@code SKIP LOCKED}) 지우는 중으로 적어 커밋한다
  *   <li>트랜잭션 밖: 줄마다 원본·썸네일을 지운다({@link ErasedPhotoFiles})
- *   <li>줄마다 새 트랜잭션: 다 지웠으면 끝남, 실패했으면 대기로 되돌려 다음 시각을 정한다
+ *   <li>새 트랜잭션: 다 지웠으면 끝남, 실패했으면 대기로 되돌려 다음 시각을 정한다. {@code batch-size}만큼 되풀이한다
  * </ol>
  *
  * <p>다시 시도 간격은 {@code app.photo-erase.worker.retry}에서 두 배씩 늘려 {@code retry-max}에서 멈춘다(제안값, #554).
@@ -77,42 +77,66 @@ public class S3DeleteWorker {
     if (store == null) {
       return new Result(0, 0);
     }
-    return runOnce(store, clock.instant());
+    return runOnce(store, clock::instant);
   }
 
-  Result runOnce(ErasedPhotoFiles store, Instant now) {
-    List<DueDelete> claimed =
-        transaction.execute(status ->
-            deletes.lockDue(now, batchSize).stream()
-                .map(due -> deletes.claim(due, now))
-                .flatMap(Optional::stream)
-                .toList());
+  /**
+   * 한 줄씩 꺼내 지운다. 줄마다 시각을 새로 읽고 꺼냄·끝냄을 따로 커밋해서, 한 줄이 지우는 중으로 머무는 시간은 그 줄의 S3 호출 두 번뿐이다(배치 전체가 {@code
+   * stale-after}를 넘겨 다른 작업자가 같은 줄을 다시 가져가지 않게).
+   */
+  Result runOnce(ErasedPhotoFiles store, Supplier<Instant> now) {
     int deleted = 0;
     int retried = 0;
-    for (DueDelete due : claimed) {
-      try {
-        store.delete(due.originalKey(), due.thumbKey());
-      } catch (RuntimeException e) {
-        Instant next = now.plus(delay(due.attempts()));
-        Boolean kept = transaction.execute(status -> deletes.retryLater(due, next));
-        log.warn(
-            "사진 파일을 지우지 못해 다시 시도함: outbox={}, attempts={}, error={}, kept={}",
-            due.deleteId(),
-            due.attempts(),
-            e.getClass().getSimpleName(),
-            kept);
-        retried++;
-        continue;
+    for (int i = 0; i < batchSize; i++) {
+      Instant takenAt = now.get();
+      Optional<DueDelete> next =
+          transaction.execute(status ->
+              deletes.lockDue(takenAt, 1).stream()
+                  .map(due -> deletes.claim(due, takenAt))
+                  .flatMap(Optional::stream)
+                  .findFirst());
+      if (next == null || next.isEmpty()) {
+        break;
       }
-      Boolean done = transaction.execute(status -> deletes.markDone(due));
-      if (Boolean.TRUE.equals(done)) {
-        deleted++;
-      } else {
-        // 다른 작업자가 오래된 줄로 보고 다시 가져갔다. 그쪽이 다시 지우고 끝낸다
-        log.warn("사진 파일은 지웠지만 줄이 바뀌어 끝냄을 적지 않음: outbox={}", due.deleteId());
+      DueDelete due = next.get();
+      try {
+        if (erase(store, due, now)) {
+          deleted++;
+        } else {
+          retried++;
+        }
+      } catch (RuntimeException e) {
+        // 끝냄·다시 시도를 적지 못했다(DB). 줄은 지우는 중으로 남아 stale-after 뒤 다시 지운다. 다음 줄은 이어 간다
+        log.error(
+            "사진 파일 삭제 줄의 결과를 적지 못함(지우는 중으로 남음): outbox={}, error={}",
+            due.deleteId(),
+            e.getClass().getSimpleName());
       }
     }
     return new Result(deleted, retried);
+  }
+
+  /** 두 키를 지우고 결과를 적는다. 다 지웠으면 참, 다시 시도로 돌렸으면 거짓. */
+  private boolean erase(ErasedPhotoFiles store, DueDelete due, Supplier<Instant> now) {
+    try {
+      store.delete(due.originalKey(), due.thumbKey());
+    } catch (RuntimeException e) {
+      Instant nextAt = now.get().plus(delay(due.attempts()));
+      Boolean kept = transaction.execute(status -> deletes.retryLater(due, nextAt));
+      log.warn(
+          "사진 파일을 지우지 못해 다시 시도함: outbox={}, attempts={}, error={}, kept={}",
+          due.deleteId(),
+          due.attempts(),
+          e.getClass().getSimpleName(),
+          kept);
+      return false;
+    }
+    Boolean done = transaction.execute(status -> deletes.markDone(due));
+    if (!Boolean.TRUE.equals(done)) {
+      // 다른 작업자가 오래된 줄로 보고 다시 가져갔다. 그쪽이 다시 지우고 끝낸다
+      log.warn("사진 파일은 지웠지만 줄이 바뀌어 끝냄을 적지 않음: outbox={}", due.deleteId());
+    }
+    return true;
   }
 
   /** 이번까지 시도한 횟수로 정한 다음 간격: retry × 2^(시도−1), retry-max에서 멈춘다. */
