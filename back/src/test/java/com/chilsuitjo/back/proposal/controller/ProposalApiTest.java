@@ -2,6 +2,7 @@ package com.chilsuitjo.back.proposal.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -82,6 +83,7 @@ class ProposalApiTest {
         .andExpect(status().isOk())
         .andExpect(header().doesNotExist(ProposalController.REPLAYED))
         .andExpect(jsonPath("$.proposalId").value(proposal.toString()))
+        .andExpect(jsonPath("$.agenda").value(nullValue()))
         .andExpect(jsonPath("$.replayed").value(false));
 
     assertThat(caseRow())

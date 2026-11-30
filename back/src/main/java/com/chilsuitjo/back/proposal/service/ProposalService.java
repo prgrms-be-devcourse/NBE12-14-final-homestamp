@@ -86,7 +86,7 @@ public interface ProposalService {
    *
    * <p>안건의 상태와 합의는 그대로 둔다. 합의가 있으면 그 합의가 굳고, 합의 대기였으면 미합의로 남는다(03 1-5 "미합의는 미합의로", #452 리뷰). 기다리던
    * 안의 {@code PROPOSAL} 응답 요청은 부르는 쪽이 같은 트랜잭션에서 {@code SETTLED}로 닫으므로, 그 안은 "정산 완료로 닫힘"으로
-   * 보인다({@code ProposalOutcome.CLOSED}). 정산 완료 뒤에는 호실 단위 거절({@code SETTLED})로 새 제안·답이 막힌다.
+   * 보인다({@code CLOSED}). 정산 완료 뒤에는 호실 단위 거절({@code SETTLED})로 새 제안·답이 막힌다.
    *
    * @param roomRecordId 정산이 완료된 호실 기록 ID
    */
