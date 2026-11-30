@@ -119,6 +119,25 @@ class S3DeleteWorkerTest {
   }
 
   @Test
+  void 다른_작업자가_다시_가져간_뒤에는_이전_작업자의_끝냄과_다시_시도가_적히지_않는다() {
+    schedule(NOW);
+    S3DeleteOutbox.DueDelete old =
+        transaction.execute(
+            s -> deletes.claim(deletes.lockDue(NOW, 1).getFirst(), NOW).orElseThrow());
+    // 이전 작업자가 멈춘 사이 오래된 줄로 보고 새 작업자가 다시 가져가 지우는 중이다
+    Instant later = NOW.plus(Duration.ofMinutes(11));
+    S3DeleteOutbox.DueDelete current =
+        transaction.execute(
+            s -> deletes.claim(deletes.lockDue(later, 1).getFirst(), later).orElseThrow());
+
+    assertThat(transaction.execute(s -> deletes.markDone(old))).isFalse();
+    assertThat(transaction.execute(s -> deletes.retryLater(old, NOW.plusSeconds(60)))).isFalse();
+    assertThat(row()).containsEntry("status", "SENDING").containsEntry("attempts", 2);
+    assertThat(transaction.execute(s -> deletes.markDone(current))).isTrue();
+    assertThat(row()).containsEntry("status", "DONE");
+  }
+
+  @Test
   void 지울_키를_알_수_없으면_지우지_않고_실패로_남겨_센다() {
     schedule(NOW);
     jdbc.update(
