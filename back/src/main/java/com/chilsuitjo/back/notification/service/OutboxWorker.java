@@ -289,6 +289,9 @@ public class OutboxWorker {
    *
    * <p>통지의 보낼 예정 시각(포기 기준, {@link #giveUpBase})은 <b>업체에 아직 한 번도 시도하지 않은 줄</b>일 때만 옮긴다(#370 Q1). 업체에
    * 닿지 못해 다시 시도하던 줄이 밤에 걸릴 때마다 옮기면 기준이 매일 아침 새로 잡혀 최종 실패("문자가 가지 않았어요"·[다시 보내기])가 끝내 오지 않는다.
+   *
+   * <p>예외: 설정 오류({@code HELD}, #623)는 업체가 요청을 접수하지 않은 것이라 다시 시도할 때마다 기준을 그 시각으로 옮긴다({@code finish}의
+   * {@code HELD}). 설정이 틀렸던 기간은 업체 장애가 아니어서 포기 기한을 쓰지 않는다.
    */
   private boolean hold(UUID outboxId, UUID noticeId, Instant until) {
     return Boolean.TRUE.equals(
