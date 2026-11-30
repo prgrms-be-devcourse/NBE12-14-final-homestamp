@@ -54,6 +54,42 @@ class RoomPartiesTest {
   }
 
   @Test
+  void 탈퇴_기준_시각은_탈퇴한_상대의_공유_중단_시각이다() {
+    // decisions 2026-11-30 (라): 탈퇴자 자신이 그만둔 뒤 남긴 기록만 빠진다
+    RoomParties parties = new RoomParties(RoomPhase.LIVING, connected(), withdrawn(STOPPED));
+
+    assertThat(parties.departedCutoff()).isEqualTo(STOPPED);
+  }
+
+  @Test
+  void 내가_그만둔_동안_상대가_탈퇴했으면_탈퇴_기준_시각이_없다() {
+    // 내가 그만둔 동안 탈퇴자가 남긴 기록은 공동 기록으로 보인다(03 6-4). 내 중단 시각은 보지 않는다
+    RoomParties parties =
+        new RoomParties(RoomPhase.LIVING, stopped(PartyPresence.CONNECTED), withdrawn(null));
+
+    assertThat(parties.departedCutoff()).isNull();
+  }
+
+  @Test
+  void 둘_다_그만뒀어도_탈퇴_기준_시각은_탈퇴한_상대의_것이다() {
+    Instant later = STOPPED.plusSeconds(3600);
+    PartyFacts withdrawnLater =
+        new PartyFacts(UUID.randomUUID(), null, PartyPresence.WITHDRAWN, later, false, false, null);
+    RoomParties parties =
+        new RoomParties(RoomPhase.LIVING, stopped(PartyPresence.CONNECTED), withdrawnLater);
+
+    assertThat(parties.departedCutoff()).isEqualTo(later);
+  }
+
+  @Test
+  void 상대가_탈퇴하지_않았으면_그만뒀어도_탈퇴_기준_시각이_없다() {
+    RoomParties parties =
+        new RoomParties(RoomPhase.LIVING, connected(), stopped(PartyPresence.CONNECTED));
+
+    assertThat(parties.departedCutoff()).isNull();
+  }
+
+  @Test
   void 호실_단계로_열_수_있는_요청을_판단한다() {
     RoomParties ended = new RoomParties(RoomPhase.ENDED, connected(), connected());
 

@@ -65,15 +65,15 @@ public class InspectionSight {
    *       고정됐으면 <b>그 시각까지의 행동만</b>으로 보아, 그때 작성 중이었으면 그 뒤 누가 확인 요청을 보냈든 가린다(#218 리뷰)
    *   <li>작성 중으로 보나({@code draft}): 위 판단에서 보는 측을 빼고 본 값이다. 링크 열람은 보는 측과 상관없이 작성 중 점검을 보이지 않으므로(03
    *       3-1 링크 열람자 "작성 중 점검 ✕") 이 값을 쓴다
-   *   <li>상대가 탈퇴했으면({@code departed}, #288): 남아 있는 공유 중단 시각(누가 그만뒀든) 중 이른 것. 상태는 다시 계산하지 않고 지금 값이다
-   *       ({@code asOf} null, 수리 {@code RepairSight}와 같은 방향, decisions 2026-11-27). 그 시각 뒤 탈퇴자가 시작한
-   *       점검·더한 항목·만든 판은 계속 보이지 않는다(03 6-4). 그 시각에 작성 중이던 탈퇴자의 점검은 그 뒤 확인 요청을 보냈어도 작성 중으로 본다(상대가 본
-   *       적이 없음)
+   *   <li>상대가 탈퇴했으면({@code departed}): 탈퇴 기준 시각({@link RoomParties#departedCutoff()}, 탈퇴자 자신의 지금 공유
+   *       중단 시각, decisions 2026-11-30 (라)). 상태는 다시 계산하지 않고 지금 값이다({@code asOf} null, decisions
+   *       2026-11-27). 그 시각 뒤 탈퇴자가 시작한 점검·더한 항목·만든 판은 계속 보이지 않는다(03 6-4). 그 시각에 작성 중이던 탈퇴자의 점검은 그 뒤
+   *       확인 요청을 보냈어도 작성 중으로 본다(상대가 본 적이 없음). 내가 그만둔 동안 탈퇴자가 남긴 기록은 공동 기록으로 보인다
    * </ul>
    */
   public Sight of(Inspection row, PartySide viewer) {
     RoomParties room = parties.read(row.getRoomRecordId(), viewer);
-    return sharingCutoff(room) == null && departedCutoff(room) == null
+    return sharingCutoff(room) == null && room.departedCutoff() == null
         ? of(row, viewer, room, List.of())
         : of(row, viewer, room, actions.findByTarget(ActionTarget.inspection(row.getId())));
   }
@@ -92,7 +92,7 @@ public class InspectionSight {
   public Sight of(Inspection row, PartySide viewer, RoomParties room, List<ActionEntry> recorded) {
     Instant asOf = sharingCutoff(room);
     if (asOf == null) {
-      Instant departed = departedCutoff(room);
+      Instant departed = room.departedCutoff();
       boolean draft =
           row.getStatus() == InspectionStatus.DRAFT
               || (departed != null
@@ -332,29 +332,12 @@ public class InspectionSight {
   }
 
   /**
-   * 상대가 탈퇴했을 때 그 측 기록을 계속 빼는 시각(#288): 남아 있는 공유 중단 시각(누가 그만뒀든) 중 이른 것. 상대가 탈퇴하지 않았거나 아무도 그만둔 적이 없으면
-   * null이다. 수리 {@code RepairSight.departed}·호실 {@code RoomSeats.departedCutoffFor}와 같은 기준이고, 탈퇴 처리가
-   * {@code sharing_stopped_at}을 지우지 않는다는 전제다(decisions 2026-11-26).
-   */
-  static Instant departedCutoff(RoomParties room) {
-    if (!room.counterpart().withdrawn()) {
-      return null;
-    }
-    Instant mine = room.mine().sharingStoppedAt();
-    Instant theirs = room.counterpart().sharingStoppedAt();
-    if (mine == null) {
-      return theirs;
-    }
-    return theirs == null || mine.isBefore(theirs) ? mine : theirs;
-  }
-
-  /**
    * 한 사람에게 보이는 점검.
    *
    * @param viewer 보는 사람의 측
    * @param asOf 보이는 범위를 고정하는 시각. 없으면 null
-   * @param departed 상대가 탈퇴했을 때 그 측 기록을 계속 빼는 시각({@link #departedCutoff}). {@code asOf}와 함께 있지 않다.
-   *     없으면 null
+   * @param departed 상대가 탈퇴했을 때 그 측 기록을 계속 빼는 시각({@link RoomParties#departedCutoff()}). {@code
+   *     asOf}와 함께 있지 않다. 없으면 null
    * @param shownStatus 이 사람에게 보이는 점검 상태
    * @param draftHidden 기준 측이 쓴 항목을 가리나(작성 중 점검을 기준 측이 아닌 사람이 볼 때). 자기가 더한 항목은 보인다
    * @param draft 보는 측과 상관없이 작성 중으로 보나: 보이는 상태가 작성 중이거나, 고정한 시각까지의 행동만으로 작성 중이다(#352와 같은 경계)
@@ -378,7 +361,7 @@ public class InspectionSight {
     }
 
     /**
-     * 공유를 그만둔 뒤 상대가 시작해 이 사람이 볼 수 없는 점검인가(불변식 18). 상대가 탈퇴했으면 남은 중단 시각 뒤 탈퇴자가 시작한 점검이다(#288). 그 점검은
+     * 공유를 그만둔 뒤 상대가 시작해 이 사람이 볼 수 없는 점검인가(불변식 18). 상대가 탈퇴했으면 탈퇴 기준 시각 뒤 탈퇴자가 시작한 점검이다(#288). 그 점검은
      * 있는지도 알 수 없다.
      */
     public boolean hides(Inspection row) {
@@ -386,7 +369,7 @@ public class InspectionSight {
     }
 
     /**
-     * 이 항목이 보이나: 자신이 더한 것은 늘 보이고, 상대가 더한 것은 가리지 않을 때 범위를 고정한 시각(상대가 탈퇴했으면 남은 중단 시각)까지 더한 것만. 기준 측
+     * 이 항목이 보이나: 자신이 더한 것은 늘 보이고, 상대가 더한 것은 가리지 않을 때 범위를 고정한 시각(상대가 탈퇴했으면 탈퇴 기준 시각)까지 더한 것만. 기준 측
      * 작성 중 항목을 가리면 상대 항목은 모두 가린다.
      */
     public boolean sees(InspectionItem item) {
