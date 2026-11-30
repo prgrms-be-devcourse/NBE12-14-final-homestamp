@@ -11,6 +11,8 @@ export interface InAppNotificationBody {
   target: { kind: string; id: string } | null
   createdAt: string
   read: boolean
+  // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
+  count?: number | null
 }
 
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
@@ -39,6 +41,8 @@ const TOPIC_TITLE: Record<string, string> = {
   COUNTERPART_OPTED_OUT: "상대가 문자를 그만 받기로 했어요",
   REQUEST_UNCONFIRMED: "확인 요청에 72시간 동안 답이 오지 않았어요",
   PRIVACY_POLICY_CHANGED: "개인정보 처리 안내가 바뀌었어요",
+  // 초대받은 사람이 연결했어요(03 1-4, 06 LINK-1g). 이름은 담지 않아요(#116)
+  COUNTERPART_CONNECTED: "상대가 연결했어요 · 이제 함께 확인할 수 있어요",
   // 내 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘어요(06 NOTI-9b, #540). 하루 한 번, 계정 알림이에요
   SMS_DAILY_LIMIT_REACHED:
     "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요",
@@ -50,6 +54,12 @@ export function noticeTitle(b: InAppNotificationBody): string {
   if (b.kind === "RESPONSE") {
     const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
     return `${name}에 확인할 일이 있어요`
+  }
+  // 상대가 개인정보 때문에 사진을 지웠어요(03 6-1 PHO-5, 06 NOTI-7b). 같은 날 같은 호실이면 한 줄에 개수만 늘어요
+  if (b.topic === "PHOTO_ERASED") {
+    return b.count && b.count > 1
+      ? `상대가 개인정보 때문에 사진 ${b.count}장을 지웠어요`
+      : "상대가 개인정보 때문에 사진을 지웠어요"
   }
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
   if (known) return known

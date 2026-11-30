@@ -120,7 +120,8 @@ public class JpaInspectionLinkQuery implements InspectionLinkQuery {
         ActionVisibility.cutoff(
             room.mine().sharingStoppedAt(),
             room.counterpart().sharingStoppedAt(),
-            room.counterpart().withdrawn());
+            room.counterpart().withdrawn(),
+            room.departedCutoff());
     Set<UUID> shownIds = shown.stream().map(InspectionItem::getId).collect(Collectors.toSet());
     return ActionVisibility.select(recorded, viewer, cutoff).stream()
         .filter(entry -> entry.target() != null)

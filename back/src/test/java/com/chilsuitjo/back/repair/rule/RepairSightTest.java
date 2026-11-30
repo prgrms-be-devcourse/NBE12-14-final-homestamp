@@ -31,14 +31,17 @@ class RepairSightTest {
   }
 
   @Test
-  void 상대가_탈퇴하면_제한은_풀려도_중단_뒤_그_측_기록은_계속_안_보인다() {
+  void 상대가_탈퇴하면_제한은_풀려도_그_측이_그만둔_뒤_기록은_계속_안_보인다() {
     RepairSight sight = sight(MINE, THEIRS, PartyPresence.WITHDRAWN);
 
-    assertThat(sight).isEqualTo(new RepairSight(PartySide.TENANT, null, MINE));
+    // 기준은 탈퇴자 자신의 공유 중단 시각이다. 내가 먼저 그만둔 시각은 보지 않는다(decisions 2026-11-30 (라))
+    assertThat(sight).isEqualTo(new RepairSight(PartySide.TENANT, null, THEIRS));
     // 상태는 다시 계산하지 않는다: 남은 사람은 실제 상태에서 행동한다(06 CONS-3p, #294 리뷰)
     assertThat(sight.asOf()).isNull();
     assertThat(sight.sees(PartySide.LANDLORD, AFTER)).isFalse();
-    assertThat(sight.sees(PartySide.LANDLORD, MINE)).isTrue();
+    assertThat(sight.sees(PartySide.LANDLORD, THEIRS)).isTrue();
+    // 내가 그만둔 동안(탈퇴자가 그만두기 전) 탈퇴자가 남긴 기록은 공동 기록으로 보인다
+    assertThat(sight.sees(PartySide.LANDLORD, MINE.plusSeconds(10))).isTrue();
     // 남은 사람의 기록과 서버 기록은 풀린 기준을 따른다
     assertThat(sight.sees(PartySide.TENANT, AFTER)).isTrue();
     assertThat(sight.sees(null, AFTER)).isTrue();
@@ -48,6 +51,14 @@ class RepairSightTest {
   void 탈퇴한_상대만_그만뒀어도_그_시각이_기준이다() {
     assertThat(sight(null, THEIRS, PartyPresence.WITHDRAWN))
         .isEqualTo(new RepairSight(PartySide.TENANT, null, THEIRS));
+  }
+
+  @Test
+  void 나만_그만뒀고_상대가_탈퇴했으면_가리는_기록이_없다() {
+    RepairSight sight = sight(MINE, null, PartyPresence.WITHDRAWN);
+
+    assertThat(sight).isEqualTo(new RepairSight(PartySide.TENANT, null, null));
+    assertThat(sight.sees(PartySide.LANDLORD, AFTER)).isTrue();
   }
 
   @Test

@@ -68,7 +68,13 @@ public enum InAppTopic {
    * 닫힌 요청 건수·이름은 담지 않는다(#116, #370 Q11, #601 A 답). 탈퇴 저장과 같은 트랜잭션에 저장한다({@code
    * CounterpartWithdrawalNotices}, V30).
    */
-  COUNTERPART_WITHDRAWN(InAppKind.INFO, true);
+  COUNTERPART_WITHDRAWN(InAppKind.INFO, true),
+
+  /**
+   * 초대받은 사람이 연결했다(03 1-4 "연결하는 순간", 06 LINK-1g). 초대한 쪽에 가는 호실 알림이고 대상 기록은 없다. 이름은 담지 않는다(#116). 연결
+   * 저장과 같은 트랜잭션에 저장한다({@code ConnectionFollowUp}, V31).
+   */
+  COUNTERPART_CONNECTED(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;
