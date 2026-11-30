@@ -147,6 +147,8 @@ class SmsCancellationServiceTest {
     assertThat(row.get("sent_at")).isNull();
     assertThat(row.get("delivered_at")).isNull();
     assertThat(row.get("failed_at")).isNull();
+    // 취소 시각은 번호 고치기 요청의 시각이다(Q9)
+    assertThat(((java.sql.Timestamp) row.get("cancelled_at")).toInstant()).isEqualTo(AT);
   }
 
   @Test
@@ -465,6 +467,10 @@ class SmsCancellationServiceTest {
     assertThat(noticeStatus(notice)).isEqualTo("CANCELLED");
     assertThat(attempts(notice)).isEqualTo(1);
     assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT cancelled_at FROM notice WHERE id = ?", java.sql.Timestamp.class, notice))
+        .isNotNull();
   }
 
   /** disabled에서도 무효 초대 링크 취소가 먼저다(#243). 받는 사람을 읽지 않고 업체도 부르지 않는다(#282). */

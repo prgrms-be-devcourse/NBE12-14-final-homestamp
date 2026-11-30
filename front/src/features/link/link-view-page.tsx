@@ -14,12 +14,14 @@ import {
   type LinkView,
 } from "@/api/link-view"
 import { withSubject } from "@/lib/words"
+import { StopSms } from "./stop-sms"
 
 // 문자 링크로 여는 화면(S-16, 06 LINK-1·2, 08 11장). 가입 전에도 링크가 가리킨 것 하나만 읽기로 보여요.
 // - 보이는 범위·상태 문구는 서버(#303)가 정해서 줘요. 화면은 다시 고르거나 문구를 만들지 않아요
 // - 이름(가린 이름 포함)·호실 별칭·번호·금액은 응답에 없고 화면도 보이지 않아요(03 6-1). 사람은 측 말(세입자 / 집주인)로만 가리켜요
 // - 링크를 보낸 측(머리 문구)과 기록·경과를 쓴 측(서버가 준 문구)은 따로예요
 // - 답하기·고치기 버튼은 없어요(LINK-1b). 답하려면 가입·로그인한 뒤 초대받은 번호로 연결해요(03 B "연결 확인")
+// - 맨 아래 작게 [문자 그만 받기](NOTI-8a). 열 수 없는 링크·열다 실패한 화면에서도 보여요(무효 링크의 그만 받기도 서버가 받음)
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange)
@@ -122,6 +124,7 @@ export function LinkViewPage({
           onReload={retry}
         />
       )}
+      {token && <StopSms key={token} token={token} />}
     </div>
   )
 }

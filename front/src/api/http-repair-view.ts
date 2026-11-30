@@ -1,6 +1,8 @@
 import type {
   Ack,
   CauseClaim,
+  FactCorrection,
+  Money,
   PhotoServerState,
   ProgressNote,
   Repair,
@@ -8,7 +10,7 @@ import type {
   RepairWait,
   Role,
 } from "@/data/demo"
-import type { PhotoAction, RepairAction } from "./actions"
+import type { CorrectionAction, PhotoAction, RepairAction } from "./actions"
 import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
@@ -45,6 +47,33 @@ interface ServerProgressNote {
   canRespond: boolean
 }
 
+// 고친 내용 하나(06 4-6 `corrections`, 백엔드 RepairCaseDetail.Correction). 도장 뒤 고친 것만 있어요(도장 전은 바로 바뀌어 행이 없음)
+type CorrectionStatusBody =
+  | "WAITING"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "UNCONFIRMED"
+  | "WITHDRAWN"
+  | "SUPERSEDED"
+  | "CLOSED"
+interface ServerCorrection {
+  id: string
+  field: string
+  newValue: unknown
+  newPartName: string | null
+  requestedBy: ServerSide
+  reason: string | null
+  status: CorrectionStatusBody
+  answer: AckState
+  answerReason: string | null
+  answeredAt: string | null
+  closedReason: string | null
+  createdAt: string
+  // [사진 더해서 다시 요청] 때 더한 근거 사진 카드
+  photos: ServerPhotoCard[]
+  availableActions: string[]
+}
+
 export interface RepairCaseDetailBody {
   id: string
   roomRecordId: string
@@ -71,6 +100,8 @@ export interface RepairCaseDetailBody {
   progressNotes: ServerProgressNote[]
   // 종료 확인 요청 중 가장 최근 것. 요청이 없었으면 null(06 4-6)
   closeRequest?: ServerCloseRequest | null
+  // 내용(부위·제목·설명)의 고친 내용, 만든 순서(06 4-6, REP-7)
+  corrections?: ServerCorrection[]
   availableActions: string[]
 }
 
@@ -146,6 +177,7 @@ export const photoIdsOf = (b: RepairCaseDetailBody) => [
         return [...n.photos, ...n.previous.flatMap(all)]
       }),
       ...(b.progressNotes ?? []).flatMap((n) => n.photos),
+      ...(b.corrections ?? []).flatMap((c) => c.photos),
     ]
       .filter((c) => !c.erased)
       .map((c) => c.id),
@@ -162,6 +194,15 @@ const ACK: Record<AckState, Ack> = {
   NEED_MORE: "보충 요청",
   DISPUTE: "이견",
   UNCONFIRMED: "상대 미확인",
+}
+
+// 수리비 상태(백엔드 MoneyStatus). 모르는 값이면 미정으로 둬요
+const MONEY: Record<string, Money> = {
+  UNDECIDED: "미정",
+  PENDING: "합의 대기",
+  AGREED: "합의됨",
+  DISPUTE: "이견",
+  NO_COST: "비용 없음",
 }
 
 // 열린 응답 요청 하나(06 4-6 목록 waiting, 백엔드 RepairCaseList.Waiting). 금액 확인은 서버가 빼서 오지 않아요
@@ -339,6 +380,101 @@ function progressNotesOf(
   })
 }
 
+// 고친 내용의 칸 이름(서버 → 화면의 칸 글자, lib/repair-rules의 고치기와 같음)
+const CORRECTION_FIELD: Record<string, string> = {
+  title: "제목",
+  description: "설명",
+  roomPartId: "부위",
+}
+// 처리 상태(03 G). 미확인도 아직 답할 수 있어 확인 대기로 보여요. 닫힘은 처리 완료(양측)·공유 중단·정산 완료·초대 거절로 생겨요
+const CORRECTION_STATUS: Record<
+  CorrectionStatusBody,
+  FactCorrection["status"]
+> = {
+  WAITING: "확인 대기",
+  UNCONFIRMED: "확인 대기",
+  ACCEPTED: "반영",
+  REJECTED: "거절",
+  WITHDRAWN: "철회",
+  SUPERSEDED: "대체됨",
+  CLOSED: "처리 완료로 닫힘",
+}
+const CORRECTION_ACTIONS: readonly CorrectionAction[] = [
+  "respond",
+  "resubmit",
+  "withdraw",
+]
+// 화면 모델에 서버가 준 버튼(availableActions)을 함께 둬요. http-available-actions의 correction이 이 값을 꺼내요
+export type ServerFactCorrection = FactCorrection<string> & {
+  availableActions: CorrectionAction[]
+}
+// 서버는 고친 내용의 새 값만 줘요. 이전 값(from)은 같은 칸에서 그전에 확인된 고친 내용의 새 값이고,
+// 그런 것이 없으면 지금 보이는 모습의 값이에요. 같은 칸이 이미 확인돼 처음 모습을 알 수 없으면 "처음 확인한 모습"이라고 적어요.
+export const FIRST_STAMPED = "처음 확인한 모습"
+function correctionsOf(
+  b: RepairCaseDetailBody,
+  shownZone: string,
+  urls: PhotoUrls,
+): ServerFactCorrection[] {
+  const list = b.corrections ?? []
+  const shown: Record<string, string> = {
+    title: b.content.title,
+    description: b.content.description ?? "",
+    roomPartId: shownZone,
+  }
+  const valueOf = (c: ServerCorrection) =>
+    c.field === "roomPartId"
+      ? (c.newPartName ?? "")
+      : c.newValue == null
+        ? ""
+        : String(c.newValue)
+  const everAccepted = new Set(
+    list.filter((c) => c.status === "ACCEPTED").map((c) => c.field),
+  )
+  const lastAccepted = new Map<string, string>()
+  return list.map((c) => {
+    const from =
+      lastAccepted.get(c.field) ??
+      (everAccepted.has(c.field) ? FIRST_STAMPED : (shown[c.field] ?? ""))
+    const to = valueOf(c)
+    if (c.status === "ACCEPTED") lastAccepted.set(c.field, to)
+    const answered = c.status === "ACCEPTED" || c.status === "REJECTED"
+    return {
+      id: c.id,
+      by: toRole(c.requestedBy),
+      field: CORRECTION_FIELD[c.field] ?? c.field,
+      from,
+      to,
+      reason: c.reason ?? "",
+      at: c.createdAt,
+      status: CORRECTION_STATUS[c.status],
+      mode: "상대 확인",
+      ...(answered
+        ? {
+            decidedBy: otherRole(c.requestedBy),
+            ...(c.answeredAt ? { decidedAt: c.answeredAt } : {}),
+          }
+        : {}),
+      ...(c.answer === "NEED_MORE"
+        ? { answerKind: "보류" as const }
+        : c.answer === "DISPUTE"
+          ? { answerKind: "이견" as const }
+          : {}),
+      ...(c.answerReason ? { rejectReason: c.answerReason } : {}),
+      ...(c.photos.length
+        ? {
+            evidencePhotos: [...c.photos]
+              .sort(bySort)
+              .map((p) => photoSrc(p, urls)),
+          }
+        : {}),
+      availableActions: c.availableActions.filter((a): a is CorrectionAction =>
+        (CORRECTION_ACTIONS as readonly string[]).includes(a),
+      ),
+    }
+  })
+}
+
 // 서버가 주는 행동 이름은 API 끝 단어와 같아요(06 4-0). 화면에 그 행동이 없는 것(진행 상황 묻기·남기기 등)은 아직 버튼이 없어 빼요.
 const SCREEN_ACTIONS: readonly RepairAction[] = [
   "respond",
@@ -351,6 +487,7 @@ const SCREEN_ACTIONS: readonly RepairAction[] = [
   "cause-notes",
   "ask-progress",
   "progress-notes",
+  "corrections",
 ]
 
 // 서버에서만 받는 수리 건을 상세로 열 때, 응답이 오기 전 화면에 넘기는 빈 값(화면은 응답 전에는 그리지 않아요)
@@ -383,6 +520,7 @@ function repairBase(
     description: "",
     status: statusOf(b),
     ack: ACK[b.defect.ack],
+    moneyStatus: MONEY[b.money.status] ?? "미정",
     author: toRole(b.registeredBy),
     // 목록에는 사진이 없어요. 상세는 repairFromDetail이 사진 카드와 받은 주소로 채워요(#366)
     photos: [],
@@ -425,12 +563,14 @@ export function repairFromDetail(
     before: cards.before.map((c) => photoSrc(c, urls)),
     after: cards.after.map((c) => photoSrc(c, urls)),
   }
+  const zone = partLabelOf(parts, b.content.roomPartId, b.content.partName)
   const repair: Repair = {
     ...repairBase(b, b.roomRecordId),
     roomPartId: b.content.roomPartId,
-    zone: partLabelOf(parts, b.content.roomPartId, b.content.partName),
+    zone,
     description: b.content.description ?? "",
     causes: causesOf(b.causeNotes, urls),
+    corrections: correctionsOf(b, zone, urls),
     progressNotes: progressNotesOf(b.progressNotes, urls),
     photos: photos.before,
     ...beforePhotoStateOf(cards.before, b.mySide),

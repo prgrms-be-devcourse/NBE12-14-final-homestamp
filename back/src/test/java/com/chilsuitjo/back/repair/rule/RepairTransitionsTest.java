@@ -436,8 +436,58 @@ class RepairTransitionsTest {
         ErrorCode.SOLO_NOT_ALLOWED,
         () ->
             rules.apply(
-                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(false),
                 entry(ActionType.CLOSE_ALONE, PartySide.TENANT)));
+  }
+
+  @Test
+  void 종료_확인_대기에서_답할_상대가_탈퇴했으면_요청한_측이_혼자_종료한다() {
+    // #551: 상대 탈퇴는 저장소가 canCloseAlone(true)로 알려 준다(종료 확인 대기에서는 그 이유로만 참)
+    RepairState next =
+        rules.apply(
+            closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+            entry(ActionType.CLOSE_ALONE, PartySide.TENANT));
+
+    assertThat(next.status()).isEqualTo(RepairStatus.DONE);
+    assertThat(next.closedBy()).isEqualTo(ClosedBy.TENANT);
+    assertThat(next.closedAlone()).isTrue();
+    assertThat(
+            rules.available(
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true), PartySide.TENANT, NOW))
+        .contains(ActionType.CLOSE_ALONE);
+  }
+
+  @Test
+  void 종료_확인_대기에서_요청받은_측은_혼자_종료하지_않고_종료_확인으로_답한다() {
+    // 요청한 측이 탈퇴해 요청받은 측만 남은 경우: 지금처럼 종료 확인·아직 안 됐어요로 끝낸다(#551)
+    assertError(
+        ErrorCode.SOLO_NOT_ALLOWED,
+        () ->
+            rules.apply(
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+                entry(ActionType.CLOSE_ALONE, PartySide.LANDLORD)));
+    assertThat(
+            rules.available(
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+                PartySide.LANDLORD,
+                NOW))
+        .contains(ActionType.CONFIRM_CLOSE, ActionType.NOT_YET)
+        .doesNotContain(ActionType.CLOSE_ALONE);
+  }
+
+  @Test
+  void REP_10_종료_확인_대기에서_혼자_끝낸_건도_처음부터_다시_계산할_수_있다() {
+    List<ActionEntry> history =
+        List.of(
+            entry(ActionType.REGISTER, PartySide.TENANT),
+            entry(ActionType.START_REPAIR, PartySide.TENANT),
+            entry(ActionType.REQUEST_CLOSE, PartySide.TENANT),
+            entry(ActionType.CLOSE_ALONE, PartySide.TENANT));
+
+    RepairState folded = Replay.fold(rules, history);
+
+    assertThat(folded.status()).isEqualTo(RepairStatus.DONE);
+    assertThat(folded.closedBy()).isEqualTo(ClosedBy.TENANT);
   }
 
   @Test

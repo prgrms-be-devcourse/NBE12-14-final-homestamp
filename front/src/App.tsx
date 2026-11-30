@@ -101,7 +101,8 @@ import {
   sideOf,
   inviteeSide,
 } from "@/lib/workflows"
-import { myTurn } from "@/lib/turn"
+import { moneyLabel } from "@/lib/activity"
+import { nextForMe } from "@/lib/repair-stage"
 import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
@@ -625,11 +626,11 @@ function HomeStampApp({
     v === "전체"
       ? repairs.length
       : v === "내 차례"
-        ? repairs.filter((r) => myTurn(r, role)).length
+        ? repairs.filter((r) => nextForMe(r, role)).length
         : page === "money"
           ? v === "돈이 남은 건"
             ? moneyLeft.length
-            : repairs.filter((r) => (r.proposal?.status || "미정") === v).length
+            : repairs.filter((r) => moneyLabel(r) === v).length
           : v === "진행 중"
             ? repairs.filter((r) => r.status !== "처리 완료").length
             : repairs.filter((r) => r.status === v).length

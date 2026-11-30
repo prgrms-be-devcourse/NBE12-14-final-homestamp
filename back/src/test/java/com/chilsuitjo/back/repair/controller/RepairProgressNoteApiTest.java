@@ -221,6 +221,40 @@ class RepairProgressNoteApiTest {
     ask(caseId, tenant).andExpect(jsonPath("$.code").value("SHARING_STOPPED"));
   }
 
+  @Test
+  void 공유를_그만둔_사람이_남긴_진행_상황은_상대가_물은_것의_답이_아니다() throws Exception {
+    // #314 B 답 5번·#569: 그만둔 동안 남긴 것은 그 사람만 보는 기록이라 물은 상대가 볼 수 없다
+    UUID caseId = started();
+    ask(caseId, landlord).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = CURRENT_TIMESTAMP"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+
+    note(caseId, tenant, "{\"text\":\"혼자 적어 둘게요\"}").andExpect(status().isCreated());
+
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.PROGRESS_CHECK))
+        .contains(RequestStatus.WAITING);
+  }
+
+  @Test
+  void 공유를_그만둔_사람도_상대가_탈퇴해_제한이_풀리면_남긴_것이_답이_된다() throws Exception {
+    UUID caseId = started();
+    ask(caseId, landlord).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = CURRENT_TIMESTAMP"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    note(caseId, tenant, "{\"text\":\"이제 적어요\"}").andExpect(status().isCreated());
+
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.PROGRESS_CHECK))
+        .contains(RequestStatus.ANSWERED);
+  }
+
   // ---- REP-6c: 상대가 그 건에 무엇이든 남기면 물음이 닫힌다 ----
 
   @Test
@@ -267,9 +301,9 @@ class RepairProgressNoteApiTest {
   void 상세에_진행_상황_버튼이_보이고_물은_뒤에는_양쪽_모두_묻기가_빠진다() throws Exception {
     UUID caseId = started();
 
-    // 등록한 세입자: 하자 버튼 없이 수리 진행 다음에 진행 상황 버튼이 온다
+    // 등록한 세입자: 하자 버튼 없이 수리 진행 다음에 진행 상황 버튼이 오고, 끝에 사진 추가·고치기가 있다
     detail(caseId, tenant)
-        .andExpect(jsonPath("$.availableActions.length()").value(5))
+        .andExpect(jsonPath("$.availableActions.length()").value(6))
         .andExpect(jsonPath("$.availableActions[0]").value("request-close"))
         .andExpect(jsonPath("$.availableActions[1]").value("ask-progress"))
         .andExpect(jsonPath("$.availableActions[2]").value("progress-notes"))
@@ -278,7 +312,7 @@ class RepairProgressNoteApiTest {
 
     // 누가 물었든 한 건에 7일에 한 번이라 양쪽 모두 묻기가 빠진다
     detail(caseId, tenant)
-        .andExpect(jsonPath("$.availableActions.length()").value(4))
+        .andExpect(jsonPath("$.availableActions.length()").value(5))
         .andExpect(jsonPath("$.availableActions[1]").value("progress-notes"))
         .andExpect(jsonPath("$.availableActions[2]").value("cause-notes"));
     detail(caseId, landlord)

@@ -346,6 +346,30 @@ class ProposalTransitionsTest {
   }
 
   @Test
+  void 정산_항목은_합의가_없으면_거두지_못하고_합의_뒤_바꾸자는_안만_거둔다() {
+    // 정산 항목에는 미정이 없고 안이 곧 내용이라, 거두면 빈 항목이 남는다(decisions 2026-11-30)
+    AgendaRef item = new AgendaRef(AgendaKind.SETTLEMENT_ITEM, UUID.randomUUID());
+    UUID first = UUID.randomUUID();
+    ProposalState pending =
+        new ProposalState(
+            new AgendaState(ROOM, item, AgendaStatus.PENDING, first, null, null),
+            new ProposalState.Waiting(first, PartySide.LANDLORD, 50_000, false));
+
+    assertError(
+        () -> rules.apply(pending, withdraw(PartySide.LANDLORD, first)), ErrorCode.INVALID_STATE);
+
+    UUID agreed = UUID.randomUUID();
+    UUID change = UUID.randomUUID();
+    ProposalState changing =
+        new ProposalState(
+            new AgendaState(ROOM, item, AgendaStatus.AGREED, change, agreed, null),
+            new ProposalState.Waiting(change, PartySide.LANDLORD, 40_000, false));
+
+    assertThat(rules.apply(changing, withdraw(PartySide.LANDLORD, change)).head())
+        .isEqualTo(new AgendaState(ROOM, item, AgendaStatus.AGREED, null, agreed, null));
+  }
+
+  @Test
   void 상대_안은_거둘_수_없다() {
     UUID proposal = UUID.randomUUID();
     ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 82_000, false, null, 82_000L);

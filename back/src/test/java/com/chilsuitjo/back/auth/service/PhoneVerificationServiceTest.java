@@ -296,6 +296,65 @@ class PhoneVerificationServiceTest {
     assertThat(verifications.findById(code.verificationId())).isPresent();
   }
 
+  // 요청이 나가지 않은 것이 확실하면 그 시도에 센 sms-total을 되돌린다(decisions 2026-11-29 문자 한도 ②)
+
+  @Test
+  void 나가지_않은_발송은_행을_지우고_전체_한도를_되돌린다() {
+    service.issue("01099998888", SIGNUP);
+    IssuedCode unsent = service.issue(PHONE, SIGNUP);
+    assertThat(smsTotalToday()).isEqualTo(2);
+
+    service.forgetUnsentSend(unsent);
+
+    assertThat(verifications.findById(unsent.verificationId())).isEmpty();
+    assertThat(smsTotalToday()).isEqualTo(1);
+    // 하루 횟수·다시 받기 간격도 실패와 같이 세지 않는다
+    assertThat(service.issue(PHONE, SIGNUP)).isNotNull();
+  }
+
+  @Test
+  void 나가지_않은_발송을_두_번_처리해도_한_번만_되돌린다() {
+    service.issue("01099998888", SIGNUP);
+    IssuedCode unsent = service.issue(PHONE, SIGNUP);
+
+    service.forgetUnsentSend(unsent);
+    service.forgetUnsentSend(unsent);
+
+    assertThat(smsTotalToday()).isEqualTo(1);
+  }
+
+  @Test
+  void 자정_전에_세고_자정_뒤에_나가지_않았으면_센_날짜_줄을_되돌린다() {
+    clock.set(Instant.parse("2026-11-19T14:59:59Z")); // 한국 23:59:59
+    IssuedCode unsent = service.issue(PHONE, SIGNUP);
+    clock.set(Instant.parse("2026-11-19T15:00:01Z")); // 한국 다음 날 00:00:01
+    service.issue("01099998888", SIGNUP);
+
+    service.forgetUnsentSend(unsent);
+
+    assertThat(unsent.countedOn()).isEqualTo(LocalDate.of(2026, 11, 19));
+    assertThat(smsTotalOn(LocalDate.of(2026, 11, 19))).isZero();
+    assertThat(smsTotalOn(LocalDate.of(2026, 11, 20))).isEqualTo(1);
+  }
+
+  @Test
+  void 인증한_행과_0인_줄은_되돌리지_않는다() {
+    IssuedCode verified = service.issue(PHONE, SIGNUP);
+    service.verify(verified.verificationId(), verified.code());
+
+    service.forgetUnsentSend(verified);
+    assertThat(smsTotalToday()).isEqualTo(1);
+
+    // 줄이 이미 0이면 0 밑으로 내리지 않는다
+    clock.advance(RESEND);
+    IssuedCode unsent = service.issue(PHONE, RESET);
+    jdbc.update("UPDATE state.rate_counter SET count = 0 WHERE counter_key = 'sms-total'");
+    service.forgetUnsentSend(unsent);
+
+    assertThat(verifications.findById(unsent.verificationId())).isEmpty();
+    assertThat(smsTotalToday()).isZero();
+  }
+
   // ACC-1k 서비스 전체 한도(sms.daily.total)
 
   @Test

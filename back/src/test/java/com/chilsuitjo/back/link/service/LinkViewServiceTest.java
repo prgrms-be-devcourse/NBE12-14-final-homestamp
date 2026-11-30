@@ -745,6 +745,7 @@ class LinkViewServiceTest {
         repairCase,
         inspectionId,
         "hash-" + UUID.randomUUID(),
+        null,
         inviterId,
         NOW.minusSeconds(3600));
   }

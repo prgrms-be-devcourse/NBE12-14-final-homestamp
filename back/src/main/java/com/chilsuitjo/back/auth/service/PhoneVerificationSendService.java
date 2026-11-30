@@ -21,6 +21,8 @@ import org.springframework.stereotype.Service;
  *   <li>{@code SENT}: 보냈다
  *   <li>{@code FAILED}: 문자 업체가 실패로 답했다. 행을 지워 하루 횟수·다시 받기 간격에 세지 않고({@code sms-total}은 되돌리지 않음)
  *       {@code SMS_SEND_FAILED}로 답한다
+ *   <li>{@code NOT_SENT}: 요청이 업체로 나가지 않은 것이 확실하다. {@code FAILED}처럼 행을 지우고 {@code SMS_SEND_FAILED}로
+ *       답하며, 이 시도에 센 {@code sms-total}도 센 날짜 줄에서 되돌린다(decisions 2026-11-29 문자 한도 ②)
  *   <li>{@code UNKNOWN}: 시간 안에 답이 없었다. 실제로 갔을 수 있어 보낸 것으로 보고 인증번호를 그대로 둔다
  * </ul>
  *
@@ -41,7 +43,7 @@ public class PhoneVerificationSendService {
    * 인증번호를 만들어 문자로 보내고 인증 ID를 돌려준다.
    *
    * @return verify 주소의 {@code {id}}
-   * @throws BusinessException {@code SMS_SEND_FAILED}(업체가 실패로 답함), 그 밖에는 {@link
+   * @throws BusinessException {@code SMS_SEND_FAILED}(업체가 실패로 답했거나 요청이 나가지 않음), 그 밖에는 {@link
    *     PhoneVerificationService#issue}와 같다({@code RATE_LIMITED}·{@code DAILY_LIMIT}·{@code
    *     VALIDATION_FAILED})
    */
@@ -53,6 +55,12 @@ public class PhoneVerificationSendService {
       case FAILED -> {
         verifications.forgetFailedSend(issued.verificationId());
         log.warn("인증 문자 발송 실패: 인증 ID {}, 목적 {}", issued.verificationId(), purpose);
+        throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
+      }
+      // 업체에 닿지 않아 업체 하루 한도를 쓰지 않았으니 sms-total도 되돌린다(decisions 2026-11-29 문자 한도 ②)
+      case NOT_SENT -> {
+        verifications.forgetUnsentSend(issued);
+        log.warn("인증 문자 발송 실패(요청이 나가지 않음): 인증 ID {}, 목적 {}", issued.verificationId(), purpose);
         throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
       }
       case UNKNOWN ->
