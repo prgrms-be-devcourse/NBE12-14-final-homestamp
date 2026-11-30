@@ -58,8 +58,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       미확인 기한이 생기지만, 미확인 작업자가 없어 요청은 {@code WAITING}에서 넘어가지 않는다
  *   <li>재통지가 닿은 뒤 기한 다시 세기: 고친 내용 확인·제안만 미확인 기한을 그 시각부터 72시간으로 다시 정하고(03 1-4·03 E, 미확인 뒤 다시 기다림
  *       포함), 그 밖의 종류는 저장한 기한 그대로다({@link ResponseRequest#recount})
- *   <li>{@link #closeAll}: 상대 탈퇴와 거주 종료(#370 B-1)만 닫고, 공유 중단·정산 완료는 #113에서 정하기 전이라 {@code
- *       UnsupportedOperationException}이다
+ *   <li>{@link #closeAll}: 상대 탈퇴·거주 종료(#370 B-1)·정산 완료·공유 중단(#370 Q4)을 {@link CloseAllScope} 범위대로
+ *       닫고, 그 밖의 이유는 {@code UnsupportedOperationException}이다
  *   <li>{@link #closeRequestedBy}: 초대 거절(#392)만 받아 요청한 측 하나의 열린 요청을 닫는다. 이 이유는 {@code closeAll}로
  *       넘기면 {@code IllegalArgumentException}이다(양방향으로 닫히지 않게)
  * </ul>
@@ -252,7 +252,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   }
 
   /**
-   * 정해진 범위({@link CloseAllScope}: 상대 탈퇴, 거주 종료)만 닫는다. 그 밖의 이유는 #113에서 정하기 전이라 {@code
+   * 정해진 범위({@link CloseAllScope}: 상대 탈퇴, 거주 종료, 정산 완료, 공유 중단)만 닫는다. 그 밖의 이유는 정하기 전이라 {@code
    * UnsupportedOperationException}이다(조용히 0을 돌려주면 닫히지 않은 요청이 남음). 닫힌 시각은 행동 시각이고, 부르는 쪽이 호실을 잠근
    * {@code save} 안에서 부른다.
    */
