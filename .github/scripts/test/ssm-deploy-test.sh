@@ -119,6 +119,7 @@ T_COMPONENT=both run "모르는 COMPONENT 거절" 2 ok "Success${tab}0"
 [[ -e $W/calls ]] && bad "aws 호출됨" || ok "aws 호출 없음"
 run "COMPONENT 없으면 백엔드(기존 안내)" 17 ok "Failed${tab}17"
 grep -q '손으로 되돌리기' "$W/out" && ok "백엔드 17 안내 그대로" || bad "백엔드 17 안내"
+grep -q '되돌리지 말고 이전 앱만 멈춘' "$W/out" && grep -q '종료 코드' "$W/out" && ok "백엔드 17 안내: 이전 앱 멈춤 실패는 되돌리지 않음" || bad "백엔드 17 두 갈래 안내"
 
 # 워크플로 취소(SIGTERM) → 서버 명령은 취소하지 않음
 rm -f "$W/calls" "$W/polls"; printf 'InProgress\t-1\n' >"$W/seq"
