@@ -54,24 +54,6 @@ class SmsSendHoldTest {
   }
 
   @Test
-  void 기준_시각_전에_시작한_보류만_풀고_줄은_남긴다() {
-    Instant t = Instant.parse("2026-12-01T00:00:00Z");
-    start(t);
-    assertThat(release(t, t.plusSeconds(60))).isZero();
-    assertThat(hold.isHeld()).isTrue();
-
-    assertThat(release(t.plusSeconds(1), t.plusSeconds(60))).isEqualTo(1);
-    assertThat(hold.isHeld()).isFalse();
-
-    // 풀린 뒤 다시 멈추면 새 줄이다. 같은 기준 시각을 남겨 두어도 그 뒤에 시작한 보류는 풀리지 않는다
-    start(t.plusSeconds(120));
-    assertThat(release(t.plusSeconds(1), t.plusSeconds(180))).isZero();
-    assertThat(hold.isHeld()).isTrue();
-    assertThat(jdbc.queryForObject("SELECT count(*) FROM state.sms_send_hold", Long.class))
-        .isEqualTo(2);
-  }
-
-  @Test
   void 풀리지_않은_줄을_DB에서도_두_줄로_만들_수_없다() {
     start(Instant.parse("2026-12-01T00:00:00Z"));
     assertThatThrownBy(() ->
@@ -90,7 +72,7 @@ class SmsSendHoldTest {
   void 겹친_보류_시간만_센다() {
     Instant t = Instant.parse("2026-12-01T00:00:00Z");
     start(t);
-    release(t.plusSeconds(3600), t.plusSeconds(3600));
+    release(t.plusSeconds(3600));
     start(t.plusSeconds(7200));
 
     assertThat(hold.heldBetween(t.minusSeconds(60), t.plusSeconds(1800)))
@@ -114,24 +96,13 @@ class SmsSendHoldTest {
     assertThat(registry.get("homestamp.sms.send.hold.read.failed").counter().count()).isEqualTo(1);
   }
 
-  @Test
-  void 푸는_기준_시각이_틀리면_시작하지_않고_비면_아무것도_풀지_않는다() {
-    assertThatThrownBy(() -> SmsSendHoldRelease.parse("tomorrow"))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining(SmsSendHoldRelease.PROPERTY);
-    assertThat(SmsSendHoldRelease.parse(" ")).isNull();
-    assertThat(SmsSendHoldRelease.parse("2026-12-01T09:00:00Z"))
-        .isEqualTo(Instant.parse("2026-12-01T09:00:00Z"));
-    Clock now = Clock.fixed(Instant.parse("2026-12-01T09:00:00Z"), ZoneOffset.UTC);
-    assertThatThrownBy(() -> new SmsSendHoldRelease(hold, now, "2026-12-01T09:00:01Z"))
-        .hasMessageContaining("지금보다 뒤일 수 없어요");
-  }
-
   private void start(Instant at) {
     transaction.executeWithoutResult(s -> holds.startIfNoneActive("PROVIDER_CONFIG", at));
   }
 
-  private int release(Instant before, Instant at) {
-    return transaction.execute(s -> holds.releaseStartedBefore(before, at));
+  private void release(Instant at) {
+    jdbc.update(
+        "UPDATE state.sms_send_hold SET released_at = ? WHERE released_at IS NULL",
+        java.sql.Timestamp.from(at));
   }
 }

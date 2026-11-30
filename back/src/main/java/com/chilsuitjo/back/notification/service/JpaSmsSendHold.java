@@ -19,14 +19,15 @@ import org.springframework.transaction.annotation.Transactional;
  * homestamp.sms.send.hold}(보류 중 1)와 {@code homestamp.sms.send.hold.read.failed}(상태를 못 읽어 보류로 본 횟수)를
  * 남긴다. 번호·업체 응답 원문은 남기지 않는다.
  *
- * <p>푸는 것은 운영자가 배포 설정으로만 한다({@link SmsSendHoldRelease}). 그래서 푸는 일은 PR 검토(두 사람)와 배포 기록을 거친다.
+ * <p>푸는 것은 운영자가 배포가 끝난 뒤 일회성 명령으로만 한다({@link SmsHoldCommand}). 앱은 스스로 풀지 않는다.
  */
 @Service
 public class JpaSmsSendHold implements SmsSendHold {
 
-  /** 보류 이유. 지금은 업체가 운영 설정 오류로 거절한 것 하나다(V33 CHECK와 같음). */
+  /** 보류 이유(V33 CHECK와 같음). 업체가 운영 설정 오류로 거절함, 운영자가 손으로 시작함({@link SmsHoldCommand}). */
   public enum Reason {
-    PROVIDER_CONFIG
+    PROVIDER_CONFIG,
+    MANUAL
   }
 
   private static final Logger log = LoggerFactory.getLogger(JpaSmsSendHold.class);
@@ -62,6 +63,12 @@ public class JpaSmsSendHold implements SmsSendHold {
     return Duration.ofNanos(holds.heldMicrosBetween(from, to) * 1_000);
   }
 
+  @Override
+  @Transactional
+  public void startForProviderConfig() {
+    start(Reason.PROVIDER_CONFIG);
+  }
+
   /**
    * 보류를 시작한다. 이미 보류 중이면 아무것도 하지 않는다. 부르는 쪽 트랜잭션이 있으면 그 안에서, 없으면 새로 연다.
    *
@@ -75,15 +82,5 @@ public class JpaSmsSendHold implements SmsSendHold {
       log.error("전체 신규 문자 보류 시작: reason={} (운영자가 풀 때까지 새 문자를 보내지 않음)", reason);
     }
     return started;
-  }
-
-  /** {@code before} 전에 시작한 보류를 푼다. 푼 수를 돌려준다. */
-  @Transactional
-  public int releaseStartedBefore(Instant before) {
-    int released = holds.releaseStartedBefore(Objects.requireNonNull(before), clock.instant());
-    if (released > 0) {
-      log.warn("전체 신규 문자 보류 해제: 풀린 보류 {}건, 기준 시각 {}", released, before);
-    }
-    return released;
   }
 }

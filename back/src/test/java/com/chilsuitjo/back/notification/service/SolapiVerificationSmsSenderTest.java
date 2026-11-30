@@ -38,6 +38,44 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
+  void 설정_오류면_전체_보류를_시작하고_그_밖의_거절은_시작하지_않는다() {
+    int[] started = {0};
+    SmsSendHold hold =
+        new SmsSendHold() {
+          @Override
+          public boolean isHeld() {
+            return false;
+          }
+
+          @Override
+          public void startForProviderConfig() {
+            started[0]++;
+          }
+        };
+    SolapiVerificationSmsSender withHold =
+        new SolapiVerificationSmsSender(
+            new SolapiClient(
+                new SolapiSettings(
+                    solapi.baseUrl(),
+                    "k",
+                    "s",
+                    "0212345678",
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(2)),
+                Clock.systemUTC()),
+            hold);
+
+    solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
+    assertThat(withHold.send(PHONE, CODE)).isEqualTo(VerificationSendResult.NOT_SENT);
+    assertThat(started[0]).isEqualTo(1);
+
+    // 서명 재사용은 결과 모름이라 보류를 시작하지 않는다
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+    withHold.send(PHONE, CODE);
+    assertThat(started[0]).isEqualTo(1);
+  }
+
+  @Test
   void 접수되면_SENT이고_본문에_인증번호가_있지만_로그에는_번호도_인증번호도_없다(CapturedOutput output) {
     solapi.reply(
         SEND, 200, "{\"groupInfo\":{\"groupId\":\"G1\"},\"messageList\":[{\"messageId\":\"M1\"}]}");

@@ -23,9 +23,16 @@ import org.springframework.stereotype.Service;
 public class SolapiVerificationSmsSender implements VerificationSmsSender {
 
   private final SolapiClient client;
+  private final SmsSendHold sendHold;
 
   public SolapiVerificationSmsSender(SolapiClient client) {
+    this(client, SmsSendHold.NEVER);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public SolapiVerificationSmsSender(SolapiClient client, SmsSendHold sendHold) {
     this.client = client;
+    this.sendHold = sendHold;
   }
 
   @Override
@@ -35,11 +42,22 @@ public class SolapiVerificationSmsSender implements VerificationSmsSender {
       case SolapiClient.Unknown unknown -> VerificationSendResult.UNKNOWN;
       case SolapiClient.NotSent notSent -> VerificationSendResult.NOT_SENT;
       // 설정 오류는 인증·권한 단계 거절이라 업체 비용도 받는 사람에게 간 것도 없다: 나가지 않음으로 sms-total을 되돌린다(#623 A 답)
-      case SolapiClient.Refused refused ->
-          refused.kind() == SolapiClient.RefusalKind.CONFIG
-              ? VerificationSendResult.NOT_SENT
-              : VerificationSendResult.FAILED;
+      case SolapiClient.Refused refused when refused.kind() == SolapiClient.RefusalKind.CONFIG -> {
+        startHold();
+        yield VerificationSendResult.NOT_SENT;
+      }
+      case SolapiClient.Refused refused -> VerificationSendResult.FAILED;
     };
+  }
+
+  /** 설정 오류면 전체 보류를 시작한다(#639). 실패해도 이 인증 문자의 결과(나가지 않음)는 그대로다. */
+  private void startHold() {
+    try {
+      sendHold.startForProviderConfig();
+    } catch (RuntimeException e) {
+      org.slf4j.LoggerFactory.getLogger(SolapiVerificationSmsSender.class)
+          .error("설정 오류인데 전체 문자 보류를 시작하지 못함: error={}", e.getClass().getName());
+    }
   }
 
   /** 인증 문자 본문(임시, 문구는 08에서 정하면 바꾼다). 번호·이름을 넣지 않는다. */

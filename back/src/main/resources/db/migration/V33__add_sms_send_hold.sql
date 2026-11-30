@@ -5,7 +5,7 @@
 -- 번호·업체 응답 원문·키는 담지 않는다. V31(#614)·V32(#631) 다음 번호다.
 CREATE TABLE state.sms_send_hold (
     id          uuid        PRIMARY KEY,
-    reason      text        NOT NULL CONSTRAINT ck_sms_send_hold_reason CHECK (reason IN ('PROVIDER_CONFIG')),
+    reason      text        NOT NULL CONSTRAINT ck_sms_send_hold_reason CHECK (reason IN ('PROVIDER_CONFIG', 'MANUAL')),
     started_at  timestamptz NOT NULL,
     released_at timestamptz,
     CONSTRAINT ck_sms_send_hold_released CHECK (released_at IS NULL OR released_at >= started_at)

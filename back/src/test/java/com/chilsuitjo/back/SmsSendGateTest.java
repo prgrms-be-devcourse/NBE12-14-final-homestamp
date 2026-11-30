@@ -106,6 +106,7 @@ class SmsSendGateTest {
 
   @BeforeEach
   void setUp() {
+    jdbc.update("DELETE FROM sms_send_hold");
     gateway.reset();
     recipients.reset();
     jdbc.update(

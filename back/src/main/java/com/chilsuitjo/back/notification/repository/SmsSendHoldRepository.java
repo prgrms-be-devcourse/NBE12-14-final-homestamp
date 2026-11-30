@@ -39,15 +39,4 @@ public interface SmsSendHoldRepository extends Repository<SmsSendHoldRow, UUID> 
           """,
       nativeQuery = true)
   int startIfNoneActive(@Param("reason") String reason, @Param("at") Instant at);
-
-  /** {@code before} 전에 시작한 풀리지 않은 보류를 {@code at}에 푼다. 그 뒤에 시작한 보류는 그대로다. 푼 수를 돌려준다. */
-  @Modifying(flushAutomatically = true)
-  @Query(
-      value =
-          """
-          UPDATE state.sms_send_hold SET released_at = :at
-          WHERE released_at IS NULL AND started_at < :before AND started_at <= :at
-          """,
-      nativeQuery = true)
-  int releaseStartedBefore(@Param("before") Instant before, @Param("at") Instant at);
 }

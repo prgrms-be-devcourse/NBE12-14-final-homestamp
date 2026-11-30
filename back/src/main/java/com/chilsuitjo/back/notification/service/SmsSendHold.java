@@ -25,6 +25,12 @@ public interface SmsSendHold {
     return Duration.ZERO;
   }
 
+  /**
+   * 업체가 우리 운영 설정(키·서명·권한·IP) 때문에 요청을 받지 않았다({@code Refused(CONFIG)}, 아웃박스 {@code HELD}). 전체 보류를
+   * 시작한다(이미 보류 중이면 그대로). 운영 문자 범위 밖 차단·결과 모름·그 밖 거절은 부르지 않는다. 기본은 아무것도 하지 않는다.
+   */
+  default void startForProviderConfig() {}
+
   /** 보류하지 않는 값. 보류 저장소 없이 만드는 테스트용이다. */
   SmsSendHold NEVER = () -> false;
 }

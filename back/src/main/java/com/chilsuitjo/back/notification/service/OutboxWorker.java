@@ -314,6 +314,18 @@ public class OutboxWorker {
       giveBack(outboxId, taken);
     }
     finish(outboxId, notice.get().getId(), result);
+    if (result.outcome() == SmsSendResult.Outcome.HELD) {
+      startHold(outboxId);
+    }
+  }
+
+  /** 설정 오류면 전체 보류를 시작한다. 실패해도 줄은 이미 대기로 남았고 이번 판은 멈추므로 다음 판에 다시 시도된다. */
+  private void startHold(UUID outboxId) {
+    try {
+      sendHold.startForProviderConfig();
+    } catch (RuntimeException e) {
+      log.error("설정 오류인데 전체 문자 보류를 시작하지 못함: outbox={}, error={}", outboxId, e.getClass().getName());
+    }
   }
 
   /** 요청이 나가지 않은 것이 확실한 시도의 한도를 되돌린다. 실패해도 이 줄의 다시 시도는 막지 않는다(더 센 쪽으로 남음). */
