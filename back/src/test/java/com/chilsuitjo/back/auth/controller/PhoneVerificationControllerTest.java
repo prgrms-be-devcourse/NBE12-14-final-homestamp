@@ -116,8 +116,7 @@ class PhoneVerificationControllerTest {
   }
 
   @Test
-  void 업체가_실패로_답하면_503_SMS_SEND_FAILED이고_행이_남지_않아_바로_다시_받을_수_있다(CapturedOutput output)
-      throws Exception {
+  void 업체가_실패로_답하면_503_SMS_SEND_FAILED이고_행은_남지_않지만_간격은_지킨다(CapturedOutput output) throws Exception {
     sender.respondWith(VerificationSendResult.FAILED);
 
     String body =
@@ -130,8 +129,11 @@ class PhoneVerificationControllerTest {
     assertThat(rows()).isZero();
     assertThat(output.getAll()).contains("인증 문자 발송 실패").doesNotContain(PHONE);
 
-    // 직전 발송이 실패였으면 다시 받기 간격에 걸리지 않는다(ACC-1i)
+    // 직전 발송이 실패여도 다시 받기 간격은 센다(ACC-1i, #638)
     sender.respondWith(VerificationSendResult.SENT);
+    expectProblem(send(PHONE, "SIGNUP"), ErrorCode.RATE_LIMITED)
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "60"));
+    clock.advance(Duration.ofSeconds(60));
     send(PHONE, "SIGNUP").andExpect(status().isCreated());
     assertThat(rows()).isEqualTo(1);
   }
@@ -195,6 +197,7 @@ class PhoneVerificationControllerTest {
     assertThat(smsTotal()).isZero();
 
     sender.respondWith(VerificationSendResult.SENT);
+    clock.advance(Duration.ofSeconds(60));
     send(PHONE, "SIGNUP").andExpect(status().isCreated());
     assertThat(smsTotal()).isEqualTo(1);
   }
@@ -206,6 +209,7 @@ class PhoneVerificationControllerTest {
     assertThat(smsTotal()).isEqualTo(1);
 
     sender.respondWith(VerificationSendResult.UNKNOWN);
+    clock.advance(Duration.ofSeconds(60));
     send(PHONE, "SIGNUP").andExpect(status().isCreated());
     assertThat(smsTotal()).isEqualTo(2);
   }

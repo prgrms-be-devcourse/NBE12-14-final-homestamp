@@ -9,6 +9,7 @@ export function createMockRecords(store: MockStore): RecordsApi {
     getSnapshot: store.getState,
     load: async () => {},
     loadRoom: async () => {},
+    loadSettlement: async () => {},
     send: async (_s, c) => {
       recordAction(store, c.role, c.text, c.update, c.options)
       return {}

@@ -4,6 +4,7 @@ import com.chilsuitjo.back.auth.dto.IssuedCode;
 import com.chilsuitjo.back.auth.dto.VerificationTicket;
 import com.chilsuitjo.back.auth.entity.PhoneVerification;
 import com.chilsuitjo.back.auth.repository.PhoneVerificationRepository;
+import com.chilsuitjo.back.auth.repository.VerificationResendRepository;
 import com.chilsuitjo.back.auth.rule.VerificationPurpose;
 import com.chilsuitjo.back.global.common.PhoneNumber;
 import com.chilsuitjo.back.global.common.Uuids;
@@ -16,6 +17,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionStatus;
@@ -39,15 +41,16 @@ public class PhoneVerificationService {
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final PhoneVerificationRepository verifications;
+  private final VerificationResendRepository resends;
   private final VerificationKeys keys;
   private final VerificationSettings settings;
   private final TransactionTemplate transaction;
   private final Clock clock;
 
   /**
-   * 인증번호를 만든다(06 ACC-1e·1g·1h·1i·1k). 번호 잠금 안에서 다시 받기 간격(같은 번호·목적) → 하루 인증 횟수(같은 번호, 목적 구분 없음) →
-   * 서비스 전체 문자 한도({@code sms-total})를 차례로 보고, 같은 진행의 이전 번호를 만료시킨 뒤 새 행을 만든다(05). 원문 번호는 돌려주기만 하고
-   * 저장하지 않는다.
+   * 인증번호를 만든다(06 ACC-1e·1g·1h·1i·1k). 번호 잠금 안에서 다시 받기 간격(같은 번호·목적, 실패·미발송으로 지운 시도 포함) → 하루 인증 횟수(같은
+   * 번호, 목적 구분 없음) → 서비스 전체 문자 한도({@code sms-total})를 차례로 보고, 같은 진행의 이전 번호를 만료시킨 뒤 새 행을 만든다(05). 원문
+   * 번호는 돌려주기만 하고 저장하지 않는다.
    *
    * <p>잠금을 기다리는 동안 시간이 지나도 한 날짜·한 시각으로 처리한다. 번호 잠금과 같은 진행의 이전 행 잠금을 먼저 잡고 시각을 읽는다. 그 뒤 {@code
    * sms-total} 줄은 다른 번호의 요청과 같이 쓰여 또 기다릴 수 있어서, 센 뒤 시각을 다시 읽어 한국 날짜가 바뀌었으면 이 트랜잭션을 통째로 되돌리고(센 한도도
@@ -79,17 +82,16 @@ public class PhoneVerificationService {
     verifications.lockPending(phone, purpose);
     // 잠금을 기다리는 동안 시간이 지나거나 한국 날짜가 바뀔 수 있어, 시각은 잠금을 얻은 뒤 읽는다
     Instant now = clock.instant();
+    LocalDate today = LocalDate.ofInstant(now, settings.zone());
 
-    verifications
-        .findFirstByPhoneAndPurposeOrderByCreatedAtDesc(phone, purpose)
+    lastAttempt(phone, purpose, today)
         .ifPresent(last -> {
-          Instant next = last.getCreatedAt().plus(settings.resendInterval());
+          Instant next = last.plus(settings.resendInterval());
           if (now.isBefore(next)) {
             throw new BusinessException(ErrorCode.RATE_LIMITED, Duration.between(now, next));
           }
         });
 
-    LocalDate today = LocalDate.ofInstant(now, settings.zone());
     Instant startOfDay = today.atStartOfDay(settings.zone()).toInstant();
     if (verifications.countByPhoneAndCreatedAtGreaterThanEqual(phone, startOfDay)
         >= settings.dailyPhone()) {
@@ -124,25 +126,75 @@ public class PhoneVerificationService {
   }
 
   /**
-   * 솔라피가 실패로 답한 발송의 행을 지운다(06 ACC-1j, 05). 하루 횟수·다시 받기 간격에 세지 않게 되고, {@code sms-total}은 되돌리지
-   * 않는다(업체에 닿은 요청이라 업체 하루 한도를 넘지 않게, decisions 2026-11-29 문자 한도 ②). 다시 받기였다면 이전 번호는 이미 만료돼 있다.
+   * 다시 받기 간격을 셀 같은 진행(번호·목적)의 마지막 시도 시각: 마지막 인증 행과, 실패·미발송으로 지운 시도의 기록({@link
+   * VerificationResendRepository}) 중 늦은 쪽. 지운 시도는 오늘과 어제 줄만 본다(간격이 하루보다 짧아, 자정 직전 실패는 어제 줄로 보인다).
+   */
+  private Optional<Instant> lastAttempt(
+      String phone, VerificationPurpose purpose, LocalDate today) {
+    String key = resendKey(phone, purpose);
+    LocalDate yesterday = today.minusDays(1);
+    return Stream.of(
+            verifications
+                .findFirstByPhoneAndPurposeOrderByCreatedAtDesc(phone, purpose)
+                .map(PhoneVerification::getCreatedAt),
+            resends.secondOfDay(key, today).map(second -> instantOf(today, second)),
+            resends.secondOfDay(key, yesterday).map(second -> instantOf(yesterday, second)))
+        .flatMap(Optional::stream)
+        .max(Instant::compareTo);
+  }
+
+  /**
+   * 솔라피가 실패로 답한 발송의 행을 지운다(06 ACC-1j, 05). 하루 횟수에는 세지 않게 되고, 다시 받기 간격은 그 시도의 발급 시각을 따로 남겨 그대로
+   * 센다(#638). {@code sms-total}은 되돌리지 않는다(업체에 닿은 요청이라 업체 하루 한도를 넘지 않게, decisions 2026-11-29 문자 한도
+   * ②). 다시 받기였다면 이전 번호는 이미 만료돼 있다.
    */
   @Transactional
   public void forgetFailedSend(UUID verificationId) {
-    verifications.deleteUnverified(verificationId);
+    forget(verificationId);
   }
 
   /**
    * 요청이 업체로 나가지 않은 것이 확실한 발송의 행을 지우고, 그 시도가 {@link #issue}에서 센 {@code sms-total} 한 칸을 되돌린다(06
    * ACC-1j, decisions 2026-11-29 문자 한도 ②). 되돌리는 줄은 지금 날짜가 아니라 센 날짜({@link IssuedCode#countedOn})다.
    * 같은 트랜잭션에서 행을 실제로 지웠을 때만 되돌려서, 같은 시도로 두 번 불려도 한 번만 되돌린다. 하루 횟수·다시 받기 간격은 {@link
-   * #forgetFailedSend}와 같다.
+   * #forgetFailedSend}와 같다(하루 횟수는 세지 않고 간격은 센다).
    */
   @Transactional
   public void forgetUnsentSend(IssuedCode issued) {
-    if (verifications.deleteUnverified(issued.verificationId()) == 1) {
+    if (forget(issued.verificationId())) {
       verifications.giveBackSmsTotal(issued.countedOn());
     }
+  }
+
+  /**
+   * 인증 전 행을 지우고, 실제로 지웠으면 같은 트랜잭션에서 그 행의 발급 시각을 다시 받기 간격 기록으로 남긴다(#638). 기록은 늦은 시각만 남겨 같은 시도로 두 번
+   * 불려도 그대로다. 없거나 인증한 행이면 아무것도 하지 않고 {@code false}.
+   */
+  private boolean forget(UUID verificationId) {
+    Optional<PhoneVerification> row =
+        verifications.findForUpdate(verificationId).filter(v -> v.getVerifiedAt() == null);
+    if (row.isEmpty() || verifications.deleteUnverified(verificationId) != 1) {
+      return false;
+    }
+    Instant issuedAt = row.get().getCreatedAt();
+    LocalDate day = LocalDate.ofInstant(issuedAt, settings.zone());
+    resends.record(
+        resendKey(row.get().getPhone(), row.get().getPurpose()), day, secondOfDay(day, issuedAt));
+    return true;
+  }
+
+  private String resendKey(String phone, VerificationPurpose purpose) {
+    return VerificationResendRepository.key(keys.phoneHmac(phone), purpose.name());
+  }
+
+  private Instant instantOf(LocalDate day, int secondOfDay) {
+    return day.atStartOfDay(settings.zone()).toInstant().plusSeconds(secondOfDay);
+  }
+
+  /** 그 날짜 0시부터 지난 초. 올려서 담아, 되읽은 시각이 실제보다 앞서지 않는다(간격이 짧아지지 않게). */
+  private int secondOfDay(LocalDate day, Instant at) {
+    Duration elapsed = Duration.between(day.atStartOfDay(settings.zone()).toInstant(), at);
+    return Math.toIntExact(elapsed.getSeconds() + (elapsed.getNano() > 0 ? 1 : 0));
   }
 
   /**

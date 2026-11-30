@@ -2,10 +2,12 @@ package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.proposal.dto.AgendaHead;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.dto.ProposalView;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import com.chilsuitjo.back.proposal.rule.ProposalState;
@@ -159,6 +161,27 @@ public interface ProposalService {
    */
   AgendaStatus statusAsSeen(
       UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /**
+   * {@link #statusAsSeen}과 같은 다시 쌓기로 만든 head 전체(상태·기다리는 안·합의한 안). 수리 건 상세의 {@code money}가 상태와 두 안을
+   * 같은 시점으로 보이려고 부른다(06 4-6). 알려진 한계·읽기 방식·받는 안건은 {@link #statusAsSeen}과 같다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 다시 계산할 안건
+   * @param sees 행동을 남긴 측(서버 행동이면 null)과 시각을 받아 보는 사람에게 보이는지
+   * @return 보이는 행동만으로 계산한 head. 보이는 제안 행동이 없으면 상태 {@code NONE}, 두 안은 null
+   */
+  AgendaHead headAsSeen(UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /**
+   * 안건 하나의 제안 모두를 줄까지, 낸 순서대로(바꾸기 포함). 읽기만 한다. 수리 건 상세가 head가 가리키는 안과 마지막 안을 줄까지 보일 때 부른다(06 4-6
+   * {@code money}). 보이는 범위는 거르지 않는다(부르는 쪽이 거름).
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   * @return 제안 목록. 제안이 없거나 다른 호실의 안건이면 비어 있다
+   */
+  List<ProposalView> views(UUID roomRecordId, AgendaRef agenda);
 
   /**
    * 제안 하나의 요약(낸 측·금액 합·시각). 읽기만 한다. 안건 주인이 head가 가리키는 기다리는 안·합의한 안을 화면에 보일 때 부른다(정산의 보증금, SET-1).

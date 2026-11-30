@@ -232,8 +232,8 @@ class RoomDownloadApiTest {
   }
 
   @Test
-  void 내가_공유를_그만둔_동안_상대가_남기고_탈퇴하면_그_기록은_들어가지_않는다() throws Exception {
-    // 03 6-4 "누가 공유를 그만뒀든 중단 동안 탈퇴자가 남긴 기록 전부". 내 제한이 풀려도(CONS-3p) 그 기록은 보이지 않는다
+  void 내가_공유를_그만둔_동안_상대가_남기고_탈퇴하면_그_기록은_공동_기록으로_들어간다() throws Exception {
+    // 03 6-4·decisions 2026-11-30 (라): 지우는 것은 탈퇴자 자신이 그만둔 뒤의 기록뿐이다. 내가 그만둔 동안 상대가 남긴 기록은 남는다
     UUID caseId = register(1);
     jdbc.update(
         "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at ="
@@ -248,7 +248,7 @@ class RoomDownloadApiTest {
 
     String mine = body(download(tenant).andExpect(status().isOk()));
     List<String> types = JsonPath.read(mine, "$.record.actions[*].type");
-    assertThat(types).containsExactly("REGISTER");
+    assertThat(types).containsExactly("REGISTER", "RESPOND_DEFECT");
   }
 
   // ---- DL-1b 묶음 ----

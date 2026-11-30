@@ -82,6 +82,8 @@ class PasswordCheckLimitApiTest {
   void removeMembers() {
     for (UUID id : created) {
       jdbc.update("DELETE FROM state.rate_counter WHERE counter_key = ?", "pw-check:" + id);
+      // 비밀번호가 바뀌면 PASSWORD_CHANGED 알림이 남는다(#606). 회원을 지우기 전에 지운다
+      jdbc.update("DELETE FROM state.in_app_notification WHERE member_id = ?", id);
       jdbc.update("DELETE FROM state.refresh_token WHERE member_id = ?", id);
       jdbc.update("DELETE FROM state.member WHERE id = ?", id);
     }

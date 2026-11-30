@@ -53,6 +53,8 @@ export interface RecordsApi {
   load(s: Session): Promise<void>
   // 호실 하나를 다시 받아요(호실에 들어갈 때 상세의 입주일·availableActions를 새로 받아요. 목업은 할 일이 없어요)
   loadRoom(s: Session, roomId: string): Promise<void>
+  // 호실 하나의 정산만 받아요(퇴거·정산 화면에 들어갈 때, #509). 홈·호실 받기는 정산을 받지 않아요. 목업은 할 일이 없어요
+  loadSettlement(s: Session, roomId: string): Promise<void>
   // 기록을 바꿔요. 목업은 바로 바꾸고, HTTP는 요청을 보낸 뒤 다시 받아요.
   // 만들기 요청이면 서버가 만든 ID를 돌려줘요(06 4-0: 201 + 만든 ID). 목업은 화면이 정한 ID를 그대로 써요.
   send(s: Session, change: RecordChange): Promise<{ id?: string }>
