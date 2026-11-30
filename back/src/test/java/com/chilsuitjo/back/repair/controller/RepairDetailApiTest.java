@@ -81,6 +81,10 @@ class RepairDetailApiTest {
         .andExpect(jsonPath("$.defect.ack").value("PENDING"))
         .andExpect(jsonPath("$.defect.nextRerequestAt").doesNotExist())
         .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.payments").isEmpty())
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0))
+        .andExpect(jsonPath("$.money.pendingTotal").value(0))
+        .andExpect(jsonPath("$.money.availableActions").value(contains("payments", "proposals")))
         .andExpect(jsonPath("$.asOf").doesNotExist())
         .andExpect(
             jsonPath("$.availableActions")
@@ -135,6 +139,89 @@ class RepairDetailApiTest {
         .andExpect(jsonPath("$.money.status").value("PENDING"));
     // 내가 남긴 동의는 나에게 보인다
     detail(answeredAfter, landlord).andExpect(jsonPath("$.money.status").value("NO_COST"));
+  }
+
+  @Test
+  void 지불_목록과_상태별_기준_합계가_보인다() throws Exception {
+    UUID caseId = register();
+    UUID vendor = recordPayment(caseId, "VENDOR", 50_000);
+    UUID counterpart = recordPayment(caseId, "COUNTERPART", 10_000);
+
+    detail(caseId, landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.money.payments[0].id").value(vendor.toString()))
+        .andExpect(jsonPath("$.money.payments[0].versionNo").value(1))
+        .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+        .andExpect(jsonPath("$.money.payments[0].availableActions").value(contains("respond")))
+        .andExpect(jsonPath("$.money.payments[1].id").value(counterpart.toString()))
+        .andExpect(jsonPath("$.money.pendingTotal").value(50_000))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0));
+
+    respondToPayment(vendor, "DISPUTE", "영수증을 다시 확인해 주세요");
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.money.payments[0].response").value("DISPUTE"))
+        .andExpect(jsonPath("$.money.payments[0].responseReason").value("영수증을 다시 확인해 주세요"))
+        .andExpect(jsonPath("$.money.pendingTotal").value(0))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0));
+
+    respondToPayment(vendor, "ACK", null);
+    respondToPayment(counterpart, "ACK", null);
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.money.payments[0].response").value("ACK"))
+        .andExpect(jsonPath("$.money.payments[0].availableActions").isEmpty())
+        .andExpect(jsonPath("$.money.payments[1].response").value("ACK"))
+        .andExpect(jsonPath("$.money.pendingTotal").value(0))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(50_000));
+  }
+
+  @Test
+  void 공유_중단_전후의_맞아요는_보이는_합계와_부담_합의에_함께_반영된다() throws Exception {
+    UUID released = register();
+    UUID releasedAgreement = propose(released, tenant, "{\"lines\":[],\"noCost\":true}");
+    agree(releasedAgreement, landlord);
+    respondToPayment(recordPayment(released, "VENDOR", 50_000), "ACK", null);
+
+    UUID frozen = register();
+    UUID frozenAgreement = propose(frozen, tenant, "{\"lines\":[],\"noCost\":true}");
+    agree(frozenAgreement, landlord);
+    UUID frozenPayment = recordPayment(frozen, "VENDOR", 80_000);
+    stopSharing(PartySide.TENANT, Timestamp.from(Instant.now()));
+    respondToPayment(frozenPayment, "ACK", null);
+
+    detail(released, tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(50_000))
+        .andExpect(jsonPath("$.money.agreed").doesNotExist())
+        .andExpect(jsonPath("$.money.previousAgreed.id").value(releasedAgreement.toString()));
+    detail(frozen, tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.money.status").value("NO_COST"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0))
+        .andExpect(jsonPath("$.money.pendingTotal").value(80_000))
+        .andExpect(jsonPath("$.money.agreed.id").value(frozenAgreement.toString()))
+        .andExpect(jsonPath("$.money.previousAgreed").doesNotExist())
+        .andExpect(jsonPath("$.money.availableActions").isEmpty());
+    detail(frozen, landlord)
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(80_000))
+        .andExpect(jsonPath("$.money.previousAgreed.id").value(frozenAgreement.toString()));
+  }
+
+  @Test
+  void 상대가_탈퇴해도_중단_동안_상대의_응답은_확인_합계에_들어가지_않는다() throws Exception {
+    UUID caseId = register();
+    UUID payment = recordPayment(caseId, "VENDOR", 50_000);
+    stopSharing(PartySide.TENANT, Timestamp.from(Instant.now()));
+    respondToPayment(payment, "ACK", null);
+    withdraw(PartySide.LANDLORD);
+
+    detail(caseId, tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.asOf").doesNotExist())
+        .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0))
+        .andExpect(jsonPath("$.money.pendingTotal").value(50_000));
   }
 
   @Test
@@ -462,6 +549,8 @@ class RepairDetailApiTest {
   @Test
   void 정산이_끝난_호실은_볼_수는_있고_누를_버튼은_없다() throws Exception {
     UUID caseId = register();
+    propose(caseId, tenant, "{\"lines\":[],\"noCost\":true}");
+    recordPayment(caseId, "VENDOR", 50_000);
     jdbc.update(
         "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
             + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -469,7 +558,11 @@ class RepairDetailApiTest {
 
     detail(caseId, landlord)
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.availableActions").isEmpty());
+        .andExpect(jsonPath("$.availableActions").isEmpty())
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.waiting").doesNotExist())
+        .andExpect(jsonPath("$.money.availableActions").isEmpty())
+        .andExpect(jsonPath("$.money.payments[0].availableActions").isEmpty());
   }
 
   @Test
@@ -531,6 +624,41 @@ class RepairDetailApiTest {
 
   private ResultActions detail(UUID caseId, UUID memberId) throws Exception {
     return mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(memberId)));
+  }
+
+  private UUID recordPayment(UUID caseId, String payee, long amount) throws Exception {
+    String response =
+        mvc.perform(
+                post("/api/repair-cases/{id}/payments", caseId)
+                    .with(loginAs(tenant))
+                    .header("Idempotency-Key", "pay-" + UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """
+                        {"payer":{"kind":"TENANT"},"payee":{"kind":"%s"},"amount":%d,"paidOn":"2026-11-30"}
+                        """
+                            .formatted(payee, amount)))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(response.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+  }
+
+  private void respondToPayment(UUID paymentId, String answer, String reason) throws Exception {
+    String body =
+        "{\"answer\":\""
+            + answer
+            + "\",\"seenVersionNo\":1"
+            + (reason == null ? "" : ",\"reason\":\"" + reason + "\"")
+            + "}";
+    mvc.perform(
+            post("/api/payments/{id}/respond", paymentId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "pay-response-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isOk());
   }
 
   /** 세입자가 하자를 등록하고 수리 건 ID를 돌려준다. */

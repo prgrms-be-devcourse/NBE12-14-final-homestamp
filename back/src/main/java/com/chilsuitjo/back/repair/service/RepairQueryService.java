@@ -27,12 +27,16 @@ import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.payment.dto.PaymentDetail;
+import com.chilsuitjo.back.payment.rule.PayeeKind;
+import com.chilsuitjo.back.payment.rule.PaymentResponse;
+import com.chilsuitjo.back.payment.service.PaymentReader;
+import com.chilsuitjo.back.payment.service.PaymentService;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.chilsuitjo.back.photo.service.PhotoService;
-import com.chilsuitjo.back.proposal.dto.AgendaRef;
-import com.chilsuitjo.back.proposal.rule.AgendaKind;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.repair.dto.RepairCaseDetail;
 import com.chilsuitjo.back.repair.entity.CauseNote;
@@ -70,6 +74,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -127,6 +132,8 @@ public class RepairQueryService {
   private final SituationStateStore situationStore;
   private final SituationTransitions situationRules;
   private final CorrectionReader correctionReader;
+  private final PaymentReader paymentReader;
+  private final PaymentService paymentService;
   private final ProposalService proposalService;
   private final WaitQuery waits;
   private final Clock clock;
@@ -185,14 +192,14 @@ public class RepairQueryService {
    *
    * <p><b>상대가 탈퇴했으면</b>({@link RepairSight#departed}) 다시 계산하지 않는다: 남은 사람은 제한이 풀려(06 CONS-3p) 실제
    * 상태에서 행동하므로 상태·{@code closeRequestedBy}·버튼은 모두 지금 값이고 {@code asOf}는 null이다(호실 상세 {@code GET
-   * /api/rooms/{id}}와 같음). 중단 동안 탈퇴자가 남긴 <b>내용</b>(원인 설명·진행 상황·고친 내용·사진)만 가린다(03 6-4). 그래서 남은 사람이
-   * 공유를 그만뒀던 쪽이면 탈퇴자가 중단 동안 바꾼 상태가 지금 값에 섞여 보인다. 탈퇴 처리가 그 행동을 상태에서도 빼면 없어지는 알려진 한계다(decisions
+   * /api/rooms/{id}}와 같음). 중단 동안 탈퇴자가 남긴 <b>내용</b>(원인 설명·진행 상황·고친 내용·사진·돈 기록)만 가린다(03 6-4). 그래서 남은
+   * 사람이 공유를 그만뒀던 쪽이면 탈퇴자가 중단 동안 바꾼 상태가 지금 값에 섞여 보인다. 탈퇴 처리가 그 행동을 상태에서도 빼면 없어지는 알려진 한계다(decisions
    * 2026-11-27).
    *
    * <p>사진({@code photos})은 수리 건에 붙은 사진이다(하자 등록·보충). 보이는 범위(공유 중단 뒤 고정, 지운 사진 흔적)는 사진 창구가 03 3-1대로
    * 거른다({@code PhotoService.cards}, #175).
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public RepairCaseDetail detail(UUID repairCaseId, UUID memberId) {
     UUID roomRecordId =
         cases
@@ -269,7 +276,7 @@ public class RepairQueryService {
             content.getDescription()),
         new RepairCaseDetail.Defect(
             shown.defectAck(), rules.nextRerequestAt(shown), ackAt(shown, visible)),
-        new RepairCaseDetail.Money(moneyAsSeen(row, sight, shown)),
+        moneyOf(row.getId(), gate, viewer, sight),
         photoCards,
         causeNotesOf(row, gate, viewer),
         progressNotesOf(row, gate, viewer),
@@ -328,20 +335,64 @@ public class RepairQueryService {
     return view.status() == RequestStatus.CLOSED && !view.closedAt().isAfter(at);
   }
 
-  /**
-   * 보는 사람에게 보이는 수리비 부담 상태. 고정되지 않았으면 지금 값이다. 공유를 그만둔 뒤({@code asOf})에는 부담 제안 행동이 수리 건이 아니라 제안을 대상으로
-   * 해서 {@code RepairTransitions}로는 다시 계산되지 않으므로, 돈 안건 장치가 보이는 제안 행동만으로 다시 계산한 값을 쓴다({@code
-   * ProposalService.statusAsSeen}, 03 3-1 "돈 포함 모든 줄"). 수리 건 목록도 같은 함수를 쓴다(06 4-6 "상세와 같음").
-   */
-  private MoneyStatus moneyAsSeen(RepairCase row, RepairSight sight, RepairState shown) {
-    if (sight.asOf() == null) {
-      return shown.moneyStatus();
+  /** 지불과 부담안은 같은 범위로 읽고, 합계에는 그 범위의 지불만 더한다(03 3-1). */
+  private RepairCaseDetail.Money moneyOf(
+      UUID repairCaseId, RoomGate gate, RoomAccess viewer, RepairSight sight) {
+    UUID roomRecordId = gate.roomRecordId();
+    List<PaymentDetail> payments =
+        paymentReader.forRepairCase(repairCaseId, viewer, gate, sight::sees);
+
+    boolean limited = sight.asOf() != null || sight.departed() != null;
+    List<PaymentReader.ConfirmedTotal> totals =
+        limited
+            ? paymentReader.confirmedTotalsAsSeen(roomRecordId, repairCaseId, sight::sees)
+            : List.of();
+
+    long confirmedTotal;
+    if (limited) {
+      confirmedTotal = totals.isEmpty() ? 0 : totals.getLast().total();
+    } else {
+      confirmedTotal = paymentService.confirmedTotal(roomRecordId, repairCaseId);
     }
-    return RepairAgendaHeadStore.toMoneyStatus(
-        proposalService.statusAsSeen(
-            row.getRoomRecordId(),
-            new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
-            sight::sees));
+
+    long pendingTotal =
+        payments.stream()
+            .filter(payment -> payment.response() == PaymentResponse.PENDING)
+            .filter(payment -> payment.payeeKind() != PayeeKind.COUNTERPART)
+            .map(PaymentDetail::amount)
+            .reduce(0L, Math::addExact);
+
+    RepairBurdenDetail burden =
+        proposalService.repairBurdenDetail(
+            repairCaseId,
+            gate,
+            sight.asOf(),
+            sight::sees,
+            totals.stream()
+                .map(total -> new ProposalService.ConfirmedTotal(total.roomSeq(), total.total()))
+                .toList());
+
+    MoneyStatus status = RepairAgendaHeadStore.toMoneyStatus(burden.status());
+    if (gate.settled() && status == MoneyStatus.PENDING) {
+      status = MoneyStatus.UNDECIDED;
+    }
+
+    List<String> actions = new ArrayList<>();
+    if (gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
+      actions.add("payments");
+    }
+    actions.addAll(burden.availableActions());
+
+    return new RepairCaseDetail.Money(
+        status,
+        payments,
+        confirmedTotal,
+        pendingTotal,
+        burden.waiting(),
+        burden.agreed(),
+        burden.previousAgreed(),
+        burden.dispute(),
+        List.copyOf(actions));
   }
 
   /**

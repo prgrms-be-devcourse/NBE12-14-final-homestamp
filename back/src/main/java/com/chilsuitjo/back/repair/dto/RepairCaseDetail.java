@@ -6,7 +6,10 @@ import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
+import com.chilsuitjo.back.payment.dto.PaymentDetail;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail.Dispute;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail.ProposalCard;
 import com.chilsuitjo.back.repair.rule.CauseBasis;
 import com.chilsuitjo.back.repair.rule.ClosedBy;
 import com.chilsuitjo.back.repair.rule.MoneyStatus;
@@ -18,8 +21,7 @@ import java.util.UUID;
 /**
  * 수리 건 상세({@code GET /api/repair-cases/{id}}, 06 4-6·S-12).
  *
- * <p>영역마다 칸을 나눠 둔다. 지금은 기본 정보·내용·하자 인정·부담 상태·수리 건 사진만 있고, 원인 설명·진행 상황·경과·통지 상태는 그 기능을 만드는 PR에서 칸을
- * 더한다(이미 있는 칸은 바꾸지 않는다, #164).
+ * <p>기본 정보와 내용·하자 인정·돈·사진·원인 설명·진행 상황·종료 확인·고친 내용을 영역별로 나눠 둔다(06 4-6).
  *
  * @param id 수리 건
  * @param roomRecordId 호실 기록
@@ -35,10 +37,10 @@ import java.util.UUID;
  * @param asOf 공유를 그만둬 보이는 범위를 고정한 시각(화면의 "○월 ○일 기준", 03 6-6 9번). 이때 {@code status}·{@code
  *     content}·{@code defect}·{@code money}는 그 시각까지의 행동과 보는 사람 자신의 행동으로 다시 계산한 값이다. 고정되지 않았으면 null.
  *     상대가 탈퇴했으면 남은 공유 중단 시각이 있어도 null이고 상태는 지금 값이다(06 CONS-3p, 호실 상세와 같음). 이때는 중단 동안 탈퇴자가 남긴 내용(원인
- *     설명·진행 상황·고친 내용·사진)만 가린다(03 6-4, {@code RepairSight})
+ *     설명·진행 상황·고친 내용·사진·지불·제안)만 가린다(03 6-4, {@code RepairSight})
  * @param content 보이는 판(고정되지 않았으면 지금 판)
  * @param defect 하자 인정
- * @param money 수리비 부담
+ * @param money 지불 기록과 수리비 부담 제안
  * @param photos 수리 건에 붙은 사진(하자 등록·보충, {@code sortOrder} 순). 보는 사람이 볼 수 있는 것만이고 지운 사진은 흔적({@code
  *     erased})으로 남는다(03 3-1, 불변식 16). 주소는 {@code POST /api/photos/view-urls}로 따로 받는다
  * @param causeNotes 원인 설명(06 REP-8). 측마다 지금 설명 하나이고 고치기 전 설명은 {@code previous}에 접혀 있다. 공유를 그만둔 뒤에는
@@ -223,9 +225,26 @@ public record RepairCaseDetail(
   public record Defect(AckState ack, Instant nextRerequestAt, Instant ackAt) {}
 
   /**
-   * 수리비 부담. 지불·부담 제안은 그 기능을 만들 때 칸을 더한다.
+   * 지불과 수리비 부담. 지불과 제안은 보는 사람이 볼 수 있는 기록과 응답만 담는다.
    *
    * @param status 미정 / 확인 기다림 / 합의 / 이견 / 비용 없음
+   * @param payments 지불 목록, 기록 순
+   * @param confirmedTotal 수리비 기준 금액. 보이는 ACK 지불 중 받는 사람이 상대 당사자인 지불은 뺀다
+   * @param pendingTotal 보이는 PENDING 지불 중 받는 사람이 상대 당사자가 아닌 건의 합
+   * @param waiting 기다리는 부담안
+   * @param agreed 지금 합의한 부담안
+   * @param previousAgreed 기준 금액 변경으로 풀린 합의안
+   * @param dispute 현재 화면의 부담안 이견
+   * @param availableActions 지금 이 사람이 할 수 있는 지불 기록·부담 제안·응답 행동
    */
-  public record Money(MoneyStatus status) {}
+  public record Money(
+      MoneyStatus status,
+      List<PaymentDetail> payments,
+      long confirmedTotal,
+      long pendingTotal,
+      ProposalCard waiting,
+      ProposalCard agreed,
+      ProposalCard previousAgreed,
+      Dispute dispute,
+      List<String> availableActions) {}
 }
