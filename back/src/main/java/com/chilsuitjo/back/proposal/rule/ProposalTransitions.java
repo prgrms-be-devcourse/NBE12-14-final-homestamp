@@ -61,8 +61,7 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       result.add(ActionType.PROPOSE);
     }
     if (waiting != null && isCounterpart(waiting, side)) {
-      if (hasMatchingSum(
-          waiting.noCost() || waiting.exclude(), waiting.total(), now.head().requiredTotal())) {
+      if (hasMatchingSum(waiting.noCost(), waiting.total(), now.head().requiredTotal())) {
         result.add(ActionType.AGREE);
       }
       result.add(ActionType.DISPUTE_PROPOSAL);
@@ -212,8 +211,8 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * <ol>
    *   <li>동의한 안이 지금 기다리는 안이 아니면(기다리는 안이 없는 미정·이견 포함) {@code NOT_CURRENT_PROPOSAL}
    *   <li>내가 낸 안이면 {@code OWN_PROPOSAL}(06 MONEY-3c)
-   *   <li>나눈 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은
-   *       보지 않는다
+   *   <li>나눈 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 비용 없음 안은 확인된 합이 0이 아니면 {@code
+   *       SUM_MISMATCH}다({@link #fits}). 기준 금액이 없는 안건(정산 항목·보증금, 빼기 안 포함)은 보지 않는다
    * </ol>
    *
    * <p>합의하면 기다리는 안은 비우고 합의한 안이 이 안이 된다. 합의 뒤 바꾸자는 안에 동의하면 새 합의다(03 1-2). 정산 항목 빼기 안에 동의하면
@@ -223,7 +222,7 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     ProposalState.Waiting waiting = counterpartsWaiting(now, action);
     AgendaState head = now.head();
     Long required = head.requiredTotal();
-    requireSum(waiting.noCost() || waiting.exclude(), waiting.total(), required);
+    requireSum(waiting.noCost(), waiting.total(), required);
     AgendaStatus status =
         waiting.exclude()
             ? AgendaStatus.EXCLUDED
@@ -288,22 +287,25 @@ public class ProposalTransitions implements Transitions<ProposalState> {
 
   /**
    * 합이 기준 금액과 맞는 안인지. 비용 없음 안은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 맞는다(02 1-I "돈이 들지 않음", #484 리뷰).
-   * 제안·동의({@link #requireSum})는 비용 없음을 확인된 합과 견주지 않으므로, 확인된 합이 있을 때 낸 비용 없음 합의는 다음 rebase에서 금액이
-   * 그대로여도 풀린다(알려진 한계, decisions 2026-11-29).
+   * 제안·동의({@link #requireSum})·버튼({@link #available})·바탕 금액 변경({@link #rebase})이 모두 이 기준을 쓴다(#508).
    */
   private static boolean fits(boolean noCost, long total, long required) {
     return noCost ? required == 0 : total == required;
   }
 
-  /** 나눈 금액의 합이 기준 금액과 같은지(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. */
+  /** 합이 기준 금액과 맞지 않으면 {@code SUM_MISMATCH}(06 MONEY-3a). 기준은 {@link #hasMatchingSum}이다. */
   private static void requireSum(boolean noCost, long total, Long required) {
     if (!hasMatchingSum(noCost, total, required)) {
       throw new BusinessException(ErrorCode.SUM_MISMATCH);
     }
   }
 
-  private static boolean hasMatchingSum(boolean skipSumCheck, long total, Long required) {
-    return skipSumCheck || required == null || total == required;
+  /**
+   * 합이 기준 금액과 맞는지. 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. 빼기 안은 정산 항목에만 있어 여기서 따로 보지 않는다(수리비 안건은 빼기를
+   * {@code VALIDATION_FAILED}로 막음). 기준 금액이 있으면 {@link #fits}로 본다.
+   */
+  private static boolean hasMatchingSum(boolean noCost, long total, Long required) {
+    return required == null || fits(noCost, total, required);
   }
 
   /** 기다리는 안을 비우고 상태를 바꾼 head. 합의·기준 금액은 그대로다. */

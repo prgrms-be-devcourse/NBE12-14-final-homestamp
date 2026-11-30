@@ -310,13 +310,42 @@ class ProposalTransitionsTest {
   }
 
   @Test
-  void 비용_없음_제안은_합계를_보지_않는다() {
-    ProposalState now = proposing(AgendaStatus.NONE, null, 82_000L, 0, true);
+  void 확인된_합이_0이면_비용_없음을_제안할_수_있다() {
+    // 02 1-C: 확인된 지불이 없을 때는 비용 없음만 낼 수 있다
+    ProposalState now = proposing(AgendaStatus.NONE, null, 0L, 0, true);
 
     ProposalState next = rules.apply(now, propose(PartySide.LANDLORD));
 
     assertThat(next.head().status()).isEqualTo(AgendaStatus.PENDING);
     assertThat(next.draft().noCost()).isTrue();
+  }
+
+  @Test
+  void 확인된_합이_있으면_비용_없음_제안은_SUM_MISMATCH() {
+    // 비용 없음은 돈이 들지 않았다는 안이라 rebase의 fits와 같은 기준으로 받는다(#508)
+    ProposalState now = proposing(AgendaStatus.NONE, null, 82_000L, 0, true);
+
+    assertError(() -> rules.apply(now, propose(PartySide.LANDLORD)), ErrorCode.SUM_MISMATCH);
+  }
+
+  @Test
+  void 확인된_합이_있으면_기다리는_비용_없음_안에_동의할_수_없고_버튼도_없다() {
+    UUID proposal = UUID.randomUUID();
+    ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 0, true, null, 82_000L);
+
+    assertError(() -> rules.apply(now, agree(PartySide.TENANT, proposal)), ErrorCode.SUM_MISMATCH);
+    assertThat(rules.available(now, PartySide.TENANT)).containsExactly(ActionType.DISPUTE_PROPOSAL);
+  }
+
+  @Test
+  void 확인된_합이_0이면_기다리는_비용_없음_안에_동의해_비용_없음이다() {
+    UUID proposal = UUID.randomUUID();
+    ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 0, true, null, 0L);
+
+    assertThat(rules.available(now, PartySide.TENANT))
+        .containsExactly(ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+    assertThat(rules.apply(now, agree(PartySide.TENANT, proposal)).head().status())
+        .isEqualTo(AgendaStatus.NO_COST);
   }
 
   @Test
