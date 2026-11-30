@@ -60,6 +60,17 @@ const settlementNotLoaded = () =>
     code: "SETTLEMENT_NOT_LOADED",
     detail: "정산을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
   })
+// 수리 건 상세를 아직 받지 못해 서버 사진 ID를 모를 때(#543). 자리표 photoIdOf는 "기록 ID:b:0"이라 ':'가 들어 있고,
+// 서버 사진 ID(UUID)에는 ':'가 없어요
+const photoNotLoaded = () =>
+  new ApiError({
+    status: 0,
+    code: "PHOTO_NOT_LOADED",
+    detail: "사진을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+  })
+const isPhotoPlaceholder = (path: string) =>
+  /^\/api\/photos\/[^/]*%3A[^/]*\//i.test(path)
+const isPhotoAction = (path: string) => path.startsWith("/api/photos/")
 
 // HTTP 기록 API: 서버에서 받은 기록을 화면 모델로 바꿔 두고, 기록을 바꾸는 요청은 POST로 보낸 뒤 다시 받아요.
 // 호실은 http-rooms가 서버 모양(06 4-3)을 화면 모델로 바꿔요. 나머지는 연결할 때 변환 함수를 서버 모양에 맞춰 바꿔요.
@@ -389,6 +400,9 @@ export function createHttpRecords(
     const settlementPlaceholder = `/api/settlements/${encodeURIComponent(settlementIdOf(roomId))}/`
     if (path.startsWith(settlementPlaceholder) && isConnected("POST", path))
       return settlementNotLoaded()
+    // 사진도 같아요: 서버 사진 ID를 받기 전 자리표로 연결된 사진 행동을 보내지 않아요(#543)
+    if (isPhotoPlaceholder(path) && isConnected("POST", path))
+      return photoNotLoaded()
     return undefined
   }
   return {
@@ -443,6 +457,10 @@ export function createHttpRecords(
             e.code === "SOLO_NOT_ALLOWED") &&
           before
         )
+          await loadRoom(s, before.id).catch(() => {})
+        // 사진 행동은 여러 장을 한 장씩 보내요. 중간에 실패하면(그사이 지움 ALREADY_ERASED·없는 사진 등, 06 4-5) 앞 사진은
+        // 이미 바뀌었으니 호실을 다시 받아 수리 건 상세도 다시 읽고 지금 사진 상태로 그려요(#543)
+        else if (before && list.some((r) => isPhotoAction(r.path)))
           await loadRoom(s, before.id).catch(() => {})
         // 받은 초대 연결·거절이 더는 받을 수 없는 초대로 거절되면(이미 답함·번호가 바뀜·없는 자리) 받은 초대만 다시 받아
         // 목록에서 빼요(06 5장 INVALID_STATE "다시 불러올게요"). 번호가 다르면(PHONE_MISMATCH) 서버 문구로 안내만 해요
