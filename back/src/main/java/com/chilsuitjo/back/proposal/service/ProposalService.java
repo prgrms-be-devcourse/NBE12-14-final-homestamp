@@ -160,7 +160,5 @@ public interface ProposalService {
    * @param proposalId 제안 ID
    * @return 요약. 없는 제안이거나 다른 호실의 제안이면 비어 있다
    */
-  default Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId) {
-    throw new UnsupportedOperationException("이 구현은 제안 요약을 주지 않아요");
-  }
+  Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId);
 }
