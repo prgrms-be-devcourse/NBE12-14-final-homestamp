@@ -372,10 +372,8 @@ public class RepairQueryService {
                 .map(total -> new ProposalService.ConfirmedTotal(total.roomSeq(), total.total()))
                 .toList());
 
-    MoneyStatus status = RepairAgendaHeadStore.toMoneyStatus(burden.status());
-    if (gate.settled() && status == MoneyStatus.PENDING) {
-      status = MoneyStatus.UNDECIDED;
-    }
+    MoneyStatus status =
+        RepairAgendaHeadStore.toMoneyStatus(burden.status()).forDisplay(gate.settled());
 
     List<String> actions = new ArrayList<>();
     if (gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {

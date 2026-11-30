@@ -293,9 +293,9 @@ class RepairListApiTest {
 
   @Test
   void 공유_중단_전에_합의된_부담은_목록에도_그대로_보인다() throws Exception {
-    // 부담 제안 행동은 대상이 제안이라 돈 안건 장치가 다시 계산한다(ProposalService.statusAsSeen, 상세와 같음)
+    // 부담안은 상세와 같이 보이는 제안 행동과 지불 ACK를 쌓는다.
     UUID agreed = register(tenant, "천장 누수");
-    UUID proposal = proposalIdOf(propose(agreed, tenant, "{\"lines\":[],\"noCost\":true}"));
+    UUID proposal = createdIdOf(propose(agreed, tenant, "{\"lines\":[],\"noCost\":true}"));
     mvc.perform(withKey(post("/api/proposals/{id}/agree", proposal), landlord))
         .andExpect(status().isOk());
     stopSharing(PartySide.TENANT);
@@ -303,6 +303,42 @@ class RepairListApiTest {
     list(tenant)
         .andExpect(jsonPath("$.asOf").isNotEmpty())
         .andExpect(jsonPath("$.items[0].money.status").value("NO_COST"));
+  }
+
+  @Test
+  void 공유_중단_전_맞아요로_풀린_합의는_목록과_상세에_미정으로_보인다() throws Exception {
+    UUID caseId = register(tenant, "천장 누수");
+    agreeNoCost(caseId);
+    confirmPayment(recordVendorPayment(caseId));
+    stopSharing(PartySide.TENANT);
+
+    expectMoneyStatusInListAndDetail(caseId, tenant, "UNDECIDED");
+  }
+
+  @Test
+  void 공유_중단_뒤_상대의_맞아요는_남긴_쪽에만_목록과_상세에_반영된다() throws Exception {
+    UUID caseId = register(tenant, "천장 누수");
+    agreeNoCost(caseId);
+    UUID payment = recordVendorPayment(caseId);
+    stopSharing(PartySide.TENANT);
+    confirmPayment(payment);
+
+    expectMoneyStatusInListAndDetail(caseId, tenant, "NO_COST");
+    expectMoneyStatusInListAndDetail(caseId, landlord, "UNDECIDED");
+  }
+
+  @Test
+  void 정산을_끝내면_목록과_상세에서_닫힌_부담_대기를_미정으로_보인다() throws Exception {
+    UUID caseId = register(tenant, "천장 누수");
+    propose(caseId, tenant, "{\"lines\":[],\"noCost\":true}").andExpect(status().isCreated());
+    expectMoneyStatusInListAndDetail(caseId, tenant, "PENDING");
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    jdbc.update("UPDATE state.repair_case SET current_proposal_id = NULL WHERE id = ?", caseId);
+
+    expectMoneyStatusInListAndDetail(caseId, tenant, "UNDECIDED");
   }
 
   @Test
@@ -429,7 +465,41 @@ class RepairListApiTest {
         withKey(post("/api/repair-cases/{id}/proposals", caseId), who).content(body));
   }
 
-  private static UUID proposalIdOf(ResultActions result) throws Exception {
+  private void agreeNoCost(UUID caseId) throws Exception {
+    UUID proposal = createdIdOf(propose(caseId, tenant, "{\"lines\":[],\"noCost\":true}"));
+    mvc.perform(withKey(post("/api/proposals/{id}/agree", proposal), landlord))
+        .andExpect(status().isOk());
+  }
+
+  private UUID recordVendorPayment(UUID caseId) throws Exception {
+    return createdIdOf(
+        mvc.perform(
+            withKey(post("/api/repair-cases/{id}/payments", caseId), tenant)
+                .content(
+                    """
+                    {"payer":{"kind":"TENANT"},"payee":{"kind":"VENDOR"},"amount":50000,"paidOn":"2026-11-30"}
+                    """)));
+  }
+
+  private void confirmPayment(UUID paymentId) throws Exception {
+    mvc.perform(
+            withKey(post("/api/payments/{id}/respond", paymentId), landlord)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+  }
+
+  private void expectMoneyStatusInListAndDetail(UUID caseId, UUID memberId, String expected)
+      throws Exception {
+    list(memberId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].id").value(caseId.toString()))
+        .andExpect(jsonPath("$.items[0].money.status").value(expected));
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(memberId)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.money.status").value(expected));
+  }
+
+  private static UUID createdIdOf(ResultActions result) throws Exception {
     String body =
         result.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
     return UUID.fromString(body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));

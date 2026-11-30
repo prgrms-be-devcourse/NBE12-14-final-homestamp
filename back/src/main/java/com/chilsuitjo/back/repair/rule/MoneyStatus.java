@@ -9,5 +9,10 @@ public enum MoneyStatus {
   PENDING,
   AGREED,
   DISPUTE,
-  NO_COST
+  NO_COST;
+
+  /** 정산이 끝나 닫힌 대기는 목록과 상세에서 미정으로 표시한다. */
+  public MoneyStatus forDisplay(boolean settled) {
+    return settled && this == PENDING ? UNDECIDED : this;
+  }
 }
