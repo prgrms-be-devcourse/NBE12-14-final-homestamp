@@ -31,6 +31,7 @@ import com.chilsuitjo.back.notification.dto.SoloQuery;
 import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.WaitService;
@@ -283,7 +284,7 @@ public class RepairStateStore {
 
   /**
    * 바로 혼자 진행 판단({@code WaitService.canGoSoloDirectly}, 대신하는 요청은 {@code CLOSE_CONFIRM}). 수리는 이 결과의
-   * 이유를 다시 거르지 않는다(#113 ③', 03 1-1 "함수 하나").
+   * 이유를 다시 거르지 않는다(#113 ③', 03 1-1 "함수 하나"). 예외는 종료 확인 대기 하나다({@link #soloAllowed}, #551).
    */
   private SoloCheck soloCheck(RepairCase row, PartySide side) {
     return waits.canGoSoloDirectly(
@@ -298,9 +299,17 @@ public class RepairStateStore {
    * 허용이고, 이유가 성립한 시각({@code SoloCheck.since})이 있으면 그 뒤 이 건에 행동하는 측에게 보이는 상대 행동이 없을 때만 참이다(03 1-4 "그
    * 뒤로 이 건에 상대 행동이 없으면", {@code SoloCheck} 설명). 이 건의 행동은 수리 건 대상 행동(진행 상황 포함)과 그 건의 원인 설명 대상 행동이다.
    * 보이는 범위는 상세와 같이 공유 중단 시각으로 고정한다(3-1). 서버 행동은 상대 행동이 아니다.
+   *
+   * <p>종료 확인 대기면 이유가 상대 탈퇴({@code COUNTERPART_WITHDRAWN})일 때만 참이다(#551, decisions 2026-11-30). 종료를
+   * 물을 상대가 있었던 건이라 "물을 상대가 처음부터 없음"은 성립하지 않고, 탈퇴만 기다릴 답을 없앤다. 수리가 판단 결과의 이유를 보는 곳은 여기 하나다. 누가 할 수
+   * 있는지(요청한 측)는 {@code RepairTransitions}가 본다.
    */
   private boolean soloAllowed(RepairCase row, PartySide side, SoloCheck check) {
     if (side == null || !check.allowed()) {
+      return false;
+    }
+    if (row.getStatus() == RepairStatus.CLOSE_WAIT
+        && check.reason() != SoloReason.COUNTERPART_WITHDRAWN) {
       return false;
     }
     if (check.since() == null) {
