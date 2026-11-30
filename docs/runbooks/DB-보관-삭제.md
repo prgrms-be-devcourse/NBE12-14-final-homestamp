@@ -156,7 +156,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 **배포 전 설정 검사** (시작 단계)
 - 사진 지우기는 설정 없이 열려 있다. 그래서 `prod`에서 `app.photo-erase.worker.enabled`가 정확히 `true`가 아니면 앱이 시작하지 않는다(`S3DeleteWorkerGuard`, 오류 "사진 파일 삭제 작업자 … 꺼져 있어 시작하지 않는다"). 블루/그린 상태 확인을 통과하지 못해 새 판은 트래픽을 받지 않고 이전 판이 그대로 받는다
-- 그러니 이 검사가 들어간 판을 배포하려면 **같은 판에서** `application.yml` prod 구역에 `app.photo-erase.worker.enabled: true`를 넣어야 한다(운영 문자 스위치와 같이 새 이미지로만 바뀜, SSM은 받지 않음). 넣는 것은 운영 주인의 배포 결정이다
+- 이 판의 `application.yml` prod 구역에 `app.photo-erase.worker.enabled: true`·`paused: false`가 들어 있다(운영 문자 스위치와 같이 새 이미지로만 바뀜, SSM은 받지 않음). 그래서 이 판을 운영에 배포하면 작업자가 켜진다. 배포 여부는 운영 주인이 정하고, 배포 전 확인(권한·시험 버킷)을 먼저 마친다
 - 넣기 전 확인: 앱 역할의 사진 버킷 `s3:DeleteObject`(`infra/terraform/iam_web.tf`), 사진 버킷 버전 관리 `Disabled`(`s3.tf`). 실제 삭제는 운영 버킷에서 시험하지 않았다(인프라 세션과 협의)
 - local·test는 막지 않는다. 버킷이 있는데 꺼져 있으면 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`만 남는다
 
@@ -179,7 +179,7 @@ ORDER BY created_at;
 - `FAILED`: 다시 대기로 돌리지 않는다(작업자가 다시 꺼내도 같은 키 검사에서 또 `FAILED`가 된다). 지울 키를 알 수 없는 줄이라 작업자가 지우지 않았다(지표 `homestamp.photo.erase.failed`). 사람이 `ERASE_PHOTO` 행동의 사진 ID로 사진 카드의 두 키를 찾아 payload와 비교한다. 다른 파일을 가리킬 수 있으니 payload를 고쳐 되살리지 않는다
 
 **복구** (운영 DB 쓰기라 두 사람 확인)
-- `FAILED` 줄: 사진 카드의 키로 S3 두 파일을 직접 지우고, 그 줄은 `FAILED` 그대로 둔 채 처리 기록을 이슈에 남긴다
+- `FAILED` 줄: **payload의 키를 믿고 지우지 않는다.** 대상은 사진 카드(`record.photo`)에서만 정한다: 그 사진에 `ERASE_PHOTO` 행동이 있고, 카드의 `original_key`(UNIQUE)와 같은 폴더의 썸네일인지 확인한 두 키만 지운다. 사람 역할에는 S3 삭제 권한이 없으므로 직접 지우는 권한·실행자는 인프라 세션의 별도 긴급 운영 계약으로 정한다(정하기 전에는 줄을 `FAILED`로 두고 이슈로만 추적). 지운 뒤에도 줄은 `FAILED` 그대로 두고, 이슈에 줄 ID·사진 ID·확인한 것·지운 사람·시각을 남긴다(키·번호는 적지 않음)
 - `PENDING`·`SENDING`은 고치지 않는다(작업자가 처리)
 - 기록 보존: `S3_DELETE` 줄은 끝나도(`DONE`·`FAILED`) 지우지 않는다. 지금 아웃박스를 정리하는 작업은 없다. 정리 작업을 더하게 되면 파일 삭제 완료 기록을 어디에 남길지(감사 사본 등)를 먼저 정한다(#618, C 답 대기)
 

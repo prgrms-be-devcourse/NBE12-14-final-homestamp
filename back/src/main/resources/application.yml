@@ -59,7 +59,7 @@ app:
       enabled: true
       interval-ms: 5000
       batch-size: 50
-  # 개인정보로 지운 사진의 파일 삭제(06 PHO-5b, outbox S3_DELETE). 기본은 꺼 둔다: 운영에서 켜는 것은 따로 정한다. 사진 버킷이 없으면 켜도 아무것도 하지 않는다
+  # 개인정보로 지운 사진의 파일 삭제(06 PHO-5b, outbox S3_DELETE). 기본은 꺼 둔다(local·test). prod는 아래 prod 구역에서 켠다. 사진 버킷이 없으면 켜도 아무것도 하지 않는다
   photo-erase:
     worker:
       enabled: false
@@ -294,6 +294,11 @@ spring:
 # SSM은 이 키들을 받지 않고(SsmAppParameterMapper가 무시) 배포 스크립트도 환경 변수로 넘기지 않으므로, 바꾸려면 이 파일을 고친 새 이미지로
 # 다시 배포한다(실행 중 바뀌지 않음). 솔라피 비밀값만 SSM이다
 app:
+  # 사진 파일 삭제 작업자(#618·#622): prod는 켜진 채로만 시작한다(S3DeleteWorkerGuard). 긴급 중단은 paused: true로 다시 배포
+  photo-erase:
+    worker:
+      enabled: true
+      paused: false
   sms:
     mode: disabled
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM

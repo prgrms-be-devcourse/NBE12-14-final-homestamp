@@ -7,8 +7,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 사진 파일 삭제 작업자를 주기적으로 부른다(06 PHO-5b). 기본은 꺼 둔다({@code app.photo-erase.worker.enabled}). 운영에서 켜는 것은
- * 따로 정한다.
+ * 사진 파일 삭제 작업자를 주기적으로 부른다(06 PHO-5b). 기본은 꺼 둔다({@code app.photo-erase.worker.enabled}, local·test).
+ * prod는 {@code application.yml} prod 구역에서 켠다.
  *
  * <p>긴급 중단은 {@code app.photo-erase.worker.paused=true}다(#618). {@code prod}는 켜진({@code
  * enabled=true}) 채로만 시작하므로({@link S3DeleteWorkerGuard}) 끄는 대신 멈춘다. 멈춘 동안 줄은 대기로 남고(가져가지 않음) 풀면 이어서
