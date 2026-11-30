@@ -31,8 +31,18 @@ public interface WaitService {
    * 역제안을 남기는 {@code save}는 먼저 {@link #answered}(안건, {@code PROPOSAL}, 역제안한 측)로 이전 요청을 닫고 이 메서드를
    * 부른다. 안건마다 기다리는 요청이 하나라서({@code ux_proposal_waiting}) 이 순서여야 한다. 상대 쪽 제안 요청이 열린 채로 부르면 {@code
    * IllegalStateException}(그대로 두면 이전 요청이 남아 기다림이 끝나지 않음). 같은 쪽이 자기 안을 바꾸는 것(②)은 {@link #restart}다.
+   *
+   * <p><b>상대가 탈퇴했으면</b> 요청을 만들지 않고 {@link RequestHandle#notOpened()}를 돌려준다(03 L "돌아오지 않는다", #314).
+   * 예외가 아니라서 부르는 행동(사실 기록)은 그대로 남는다. 받을 자리 전체 조건은 {@link #canAsk}로 부르는 쪽이 먼저 본다.
    */
   RequestHandle open(OpenRequestCommand command);
+
+  /**
+   * 지금 상대에게 이 종류의 확인 요청을 물을 수 있나(#314 선행 계약 1, {@code RequestReach}): 호실 단계, 양쪽 공유 중단({@code
+   * END_REQUEST}만 예외), 받을 자리(링크로 볼 수 있는 하자·종료·점검 확인은 연결·초대된 상대, 그 밖은 연결된 상대만). 물을 수 없으면 행동은 남기고 요청만
+   * 열지 않는다. 행동 자체를 막는 판단은 {@link #canOpen}이다. 호실을 잠근 뒤 부른다.
+   */
+  boolean canAsk(UUID roomRecordId, RequestKind kind, PartySide requestedBySide);
 
   /**
    * 상대가 답했다(맞아요·보류·이견, 미확인 뒤 늦은 답과 보류·이견에서 [맞아요]로 바꾸기 포함, #86). 그 대상·종류의 열린 요청(기다림·미확인)이 있으면 "답함"으로
@@ -84,7 +94,9 @@ public interface WaitService {
    * 하나뿐이다.
    *
    * <p>호실 전체에 걸리는 닫기(공유 중단·정산 완료·거주 종료·탈퇴)는 {@link #closeAll}을 쓴다. 탈퇴는 그 호실의 열린 요청을 양방향 모두 {@code
-   * COUNTERPART_WITHDRAWN}으로 닫는다(03 L, decisions 2026-11-20). 이 메서드로 처리하지 않는다.
+   * COUNTERPART_WITHDRAWN}으로 닫는다(03 L, decisions 2026-11-20). 탈퇴 때의 닫기는 이 메서드로 처리하지 않는다. 다만 탈퇴 뒤에
+   * 남은 한 건(이 방어 전에 만들어진 요청 등)을 그 기록의 혼자 끝내기에서 닫을 때는 이 메서드에 {@code COUNTERPART_WITHDRAWN}을 넘겨도
+   * 된다(#582).
    */
   void close(RequestTarget target, RequestKind kind, ClosedReason reason);
 

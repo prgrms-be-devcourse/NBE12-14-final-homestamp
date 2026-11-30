@@ -750,6 +750,50 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     assertThat(waits.canGoSolo(query).allowed()).isFalse();
   }
 
+  @Test
+  void 상대가_탈퇴했으면_요청을_만들지_않고_행동은_막지_않는다() {
+    UUID room = room();
+    withdrawnLandlord(room);
+    RequestTarget repair = repairCase(room);
+
+    RequestHandle handle = open(room, RequestKind.CLOSE_CONFIRM, repair, PartySide.TENANT);
+    RequestHandle restarted =
+        restart(room, RequestKind.CORRECTION_CONFIRM, repairCase(room), PartySide.TENANT);
+
+    assertThat(handle).isEqualTo(RequestHandle.notOpened());
+    assertThat(handle.opened()).isFalse();
+    assertThat(restarted.opened()).isFalse();
+    assertThat(count(room)).isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.notice WHERE room_record_id = ?", Integer.class, room))
+        .isZero();
+  }
+
+  @Test
+  void canAsk는_종류마다_받을_자리를_본다() {
+    UUID room = room();
+    landlordParty(room); // 초대됨(연결 전)
+    entityManager.flush();
+
+    assertThat(waits.canAsk(room, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)).isTrue();
+    assertThat(waits.canAsk(room, RequestKind.INSPECTION_CONFIRM, PartySide.TENANT)).isTrue();
+    assertThat(waits.canAsk(room, RequestKind.AMOUNT_CONFIRM, PartySide.TENANT)).isFalse();
+    assertThat(waits.canAsk(room, RequestKind.PROPOSAL, PartySide.TENANT)).isFalse();
+
+    UUID withdrawnRoom = room();
+    withdrawnLandlord(withdrawnRoom);
+    assertThat(waits.canAsk(withdrawnRoom, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)).isFalse();
+  }
+
+  private void withdrawnLandlord(UUID room) {
+    jdbc.update(
+        "INSERT INTO state.party (id, room_record_id, side, status, created_at, version)"
+            + " VALUES (?, ?, 'LANDLORD', 'WITHDRAWN', now(), 0)",
+        UUID.randomUUID(),
+        room);
+  }
+
   private UUID landlordParty(UUID room) {
     UUID id = UUID.randomUUID();
     jdbc.update(
