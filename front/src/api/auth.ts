@@ -234,6 +234,8 @@ export const VERIFY_CODE_TTL_MS = 5 * 60_000
 export const VERIFY_RESEND_INTERVAL_S = 60
 export const VERIFY_DAILY_PER_PHONE = 5
 export const VERIFY_ATTEMPTS_MAX = 5
+// 06 0-1 password.check.daily.member: 비밀번호 바꾸기·탈퇴의 지금 비밀번호 확인을 합쳐 하루에 이만큼(맞았든 틀렸든 셈, #269)
+export const PASSWORD_CHECK_DAILY_MEMBER = 10
 // 가입 확인 항목의 문구 판(06 4-1 ageTextVersion·termsTextVersion·privacyNoticeTextVersion).
 // 서버에 지금 판을 정한 곳이 아직 없어 v1로 보내고, 정식 관리는 CONS-4에서 해요(#208).
 export const ACK_TEXT_VERSIONS = {
@@ -509,6 +511,25 @@ export function createLocalAuth(): AuthApi {
     const id = signedIn().id
     return accounts.find((a) => a.id === id)!
   }
+  // 서버처럼 비밀번호를 보기 전에 세고, 넘으면 다음 날 0시까지 RATE_LIMITED(#269)
+  const passwordChecks = new Map<string, { day: string; count: number }>()
+  const countPasswordCheck = (a: LocalAccount) => {
+    const now = new Date()
+    const day = now.toDateString()
+    const c = passwordChecks.get(a.id)
+    const count = c && c.day === day ? c.count : 0
+    if (count >= PASSWORD_CHECK_DAILY_MEMBER) {
+      const nextDay = new Date(now)
+      nextDay.setHours(24, 0, 0, 0)
+      throw new ApiError({
+        status: 429,
+        code: "RATE_LIMITED",
+        detail: "잠시 뒤에 다시 해 주세요",
+        retryAfter: Math.ceil((nextDay.getTime() - now.getTime()) / 1000),
+      })
+    }
+    passwordChecks.set(a.id, { day, count: count + 1 })
+  }
   return {
     mode: "mock",
     getToken: () => current?.id,
@@ -653,6 +674,7 @@ export function createLocalAuth(): AuthApi {
     },
     async changePassword(currentPassword, newPassword) {
       const a = signedInAccount()
+      countPasswordCheck(a)
       if (a.password !== currentPassword)
         fail("PASSWORD_MISMATCH", "지금 비밀번호가 맞지 않아요")
       if (!validPassword(newPassword))
@@ -677,6 +699,7 @@ export function createLocalAuth(): AuthApi {
     // 탈퇴: 서버처럼 비밀번호가 비었거나 틀리면 PASSWORD_MISMATCH, 성공하면 계정을 지우고 로그인 전으로 돌아가요
     async withdraw(password) {
       const a = signedInAccount()
+      countPasswordCheck(a)
       if (!password || a.password !== password)
         fail("PASSWORD_MISMATCH", "비밀번호가 맞지 않아요")
       accounts.splice(accounts.indexOf(a), 1)

@@ -1022,6 +1022,11 @@ function HomeStampApp({
             setRepairPrefill(undefined)
             setRepairId(id)
             go("detail")
+            // 호실 탭·홈의 수리 목록에도 새 건이 보이게 호실 기록을 다시 받아요(상세는 따로 받아요)
+            if (accountId)
+              api.records
+                .loadRoom({ accountId }, room.id)
+                .catch((e) => toast(errorMessage(e)))
             if (share === "now") {
               setInviteTarget({ kind: "repair", id })
               open("invite")

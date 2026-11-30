@@ -140,7 +140,7 @@ const PHOTO_ACTIONS: readonly PhotoAction[] = [
 ]
 // 수리 전 사진의 서버 값을 화면 키(b:<순번>)에 붙여요. 사진 행동은 서버 사진 ID로 보내고, 버튼은 카드의 availableActions로만
 // 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시도 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 행동이 없어 빼요.
-// 수리 후 사진(AFTER)은 화면에서 아직 사진 추가를 서버로 보내지 않아(photos 행동 연결 전) 여기서 다루지 않아요
+// 수리 후 사진(AFTER)은 수리 후 칸에 그리기만 하고 사진 행동(숨김·잘못 올림 표시)은 아직 붙이지 않아요
 function beforePhotoStateOf(
   before: readonly ServerPhotoCard[],
   mySide: ServerSide,

@@ -131,9 +131,12 @@ export function createHttpRepairCases(
     closeAlone: (_s, id) => act(id, "close-alone"),
     // 다시 열기는 없앴어요(decisions 2026-11-25). 서버에 API가 없어 보내지 않아요
     reopen: () => Promise.reject(notConnected()),
-    // 하자 등록은 사진 업로드 표(C)가 연결된 뒤에 맞춰요(#179). 지금은 connected.ts에 없어 서버로 가지 않아요.
-    // 부위는 06 4-6 본문처럼 roomPartId로 보내요(#356)
+    // 06 4-6 하자 등록: {roomPartId, title, description, uploadTickets}. 사진은 먼저 그 호실에 올려 업로드 표로 보내요(PHO-1).
+    // 재발(recurrenceOf)은 서버 본문에 칸이 없어 보내지 않아요(서버도 재발 버튼 recur를 주지 않아요)
     create: async (_s, roomId, b) => {
+      const uploadTickets = b.photos.length
+        ? await photoUploads.upload(roomId, b.photos)
+        : []
       const made = await request<{ id: string }>(
         "POST",
         endpoints.repairCases(roomId),
@@ -142,15 +145,16 @@ export function createHttpRepairCases(
             roomPartId: b.roomPartId,
             title: b.title,
             description: b.description,
-            photos: b.photos,
-            recurrenceOf: b.recurrenceOf,
+            uploadTickets,
           },
         },
       )
       return detail(made.id)
     },
-    // 사진 추가(POST /photos)는 서버에 아직 없어요(REP-7·PHO-1). connected.ts에 없어 서버로 가지 않아요
-    addPhotos: (_s, id, b) => act(id, "photos", b),
+    // 06 4-6 사진 추가: {uploadTickets}. 단계(수리 전·후)는 서버가 수리 시작 여부로 정해요.
+    // 수리 후 기록의 제목·설명(afterRecord)은 서버에 칸이 없어 보내지 않아요(화면도 HTTP에서는 그 칸을 숨겨요)
+    addPhotos: async (_s, id, b) =>
+      act(id, "photos", { uploadTickets: await ticketsOf(id, b.photos) }),
     // 06 4-6 원인 설명: {text, basis, expertName, previousId, uploadTickets}. 업체 이름은 EXPERT일 때만 보내요
     addCauseNote: async (_s, id, b) => {
       const basis = causeBasisCode(b.basis)
