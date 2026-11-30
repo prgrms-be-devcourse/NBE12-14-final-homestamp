@@ -246,4 +246,35 @@ class SoloRuleTest {
             UUID.randomUUID(), UUID.randomUUID(), PartyPresence.CONNECTED, null, true, false, null);
     return new RoomParties(RoomPhase.LIVING, mine, counterpart);
   }
+
+  @org.junit.jupiter.api.Test
+  void 문자가_가지_않음은_다시_보낸_통지의_최종_실패이고_기다림_전이며_거주_종료와_수리_종료에는_없다() {
+    java.time.Instant at = java.time.Instant.parse("2026-11-30T01:00:00Z");
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, at))
+        .isEqualTo(SoloCheck.allowedSince(SoloReason.SMS_UNDELIVERED, at));
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, false, at).allowed())
+        .as("처음 통지의 실패")
+        .isFalse();
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, null).allowed())
+        .as("다시 보낸 것이 아직 실패 아님")
+        .isFalse();
+    org.assertj.core.api.Assertions.assertThat(
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, true, true, at).allowed())
+        .as("기다림 시작 뒤")
+        .isFalse();
+    for (RequestKind kind :
+        java.util.List.of(
+            RequestKind.END_REQUEST,
+            RequestKind.CLOSE_CONFIRM,
+            RequestKind.AMOUNT_CONFIRM,
+            RequestKind.PROPOSAL)) {
+      org.assertj.core.api.Assertions.assertThat(
+              SoloRule.undelivered(kind, false, true, at).allowed())
+          .as(kind.name())
+          .isFalse();
+    }
+  }
 }
