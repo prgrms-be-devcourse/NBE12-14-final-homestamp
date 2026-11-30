@@ -74,10 +74,9 @@ export function RepairBadges({
             {r.waits?.close ? ` · ${waitLabel(r.waits.close)}` : ""}
           </Status>
         )}
-        {r.soloReason && (
-          <Status>
-            {r.soloReason === "상대 없음" ? "혼자 남긴 기록" : r.soloReason}
-          </Status>
+        {/* 상대 없음은 상세 맨 위 "혼자 기록 중" 표시 하나로 알려요(테스트 피드백 6) */}
+        {r.soloReason && r.soloReason !== "상대 없음" && (
+          <Status>{r.soloReason}</Status>
         )}
         {r.confirmRequested && (
           <Status>{`종료 확인 요청됨 · 상대 연결 뒤${r.waits?.soloclose ? ` · ${waitLabel(r.waits.soloclose)}` : ""}`}</Status>
@@ -188,8 +187,9 @@ export function RepairActions({
   }
   const solo = roomSoloReason(room)
   const ackPending = ["확인 대기", "상대 미확인"].includes(r.ack)
+  // 상대 없음(초대 전)은 상세 맨 위 "혼자 기록 중" 표시로 이미 알려서, 여기서는 같이 하다 혼자가 된 이유만 보여요
   const reasons = [
-    solo,
+    solo === "상대 없음" ? undefined : solo,
     r.waits?.ack === "미확인" ? "상대 미확인" : undefined,
     r.waits?.close === "미확인" ? "상대 미확인" : undefined,
   ].filter(Boolean)
@@ -213,7 +213,8 @@ export function RepairActions({
   if (has("close-alone") && !r.closeBy && solo)
     acts.push({
       key: "solo-close",
-      label: "혼자 끝내기",
+      // 상대가 없으면 맨 위 "혼자 기록 중"으로 이미 알려서 "혼자"를 붙이지 않아요
+      label: solo === "상대 없음" ? "끝내기" : "혼자 끝내기",
       onClick: () => exec((api, s) => api.closeAlone(s, r.id)),
     })
   if (has("request-close"))

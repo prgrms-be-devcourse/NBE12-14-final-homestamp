@@ -375,6 +375,7 @@ export function RepairDetailPage({
             role={role}
             readOnly={readOnly}
             onAction={onAction}
+            bare
           />
         ) : undefined
       }
@@ -391,6 +392,7 @@ export function RepairDetailPage({
             }
             prefill={moneyPrefill}
             onPrefillUsed={onPrefillUsed}
+            bare
           />
         ) : undefined
       }
