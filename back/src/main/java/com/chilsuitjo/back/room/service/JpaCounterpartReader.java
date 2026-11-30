@@ -32,11 +32,14 @@ import org.springframework.stereotype.Service;
  *       PartyPresence#CONNECTED} + {@code sharingStoppedAt}이다({@code PartyPresence} 설명)
  *   <li>그 측의 {@code party} 행이 없으면 빈 자리({@link PartyFacts#empty()}, 초대 전)
  *   <li>문자 설정: 연결된 회원(탈퇴 아님)의 {@code member.sms_enabled}. 회원이 아니면 거짓
+ *   <li>문자 그만 받음({@code optedOut}): 자리가 초대됨이고 {@code invite_phone}이 비었을 때만 참(#83 7258751441). 초대됨인데
+ *       번호가 빈 자리는 이 호실 링크의 [문자 그만 받기]({@code JpaInvitePhoneOptOuts})로만 생긴다. 초대·번호 고치기는 번호를 꼭 채우고,
+ *       연결·탈퇴는 상태도 바꾼다. 그래서 링크·행동 기록이나 수신 거부 목록을 읽지 않는다. 다른 호실에서 그만 받은 번호가 남은 자리는 거짓이다(그 사실은 이 호실에
+ *       보이지 않는다, 03 3-1). 다시 초대해 번호가 채워지면 바로 거짓이다. 번호 값은 읽지 않고 비었는지만 본다
  * </ul>
  *
- * <p><b>아직 채우지 않는 칸</b>: {@code optedOut}은 늘 거짓, {@code maskedName}은 늘 null이다. 수신 거부는 번호 HMAC(D)이,
- * 가린 이름은 진짜 {@code MemberQueryService}(A)가 있어야 읽을 수 있다. 지금 두 칸을 읽는 곳은 없고, 처음 쓰는 문자 보내기 기능 PR에서 채운다.
- * 그 전에 두 칸으로 판단하는 코드를 더하지 않는다.
+ * <p><b>아직 채우지 않는 칸</b>: {@code maskedName}은 늘 null이다. 가린 이름은 진짜 {@code MemberQueryService}(A)가 있어야
+ * 읽을 수 있다. 지금 이 칸을 읽는 곳은 없고, 처음 쓰는 문자 보내기 기능 PR에서 채운다. 그 전에 이 칸으로 판단하는 코드를 더하지 않는다.
  *
  * <p>room 엔티티가 아직 없어서 네이티브 쿼리로 읽는다. 같은 트랜잭션에서 JPA로 저장하고 flush하지 않은 행도 보이게 {@link EntityManager}를
  * 쓴다(Hibernate가 네이티브 쿼리 전에 flush한다). pipeline이 호실을 잠근 뒤 같은 트랜잭션에서 부르므로 트랜잭션을 따로 열지 않는다.
@@ -74,7 +77,8 @@ public class JpaCounterpartReader implements CounterpartReader {
     List<Object[]> rows =
         entityManager
             .createNativeQuery(
-                "SELECT p.id, p.side, p.member_id, p.status, p.sharing_stopped_at, m.sms_enabled"
+                "SELECT p.id, p.side, p.member_id, p.status, p.sharing_stopped_at, m.sms_enabled,"
+                    + " p.invite_phone IS NULL"
                     + " FROM state.party p LEFT JOIN state.member m ON m.id = p.member_id"
                     + " WHERE p.room_record_id = :room")
             .setParameter("room", roomRecordId)
@@ -90,8 +94,9 @@ public class JpaCounterpartReader implements CounterpartReader {
     PartyPresence presence = presence(PartyStatus.valueOf((String) row[3]));
     UUID memberId = presence == PartyPresence.WITHDRAWN ? null : (UUID) row[2];
     boolean smsEnabled = memberId != null && Boolean.TRUE.equals(row[5]);
+    boolean optedOut = presence == PartyPresence.INVITED && Boolean.TRUE.equals(row[6]);
     return new PartyFacts(
-        (UUID) row[0], memberId, presence, instant(row[4]), smsEnabled, false, null);
+        (UUID) row[0], memberId, presence, instant(row[4]), smsEnabled, optedOut, null);
   }
 
   /** 05 {@code party.status} → notification의 자리 값. 공유 중단은 연결된 자리다. */
