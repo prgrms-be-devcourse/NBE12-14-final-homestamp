@@ -58,12 +58,17 @@ class InviteRequestLinkerTest {
     }
   }
 
-  /** 호실마다 초대 때 확인 요청을 열 수리 건. repair의 실제 구현 전이라 테스트 전용 대역이다(#370 SV-05). */
+  /**
+   * 호실마다 초대 때 확인 요청을 열 수리 건. 테스트 전용 대역이다({@code @Primary}로 repair의 실제 구현 {@code
+   * JpaRepairsAwaitingConfirm}보다 앞선다, #370 SV-05). 실제 구현과 잇는 것은 {@code RepairInviteRequestApiTest}가
+   * 본다.
+   */
   @TestConfiguration
   static class Repairs {
     static final Map<UUID, List<RepairAwaitingConfirm>> BY_ROOM = new ConcurrentHashMap<>();
 
     @Bean
+    @Primary
     RepairsAwaitingConfirm repairsAwaitingConfirm() {
       return room -> BY_ROOM.getOrDefault(room, List.of());
     }
