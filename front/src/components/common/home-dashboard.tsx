@@ -106,6 +106,7 @@ export function RepairListItem({
   stale,
   action,
   alone,
+  ago,
 }: {
   r: Repair
   onOpen: () => void
@@ -118,6 +119,8 @@ export function RepairListItem({
   action?: ReactNode
   // 그 호실에 아직 상대가 없으면 확인 기다림을 보이지 않아요
   alone?: boolean
+  // 마지막 기록이 언제였나(예: "오늘", "3일 전"). 카드 오른쪽 위에 작게
+  ago?: string
 }) {
   const turn = role ? nextForMe(r, role) : undefined
   // 상대의 답을 기다리는 요청(서버 목록 waiting, 06 4-6). 목업은 없음
@@ -140,13 +143,11 @@ export function RepairListItem({
       : undefined
   const area = r.zone.split(" · ")[0] || r.zone
   // 사진이 있는 줄은 왼쪽 구역 칸 대신 사진이 오니 구역을 회색 줄 앞에 써요
-  const rest = [
-    thumb ? area : undefined,
-    waits[0] ?? (turn || stale ? stage.text : moneyNote),
-  ]
+  // 어디(부위)는 제목 위, 지금 단계는 꼬리표, 그 밖의 한 가지는 꼬리표 옆 회색 글로 나눠요(테스트 피드백 17)
+  const rest = waits[0] ?? (turn || stale ? stage.text : moneyNote) ?? ""
+  const label = [lead.text, r.title, r.zone, rest, ago && `마지막 기록 ${ago}`]
     .filter(Boolean)
-    .join(" · ")
-  const label = `${lead.text}. ${r.title}. ${r.zone}. ${rest}`
+    .join(". ")
   const body = (
     <>
       {thumb ? null : (
@@ -162,14 +163,26 @@ export function RepairListItem({
           {r.ack === "확인됨" && <Stamp seed={r.id} size={38} />}
         </span>
       )}
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        {thumb && (
+          <span className="flex items-baseline justify-between gap-2">
+            <small className="truncate text-[13px] text-sub">
+              {r.zone.replace(" · ", " › ")}
+            </small>
+            {ago && (
+              <small className="flex-none text-xs text-faint">{ago}</small>
+            )}
+          </span>
+        )}
         <strong className="text-base leading-snug font-bold text-ink [overflow-wrap:anywhere]">
           {r.title}
         </strong>
-        <StatusTag raw tone={lead.tone} className="self-start font-bold">
-          {lead.text}
-        </StatusTag>
-        <small className="text-[13px] text-hint">{rest}</small>
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <StatusTag raw tone={lead.tone} className="font-bold">
+            {lead.text}
+          </StatusTag>
+          {rest && <small className="text-[13px] text-hint">{rest}</small>}
+        </span>
         {extra && <span className="mt-1 flex flex-wrap gap-1">{extra}</span>}
       </span>
     </>
