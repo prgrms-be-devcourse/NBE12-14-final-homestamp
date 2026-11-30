@@ -136,9 +136,9 @@ class PaymentRepositoryTest {
     UUID other = room();
     UUID repair = repair(room);
     UUID another = repair(room);
-    Payment first = record(room, repair, PayeeKind.VENDOR, 82_000);
+    Payment first = record(room, repair, PayeeKind.VENDOR, 82_000, NOW);
     record(room, another, PayeeKind.VENDOR, 10_000);
-    Payment second = record(room, repair, PayeeKind.COUNTERPART, 30_000);
+    Payment second = record(room, repair, PayeeKind.COUNTERPART, 30_000, NOW.plusMillis(1));
     second.changeResponse(PaymentResponse.DISPUTE);
     payments.flush();
 
@@ -148,9 +148,14 @@ class PaymentRepositoryTest {
 
   /** 세입자가 남긴 첫 판 지불. 머리를 먼저 내보내야 판의 FK(즉시 검사)가 통과한다. 지금 판 FK는 지연이라 판보다 먼저 들어가도 된다. */
   private Payment record(UUID room, UUID repair, PayeeKind payee, long amount) {
+    return record(room, repair, payee, amount, NOW);
+  }
+
+  private Payment record(UUID room, UUID repair, PayeeKind payee, long amount, Instant createdAt) {
     UUID id = Uuids.v7();
     UUID versionId = Uuids.v7();
-    Payment payment = payments.saveAndFlush(new Payment(id, room, repair, versionId, false, NOW));
+    Payment payment =
+        payments.saveAndFlush(new Payment(id, room, repair, versionId, false, createdAt));
     versions.saveAndFlush(version(versionId, room, id, 1, payee, amount, null));
     return payment;
   }
