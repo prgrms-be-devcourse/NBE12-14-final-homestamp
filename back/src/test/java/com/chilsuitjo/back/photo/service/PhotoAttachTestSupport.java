@@ -182,7 +182,7 @@ abstract class PhotoAttachTestSupport {
     return access(null);
   }
 
-  RoomAccess access(Instant sharingStoppedAt) {
+  RoomAccess access(Instant counterpartCutoff) {
     return new RoomAccess(
         room,
         tenant,
@@ -192,7 +192,7 @@ abstract class PhotoAttachTestSupport {
         RoomStatus.LIVING,
         null,
         PartyStatus.CONNECTED,
-        sharingStoppedAt);
+        counterpartCutoff);
   }
 
   PhotoAttachCommand command(List<Upload> uploads) {
