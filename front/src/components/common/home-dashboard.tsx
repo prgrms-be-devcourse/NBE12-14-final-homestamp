@@ -267,6 +267,10 @@ export interface HomeDashboardProps {
   moneyLeft: Repair[]
   readOnly: boolean
   nextStep: (room: Room) => string
+  // 다음 할 일로 바로 가는 버튼(없으면 카드에 버튼 없이 문장만)
+  nextAction?: (
+    room: Room,
+  ) => { label: string; onClick: () => void } | undefined
   // 이 계정이 그 호실에서 어느 쪽인지(사는 집 / 관리하는 호실 나누기)
   sideFor: (room: Room) => Role | undefined
   onOpenRepair: (id: string) => void
@@ -391,6 +395,9 @@ export function HomeDashboard(p: HomeDashboardProps) {
           </section>
         )}
 
+        {/* 다음 할 일: 답할 일 바로 아래, 할 일이 있을 때만(테스트 피드백 9). 호실 이름·상태는 맨 위 머리말에 있어요 */}
+        <NextStepCard p={p} />
+
         {/* 휴대폰: 답할 일 바로 아래에 평면도 */}
         {planSection("m", "lg:hidden")}
 
@@ -481,16 +488,47 @@ export function HomeDashboard(p: HomeDashboardProps) {
           </Group>
         </div>
 
-        {/* 휴대폰: 맨 아래에 지금 보는 호실 */}
-        {roomSection("m", "lg:hidden")}
+        {/* 호실이 아직 없을 때만 첫 호실 만들기 */}
+        {!rooms.length && roomSection("m", "")}
       </div>
 
-      {/* PC: 오른쪽 칸에 평면도와 호실 */}
+      {/* PC: 오른쪽 칸에 평면도. 호실 고르기는 사이드바, 점검·연결은 메뉴에 있어 따로 두지 않아요 */}
       <aside className="hidden min-w-0 flex-col gap-5 lg:flex">
         {planSection("d", "")}
-        {roomSection("d", "")}
       </aside>
     </div>
+  )
+}
+
+// "새로 답할 일이 없어요"·읽기 전용이면 그리지 않아요(그때는 머리말 한 줄로 충분해요)
+const QUIET = ["새로 답할 일이 없어요", "읽기 전용"]
+function NextStepCard({ p }: { p: HomeDashboardProps }) {
+  if (!p.rooms.length) return null
+  const text = p.nextStep(p.room)
+  if (QUIET.some((q) => text.includes(q))) return null
+  const act = p.readOnly ? undefined : p.nextAction?.(p.room)
+  return (
+    <section
+      aria-label="다음 할 일"
+      className="flex min-w-0 items-center gap-3 rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1px_var(--color-line)]"
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <small className="text-[13px] font-bold text-sub">다음 할 일</small>
+        <strong className="text-[15px] text-ink [overflow-wrap:anywhere]">
+          {text}
+        </strong>
+      </span>
+      {act && (
+        <Button
+          variant="outline"
+          className="h-11 flex-none"
+          onClick={act.onClick}
+        >
+          {act.label}
+          <ChevronRight aria-hidden />
+        </Button>
+      )}
+    </section>
   )
 }
 

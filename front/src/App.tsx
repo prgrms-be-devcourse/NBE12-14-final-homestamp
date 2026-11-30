@@ -122,6 +122,8 @@ import "./App.css"
 import "./readability.css"
 import "./service.css"
 import { sideName, sideText } from "@/lib/words"
+import { statusText } from "@/lib/plain-words"
+import { connectionText } from "@/lib/workflows"
 
 // 상대 초대를 보낼 수 있나. HTTP 모드에서는 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
 const CAN_INVITE =
@@ -678,6 +680,25 @@ function HomeStampApp({
   // 확인 요청 뒤에는 하자를 정정으로만 덧붙이고, 부위 사진은 작성자가 계속 올릴 수 있어요.
   const moveInDefectClosed = moveIn === "확인 요청"
   // 호실마다 다음에 할 일 한 줄(홈·호실 목록 공통)
+  // 홈 "다음 할 일" 카드의 버튼: 문장이 가리키는 화면으로 바로 가요
+  const nextAction = (r: Room) => {
+    const text = nextStep(r)
+    if (text.startsWith("상대를 초대"))
+      return { label: "상대 연결", onClick: () => go("connection") }
+    if (text.startsWith("입주 점검"))
+      return {
+        label: "입주 점검",
+        onClick: () => {
+          setKind("in")
+          go("inspection")
+        },
+      }
+    if (text.startsWith("퇴거 정산"))
+      return { label: "정산으로", onClick: () => go("checkout") }
+    if (text.startsWith("진행 중인 수리"))
+      return { label: "수리 보기", onClick: () => go("repairs") }
+    return undefined
+  }
   const nextStep = (r: Room) => {
     // HTTP: 서버가 고른 코드에 문구만 붙여요(06 4-3 nextStep). 초대·입주 점검·수리 건수 코드는 서버가 그 기능에서 더해요(#190)
     const code = r.server?.nextStep
@@ -1350,7 +1371,15 @@ function HomeStampApp({
                       greeting={page === "home"}
                       intro={
                         page === "home"
-                          ? `${room.name} · 답할 일과 진행 중인 기록을 모았어요.`
+                          ? // 지금 보는 호실은 머리말 한 줄로(테스트 피드백 9): 이름 · 사는 상태 · 상대 연결
+                            [
+                              room.name,
+                              statusText(room.status),
+                              statusText(connectionText(room)),
+                              room.address,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
                           : pageIntro[page]
                       }
                       action={
@@ -1484,6 +1513,7 @@ function HomeStampApp({
                       moneyLeft={moneyLeft}
                       readOnly={readOnly}
                       nextStep={nextStep}
+                      nextAction={nextAction}
                       sideFor={(r) => sideOf(r, accountId)}
                       onOpenRepair={detail}
                       onOpenRoom={(id) => {
