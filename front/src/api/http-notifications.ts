@@ -39,6 +39,8 @@ const TOPIC_TITLE: Record<string, string> = {
   COUNTERPART_OPTED_OUT: "상대가 문자를 그만 받기로 했어요",
   REQUEST_UNCONFIRMED: "확인 요청에 72시간 동안 답이 오지 않았어요",
   PRIVACY_POLICY_CHANGED: "개인정보 처리 안내가 바뀌었어요",
+  // 초대받은 사람이 연결했어요(03 1-4, 06 LINK-1g). 이름은 담지 않아요(#116)
+  COUNTERPART_CONNECTED: "상대가 연결했어요 · 이제 함께 확인할 수 있어요",
   // 내 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘어요(06 NOTI-9b, #540). 하루 한 번, 계정 알림이에요
   SMS_DAILY_LIMIT_REACHED:
     "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요",
