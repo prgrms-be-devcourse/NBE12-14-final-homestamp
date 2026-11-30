@@ -80,6 +80,29 @@ class PhoneHmacPrintCommandTest {
   }
 
   @Test
+  void 숨김_입력_터미널이_없으면_번호를_읽기_전에_종료_2다() {
+    int code =
+        PhoneHmacPrintCommand.execute(
+            new String[] {PhoneHmacPrintCommand.ARGUMENT},
+            null,
+            new PrintStream(out, true, StandardCharsets.UTF_8),
+            new PrintStream(err, true, StandardCharsets.UTF_8));
+
+    assertThat(code).isEqualTo(2);
+    assertThat(out()).isEmpty();
+    assertThat(err()).contains("터미널이 필요해요");
+    // 인자가 틀리면 터미널 확인보다 먼저 인자로 거절한다
+    assertThat(
+            PhoneHmacPrintCommand.execute(
+                new String[] {PhoneHmacPrintCommand.ARGUMENT, "--app.keys.phone-hmac=x"},
+                null,
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8)))
+        .isEqualTo(2);
+    assertThat(err()).contains("하나만 받아요");
+  }
+
+  @Test
   void 명령_인자_하나_밖의_인자는_키를_읽기_전에_거절한다() {
     for (String[] args :
         List.of(

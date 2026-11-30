@@ -45,28 +45,35 @@ public final class PhoneHmacPrintCommand {
     return Arrays.stream(args).anyMatch(a -> a.startsWith(ARGUMENT));
   }
 
-  /** 운영에서 부르는 입구. 터미널이면 보이지 않게 받는다. */
+  /** 운영에서 부르는 입구. */
   public static int execute(String[] args) {
-    Console console = System.console();
-    if (console != null) {
-      List<String> lines = new ArrayList<>();
-      System.err.println("번호를 한 줄에 하나씩 넣고 빈 줄에서 끝내요(화면에 보이지 않음)");
-      while (true) {
-        char[] line = console.readPassword();
-        if (line == null || line.length == 0) {
-          break;
-        }
-        lines.add(new String(line));
-        Arrays.fill(line, ' ');
+    return execute(args, System.console(), System.out, System.err);
+  }
+
+  /**
+   * 번호는 화면에 보이지 않게 받을 수 있는 터미널({@link Console#readPassword})에서만 읽는다. 터미널이 없으면(파이프·`-it` 없는 컨테이너)
+   * 번호를 읽기 전에 종료 2다: 표준 입력 파이프로 넣으면 번호가 셸 기록·파일·화면에 남을 수 있다. 인자 검사도 번호를 읽기 전에 한다.
+   */
+  static int execute(String[] args, Console console, PrintStream out, PrintStream err) {
+    if (args.length != 1 || !args[0].equals(ARGUMENT)) {
+      return run(args, List.of(), out, err);
+    }
+    // JDK 22부터 System.console()은 입력이 파이프여도 null이 아닐 수 있다. 실제 터미널인지까지 본다
+    if (console == null || !console.isTerminal()) {
+      err.println("화면에 보이지 않게 입력할 수 있는 터미널이 필요해요(docker run -it). 번호를 읽지 않았어요");
+      return 2;
+    }
+    List<String> lines = new ArrayList<>();
+    err.println("번호를 한 줄에 하나씩 넣고 빈 줄에서 끝내요(화면에 보이지 않음)");
+    while (true) {
+      char[] line = console.readPassword();
+      if (line == null || line.length == 0) {
+        break;
       }
-      return run(args, lines, System.out, System.err);
+      lines.add(new String(line));
+      Arrays.fill(line, ' ');
     }
-    try {
-      return run(args, read(System.in), System.out, System.err);
-    } catch (IOException e) {
-      System.err.println("표준 입력을 읽지 못했어요: " + e.getClass().getSimpleName());
-      return 1;
-    }
+    return run(args, lines, out, err);
   }
 
   static List<String> read(InputStream in) throws IOException {
