@@ -143,6 +143,27 @@ public class InspectionSight {
   }
 
   /**
+   * 그 측이 탈퇴하면 남은 사람에게 이 점검이 보이게 되나(탈퇴 때 공개 시각 채우기, {@code ShownOnWithdrawal}, #580). {@link #of}가
+   * 상대 탈퇴 뒤({@code departed})에 쓰는 것과 같은 판단이다: 탈퇴 기준 시각 뒤에 시작했거나 그 시각에 작성 중이던 점검은 보이지 않는다. 기준 시각이
+   * 없으면 지금 작성 중이 아니면 보인다. 트랜잭션 안에서 부른다(행동 기록 읽기).
+   *
+   * @param withdrawerStoppedAt 탈퇴하는 측(이 점검을 쓴 측) 자신의 지금 공유 중단 시각. 없으면 null
+   */
+  public boolean shownAfterWithdrawal(Inspection row, Instant withdrawerStoppedAt) {
+    if (row.getStatus() == InspectionStatus.DRAFT) {
+      return false;
+    }
+    if (withdrawerStoppedAt == null) {
+      return true;
+    }
+    if (row.getCreatedAt().isAfter(withdrawerStoppedAt)) {
+      return false;
+    }
+    List<ActionEntry> recorded = actions.findByTarget(ActionTarget.inspection(row.getId()));
+    return !draftAt(row, history(row, recorded), withdrawerStoppedAt);
+  }
+
+  /**
    * 그 시각에 작성 중이었나(아직 없었어도 작성 중으로 본다). 기록된 행동의 앞부분이라 다시 계산이 실패하면 기록이 어긋난 것이라 {@link
    * IllegalStateException}이다.
    */

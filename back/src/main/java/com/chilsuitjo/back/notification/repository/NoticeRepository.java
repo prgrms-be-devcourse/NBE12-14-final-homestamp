@@ -15,6 +15,11 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+/**
+ * 네이티브 쿼리는 {@code SELECT *}가 아니라 엔티티의 열을 이름으로 적는다(#624). 열을 더하는 Migration이 도는 동안 이전 앱의 서버 준비 문장이 결과
+ * 모양이 바뀌어 {@code cached plan must not change result type}으로 한 번 실패하기 때문이다. 엔티티에 열을 더하면 여기에도
+ * 더한다(빠뜨리면 이 쿼리를 쓰는 테스트가 열을 못 찾아 실패한다).
+ */
 public interface NoticeRepository extends JpaRepository<Notice, UUID> {
 
   /** 작업자가 결과를 적을 때. 통지는 작업자도 바꾸는 행이라 version 대신 행 잠금으로 막는다(04 "동시에 누름"). */
@@ -61,7 +66,12 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
   @Query(
       value =
           """
-          SELECT * FROM state.notice
+          SELECT id, room_record_id, response_request_id, link_id, recipient_party_id, kind, channel,
+            status, sent_at, delivered_at, viewed_at, failed_at, cancelled_at, provider_message_id,
+            batch_lead_id, next_poll_at, delivery_poll_token, delivery_poll_started_at,
+            delivery_poll_protected_until, delivery_check_due_at, scheduled_for, resend_of_notice_id,
+            created_at, version
+          FROM state.notice
           WHERE status = 'SENT' AND next_poll_at <= :now AND delivery_check_due_at IS NOT NULL
           ORDER BY next_poll_at
           LIMIT :limit

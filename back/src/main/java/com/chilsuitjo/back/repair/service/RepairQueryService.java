@@ -219,6 +219,10 @@ public class RepairQueryService {
       // 종료 확인 대기면 요청한 측만 본다(답할 상대가 탈퇴했을 때만 열림, #551)
       state = state.withCanCloseAlone(store.canCloseAlone(row, gate.side()));
     }
+    if (gate.side() != null) {
+      // 진행 상황 묻기 버튼도 실제 묻기와 같은 판단(06 4-0): 상대가 공유를 그만뒀거나 물을 수 있는 상대가 없으면 뺀다(#569)
+      state = state.withCanOpenProgressCheck(store.canAskProgress(row, gate.side()));
+    }
     RepairContent content =
         contents
             .findByRepairCaseIdAndNo(row.getId(), shown.contentNo())
