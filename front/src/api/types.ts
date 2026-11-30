@@ -6,6 +6,7 @@ import type { DownloadsApi } from "./downloads"
 import type { RoomPartsApi } from "./parts"
 import type { PhotoUploadsApi } from "./photo-uploads"
 import type { AnswersApi } from "./answers"
+import type { NoticeOpened } from "./member-sms-link"
 
 // 화면이 쓰는 API 모양. Mock과 HTTP가 같은 모양을 구현합니다.
 // 명세에 응답 본문 형식이 아직 정해지지 않은 곳은 화면 모델(data/demo의 타입)을 그대로 쓰고, 백엔드 연결 때 변환 함수만 바꿉니다.
@@ -36,6 +37,8 @@ export interface HomeStampApi {
   // POST /api/me/notifications/{id}/read — 읽음은 응답이 아니라 기다림 타이머는 그대로
   readNotification(session: Session, id: string): Promise<void>
   readAllNotifications(session: Session): Promise<void>
+  // POST /api/me/notices/{id}/open — 회원 문자 링크(/r/)를 연다. 처음 열면 "열어 봤어요"(NOTI-3c), 남의 통지는 NOT_FOUND
+  openMemberNotice(session: Session, id: string): Promise<NoticeOpened>
   // GET /api/regions/search?q= — 동 이름으로 법정동 찾기
   searchRegions(q: string): Promise<Region[]>
   // GET /api/regions?parent= — 없으면 시·도, 2자리면 시·군·구, 5자리면 읍·면·동
