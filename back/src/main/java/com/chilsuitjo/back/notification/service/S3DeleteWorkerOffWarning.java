@@ -14,8 +14,9 @@ import org.springframework.stereotype.Component;
  * 사진 지우기(06 PHO-5)는 켜고 끄는 설정 없이 열려 있는데 파일 삭제 작업자가 꺼져 있으면 알린다. 그러면 사용자가 지운 사진의 원본·썸네일이 S3에
  * 남는다(#618). 사진 버킷이 있을 때(사진 저장소 구현이 있을 때)만 문제다: local·test는 버킷이 없어 알리지 않는다.
  *
- * <p>켜질 때 error 로그 한 줄과 지표 {@code homestamp.photo.erase.worker.off}(1)를 남긴다. 운영 배포 전에 이 값이 0인지
- * 본다(런북 {@code DB-보관-삭제.md} "사진 파일 삭제").
+ * <p>{@code prod}에서는 이 상태로 시작하지 않는다({@link S3DeleteWorkerGuard}). 그 밖(버킷을 둔 local 등)에서는 켜질 때 error
+ * 로그 한 줄과 지표 {@code homestamp.photo.erase.worker.off}(1)를 남긴다. 운영 배포 전에 이 값이 0인지 본다(런북 {@code
+ * DB-보관-삭제.md} "사진 파일 삭제").
  */
 @Component
 @ConditionalOnProperty(

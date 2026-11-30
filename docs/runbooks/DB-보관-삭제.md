@@ -154,10 +154,14 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C 확인 전).
 
-**배포 확인 조건**
-- 사진 지우기는 설정 없이 열려 있다. 사진 버킷이 있는 운영에서 `app.photo-erase.worker.enabled`가 `false`면 켜질 때 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`이 남는다
-- 켜는 것은 `application.yml` prod 구역을 고친 새 이미지로 한다(운영 문자 스위치와 같음). 켜기 전 확인: 앱 역할의 사진 버킷 `s3:DeleteObject`(`infra/terraform/iam_web.tf`), 사진 버킷 버전 관리 `Disabled`(`s3.tf`)
-- 켠 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`
+**배포 전 설정 검사** (시작 단계)
+- 사진 지우기는 설정 없이 열려 있다. 그래서 `prod`에서 `app.photo-erase.worker.enabled`가 정확히 `true`가 아니면 앱이 시작하지 않는다(`S3DeleteWorkerGuard`, 오류 "사진 파일 삭제 작업자 … 꺼져 있어 시작하지 않는다"). 블루/그린 상태 확인을 통과하지 못해 새 판은 트래픽을 받지 않고 이전 판이 그대로 받는다
+- 그러니 이 검사가 들어간 판을 배포하려면 **같은 판에서** `application.yml` prod 구역에 `app.photo-erase.worker.enabled: true`를 넣어야 한다(운영 문자 스위치와 같이 새 이미지로만 바뀜, SSM은 받지 않음). 넣는 것은 운영 주인의 배포 결정이다
+- 넣기 전 확인: 앱 역할의 사진 버킷 `s3:DeleteObject`(`infra/terraform/iam_web.tf`), 사진 버킷 버전 관리 `Disabled`(`s3.tf`). 실제 삭제는 운영 버킷에서 시험하지 않았다(인프라 세션과 협의)
+- local·test는 막지 않는다. 버킷이 있는데 꺼져 있으면 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`만 남는다
+
+**실행 중 장애 대응** (시작한 뒤)
+- 배포 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`, `homestamp.photo.erase.failed = 0`
 
 **추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
 ```sql

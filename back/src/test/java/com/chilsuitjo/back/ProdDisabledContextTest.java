@@ -49,7 +49,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 않는다. prod 앱은 Flyway를 돌리지 않으므로 DB는 배포 순서처럼 스키마를 먼저 적용해 둔다({@link ProdTestSchema}, #173).
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
-@SpringBootTest(properties = {"app.outbox.worker.enabled=false"})
+// 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
+@SpringBootTest(
+    properties = {
+      "app.outbox.worker.enabled=false",
+      "app.photo-erase.worker.enabled=true",
+      "app.photo-erase.worker.interval-ms=86400000"
+    })
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 @ExtendWith(OutputCaptureExtension.class)

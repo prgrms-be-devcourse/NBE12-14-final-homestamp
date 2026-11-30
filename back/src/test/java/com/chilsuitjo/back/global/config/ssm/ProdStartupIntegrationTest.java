@@ -105,6 +105,15 @@ class ProdStartupIntegrationTest {
   }
 
   @Test
+  void 사진_파일_삭제_작업자가_꺼진_prod는_트래픽을_받기_전에_시작하지_않는다() {
+    SsmTestParameterSource.setParameters(ssmParameters(trustedRoot));
+
+    assertThatThrownBy(() -> start("--app.photo-erase.worker.enabled=false"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("사진 파일 삭제 작업자");
+  }
+
+  @Test
   void 신뢰하지_않는_CA의_인증서면_prod는_시작하지_않는다(CapturedOutput output) {
     SsmTestParameterSource.setParameters(ssmParameters(otherRoot));
 
@@ -127,10 +136,18 @@ class ProdStartupIntegrationTest {
   }
 
   private static ConfigurableApplicationContext start() {
+    // 사진 파일 삭제 작업자를 켜지 않으면 prod는 시작하지 않는다(S3DeleteWorkerGuard, #618). 이 DB에는 지울 줄이 없어 S3를 부르지 않는다
+    return start("--app.photo-erase.worker.enabled=true");
+  }
+
+  private static ConfigurableApplicationContext start(String... extra) {
     SpringApplication application = new SpringApplication(BackApplication.class);
     application.setAdditionalProfiles("prod");
     application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
-    return application.run("--server.port=0");
+    String[] args = new String[extra.length + 1];
+    args[0] = "--server.port=0";
+    System.arraycopy(extra, 0, args, 1, extra.length);
+    return application.run(args);
   }
 
   private static List<SsmConfigParameter> ssmParameters(Path root) {
