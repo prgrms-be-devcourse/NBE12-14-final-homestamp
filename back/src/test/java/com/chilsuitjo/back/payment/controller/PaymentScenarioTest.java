@@ -16,6 +16,7 @@ import com.chilsuitjo.back.payment.rule.ConfirmStrength;
 import com.chilsuitjo.back.payment.rule.PaymentAmountConfirmed;
 import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.payment.service.PaymentReader;
+import com.chilsuitjo.back.payment.service.PaymentReader.ConfirmedTotal;
 import com.chilsuitjo.back.payment.service.PaymentService;
 import com.chilsuitjo.back.photo.rule.PhotoStage;
 import com.chilsuitjo.back.repair.rule.RepairSight;
@@ -169,6 +170,7 @@ class PaymentScenarioTest {
 
   @Test
   void MONEY_2a_이견은_원래_기록_옆에_남고_나중에_맞아요하면_기준_금액에_들어간다() throws Exception {
+    assertThat(confirmedTotals(PartySide.TENANT)).isEmpty();
     UUID payment = idOf(record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
 
     respond(landlord, payment, "l1", "DISPUTE", "영수증을 보여 주세요").andExpect(status().isOk());
@@ -176,6 +178,7 @@ class PaymentScenarioTest {
     assertThat(currentAmount(payment)).isEqualTo(82_000L);
     assertThat(payments.hasMoney(room, repair)).isTrue();
     assertThat(payments.confirmedTotal(room, repair)).isZero();
+    assertThat(confirmedTotals(PartySide.TENANT)).isEmpty();
     assertThat(events.stream(PaymentAmountConfirmed.class)).isEmpty();
 
     // 이견에서는 맞아요로만 바꿀 수 있다(AnswerSupport)
@@ -187,6 +190,23 @@ class PaymentScenarioTest {
     assertThat(payments.confirmedTotal(room, repair)).isEqualTo(82_000);
     assertThat(events.stream(PaymentAmountConfirmed.class))
         .containsExactly(new PaymentAmountConfirmed(room, repair, payment));
+  }
+
+  @Test
+  void 기준_합계는_지불_등록이_아닌_응답_순서로_쌓고_상대에게_보낸_돈은_더하지_않는다() throws Exception {
+    UUID earlier = idOf(record(tenant, "earlier", "TENANT", "VENDOR", 15_000, PAID_ON, false));
+    UUID later = idOf(record(tenant, "later", "TENANT", "VENDOR", 20_000, PAID_ON, false));
+    UUID counterpart =
+        idOf(record(tenant, "counterpart", "TENANT", "COUNTERPART", 5_000, PAID_ON, false));
+
+    respond(landlord, later, "ack-later", "ACK", null).andExpect(status().isOk());
+    respond(landlord, counterpart, "ack-counterpart", "ACK", null).andExpect(status().isOk());
+    respond(landlord, earlier, "ack-earlier", "ACK", null).andExpect(status().isOk());
+
+    List<ConfirmedTotal> totals = confirmedTotals(PartySide.TENANT);
+    assertThat(totals).extracting(ConfirmedTotal::total).containsExactly(20_000L, 20_000L, 35_000L);
+    assertThat(totals).extracting(ConfirmedTotal::roomSeq).isSorted().doesNotHaveDuplicates();
+    assertThat(totals.getLast().total()).isEqualTo(payments.confirmedTotal(room, repair));
   }
 
   @Test
@@ -269,6 +289,10 @@ class PaymentScenarioTest {
     assertThat(landlordDetails).extracting(PaymentDetail::id).containsExactly(before, after);
     assertThat(landlordDetails.getFirst().response()).isEqualTo(PaymentResponse.ACK);
     assertThat(landlordDetails.getFirst().responseReason()).isEqualTo("확인했어요");
+    assertThat(confirmedTotals(PartySide.TENANT)).isEmpty();
+    assertThat(confirmedTotals(PartySide.LANDLORD))
+        .extracting(ConfirmedTotal::total)
+        .containsExactly(82_000L);
   }
 
   @Test
@@ -338,6 +362,15 @@ class PaymentScenarioTest {
       var gate = gates.read(roomRecordId, Actor.member(memberId));
       var sight = RepairSight.of(parties.read(roomRecordId, viewer.side()), viewer.side());
       return paymentReader.forRepairCase(repair, viewer, gate, sight::sees);
+    });
+  }
+
+  private List<ConfirmedTotal> confirmedTotals(PartySide side) {
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+    transaction.setReadOnly(true);
+    return transaction.execute(status -> {
+      var sight = RepairSight.of(parties.read(room, side), side);
+      return paymentReader.confirmedTotalsAsSeen(room, repair, sight::sees);
     });
   }
 

@@ -7,6 +7,7 @@ import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.rule.AnswerPayload;
 import com.chilsuitjo.back.action.rule.AnswerSupport;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.global.common.Answer;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.dto.PaymentDetail;
 import com.chilsuitjo.back.payment.entity.Payment;
@@ -14,6 +15,7 @@ import com.chilsuitjo.back.payment.entity.PaymentVersion;
 import com.chilsuitjo.back.payment.repository.PaymentRepository;
 import com.chilsuitjo.back.payment.repository.PaymentVersionRepository;
 import com.chilsuitjo.back.payment.rule.ConfirmStrength;
+import com.chilsuitjo.back.payment.rule.PayeeKind;
 import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.payment.rule.PaymentState;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
@@ -69,6 +71,66 @@ public class PaymentReader {
   public List<PaymentDetail> forRepairCase(
       UUID repairCaseId, RoomAccess viewer, RoomGate gate, BiPredicate<PartySide, Instant> sees) {
     UUID roomRecordId = viewer.roomRecordId();
+    List<VisiblePayment> visible = visiblePayments(roomRecordId, repairCaseId, sees);
+    if (visible.isEmpty()) {
+      return List.of();
+    }
+
+    Map<UUID, ActionEntry> latestAnswers = new HashMap<>();
+    for (ActionEntry entry : visibleAnswers(roomRecordId, visible, sees)) {
+      latestAnswers.put(entry.target().id(), entry);
+    }
+
+    Map<PhotoTarget, List<PhotoCard>> cards =
+        photos.cards(
+            viewer, visible.stream().map(payment -> photoTarget(payment.row().getId())).toList());
+
+    List<PaymentDetail> result = new ArrayList<>();
+    for (VisiblePayment payment : visible) {
+      UUID id = payment.row().getId();
+      result.add(
+          toDetail(
+              payment.row(),
+              payment.version(),
+              latestAnswers.get(id),
+              cards.get(photoTarget(id)),
+              gate));
+    }
+    return List.copyOf(result);
+  }
+
+  /** 한 지불 ACK 직후의 수리비 기준 합계. 서버의 상태 복원에만 쓴다. */
+  public record ConfirmedTotal(long roomSeq, long total) {}
+
+  /** 보는 사람에게 보이는 지불과 ACK만으로 계산한 기준 합계의 변화, 행동 번호 순. */
+  @Transactional(readOnly = true, propagation = Propagation.MANDATORY)
+  public List<ConfirmedTotal> confirmedTotalsAsSeen(
+      UUID roomRecordId, UUID repairCaseId, BiPredicate<PartySide, Instant> sees) {
+    List<VisiblePayment> visible = visiblePayments(roomRecordId, repairCaseId, sees);
+    Map<UUID, PaymentVersion> versions = new HashMap<>();
+    for (VisiblePayment payment : visible) {
+      versions.put(payment.row().getId(), payment.version());
+    }
+
+    List<ConfirmedTotal> totals = new ArrayList<>();
+    long total = 0;
+    for (ActionEntry entry : visibleAnswers(roomRecordId, visible, sees)) {
+      if (entry.payloadAs(AnswerPayload.class).answer() != Answer.ACK) {
+        continue;
+      }
+      PaymentVersion version = versions.get(entry.target().id());
+      if (version.getPayeeKind() != PayeeKind.COUNTERPART) {
+        total = Math.addExact(total, version.getAmount());
+      }
+      totals.add(new ConfirmedTotal(entry.roomSeq(), total));
+    }
+    return List.copyOf(totals);
+  }
+
+  private record VisiblePayment(Payment row, PaymentVersion version) {}
+
+  private List<VisiblePayment> visiblePayments(
+      UUID roomRecordId, UUID repairCaseId, BiPredicate<PartySide, Instant> sees) {
     List<Payment> rows =
         payments.findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
             roomRecordId, repairCaseId);
@@ -79,42 +141,24 @@ public class PaymentReader {
       versionsById.put(version.getId(), version);
     }
 
-    List<Payment> visible = new ArrayList<>();
+    List<VisiblePayment> visible = new ArrayList<>();
     for (Payment payment : rows) {
       PaymentVersion version = currentVersion(payment, versionsById);
       if (sees.test(version.getRecordedBySide(), payment.getCreatedAt())) {
-        visible.add(payment);
+        visible.add(new VisiblePayment(payment, version));
       }
     }
-    if (visible.isEmpty()) {
-      return List.of();
-    }
+    return visible;
+  }
 
+  private List<ActionEntry> visibleAnswers(
+      UUID roomRecordId, List<VisiblePayment> visible, BiPredicate<PartySide, Instant> sees) {
     List<ActionTarget> targets =
-        visible.stream().map(payment -> ActionTarget.payment(payment.getId())).toList();
-    Map<UUID, ActionEntry> latestAnswers = new HashMap<>();
-    for (ActionEntry entry : actions.findByTargets(roomRecordId, targets)) {
-      if (entry.type() == ActionType.RESPOND_AMOUNT
-          && sees.test(entry.actorSide(), entry.createdAt())) {
-        latestAnswers.put(entry.target().id(), entry);
-      }
-    }
-
-    Map<PhotoTarget, List<PhotoCard>> cards =
-        photos.cards(
-            viewer, visible.stream().map(payment -> photoTarget(payment.getId())).toList());
-
-    List<PaymentDetail> result = new ArrayList<>();
-    for (Payment payment : visible) {
-      result.add(
-          toDetail(
-              payment,
-              currentVersion(payment, versionsById),
-              latestAnswers.get(payment.getId()),
-              cards.get(photoTarget(payment.getId())),
-              gate));
-    }
-    return List.copyOf(result);
+        visible.stream().map(payment -> ActionTarget.payment(payment.row().getId())).toList();
+    return actions.findByTargets(roomRecordId, targets).stream()
+        .filter(entry -> entry.type() == ActionType.RESPOND_AMOUNT)
+        .filter(entry -> sees.test(entry.actorSide(), entry.createdAt()))
+        .toList();
   }
 
   private static PaymentVersion currentVersion(
