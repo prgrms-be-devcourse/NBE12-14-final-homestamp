@@ -55,8 +55,7 @@ class TermsGateApiTest {
   private static final String NEW_TERMS = "2026-12-01";
 
   /**
-   * 면제 목록에 있지만 아직 컨트롤러가 없는 주소(06 4장 표에만 있음). 컨트롤러를 만들면 아래 테스트가 실패하므로 여기서 빼고, 주소가 06과 같은지 다시 본다. 사진
-   * 지우기의 {@code redactedUpload}(가린 사본 등록)를 확인 전에 받을지는 그때 정한다(#338 리뷰 4).
+   * 면제 목록에 있지만 아직 컨트롤러가 없는 주소(06 4장 표에만 있음). 컨트롤러를 만들면 아래 테스트가 실패하므로 여기서 빼고, 주소가 06과 같은지 다시 본다.
    */
   private static final Set<String> NOT_YET_MAPPED = Set.of("/api/rooms/*/stop-sharing");
 
@@ -174,6 +173,27 @@ class TermsGateApiTest {
     mvc.perform(post("/api/me/notifications/{id}/read", UUID.randomUUID()).with(loginAs(memberId)))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
+  }
+
+  @Test
+  void CONS_4b_확인_전에도_사진_지우기는_막지_않고_가린_사본은_막는다() throws Exception {
+    UUID memberId = memberWithOldVersions();
+    UUID photo = UUID.randomUUID();
+
+    // 막히지 않으면 사진을 찾는 데까지 간다(없는 사진이라 NOT_FOUND)
+    mvc.perform(
+            post("/api/photos/{id}/erase", photo)
+                .with(loginAs(memberId))
+                .header("Idempotency-Key", "erase"))
+        .andExpect(status().isNotFound());
+    mvc.perform(
+            post("/api/photos/{id}/erase", photo)
+                .with(loginAs(memberId))
+                .header("Idempotency-Key", "redact")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"redactedUpload\":\"ticket\"}"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value(ErrorCode.TERMS_UPDATE_REQUIRED.name()));
   }
 
   @Test
