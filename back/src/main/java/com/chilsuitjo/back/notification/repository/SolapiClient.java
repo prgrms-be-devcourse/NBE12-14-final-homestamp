@@ -12,6 +12,10 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,6 +88,14 @@ public class SolapiClient {
 
   /** 한 번 조회에서 따라가는 최대 쪽 수. 업체가 끝을 알리지 않아도 멈춘다. */
   static final int MAX_PAGES = 20;
+
+  /**
+   * 날짜 범위 조회의 쿼리 이름(묶음 ID로 찾기, OPS-1). <b>실제 업체 문서로 확인하지 않았다</b>(개발자 문서 주소가 옮겨져 이번에 읽지 못함): 켜기 전에
+   * 운영자가 확인한다({@code app.sms.solapi.batch-lookup.enabled}, 기본 꺼짐).
+   */
+  static final String START_DATE = "startDate";
+
+  static final String END_DATE = "endDate";
 
   /**
    * 받는 번호 탓이라 그 문자만 실패로 둘 접수 거절 코드(공식 문서 msgstatus): 수신번호 형식 오류(3010), 080 수신 거부(1061). 이 밖의 코드는 받는
@@ -278,6 +290,50 @@ public class SolapiClient {
     return found;
   }
 
+  /**
+   * 메시지 ID 없이 보낸 문자를 찾는다(OPS-1): 날짜 범위 {@code [from, to]}의 목록을 쪽마다 따라가며 사용자 정의 칸의 묶음 ID가 {@code
+   * batchLeadId}와 <b>똑같은</b> 것만 담는다. 범위는 부르는 쪽이 좁게 정한다. {@link #MAX_PAGES}쪽을 넘어도 끝나지 않으면 다 보지 못한
+   * 것이라 {@link IllegalStateException}이다(일부만 보고 "없음"이라 하지 않음). 조회가 실패해도 같다. 조회는 다시 해도 문자가 가지 않는다.
+   */
+  public List<ListedMessage> findByBatch(String batchLeadId, Instant from, Instant to) {
+    List<ListedMessage> found = new ArrayList<>();
+    String startKey = null;
+    for (int page = 0; page < MAX_PAGES; page++) {
+      StringBuilder query = new StringBuilder(LIST_PATH);
+      query.append("?limit=").append(LIST_LIMIT);
+      query.append("&").append(START_DATE).append("=").append(encode(dateOf(from, false)));
+      query.append("&").append(END_DATE).append("=").append(encode(dateOf(to, true)));
+      if (startKey != null) {
+        query.append("&startKey=").append(encode(startKey));
+      }
+      JsonNode root = get(query.toString());
+      for (var entry : root.path("messageList").properties()) {
+        JsonNode m = entry.getValue();
+        String batch = text(m.path("customFields"), BATCH_FIELD);
+        if (!batchLeadId.equals(batch)) {
+          continue;
+        }
+        String id = text(m, "messageId");
+        found.add(
+            new ListedMessage(id != null ? id : entry.getKey(), text(m, "statusCode"), batch));
+      }
+      startKey = text(root, "nextKey");
+      if (startKey == null) {
+        return found;
+      }
+    }
+    throw new IllegalStateException("솔라피 목록이 범위 안에서 끝나지 않아 다 보지 못함");
+  }
+
+  /** 초까지의 UTC 고정 형식({@code 2026-11-30T06:00:00Z}). 범위가 좁아지지 않게 시작은 내림, 끝은 올림이다. */
+  static String dateOf(Instant at, boolean roundUp) {
+    Instant second = at.truncatedTo(ChronoUnit.SECONDS);
+    if (roundUp && !second.equals(at)) {
+      second = second.plusSeconds(1);
+    }
+    return DateTimeFormatter.ISO_INSTANT.format(second);
+  }
+
   private JsonNode listPage(List<String> ids, String startKey) {
     StringBuilder query = new StringBuilder(LIST_PATH);
     query.append("?limit=").append(LIST_LIMIT);
@@ -285,9 +341,13 @@ public class SolapiClient {
     if (startKey != null) {
       query.append("&startKey=").append(encode(startKey));
     }
+    return get(query.toString());
+  }
+
+  private JsonNode get(String pathAndQuery) {
     HttpResponse<String> response;
     try {
-      response = exchange(request(query.toString()).GET().build());
+      response = exchange(request(pathAndQuery).GET().build());
     } catch (IOException e) {
       throw new IllegalStateException("솔라피 결과 조회 실패: " + e.getClass().getSimpleName());
     } catch (InterruptedException e) {

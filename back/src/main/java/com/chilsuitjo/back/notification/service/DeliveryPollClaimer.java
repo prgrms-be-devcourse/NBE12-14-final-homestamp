@@ -86,7 +86,8 @@ public class DeliveryPollClaimer {
         claimed.add(
             new ClaimedDeliveryPoll(
                 notice.getId(),
-                new DeliveryQuery(notice.getBatchLeadId(), notice.getProviderMessageId()),
+                new DeliveryQuery(
+                    notice.getBatchLeadId(), notice.getProviderMessageId(), notice.getSentAt()),
                 pastDeadline,
                 next,
                 token));

@@ -28,7 +28,8 @@ public interface SmsGateway {
    * 다시 해도 문자가 두 번 가지 않으므로 예외로 알린다.
    *
    * <p>업체 결과 코드를 {@link DeliveryOutcome}으로 바꾸는 것과 어떤 키({@code providerMessageId}, 묶음 ID 등)로 업체에
-   * 물을지는 실제 업체 구현(NOTI-11)이 정한다. 솔라피 구현은 메시지 ID로만 묻고, 메시지 ID가 없는 문자는 결과 없음이다(찾는 방법은 OPS-1).
+   * 물을지는 실제 업체 구현(NOTI-11)이 정한다. 솔라피 구현은 메시지 ID로 묻는다. 메시지 ID가 없는 문자는 결과 없음이고, 묶음 ID로 찾기를 켜면(OPS-1)
+   * 그 문자마다 날짜 범위를 찾되 그 찾기의 실패는 예외가 아니라 그 문자만 결과 없음이다(다른 문자의 결과를 막지 않음).
    */
   Map<UUID, DeliveryOutcome> queryResults(List<DeliveryQuery> queries);
 }

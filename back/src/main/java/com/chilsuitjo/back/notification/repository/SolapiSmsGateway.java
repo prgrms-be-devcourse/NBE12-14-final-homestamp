@@ -4,6 +4,7 @@ import com.chilsuitjo.back.notification.dto.DeliveryQuery;
 import com.chilsuitjo.back.notification.dto.SmsMessage;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,8 @@ import java.util.TreeMap;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -63,10 +66,38 @@ public class SolapiSmsGateway implements SmsGateway {
   /** 발송불가 가운데 받는 사람이 수신을 거부한 것. 나머지는 계정·발신번호·형식·업체 원인이라 운영자가 알아야 한다. */
   private static final Set<String> RECIPIENT_REJECTED_CODES = Set.of("2061", "2065");
 
+  /** 보낸 시각 뒤로 찾는 여유(서버가 적은 보낸 시각은 복구 시각이라 실제 호출보다 늦다). */
+  static final Duration LOOKUP_AFTER = Duration.ofMinutes(10);
+
+  /**
+   * 한 번의 결과 조회에서 묶음 ID로 찾는 문자 수 상한. 한 통마다 최대 {@link SolapiClient#MAX_PAGES}쪽을 차례로 부르므로 조회기의 보호 시간과
+   * 업체 호출 한도를 넘지 않게 묶는다. 나머지는 이번에 결과 없음이고 다음 주기에 다시 묻는다.
+   */
+  static final int LOOKUPS_PER_QUERY = 3;
+
   private final SolapiClient client;
+  private final boolean batchLookup;
+  private final Duration lookback;
 
   public SolapiSmsGateway(SolapiClient client) {
+    this(client, false, Duration.ofDays(1));
+  }
+
+  /**
+   * @param batchLookup 메시지 ID 없이 보낸 문자를 묶음 ID로 찾을지(OPS-1). 업체 목록의 날짜 범위 쿼리 이름을 실제로 확인한 뒤에만 켠다
+   * @param lookback 보낸 시각 앞으로 찾는 범위. 복구는 가져간 지 {@code stale-after}가 지나서야 보낸 것으로 적으므로 그보다 길어야 한다
+   */
+  @Autowired
+  public SolapiSmsGateway(
+      SolapiClient client,
+      @Value("${app.sms.solapi.batch-lookup.enabled:false}") boolean batchLookup,
+      @Value("${app.sms.solapi.batch-lookup.lookback:1d}") Duration lookback) {
+    if (lookback == null || lookback.isNegative() || lookback.isZero()) {
+      throw new IllegalArgumentException("app.sms.solapi.batch-lookup.lookback은 0보다 커야 해요");
+    }
     this.client = client;
+    this.batchLookup = batchLookup;
+    this.lookback = lookback;
   }
 
   @Override
@@ -101,18 +132,59 @@ public class SolapiSmsGateway implements SmsGateway {
     Map<String, SolapiClient.ListedMessage> found = ids.isEmpty() ? Map.of() : client.list(ids);
     Map<UUID, DeliveryOutcome> results = new LinkedHashMap<>();
     Map<String, Integer> unknownCodes = new TreeMap<>();
+    int lookups = 0;
     for (DeliveryQuery query : queries) {
       String id = query.providerMessageId();
-      // 메시지 ID 없이 보낸 문자(결과 모름)는 업체에서 찾을 방법이 정해지지 않아 결과 없음이다(OPS-1)
-      results.put(
-          query.batchLeadId(),
-          id == null ? DeliveryOutcome.NONE : outcome(query, found.get(id), unknownCodes));
+      if (id != null && !id.isBlank()) {
+        results.put(query.batchLeadId(), outcome(query, found.get(id), unknownCodes));
+      } else if (batchLookup
+          && query.sentAt() != null
+          && lookups < LOOKUPS_PER_QUERY
+          && !Thread.currentThread().isInterrupted()) {
+        lookups++;
+        results.put(query.batchLeadId(), lookUp(query, unknownCodes));
+      } else {
+        // 꺼짐·보낸 시각 모름·이번 상한을 넘음: 결과 없음(다음 주기에 다시 묻는다)
+        results.put(query.batchLeadId(), DeliveryOutcome.NONE);
+      }
     }
     if (!unknownCodes.isEmpty()) {
       // 결과 없음은 다음 주기에 다시 묻는다. 문자마다 남기면 3일 동안 같은 줄이 쌓여 한 번의 조회에 코드별 개수 한 줄만 남긴다(ID·번호 없음)
       log.error("솔라피 결과가 접수 중·처리 중 오류인데 뜻을 몰라 결과 없음으로 둠(계정·발신번호 확인): codes={}", unknownCodes);
     }
     return results;
+  }
+
+  /**
+   * 메시지 ID 없이 보낸 문자(결과 모름, OPS-1): 켜져 있으면 보낸 시각 앞뒤의 좁은 범위에서 사용자 정의 칸의 묶음 ID가 똑같은 문자를 찾는다. <b>정확히 한
+   * 통</b>일 때만 그 결과를 쓴다. 없거나 여럿이거나 다 보지 못했거나 조회가 실패하면 지금처럼 결과 없음이다(다시 보내지 않고 한도도 되돌리지 않음. 그 판단은
+   * 작업자·조회기 몫이고 여기는 결과만 돌려준다).
+   */
+  private DeliveryOutcome lookUp(DeliveryQuery query, Map<String, Integer> unknownCodes) {
+    if (!batchLookup || query.sentAt() == null) {
+      return DeliveryOutcome.NONE;
+    }
+    List<SolapiClient.ListedMessage> matches;
+    try {
+      matches =
+          client.findByBatch(
+              query.batchLeadId().toString(),
+              query.sentAt().minus(lookback),
+              query.sentAt().plus(LOOKUP_AFTER));
+    } catch (RuntimeException e) {
+      log.warn("메시지 ID 없는 문자를 묶음 ID로 찾지 못함(결과 없음으로 둠): error={}", e.getMessage());
+      return DeliveryOutcome.NONE;
+    }
+    List<String> ids =
+        matches.stream().map(SolapiClient.ListedMessage::messageId).distinct().toList();
+    if (ids.size() != 1) {
+      log.warn(
+          "메시지 ID 없는 문자를 묶음 ID로 {}통 찾아 쓰지 않음(정확히 한 통만 씀): batch={}",
+          ids.size(),
+          query.batchLeadId());
+      return DeliveryOutcome.NONE;
+    }
+    return outcome(query, matches.getFirst(), unknownCodes);
   }
 
   private static DeliveryOutcome outcome(
