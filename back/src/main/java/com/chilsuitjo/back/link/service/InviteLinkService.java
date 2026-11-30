@@ -11,8 +11,11 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.link.entity.Link;
 import com.chilsuitjo.back.link.repository.LinkRepository;
 import com.chilsuitjo.back.link.rule.LinkKind;
+import com.chilsuitjo.back.notification.dto.Recipient;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -59,6 +62,8 @@ public class InviteLinkService implements InviteLinks {
   private final LinkRepository links;
   private final RoomGateReader roomGateReader;
   private final LinkTokenKeys tokenKeys;
+  private final RecipientDirectory recipients;
+  private final PhoneHmacs phoneHmacs;
   private final ActionRequestContext requestContext;
 
   @Override
@@ -106,6 +111,7 @@ public class InviteLinkService implements InviteLinks {
               repairCaseId,
               inspectionId,
               tokenKeys.tokenHash(id),
+              receivingPhoneHmac(recipientPartyId),
               issuedByMemberId,
               at));
     } catch (DataIntegrityViolationException e) {
@@ -185,5 +191,15 @@ public class InviteLinkService implements InviteLinks {
       throw new IllegalArgumentException("초대 링크로 공유하는 기록은 수리 건이나 점검이다: " + record.kind());
     }
     return record.kind() == kind ? record.id() : null;
+  }
+
+  /**
+   * 이 링크를 받을 번호의 HMAC(#83). 호실을 잠근 뒤 같은 트랜잭션에서 지금 자리의 초대 번호로 계산한다. 부르는 쪽은 초대 번호를 저장한 뒤 발급하므로(초대, 번호
+   * 고치기) 그 번호다. 초대 번호가 없는 자리(수신 거부로 지운 초대 자리 등)는 비워 둔다. 번호 계산·조회 실패는 잡지 않고 올려 발급 전체를 되돌린다.
+   */
+  private String receivingPhoneHmac(UUID recipientPartyId) {
+    return recipients.resolve(recipientPartyId) instanceof Recipient.Invitee(String phone)
+        ? phoneHmacs.phoneHmac(phone)
+        : null;
   }
 }
