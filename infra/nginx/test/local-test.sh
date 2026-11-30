@@ -234,7 +234,7 @@ docker start "$P-green" >/dev/null
 
 # API 점검(deploy.sh 18): 아무 앱도 듣지 않는 주소로 바꾸면 /api/ 전체가 nginx의 503 problem+json이고(502 등 다른 오류 아님),
 # 127.0.0.1에서 온 요청에는 연결하려던 점검 주소가 X-Homestamp-Upstream으로 붙는다(배포 스크립트가 점검에 들어갔는지 보는 근거.
-# @api_unavailable에 따로 적지 않아도 nginx 1.28은 /api/의 값을 붙인다. 바뀌면 이 시험이 잡는다)
+# @api_unavailable은 add_header가 있어 /api/의 헤더를 물려받지 않으므로 템플릿에 다시 적는다. 빠지면 이 시험이 잡는다)
 "$work/nginx/switch-upstream.sh" "$P-green:8089" >/dev/null
 for path in /api/x /api/auth/login; do
   code_ct="$(curl "${C[@]}" -o /dev/null -w '%{http_code} %{content_type}' "https://$DOMAIN:$S$path")"
