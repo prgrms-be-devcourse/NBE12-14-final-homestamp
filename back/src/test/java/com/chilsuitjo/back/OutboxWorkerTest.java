@@ -309,6 +309,31 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 앞_범위_검사를_지나고_업체_접점에서_막혀도_다시_시도하지_않고_보내기_전_취소로_끝낸다() {
+    // 다시 시도(NOT_SENT)로 두면 포기 때 최종 실패가 되어 다시 보내기·혼자 진행이 열린다(#635 리뷰)
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID noticeId = enqueue();
+
+    scopedWorker(phone -> true).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, cancelled_at IS NOT NULL AS cancelled, failed_at IS NULL AS not_failed,"
+                    + " channel FROM notice WHERE id = ?",
+                noticeId))
+        .containsEntry("status", "CANCELLED")
+        .containsEntry("cancelled", true)
+        .containsEntry("not_failed", true)
+        .containsEntry("channel", "SMS");
+
+    gateway.respondWith(SmsSendResult.Outcome.SENT);
+    scopedWorker(phone -> true).runOnce();
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+  }
+
+  @Test
   void 운영_문자_범위_밖이면_업체를_부르지_않고_보내기_전_취소로_끝내며_범위를_넓혀도_나가지_않는다() {
     UUID noticeId = enqueue();
     List<String> asked = new java.util.ArrayList<>();

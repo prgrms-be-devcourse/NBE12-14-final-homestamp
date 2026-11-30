@@ -314,6 +314,12 @@ public class OutboxWorker {
       return;
     }
     SmsSendResult result = send(notice.get(), phone.get(), address, memberLink);
+    if (result.outcome() == SmsSendResult.Outcome.SUPPRESSED) {
+      // 앞 범위 검사를 지났는데 업체 접점에서 막혔다(빈틈). 앞 검사와 같이 보내기 전 취소로 끝낸다: 다시 시도하면 포기 때 최종 실패가 된다
+      giveBack(outboxId, taken);
+      cancelOutsideScope(outboxId, notice.get().getId());
+      return;
+    }
     if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
       giveBack(outboxId, taken);
     }

@@ -343,6 +343,21 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 업체_접점에서_운영_문자_범위_밖으로_막히면_센_세_키를_모두_되돌리고_취소한다() {
+    String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(count(recipientKey, day)).isZero();
+    assertThat(count("sms-member:" + sender, day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+    assertThat(outbox(notice)).containsEntry("status", "CANCELLED");
+    assertThat(notice(notice)).containsEntry("status", "CANCELLED");
+  }
+
+  @Test
   void 계정_한도에_세지_않은_재통지가_나가지_않으면_센_두_키만_되돌리고_계정_줄은_그대로다() {
     jdbc.update(
         "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 3)",

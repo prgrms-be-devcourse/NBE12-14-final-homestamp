@@ -34,6 +34,8 @@ public class SolapiVerificationSmsSender implements VerificationSmsSender {
       case SolapiClient.Accepted accepted -> VerificationSendResult.SENT;
       case SolapiClient.Unknown unknown -> VerificationSendResult.UNKNOWN;
       case SolapiClient.NotSent notSent -> VerificationSendResult.NOT_SENT;
+      // 범위 밖은 인증번호를 만들기 전에 거르므로 여기 오면 빈틈이다. 나가지 않았으니 인증 행을 지우고 sms-total을 되돌린다
+      case SolapiClient.OutOfScope outOfScope -> VerificationSendResult.NOT_SENT;
       case SolapiClient.Refused refused -> VerificationSendResult.FAILED;
     };
   }

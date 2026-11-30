@@ -130,7 +130,7 @@ public class SolapiClient {
   }
 
   /** 보내기 결과. */
-  public sealed interface SendOutcome permits Accepted, Refused, NotSent, Unknown {}
+  public sealed interface SendOutcome permits Accepted, Refused, NotSent, OutOfScope, Unknown {}
 
   /** 업체가 접수했다. {@code messageId}는 결과 조회 키, {@code groupId}는 묶음(같지 않다). */
   public record Accepted(String messageId, String groupId) implements SendOutcome {}
@@ -140,6 +140,12 @@ public class SolapiClient {
 
   /** 요청이 업체에 나가지 않은 것이 확실하다. */
   public record NotSent() implements SendOutcome {}
+
+  /**
+   * 운영 문자 범위({@code SmsRecipientScope}) 밖 번호라 업체를 부르지 않았다. {@link NotSent}와 달리 다시 보내지 않는다: 범위를 넓혀도
+   * 그 문자는 나가지 않는다(#588). 다시 시도하면 포기 때 최종 실패가 되어 다시 보내기·혼자 진행의 근거가 생긴다.
+   */
+  public record OutOfScope() implements SendOutcome {}
 
   /** 업체가 받았는지 모른다. 다시 보내지 않는다. */
   public record Unknown() implements SendOutcome {}
@@ -168,7 +174,7 @@ public class SolapiClient {
     if (!inScope) {
       // 부르는 쪽이 먼저 걸러야 한다. 여기까지 왔으면 부르는 쪽 빈틈이라 error로 남긴다(번호 없음)
       log.error("운영 문자 범위 밖 번호라 업체를 부르지 않음(부르는 쪽 확인 필요)");
-      return new NotSent();
+      return new OutOfScope();
     }
     ObjectNode message = json.createObjectNode();
     message.put("to", to);
