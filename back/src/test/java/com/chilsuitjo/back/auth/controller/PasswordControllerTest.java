@@ -59,7 +59,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 06 4-1 {@code POST /api/me/password}(ACC-4a)·{@code POST /api/auth/reset-password}(ACC-5b). 보안
  * 설정까지 띄우고, 기기는 {@link AuthTokenService#issue}로 만든 묶음이다. 인증 표는 서비스로 만든다(가입 테스트와 같음).
  *
- * <p>"비밀번호가 바뀌었어요" 알림은 아직 없다(#261).
+ * <p>"비밀번호가 바뀌었어요" 서비스 안 알림은 {@code PasswordChangedNoticeApiTest}가 본다(#606). 문자는 아직 없다(#261).
  */
 @Import(TestcontainersConfiguration.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -96,6 +96,8 @@ class PasswordControllerTest {
   void removeMembers() {
     pool.shutdownNow();
     for (UUID id : created) {
+      // 비밀번호가 바뀌면 PASSWORD_CHANGED 알림이 남는다(#606). 회원을 지우기 전에 지운다
+      jdbc.update("DELETE FROM state.in_app_notification WHERE member_id = ?", id);
       jdbc.update("DELETE FROM state.refresh_token WHERE member_id = ?", id);
       jdbc.update("DELETE FROM state.member WHERE id = ?", id);
     }
