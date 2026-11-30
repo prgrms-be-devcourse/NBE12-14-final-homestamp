@@ -129,6 +129,31 @@ class RepairWaitJpaFlowTest {
   }
 
   @Test
+  void 상대가_탈퇴한_뒤의_종료_요청은_행동만_남고_확인_요청은_만들지_않는다() throws Exception {
+    UUID caseId = register();
+    act(caseId, tenant, "start", null).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+
+    // 종료 요청 행동과 종료 확인 대기 상태는 남고(사실 기록), 돌아오지 않는 상대에게 기다림은 만들지 않는다(#314, 03 L)
+    assertThat(actionAt(caseId, "REQUEST_CLOSE")).isNotNull();
+    assertThat(requests(caseId, "CLOSE_CONFIRM")).isEmpty();
+    assertThat(waitQuery.awaiting(room, PartySide.LANDLORD))
+        .extracting(RequestView::kind)
+        .doesNotContain(RequestKind.CLOSE_CONFIRM);
+    // 요청이 없어도 자리 상태(탈퇴)로 혼자 종료가 열리고 실제로 끝난다(#560, SoloRule.direct)
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.availableActions", hasItem("close-alone")));
+    act(caseId, tenant, "close-alone", null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DONE"));
+  }
+
+  @Test
   void 수리_목록_waiting과_상세_closeRequest가_실제_DB_요청으로_채워진다() throws Exception {
     // 가짜가 아니라 JpaWaitService가 주는 값이 repair 응답까지 오는지(#339, #344 리뷰)
     UUID caseId = register();
