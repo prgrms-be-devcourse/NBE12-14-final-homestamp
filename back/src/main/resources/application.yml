@@ -321,6 +321,9 @@ app:
       base-url: https://api.solapi.com
       # 운영 문자 범위(#588): solapi일 때만 본다. team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만
       recipients: team-only
+# 사진 창구는 실제 구현만(PhotoServiceGuard가 prod에서 jpa가 아니면 시작을 막음). 값이 없으면 가짜(메모리)가 떠 붙인 사진이 남지 않는다
+photo:
+  service: jpa
 
 ---
 # local 전용: 가짜 인증 문자의 인증번호를 로그에 남겨 화면에서 가입을 이어 간다(#248). test·prod가 함께 켜지면 남기지 않는다.

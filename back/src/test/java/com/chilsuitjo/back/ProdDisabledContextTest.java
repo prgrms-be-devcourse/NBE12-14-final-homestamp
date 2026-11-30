@@ -19,6 +19,8 @@ import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
+import com.chilsuitjo.back.photo.service.JpaPhotoService;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.room.service.JpaRecipientDirectory;
 import java.util.List;
 import java.util.Map;
@@ -85,6 +87,12 @@ class ProdDisabledContextTest {
   void clean() {
     jdbc.update("DELETE FROM state.phone_verification");
     jdbc.update("DELETE FROM state.rate_counter");
+  }
+
+  /** prod yml의 사진 창구는 실제 구현이다(값이 없으면 가짜가 떠 붙인 사진이 메모리에만 남음, PhotoServiceGuard). */
+  @Test
+  void prod는_실제_사진_창구로_뜬다() {
+    assertThat(context.getBean(PhotoService.class)).isInstanceOf(JpaPhotoService.class);
   }
 
   @Test
