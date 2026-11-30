@@ -1,5 +1,6 @@
 import type { Repair, Role } from "@/data/demo"
 import { moneyLabel } from "@/lib/activity"
+import { hasUnsettledMoney } from "@/lib/service-rules"
 import type { StatusTone } from "@/lib/plain-words"
 import { myTurn, theirWaits } from "@/lib/turn"
 
@@ -14,10 +15,11 @@ export const moneySettled = (r: Repair) =>
   moneyLabel(r) === "합의됨" || moneyLabel(r) === "비용 없음"
 
 export function repairStage(r: Repair): RepairStage {
+  // 끝남은 홈 돈 카드·돈 탭과 같은 기준(hasUnsettledMoney, 03 E "완전히 끝남"): 합의했어도 낸 돈이 몫과 다르면 남은 건이에요
   if (r.status === "처리 완료")
-    return moneySettled(r)
-      ? { text: "끝남", tone: "done" }
-      : { text: "고침 · 수리비 정하기 남음", tone: "wait" }
+    return hasUnsettledMoney(r)
+      ? { text: "고침 · 수리비 정리 남음", tone: "wait" }
+      : { text: "끝남", tone: "done" }
   if (r.closeBy) return { text: "다 고쳤는지 확인 중", tone: "progress" }
   if (r.status === "처리 중") return { text: "고치는 중", tone: "progress" }
   // 아직 고치기 전: 하자를 어디까지 이야기했는지로 나눠요

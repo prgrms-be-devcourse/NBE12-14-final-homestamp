@@ -42,8 +42,17 @@ describe("수리 목록 한 단계 말", () => {
       repairStage(repair({ status: "처리 완료", moneyStatus: "합의됨" })),
     ).toEqual({ text: "끝남", tone: "done" })
     expect(repairStage(repair({ status: "처리 완료" })).text).toBe(
-      "고침 · 수리비 정하기 남음",
+      "고침 · 수리비 정리 남음",
     )
+  })
+  test("합의했어도 낸 돈이 몫과 다르면 끝남이 아니다(홈 돈 카드와 같은 기준)", () => {
+    const r = structuredClone(createDemo().repairs[0])
+    r.status = "처리 완료"
+    r.proposal!.status = "합의됨"
+    r.payments = undefined
+    expect(repairStage(r).text).toBe("고침 · 수리비 정리 남음")
+    r.payments = [{ id: "p", by: "임대인", amount: 65000, confirmed: true }]
+    expect(repairStage(r)).toEqual({ text: "끝남", tone: "done" })
   })
   test("서버가 준 수리비 상태를 제안이 없을 때 쓴다", () => {
     expect(moneyLabel(repair({ moneyStatus: "합의됨" }))).toBe("합의됨")
