@@ -287,7 +287,7 @@ class SolapiSmsGatewayTest {
   }
 
   @Test
-  void 연결하지_못하면_나가지_않은_것이_확실해_RETRY다() throws IOException {
+  void 연결하지_못하면_나가지_않은_것이_확실해_NOT_SENT다() throws IOException {
     int closedPort;
     try (ServerSocket socket = new ServerSocket(0)) {
       closedPort = socket.getLocalPort();
@@ -297,7 +297,7 @@ class SolapiSmsGatewayTest {
         gateway(URI.create("http://127.0.0.1:" + closedPort), Duration.ofSeconds(1))
             .send(message(UUID.randomUUID()));
 
-    assertThat(result.outcome()).isEqualTo(Outcome.RETRY);
+    assertThat(result.outcome()).isEqualTo(Outcome.NOT_SENT);
   }
 
   // ---- 결과 조회 ----

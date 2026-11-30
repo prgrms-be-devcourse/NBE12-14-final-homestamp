@@ -164,9 +164,7 @@ public interface ProposalService {
    * @param proposalId 제안 ID
    * @return 요약. 없는 제안이거나 다른 호실의 제안이면 비어 있다
    */
-  default Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId) {
-    throw new UnsupportedOperationException("이 구현은 제안 요약을 주지 않아요");
-  }
+  Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId);
 
   /**
    * 같은 요청의 앞 단계가 만든 안건에 첫 제안을 내는 단계({@code PROPOSE}). 정산 항목 넣기처럼 안건 행과 첫 제안을 한 요청·한 트랜잭션으로 남길 때
@@ -178,8 +176,6 @@ public interface ProposalService {
    * @param cmd 금액 줄·빼기·사유
    * @return {@code ActionBatch}에 넣을 단계
    */
-  default ActionStep<ProposalState> proposeStep(
-      AgendaKind kind, Supplier<UUID> targetId, ProposalCommand cmd) {
-    throw new UnsupportedOperationException("이 구현은 제안 단계를 주지 않아요");
-  }
+  ActionStep<ProposalState> proposeStep(
+      AgendaKind kind, Supplier<UUID> targetId, ProposalCommand cmd);
 }

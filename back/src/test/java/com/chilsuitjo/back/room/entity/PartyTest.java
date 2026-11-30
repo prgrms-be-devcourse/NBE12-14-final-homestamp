@@ -93,6 +93,42 @@ class PartyTest {
     assertThatThrownBy(() -> emptySeat().reject()).isInstanceOf(IllegalStateException.class);
   }
 
+  @Test
+  void 수신_거부로_번호를_비우면_상태와_초대_회차는_그대로다() {
+    Party invited = invited();
+    UUID inviteId = invited.currentInviteId().orElseThrow();
+
+    invited.clearInvitePhoneForOptOut();
+
+    assertThat(invited.getStatus()).isEqualTo(PartyStatus.INVITED);
+    assertThat(invited.invitePhoneForSending()).isEmpty();
+    assertThat(invited.currentInviteId()).contains(inviteId);
+
+    Party rejected = invited();
+    rejected.reject();
+    rejected.clearInvitePhoneForOptOut();
+
+    assertThat(rejected.getStatus()).isEqualTo(PartyStatus.REJECTED);
+    assertThat(rejected.invitePhoneForSending()).isEmpty();
+  }
+
+  @Test
+  void 번호가_없거나_초대됨_거절됨이_아니면_번호를_비울_수_없다() {
+    Party cleared = invited();
+    cleared.clearInvitePhoneForOptOut();
+    Party numberOnly = Party.numberOnly(UUID.randomUUID(), PartySide.LANDLORD, PHONE, AT);
+    Party connected = invited();
+    connected.connect(UUID.randomUUID(), AT);
+
+    assertThatThrownBy(cleared::clearInvitePhoneForOptOut)
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(numberOnly::clearInvitePhoneForOptOut)
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(connected::clearInvitePhoneForOptOut)
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(numberOnly.isInvitedPhone(PHONE)).isTrue();
+  }
+
   private static Party emptySeat() {
     return Party.empty(UUID.randomUUID(), PartySide.LANDLORD, AT);
   }
