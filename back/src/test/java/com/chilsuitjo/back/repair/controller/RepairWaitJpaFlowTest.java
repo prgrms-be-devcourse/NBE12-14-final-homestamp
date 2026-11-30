@@ -144,6 +144,13 @@ class RepairWaitJpaFlowTest {
     assertThat(waitQuery.awaiting(room, PartySide.LANDLORD))
         .extracting(RequestView::kind)
         .doesNotContain(RequestKind.CLOSE_CONFIRM);
+    // 요청이 없어도 자리 상태(탈퇴)로 혼자 종료가 열리고 실제로 끝난다(#560, SoloRule.direct)
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.availableActions", hasItem("close-alone")));
+    act(caseId, tenant, "close-alone", null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DONE"));
   }
 
   @Test
