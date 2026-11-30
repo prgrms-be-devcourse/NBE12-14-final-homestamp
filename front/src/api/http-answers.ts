@@ -19,6 +19,8 @@ export interface HomeToAnswerBody {
   roomRecordId: string
   kind: AnswerKind
   target: { kind: string; id: string }
+  // 대상이 속한 수리 건(대상이 진행 기록·지불일 때, 그 밖에는 null, #510)
+  parent?: { kind: string; id: string } | null
   status: "WAITING" | "UNCONFIRMED"
   openedAt: string
   dueAt: string | null
@@ -55,6 +57,8 @@ export const cardFromHome = (
   requestId: `${b.kind}:${b.target.kind}:${b.target.id}:${b.openedAt}`,
   kind: b.kind,
   targetId: b.target.id,
+  targetKind: b.target.kind,
+  recordId: b.parent?.kind === "REPAIR_CASE" ? b.parent.id : undefined,
   roomId: b.roomRecordId,
   roomName: roomNames.get(b.roomRecordId),
   title: KIND_TITLE[b.kind] ?? "확인할 일",
