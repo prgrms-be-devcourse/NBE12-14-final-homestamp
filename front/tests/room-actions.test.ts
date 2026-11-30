@@ -49,3 +49,24 @@ test("부위 바꾸기(parts)는 거주 종료 뒤에도 되고, 정산 완료·
     roomAvailableActions(room(), "임차인", { readOnly: true }),
   ).not.toContain("parts")
 })
+
+test("초대됨·거절됨 자리는 invite가 아니라 번호 고쳐 다시 초대(counterpart-phone)이고, 만든 쪽·거주 중에만 있다(06 4-3, #430)", () => {
+  for (const connection of ["초대됨", "거절됨"] as const) {
+    const invited = room({ connection, phone: "01033334444" })
+    expect(roomAvailableActions(invited, "임차인")).toContain(
+      "counterpart-phone",
+    )
+    expect(roomAvailableActions(invited, "임차인")).not.toContain("invite")
+    expect(roomAvailableActions(invited, "임대인")).not.toContain(
+      "counterpart-phone",
+    )
+    expect(
+      roomAvailableActions({ ...invited, status: "거주 종료" }, "임차인"),
+    ).not.toContain("counterpart-phone")
+  }
+  // 연결 전(번호만 포함)은 invite만이고 번호는 초대 창에서 바꿔요
+  const before = room({ connection: "연결 전", phone: "01033334444" })
+  expect(roomAvailableActions(before, "임차인")).not.toContain(
+    "counterpart-phone",
+  )
+})

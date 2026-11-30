@@ -70,7 +70,7 @@ import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
 import { MoneyLeftNotice } from "@/features/payment/money-left"
 import { RepairAfterForm } from "@/features/repair/repair-after-form"
-import { PhoneForm } from "@/features/room/phone-form"
+import { ReinviteForm } from "@/features/room/reinvite-form"
 import { ConnectForm } from "@/features/room/connect-form"
 import { InviteForm } from "@/features/room/invite-form"
 import { SettlementItemForm } from "@/features/settlement/settlement-item-form"
@@ -141,7 +141,7 @@ type Modal =
   | "account"
   | "after"
   | "connect"
-  | "phone"
+  | "reinvite"
   | null
 
 // 호실이 하나도 없을 때 화면 계산에 쓰는 빈 호실(화면에는 나타나지 않아요)
@@ -1021,8 +1021,8 @@ function HomeStampApp({
           onCancel={closeModal}
         />
       )}
-      {modal === "phone" && (
-        <PhoneForm
+      {modal === "reinvite" && (
+        <ReinviteForm
           room={room}
           role={role}
           sessionPhone={sessionPhone}

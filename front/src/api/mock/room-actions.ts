@@ -1,6 +1,6 @@
 import type { RoomAction } from "@/api/actions"
 import type { Role, Room } from "@/data/demo"
-import { canEditNumberOnlyPhone } from "@/lib/workflows"
+import { canChangeInvitePhone } from "@/lib/workflows"
 
 // 서버가 연결되기 전 Mock: GET /api/rooms/{id}의 availableActions를 서버 대신 계산해요.
 // 서버가 연결되면 응답에 담긴 값을 그대로 쓰고 이 함수는 쓰지 않아요.
@@ -15,8 +15,9 @@ export function roomAvailableActions(
   const add = (a: RoomAction, when: boolean) => {
     if (when) out.push(a)
   }
-  add("invite", room.connection !== "연결됨" && room.creator === role)
-  add("counterpart-phone", canEditNumberOnlyPhone(room, role))
+  // 초대(invite)는 연결 전 자리만, 초대됨·거절됨 자리는 번호 고쳐 다시 초대(counterpart-phone)예요(06 4-3, 서버와 같은 나눔)
+  add("invite", room.connection === "연결 전" && room.creator === role)
+  add("counterpart-phone", canChangeInvitePhone(room, role))
   // 부위 바꾸기(ROOM-3, #456): 정산 완료·합류 전 기록(위 readOnly)만 막고 거주 종료 뒤에도 돼요.
   // 공유를 그만둔 사람은 서버가 빼요(목업에는 그 상태가 없음)
   add("parts", true)

@@ -414,10 +414,10 @@ describe("서버 호실의 상대 초대", () => {
     })
   })
 
-  test("이미 초대했거나 거절된 자리는 다시 초대를 열지 않는다(별도 작업)", () => {
+  test("이미 초대했거나 거절된 자리는 초대 창이 아니라 번호 고쳐 다시 초대(counterpart-phone)가 맡는다", () => {
     const commit = show(serverRoom({ counterpartStatus: "INVITED" }))
     expect(
-      screen.getByText(/번호 고치기·다시 초대는 아직 준비 중/),
+      screen.getByText(/번호를 고쳐 다시 초대하는 기능은 아직 준비 중/),
     ).toBeTruthy()
     expect(submitButton(/동의하고 보여 주기/).disabled).toBe(true)
     expect(commit).not.toHaveBeenCalled()
