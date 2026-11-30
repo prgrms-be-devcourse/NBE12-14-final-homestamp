@@ -155,6 +155,31 @@ class PasswordCheckLimitApiTest {
   }
 
   @Test
+  void 요청_검사나_토큰에서_먼저_막힌_요청은_세지_않는다() throws Exception {
+    UUID me = member();
+    IssuedTokens device = tokens.issue(me);
+
+    // 새 비밀번호가 규칙에 어긋나면 컨트롤러 검사(@Valid)에서 끝나 확인까지 가지 않는다
+    expectProblem(
+        mvc.perform(
+            post("/api/me/password")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + device.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"currentPassword\":\"%s\",\"newPassword\":\"short\"}".formatted(PASSWORD))),
+        ErrorCode.VALIDATION_FAILED);
+    // 토큰이 없으면 누구의 확인인지 모르므로 세지 않는다
+    expectProblem(
+        mvc.perform(
+            post("/api/me/withdraw")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"%s\"}".formatted(PASSWORD))),
+        ErrorCode.LOGIN_REQUIRED);
+
+    assertThat(count(me, today())).isZero();
+  }
+
+  @Test
   void 다른_회원은_막히지_않는다() throws Exception {
     UUID me = member();
     setCount(me, today(), limit);
