@@ -207,4 +207,20 @@ public class Party {
     }
     this.status = PartyStatus.REJECTED;
   }
+
+  /**
+   * 초대받은 번호의 주인이 문자를 그만 받기로 해 초대 번호를 지운다(03 K "수신 중단", 05 {@code party}, #83). <b>자리 상태는 바꾸지
+   * 않는다</b>: 초대됨은 초대됨(번호만 NULL), 거절됨은 거절됨으로 남는다(decisions 2026-11-25). 초대 회차도 그대로다. 번호가 남은 초대됨·거절됨
+   * 자리가 아니면 부르는 쪽 버그라 {@code IllegalStateException}이다(어느 자리를 비울지는 {@code JpaInvitePhoneOptOuts}가 먼저
+   * 본다).
+   */
+  public void clearInvitePhoneForOptOut() {
+    if (status != PartyStatus.INVITED && status != PartyStatus.REJECTED) {
+      throw new IllegalStateException("초대 번호를 비울 수 없는 자리예요: " + id);
+    }
+    if (invitePhoneForSending().isEmpty()) {
+      throw new IllegalStateException("이미 초대 번호를 비운 자리예요: " + id);
+    }
+    this.invitePhone = null;
+  }
 }

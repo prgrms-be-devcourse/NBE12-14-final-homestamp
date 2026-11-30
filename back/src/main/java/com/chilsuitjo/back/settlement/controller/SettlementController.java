@@ -5,6 +5,7 @@ import com.chilsuitjo.back.global.common.dto.ReasonRequest;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
 import com.chilsuitjo.back.global.response.CreatedResponse;
 import com.chilsuitjo.back.global.security.LoginMember;
+import com.chilsuitjo.back.settlement.dto.DepositRequest;
 import com.chilsuitjo.back.settlement.dto.FinishConfirmRequest;
 import com.chilsuitjo.back.settlement.dto.FinishResult;
 import com.chilsuitjo.back.settlement.dto.SettlementCreated;
@@ -54,6 +55,19 @@ public class SettlementController {
       @RequestHeader("Idempotency-Key") String idempotencyKey,
       @RequestBody TransferRequest request) {
     return created(settlements.recordTransfer(id, memberId, idempotencyKey, request));
+  }
+
+  /**
+   * 보증금 금액 적기(SET-1). 본문 {@code {amount}}. 처음 성공과 다시 온 요청 모두 201과 만든 제안 ID다. 상대의 답은 {@code POST
+   * /api/proposals/{id}/agree}·{@code dispute}다.
+   */
+  @PostMapping("/api/settlements/{id}/deposit-proposals")
+  public ResponseEntity<CreatedResponse> proposeDeposit(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @RequestBody DepositRequest request) {
+    return created(settlements.proposeDeposit(id, memberId, idempotencyKey, request));
   }
 
   /** 송금 응답(SET-4). 그 기록을 남기지 않은 측만 답한다. 처음 성공과 다시 온 요청 모두 200과 {@code AnswerResult}다. */

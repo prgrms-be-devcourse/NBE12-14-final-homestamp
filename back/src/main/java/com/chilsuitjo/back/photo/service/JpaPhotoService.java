@@ -1,6 +1,12 @@
 package com.chilsuitjo.back.photo.service;
 
+import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.PhotoDigest;
+import com.chilsuitjo.back.action.dto.RoomGate;
+import com.chilsuitjo.back.action.rule.ActionPhotos;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
+import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.service.OrphanCheckOutbox;
@@ -21,10 +27,12 @@ import com.chilsuitjo.back.photo.repository.PhotoTargetRepository;
 import com.chilsuitjo.back.photo.repository.PhotoUrlSigner;
 import com.chilsuitjo.back.photo.repository.PhotoVisibilityRepository;
 import com.chilsuitjo.back.photo.rule.PhotoContentRules;
+import com.chilsuitjo.back.photo.rule.PhotoPresentation;
 import com.chilsuitjo.back.photo.rule.PhotoSight;
 import com.chilsuitjo.back.photo.rule.PhotoUploadFileRules;
 import com.chilsuitjo.back.photo.rule.PhotoUrlRules;
 import com.chilsuitjo.back.photo.rule.PhotoUrlRules.UrlPlan;
+import com.chilsuitjo.back.photo.rule.PhotoVisibilityTransitions;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import java.time.Clock;
 import java.time.Duration;
@@ -33,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -90,6 +99,9 @@ public class JpaPhotoService implements PhotoService {
   private final PhotoTargetRepository targetPhotos;
   private final PhotoUrlSigner urlSigner;
   private final OrphanCheckOutbox orphanChecks;
+  private final ActionReader actions;
+  private final RoomGateReader gates;
+  private final PhotoVisibilityTransitions visibilityRules;
   private final Clock clock;
   private final Duration checkAfter;
   private final Duration linkUrlTtl;
@@ -103,6 +115,9 @@ public class JpaPhotoService implements PhotoService {
       PhotoTargetRepository targetPhotos,
       PhotoUrlSigner urlSigner,
       OrphanCheckOutbox orphanChecks,
+      ActionReader actions,
+      RoomGateReader gates,
+      PhotoVisibilityTransitions visibilityRules,
       Clock clock,
       @Value("${orphan.check-after}") Duration checkAfter,
       @Value("${photo.url.short}") Duration linkUrlTtl) {
@@ -114,6 +129,9 @@ public class JpaPhotoService implements PhotoService {
     this.targetPhotos = targetPhotos;
     this.urlSigner = urlSigner;
     this.orphanChecks = orphanChecks;
+    this.actions = actions;
+    this.gates = gates;
+    this.visibilityRules = visibilityRules;
     this.clock = clock;
     this.checkAfter = checkAfter;
     this.linkUrlTtl = linkUrlTtl;
@@ -397,8 +415,8 @@ public class JpaPhotoService implements PhotoService {
    * 않으므로 부르는 쪽이 보는 사람에게 보이는 대상만 넘긴다({@code InspectionQueryService}는 {@code InspectionSight}로 항목을 거른
    * 뒤 부른다).
    *
-   * <p>{@code availableActions}는 빈 목록이다. 사진 행동(PHO-3·5·9)을 만들 때 그 판단과 같은 함수로 채운다(decisions
-   * 2026-11-24).
+   * <p>{@code availableActions}는 PHO-3·9의 변경 요청과 같은 규칙으로 계산한다. 공유 중단 때는 이미 보던 상대 사진의 상태도 그 시각으로
+   * 고정한다(03 6-6 9번).
    */
   @Override
   @Transactional(readOnly = true)
@@ -414,7 +432,40 @@ public class JpaPhotoService implements PhotoService {
                     viewer.side(),
                     viewer.sharingStoppedAt()))
             .toList();
-    return byTarget(keys, visible, JpaPhotoService::card);
+    Map<UUID, PhotoPresentation> asOf = counterpartPresentations(viewer, visible);
+    RoomGate gate =
+        visible.stream()
+                .anyMatch(stored ->
+                    stored.photo().getUploadedBySide() == viewer.side()
+                        && stored.state().getErasedAt() == null)
+            ? gates.read(viewer.roomRecordId(), Actor.member(viewer.memberId()))
+            : null;
+    return byTarget(keys, visible, stored -> card(stored, asOf, gate));
+  }
+
+  /** 상대 사진의 표시 해제도 기준 시각에 맞게 복원할 수 있도록 행동을 한 번에 읽는다. */
+  private Map<UUID, PhotoPresentation> counterpartPresentations(
+      RoomAccess viewer, List<Stored> visible) {
+    Instant cutoff = viewer.sharingStoppedAt();
+    if (cutoff == null) {
+      return Map.of();
+    }
+    Map<UUID, PhotoPresentation> result = new HashMap<>();
+    List<ActionTarget> targets =
+        visible.stream()
+            .filter(stored -> stored.photo().getUploadedBySide() != viewer.side())
+            .map(stored -> ActionTarget.photo(stored.photo().getId()))
+            .toList();
+    if (targets.isEmpty()) {
+      return result;
+    }
+    targets.forEach(target -> result.put(target.id(), PhotoPresentation.INITIAL));
+    for (var action : actions.findByTargets(viewer.roomRecordId(), targets)) {
+      if (ActionPhotos.changesPresentation(action.type()) && !action.createdAt().isAfter(cutoff)) {
+        result.computeIfPresent(action.target().id(), (id, current) -> current.apply(action));
+      }
+    }
+    return result;
   }
 
   /**
@@ -436,6 +487,11 @@ public class JpaPhotoService implements PhotoService {
         read(roomRecordId, keys).stream()
             .filter(stored ->
                 stored.state().getReleasedAt() != null && !stored.state().isHiddenOnLink())
+            // read가 정한 순서를 같은 묶음 안에서 유지하며 표시가 붙은 사진만 뒤로 보낸다.
+            .sorted(
+                Comparator.comparing(stored ->
+                    stored.state().getErasedAt() == null
+                        && stored.state().getMarkedWrongAt() != null))
             .toList();
     // 지운 사진만 있으면 서명할 것이 없어 자격 증명도 읽지 않는다(PhotoViewService.needsUrl과 같음)
     UrlPlan plan =
@@ -482,7 +538,7 @@ public class JpaPhotoService implements PhotoService {
         .toList();
   }
 
-  /** 넘긴 대상마다 키를 두고(사진이 없으면 빈 목록), 순서를 지킨 채 대상별로 넣는다. {@code stored}는 {@link #read} 순서 그대로여야 한다. */
+  /** 넘긴 대상마다 키를 두고(사진이 없으면 빈 목록), 받은 사진 순서대로 각 대상의 목록에 넣는다. */
   private static <T> Map<PhotoTarget, List<T>> byTarget(
       Set<PhotoTarget> targets, List<Stored> stored, Function<Stored, T> item) {
     Map<PhotoTarget, List<T>> result = new LinkedHashMap<>();
@@ -501,9 +557,15 @@ public class JpaPhotoService implements PhotoService {
     return Map.copyOf(result);
   }
 
-  private static PhotoCard card(Stored stored) {
+  private PhotoCard card(Stored stored, Map<UUID, PhotoPresentation> asOf, RoomGate gate) {
     Photo photo = stored.photo();
     PhotoVisibility state = stored.state();
+    PhotoPresentation presentation = asOf.getOrDefault(photo.getId(), state.presentation());
+    List<String> available =
+        gate == null
+            ? List.of()
+            : visibilityRules.available(
+                photo.getUploadedBySide(), state.getErasedAt() != null, presentation, gate);
     return new PhotoCard(
         photo.getId(),
         photo.target(),
@@ -512,11 +574,11 @@ public class JpaPhotoService implements PhotoService {
         photo.getSortOrder(),
         photo.getCreatedAt(),
         photo.getDeviceTakenAt(),
-        state.isHiddenOnLink(),
-        state.getMarkedWrongAt(),
+        presentation.hiddenOnLink(),
+        presentation.markedWrongAt(),
         photo.getRedactedFromPhotoId(),
         stored.erased(),
-        List.of());
+        available);
   }
 
   /** 지운 사진은 파일이 없어 어떤 주소도 만들지 않는다(불변식 16). 그때 {@code plan}은 쓰지 않는다. */
@@ -525,7 +587,7 @@ public class JpaPhotoService implements PhotoService {
     ErasedPhoto erased = stored.erased();
     if (erased != null) {
       return new LinkPhoto(
-          photo.getId(), photo.target(), photo.getSortOrder(), null, null, null, erased);
+          photo.getId(), photo.target(), photo.getSortOrder(), null, null, null, erased, null);
     }
     return new LinkPhoto(
         photo.getId(),
@@ -534,7 +596,8 @@ public class JpaPhotoService implements PhotoService {
         sign(photo.getThumbKey(), plan),
         sign(photo.getOriginalKey(), plan),
         plan.expiresAt(),
-        null);
+        null,
+        stored.state().getMarkedWrongAt());
   }
 
   private String sign(String key, UrlPlan plan) {

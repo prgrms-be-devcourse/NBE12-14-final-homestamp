@@ -7,6 +7,8 @@ package com.chilsuitjo.back.notification.dto;
  *   <li>{@code SENT}: 업체가 받았다. {@code providerMessageId}가 있다
  *   <li>{@code REJECTED}: 업체가 받지 않겠다고 답했다(최종 실패)
  *   <li>{@code RETRY}: 업체가 접수하지 않은 게 확실하다(연결 실패, 호출 한도, 요청 거절, 등록 실패처럼 업체에 남지 않은 문자). 나중에 다시 보낸다
+ *   <li>{@code NOT_SENT}: {@code RETRY}와 같이 나중에 다시 보내지만, 요청이 업체로 나가지 않은 것까지 확실하다(연결 전 실패 등). 이 시도에
+ *       센 하루 한도를 되돌린다(decisions 2026-11-29, 업체가 답한 거절·결과 모름은 되돌리지 않음)
  *   <li>{@code UNKNOWN}: 시간 제한 등으로 결과를 모른다. 보낸 것으로 보고 다시 보내지 않는다("자동으로 두 번 보내지 않는다")
  * </ul>
  */
@@ -16,6 +18,7 @@ public record SmsSendResult(Outcome outcome, String providerMessageId) {
     SENT,
     REJECTED,
     RETRY,
+    NOT_SENT,
     UNKNOWN
   }
 
@@ -29,6 +32,10 @@ public record SmsSendResult(Outcome outcome, String providerMessageId) {
 
   public static SmsSendResult retry() {
     return new SmsSendResult(Outcome.RETRY, null);
+  }
+
+  public static SmsSendResult notSent() {
+    return new SmsSendResult(Outcome.NOT_SENT, null);
   }
 
   public static SmsSendResult unknown() {

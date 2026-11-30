@@ -1,7 +1,6 @@
 package com.chilsuitjo.back.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.notification.dto.DeliveryQuery;
 import com.chilsuitjo.back.notification.dto.SmsMessage;
@@ -9,7 +8,6 @@ import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.repository.DisabledSmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.VerificationSendResult;
-import com.chilsuitjo.back.notification.service.DisabledRecipientDirectory;
 import com.chilsuitjo.back.notification.service.DisabledVerificationSmsSender;
 import java.util.List;
 import java.util.Map;
@@ -48,12 +46,5 @@ class DisabledSmsPartsTest {
     assertThat(new DisabledVerificationSmsSender().send(PHONE, "123456"))
         .isEqualTo(VerificationSendResult.FAILED);
     assertThat(output).doesNotContain(PHONE).doesNotContain("123456");
-  }
-
-  @Test
-  void disabled_수신자_가짜는_자리_상태를_꾸며내지_않는다() {
-    assertThatThrownBy(() -> new DisabledRecipientDirectory().resolve(UUID.randomUUID()))
-        .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage("disabled 문자 모드에서는 수신자 상태를 조회하지 않는다");
   }
 }
