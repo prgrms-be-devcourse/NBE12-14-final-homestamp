@@ -77,6 +77,9 @@ const isPhotoAction = (path: string) => path.startsWith("/api/photos/")
 // 호실은 http-rooms가 서버 모양(06 4-3)을 화면 모델로 바꿔요. 나머지는 연결할 때 변환 함수를 서버 모양에 맞춰 바꿔요.
 // 아직 연결 전인 목록은 빈 목록으로 두고, 다른 목록(호실)은 그대로 받아요
 // 수리 건은 서버 목록과 같은 순서(등록 시각 새것부터, 같으면 ID, 06 4-6)로 둬요
+// proposalIdOf가 만든 자리표 안 ID(`{기록 ID}:{current|change|exclude}-proposal`)가 든 돈 안건 주소
+const PROPOSAL_PLACEHOLDER =
+  /^\/api\/proposals\/[^/]*%3A(current|change|exclude)-proposal\//
 const atMs = (r: Repair) => (r.createdAt ? Date.parse(r.createdAt) || 0 : 0)
 const newestFirst = (a: Repair, b: Repair) =>
   atMs(b) - atMs(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
@@ -263,6 +266,12 @@ export function createHttpRecords(
     }
     return { repairs, repairListAsOf }
   }
+  // 정산 항목은 호실마다 받은 정산(room.settlement.items)에서 옮겨요. 정산을 받지 못한 호실은 앞서 받은 정산을 두므로 항목도 그 값이에요
+  const withSettlements = (
+    rooms: readonly Room[],
+  ): Pick<DemoState, "settlements"> => ({
+    settlements: rooms.flatMap((r) => r.settlement?.items ?? []),
+  })
   // 받은 초대(GET /api/invitations, ROOM-5). 실패해도 던지지 않고 오류를 돌려줘요(부른 쪽이 호실을 먼저 반영하게)
   const fetchInvitations = () =>
     listInvitations(request).then(
@@ -334,6 +343,7 @@ export function createHttpRecords(
       ...repaired,
       ...withEvents(rooms, freshTimelines, repaired.repairs),
       ...withInspections(rooms, freshInspections),
+      ...withSettlements(rooms),
       notices,
       invitations: takeInvitations ? invitations.list : state.invitations,
     }
@@ -382,6 +392,7 @@ export function createHttpRecords(
       ...repaired,
       ...withEvents(rooms, freshTimelines, repaired.repairs),
       ...withInspections(rooms, freshInspections),
+      ...withSettlements(rooms),
     }
     emit()
   }
@@ -402,6 +413,9 @@ export function createHttpRecords(
     // 사진도 같아요: 서버 사진 ID를 받기 전 자리표로 연결된 사진 행동을 보내지 않아요(#543)
     if (isPhotoPlaceholder(path) && isConnected("POST", path))
       return photoNotLoaded()
+    // 돈 안건의 안 ID를 화면이 모르면(수리 건 부담 제안은 아직 서버 안 ID를 받지 않아요, #545) 자리표(proposalIdOf)로 보내지 않아요.
+    // 정산 보증금·항목의 안은 서버 ID로 보내요(http-settlement-view)
+    if (PROPOSAL_PLACEHOLDER.test(path)) return notConnected()
     return undefined
   }
   return {

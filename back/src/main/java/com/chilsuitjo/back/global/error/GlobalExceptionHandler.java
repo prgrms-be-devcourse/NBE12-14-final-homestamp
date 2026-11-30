@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.global.error;
 
 import jakarta.persistence.OptimisticLockException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -66,9 +67,53 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
   @ExceptionHandler(Exception.class)
   ResponseEntity<ProblemDetail> handleUnexpected(Exception e) {
+    String timeout = dbTimeoutState(e);
+    if (timeout != null) {
+      return tryAgain(timeout);
+    }
     logUnexpected(e);
     ErrorCode code = ErrorCode.INTERNAL_ERROR;
     return ResponseEntity.status(code.status()).body(problem(code, code.status(), null));
+  }
+
+  /** {@code TRY_AGAIN}이 알려 주는 다시 시도까지의 시간. 잠금을 붙잡은 트랜잭션은 보통 바로 끝나므로 짧게 둔다. */
+  static final Duration TRY_AGAIN_AFTER = Duration.ofSeconds(1);
+
+  /** 잠금 대기 제한(lock_not_available). */
+  static final String LOCK_TIMEOUT = "55P03";
+
+  /** 문장 실행 제한(query_canceled. statement_timeout으로 취소된 문장). */
+  static final String STATEMENT_TIMEOUT = "57014";
+
+  /**
+   * DB 잠금 대기·실행 시간 제한에 걸렸다(#570, {@code DbTimeouts}). 다른 요청이 같은 호실을 오래 잠근 것이라 서버 결함이 아니고, 트랜잭션은 통째로
+   * 되돌아가 행동 기록·멱등 키도 남지 않는다. 그래서 {@code 503 TRY_AGAIN}과 {@code Retry-After}로 다시 시도하게 한다. 로그에는 어느
+   * 제한인지만 남기고 SQL·바인딩 값은 남기지 않는다(#125와 같음).
+   */
+  private static ResponseEntity<ProblemDetail> tryAgain(String sqlState) {
+    log.warn(LOCK_TIMEOUT.equals(sqlState) ? "DB_LOCK_TIMEOUT" : "DB_STATEMENT_TIMEOUT");
+    ErrorCode code = ErrorCode.TRY_AGAIN;
+    return ResponseEntity.status(code.status())
+        .header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds(TRY_AGAIN_AFTER)))
+        .body(problem(code, code.status(), null));
+  }
+
+  /**
+   * 원인 사슬에서 잠금 대기·실행 시간 제한의 SQLState를 찾는다. 예외 클래스는 경로마다 다르게 감싸져서(Spring 번역의 {@code
+   * CannotAcquireLockException}·{@code QueryTimeoutException}, {@code EntityManager}의 Hibernate
+   * {@code LockTimeoutException} 등) 클래스가 아니라 SQLState로 고른다. 없으면 null.
+   */
+  static String dbTimeoutState(Throwable error) {
+    Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Throwable cause = error; cause != null && seen.add(cause); cause = cause.getCause()) {
+      if (cause instanceof SQLException sql) {
+        String state = sql.getSQLState();
+        if (LOCK_TIMEOUT.equals(state) || STATEMENT_TIMEOUT.equals(state)) {
+          return state;
+        }
+      }
+    }
+    return null;
   }
 
   @Override

@@ -33,14 +33,18 @@ public class PasswordService {
   private final VerificationKeys keys;
   private final PasswordEncoder passwordEncoder;
   private final TransactionTemplate transaction;
+  private final PasswordCheckLimit checkLimit;
 
   /**
-   * 현재 비밀번호를 확인하고 바꾼 뒤, 지금 기기(액세스 토큰의 묶음)를 뺀 리프레시 토큰을 모두 폐기한다(ACC-4a). 실패하면 아무것도 바뀌지 않는다.
+   * 현재 비밀번호를 확인하고 바꾼 뒤, 지금 기기(액세스 토큰의 묶음)를 뺀 리프레시 토큰을 모두 폐기한다(ACC-4a). 실패하면 아무것도 바뀌지 않는다. 확인 전에 현재
+   * 비밀번호 확인 횟수를 센다({@link PasswordCheckLimit}, 탈퇴와 합산, 실패해도 센 것은 남음).
    *
    * @param currentFamilyId 요청한 액세스 토큰의 묶음
-   * @throws BusinessException {@code PASSWORD_MISMATCH}, {@code LOGIN_REQUIRED}(탈퇴했거나 없는 회원)
+   * @throws BusinessException {@code RATE_LIMITED}(오늘 확인 한도를 다 씀), {@code PASSWORD_MISMATCH},
+   *     {@code LOGIN_REQUIRED}(탈퇴했거나 없는 회원)
    */
   public void change(UUID memberId, UUID currentFamilyId, PasswordChangeRequest request) {
+    checkLimit.consume(memberId);
     transaction.executeWithoutResult(status -> {
       members.change(memberId, request.currentPassword(), request.newPassword());
       tokens.revokeOthers(memberId, currentFamilyId);
