@@ -14,12 +14,24 @@ variable "aws_account_id" {
   }
 }
 
-variable "runner_principal_arn" {
-  description = "시험 역할을 맡을 사람 한 명의 IAM ARN(사용자 또는 SSO 역할). 계정 전체(root)는 받지 않는다"
+# 과정은 팀 IAM 사용자 하나의 키를 팀원 모두에게 줬다(decisions 2026-11-15). 그래서 맡는 쪽은 그 사용자이고,
+# 사람은 운영 역할(infra/terraform/iam_ops.tf)처럼 세션 이름(GitHub 아이디) 하나로 가른다. 키가 같아 남의 이름을 적는 것까지는 막지 못한다(04 8장의 같은 한계)
+variable "team_iam_user" {
+  description = "과정이 준 팀 IAM 사용자 이름(운영 iam_ops.tf의 team_iam_user와 같게)"
+  type        = string
+  default     = "devcos-team07"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.team_iam_user))
+    error_message = "team_iam_user는 IAM 사용자 이름입니다."
+  }
+}
+
+variable "runner_session_name" {
+  description = "시험 역할을 맡을 사람 한 명의 세션 이름(GitHub 아이디). 이 이름으로만 맡을 수 있다"
   type        = string
   validation {
-    condition     = can(regex("^arn:aws:(iam|sts)::[0-9]{12}:(user|role|assumed-role)/[A-Za-z0-9+=,.@_/-]+$", var.runner_principal_arn))
-    error_message = "runner_principal_arn은 사용자·역할 ARN이어야 합니다(…:root 같은 계정 전체는 안 됨)."
+    condition     = can(regex("^[A-Za-z0-9-]{1,39}$", var.runner_session_name))
+    error_message = "runner_session_name은 GitHub 아이디(영문·숫자·-, 39자 이하)입니다."
   }
 }
 

@@ -11,10 +11,11 @@
 | 자원 | 이름 | 설정 |
 |---|---|---|
 | S3 버킷 | `homestamp-photos-test-<run_id>` | 운영 사진 버킷과 같은 보호: 공개 차단 4개 모두, 객체 소유권 `BucketOwnerEnforced`(ACL 끔), 기본 암호화 SSE-S3, **버전 관리 꺼짐**(지운 파일이 정말 사라지는지 시험), TLS 아닌 요청 거부 정책. 수명 주기 **모든 객체 1일 만료**·덜 끝난 업로드 1일 정리. `force_destroy`(시험용만, destroy가 남은 객체까지 지움) |
-| IAM 역할 | `homestamp-photos-test-runner-<run_id>` | 맡는 사람 **한 명**(`runner_principal_arn`, 계정 전체 불가), 세션 최대 1시간 |
+| IAM 역할 | `homestamp-photos-test-runner-<run_id>` | 맡는 쪽은 팀 IAM 사용자, 세션 이름이 **한 사람의 GitHub 아이디**(`runner_session_name`)일 때만(운영 역할 `iam_ops.tf`와 같은 방식. 공용 키라 남의 이름을 적는 것은 막지 못함, 04 8장). 세션 최대 1시간 |
 | 역할 정책 | `homestamp-photos-test-runner` | 운영 앱 역할의 사진 권한과 같은 모양을 **이 버킷에만**: `pending/*`·`photos/*`에 `PutObject`·`GetObject`·`DeleteObject`, `ListBucket`은 `pending/`만. 버킷 정책을 바꾸는 권한은 주지 않는다(시험 5는 사람이 한다) |
 
 - **계정·리전**: 과정 계정(`allowed_account_ids`로 다른 계정이면 멈춤), 운영과 같은 `ap-northeast-2`
+- **만드는 권한**: 팀 IAM 사용자 키로 만든다. 과정 계정에서 IAM 역할 생성은 허용됨(04 과정 확인 1·2, 운영 역할·앱 역할도 같은 방식). plan·apply·destroy 모두 운영 state·운영 역할을 쓰지 않는다
 - **태그**: `Team`·`Project`·`ManagedBy` + `Purpose=photo-erase-test`, `Expires=<정리할 날>`(잊은 자원을 찾는 근거)
 - **state**: 이 폴더의 로컬 `terraform.tfstate`(backend 없음, gitignore). 운영 state(`homestamp-ops/tfstate/homestamp.tfstate`)와 섞이지 않는다. 한 사람이 만들고 그 사람이 지운다
 - **비용**: 저장 몇 KB × 하루, 요청 수천 번 안쪽 → 1센트 미만. 버전 관리 꺼짐이라 이전 버전 비용 없음, IAM은 무료
@@ -25,19 +26,19 @@
 cd infra/terraform-test/photos
 cat > terraform.tfvars <<'EOF'      # gitignore. 계정 번호·ARN은 저장소·이슈에 적지 않는다
 aws_account_id       = "<12자리>"
-runner_principal_arn = "<시험하는 사람의 IAM 사용자·SSO 역할 ARN>"
+runner_session_name  = "<시험하는 사람의 GitHub 아이디>"
 run_id               = "<YYYYMMDD>"
 expires_on           = "<YYYY-MM-DD, 다음 날>"
 EOF
 terraform init
-terraform plan -out=test.tfplan       # 읽기만. 9개 추가·0 변경·0 삭제인지 본다 → 결과를 #618에 남기고 승인을 받는다
+terraform plan -out=test.tfplan       # 읽기만(자원을 만들지 않음, 로컬 state). 9개 추가·0 변경·0 삭제인지 본다 → 자원 목록·요약만 #618에 남기고 승인을 받는다(계정 번호·ARN은 가림)
 terraform apply test.tfplan           # 승인 뒤에만
 ```
 
 시험하는 동안 자격 증명은 시험 역할의 짧은 세션만 쓴다(장기 키·운영 역할을 쓰지 않음).
 
 ```sh
-aws sts assume-role --role-arn "$(terraform output -raw runner_role_arn)" --role-session-name photo-erase-test --duration-seconds 3600
+aws sts assume-role --role-arn "$(terraform output -raw runner_role_arn)" --role-session-name <자기 GitHub 아이디> --duration-seconds 3600
 # 받은 세 값을 AWS_ACCESS_KEY_ID·AWS_SECRET_ACCESS_KEY·AWS_SESSION_TOKEN으로(셸에만, 파일에 쓰지 않음)
 export PHOTO_S3_BUCKET="$(terraform output -raw bucket)" PHOTO_S3_REGION=ap-northeast-2
 ```

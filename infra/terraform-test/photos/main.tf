@@ -124,7 +124,12 @@ data "aws_iam_policy_document" "assume" {
     actions = ["sts:AssumeRole"]
     principals {
       type        = "AWS"
-      identifiers = [var.runner_principal_arn]
+      identifiers = ["arn:aws:iam::${var.aws_account_id}:user/${var.team_iam_user}"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "sts:RoleSessionName"
+      values   = [var.runner_session_name]
     }
   }
 }
