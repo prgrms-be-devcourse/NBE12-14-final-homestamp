@@ -212,6 +212,23 @@ class RepairMoneyDetailApiTest {
   }
 
   @Test
+  void 공유를_그만둔_뒤에도_금액이_바뀌어_풀린_합의는_풀린_채다() throws Exception {
+    // 다시 계산이 지불 맞아요도 함께 쌓아(decisions 2026-11-30) 옛 한계(풀린 합의가 합의로 보임)가 없다
+    repair = registered();
+    payments.confirmed(f.room, repair, f.tenant, f.landlord, 82_000);
+    UUID agreed = proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    payments.confirmed(f.room, repair, f.tenant, f.landlord, 10_000);
+    stopSharing(PartySide.TENANT);
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.asOf").value(notNullValue()))
+        .andExpect(jsonPath("$.money.status").value("UNDECIDED"))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(92_000))
+        .andExpect(jsonPath("$.money.agreed").value(nullValue()));
+  }
+
+  @Test
   void 공유를_그만둔_뒤_상대가_단_맞아요는_그만둔_사람에게_확인_전으로_보인다() throws Exception {
     repair = registered();
     UUID payment = recordPayment(f.tenant, "m1", 30_000);

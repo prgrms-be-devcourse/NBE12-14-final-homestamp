@@ -16,6 +16,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
@@ -89,6 +90,7 @@ public class RepairListService {
   private final ActionReader actionReader;
   private final CorrectionQueryService corrections;
   private final ProposalService proposalService;
+  private final PaymentDetailReader paymentDetails;
   private final PhotoService photos;
   private final RoomAccessService access;
   private final WaitQuery waits;
@@ -102,11 +104,11 @@ public class RepairListService {
    *
    * <p><b>보이는 범위는 상세와 같다</b>(03 6-6 9번, 불변식 18, {@link RepairSight}). 공유를 그만둔 뒤(어느 쪽이든, 제한이 살아 있을
    * 때)에는 그 시각을 {@code asOf}로 주고, 줄의 상태는 그 시각까지의 행동과 보는 사람 자신의 행동으로 다시 계산한다({@code Replay.fold}, 고친
-   * 내용 응답 포함). 부담 상태는 돈 안건 장치가 같은 범위로 다시 계산한다({@code ProposalService.statusAsSeen}), 부위 이름은 부위 목록과
-   * 같은 규칙이다({@code findPartAsSeenBy}). 상대가 탈퇴했으면 상세처럼 다시 계산하지 않고({@code asOf} null) 탈퇴자가 자기가 그만둔 뒤
-   * 남긴 행동만 {@code lastActionAt}에서 뺀다(탈퇴 기준 시각 {@code RoomParties.departedCutoff()}, decisions
-   * 2026-11-30 (라)). 상세가 {@code NOT_FOUND}인 건(공유 중단 뒤 상대가 등록)은 쿼리에서 빼서 쪽 크기가 줄지 않는다. 꺼 둔 설비·가전의 건은
-   * 그대로 보인다.
+   * 내용 응답 포함). 부담 상태는 돈 안건 장치가 같은 범위의 제안 행동과 지불 [맞아요]로 다시 계산한다({@code
+   * ProposalService.statusAsSeen}, 상세와 같음), 부위 이름은 부위 목록과 같은 규칙이다({@code findPartAsSeenBy}). 상대가
+   * 탈퇴했으면 상세처럼 다시 계산하지 않고({@code asOf} null) 탈퇴자가 자기가 그만둔 뒤 남긴 행동만 {@code lastActionAt}에서 뺀다(탈퇴 기준
+   * 시각 {@code RoomParties.departedCutoff()}, decisions 2026-11-30 (라)). 상세가 {@code NOT_FOUND}인 건(공유
+   * 중단 뒤 상대가 등록)은 쿼리에서 빼서 쪽 크기가 줄지 않는다. 꺼 둔 설비·가전의 건은 그대로 보인다.
    *
    * <p>행동은 이 쪽의 수리 건과 그 진행 상황·원인 설명·고친 내용이 대상인 것만 한 번에 읽는다(#289 리뷰: 호실 전체를 읽지 않음).
    */
@@ -377,7 +379,10 @@ public class RepairListService {
                         proposalService.statusAsSeen(
                             row.getRoomRecordId(),
                             new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
-                            sight::sees))),
+                            sight::sees,
+                            RepairProposalTotals.fromPayments(
+                                paymentDetails.confirmedTotalsAsSeen(
+                                    row.getRoomRecordId(), row.getId(), sight::sees))))),
             waiting);
     return new Line(item, content.getRoomPartId());
   }

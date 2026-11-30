@@ -13,6 +13,7 @@ import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
+import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import java.sql.Timestamp;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  *
  * <p>pipeline이 바깥 트랜잭션을 거절해서 {@code @Transactional}로 되돌리지 않는다. 테스트마다 새 호실을 만들어 섞이지 않게 한다.
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -43,6 +44,7 @@ class RepairListApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
+  @Autowired private PaymentFixtures payments;
 
   private UUID room;
   private UUID tenant;
@@ -303,6 +305,24 @@ class RepairListApiTest {
     list(tenant)
         .andExpect(jsonPath("$.asOf").isNotEmpty())
         .andExpect(jsonPath("$.items[0].money.status").value("NO_COST"));
+  }
+
+  @Test
+  void 공유_중단_전에_금액이_바뀌어_풀린_합의는_목록에서도_풀린_채다() throws Exception {
+    // 다시 계산이 지불 맞아요도 함께 쌓는다(decisions 2026-11-30, 상세와 같음)
+    UUID caseId = register(tenant, "천장 누수");
+    payments.confirmed(room, caseId, tenant, landlord, 82_000);
+    UUID proposal =
+        proposalIdOf(
+            propose(caseId, tenant, "{\"lines\":[{\"kind\":\"TENANT\",\"amount\":82000}]}"));
+    mvc.perform(withKey(post("/api/proposals/{id}/agree", proposal), landlord))
+        .andExpect(status().isOk());
+    payments.confirmed(room, caseId, tenant, landlord, 10_000);
+    stopSharing(PartySide.TENANT);
+
+    list(tenant)
+        .andExpect(jsonPath("$.asOf").isNotEmpty())
+        .andExpect(jsonPath("$.items[0].money.status").value("UNDECIDED"));
   }
 
   @Test

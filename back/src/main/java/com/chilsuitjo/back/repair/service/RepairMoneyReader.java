@@ -35,9 +35,10 @@ import org.springframework.stereotype.Component;
  * 조립한다({@code repair → payment}·{@code repair → proposal}, 09 3장). 읽기만 하고 {@link
  * RepairQueryService#detail}의 읽기 트랜잭션 안에서 돈다.
  *
- * <p>보이는 범위는 상세의 다른 영역과 같은 {@link RepairSight}다. 공유를 그만둔 뒤({@code asOf})에는 상태와 세 안을 보이는 제안 행동만으로 다시
- * 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고, 지불의 응답도 보이는 응답으로 다시 정한다. 그
- * 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head 그대로, 상세 Javadoc).
+ * <p>보이는 범위는 상세의 다른 영역과 같은 {@link RepairSight}다. 공유를 그만둔 뒤({@code asOf})에는 상태와 안들을 보이는 제안 행동과 지불
+ * [맞아요]로 다시 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고(금액이 바뀌어 풀린 합의도 풀린
+ * 채로), 지불의 응답도 보이는 응답으로 다시 정한다. 그 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head
+ * 그대로, 상세 Javadoc).
  *
  * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 제안·동의·이견·거둠은 돈 안건
  * 규칙({@code ProposalService.availableActions}, 합이 기준 금액과 맞지 않는 안에는 동의가 없음)에 호실 단위 거절({@code
@@ -78,7 +79,13 @@ class RepairMoneyReader {
     UUID currentId = row.getCurrentProposalId();
     UUID agreedId = row.getAgreedProposalId();
     if (recount) {
-      AgendaHead head = proposals.headAsSeen(room, agenda, sight::sees);
+      AgendaHead head =
+          proposals.headAsSeen(
+              room,
+              agenda,
+              sight::sees,
+              RepairProposalTotals.fromPayments(
+                  payments.confirmedTotalsAsSeen(room, row.getId(), sight::sees)));
       status = RepairAgendaHeadStore.toMoneyStatus(head.status());
       currentId = head.currentProposalId();
       agreedId = head.agreedProposalId();
