@@ -14,11 +14,13 @@ import com.chilsuitjo.back.global.common.ResidentIdGuard;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.proposal.dto.AgendaHead;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.dto.ProposalView;
 import com.chilsuitjo.back.proposal.entity.Proposal;
 import com.chilsuitjo.back.proposal.entity.ProposalLine;
 import com.chilsuitjo.back.proposal.repository.ProposalLineRepository;
@@ -88,6 +90,13 @@ public class JpaProposalService implements ProposalService {
   @Override
   public AgendaStatus statusAsSeen(
       UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
+    return headAsSeen(roomRecordId, agenda, sees).status();
+  }
+
+  /** {@inheritDoc} 다시 쌓는 방법은 {@link #statusAsSeen} 설명과 같다. */
+  @Override
+  public AgendaHead headAsSeen(
+      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
     if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
       throw new IllegalStateException("아직 이 안건은 다시 계산하지 않아요: " + agenda.kind());
     }
@@ -146,7 +155,7 @@ public class JpaProposalService implements ProposalService {
         waiting = null;
       }
     }
-    return head.status();
+    return new AgendaHead(head.status(), head.currentProposalId(), head.agreedProposalId());
   }
 
   /**
@@ -238,6 +247,27 @@ public class JpaProposalService implements ProposalService {
         .filter(p -> p.agenda().equals(agenda))
         .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
         .map(this::briefOf)
+        .toList();
+  }
+
+  /** {@inheritDoc} 호실 단위로 읽고 안건으로 거르는 것은 {@link #briefs}와 같다. */
+  @Override
+  public List<ProposalView> views(UUID roomRecordId, AgendaRef agenda) {
+    return proposalRepository.findByRoomRecordId(roomRecordId).stream()
+        .filter(p -> p.agenda().equals(agenda))
+        .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
+        .map(p ->
+            new ProposalView(
+                p.getId(),
+                p.getProposedBySide(),
+                p.getRound(),
+                lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId()).stream()
+                    .map(line ->
+                        new MoneyLine(
+                            line.getLineKind(), line.getThirdPartyLabel(), line.getAmount()))
+                    .toList(),
+                p.isNoCost(),
+                p.getCreatedAt()))
         .toList();
   }
 

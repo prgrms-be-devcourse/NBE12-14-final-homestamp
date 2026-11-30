@@ -386,17 +386,29 @@ public class RepairStateStore {
   /**
    * 상대 측이 이 기록을 볼 수 없나(03 불변식 18): 제한이 살아 있는 공유 중단 시각 중 이른 것보다 뒤에 등록한 기록이면 참이다. 공유 중단은 양방향이라 어느 쪽이
    * 그만뒀든 같다. 상대가 탈퇴해 풀린 공유 중단은 보지 않는다({@code RoomParties}의 판단, 06 CONS-3p·3q). 연결 전에 남긴 기록은 연결하면
-   * 보이므로(03 1-4) 연결 여부는 보지 않는다.
+   * 보이므로(03 1-4) 연결 여부는 보지 않는다. 등록한 측이 탈퇴했으면 {@link #hiddenCutoff}대로 그 측 자신의 공유 중단 시각만 본다.
    */
   private static boolean hiddenFromCounterpart(RoomParties room, RepairCase row) {
-    Instant stopped = sharingCutoff(room);
+    Instant stopped = hiddenCutoff(room);
     return stopped != null && row.getCreatedAt().isAfter(stopped);
   }
 
   /**
+   * 등록한 측에서 읽은 자리({@code registrantSide})로, 그 측이 이 시각보다 뒤에 등록한 기록은 상대가 볼 수 없다. 등록한 측이 탈퇴했으면 상대가 보는
+   * 탈퇴 기준 시각({@link RoomParties#departedCutoff(boolean, Instant)}, 탈퇴자 자신의 공유 중단 시각)이다: 상대가 그만둔 동안
+   * 탈퇴자가 등록한 건은 공동 기록으로 보인다(decisions 2026-11-30 (라)). 아니면 제한이 살아 있는 공유 중단 시각 중 이른 것이다. 보는 쪽의
+   * {@link RepairSight#sees}와 같은 경계다.
+   */
+  private static Instant hiddenCutoff(RoomParties registrantSide) {
+    return registrantSide.mine().withdrawn()
+        ? RoomParties.departedCutoff(true, registrantSide.mine().sharingStoppedAt())
+        : sharingCutoff(registrantSide);
+  }
+
+  /**
    * 보는 사람에게 이 호실 수리 기록이 어디까지 보이나({@link RepairSight}, 03 6-6 9번 "그만둔 시각 기준으로 고정", 3-1 "모든 줄에 같게",
-   * 6-4). 탈퇴로 풀리는지는 <b>보는 사람 기준</b>이다({@code RoomParties}가 "내 측"에서 판단, #175). 상대가 탈퇴했으면 남아 있는 공유 중단
-   * 시각 뒤의 그 측 기록은 계속 보이지 않는다(#288).
+   * 6-4). 탈퇴로 풀리는지는 <b>보는 사람 기준</b>이다({@code RoomParties}가 "내 측"에서 판단, #175). 상대가 탈퇴했으면 탈퇴 기준
+   * 시각({@link RoomParties#departedCutoff()}) 뒤의 그 측 기록은 계속 보이지 않는다(#288, decisions 2026-11-30 (라)).
    *
    * @param viewer 보는 사람의 측
    */
@@ -411,12 +423,12 @@ public class RepairStateStore {
 
   /**
    * 이 측이 이 시각보다 뒤에 등록한 수리 건은 상대 측이 볼 수 없다(03 불변식 18). 상세의 {@code hiddenFromCounterpart}와 같은
-   * 판단이다(등록한 측에서 본 공유 중단 시각). 숨는 기록이 없으면 비어 있다.
+   * 판단이다({@link #hiddenCutoff}). 숨는 기록이 없으면 비어 있다.
    *
    * @param registrant 등록한 측
    */
   public Optional<Instant> hiddenAfter(UUID roomRecordId, PartySide registrant) {
-    return Optional.ofNullable(sharingCutoff(parties.read(roomRecordId, registrant)));
+    return Optional.ofNullable(hiddenCutoff(parties.read(roomRecordId, registrant)));
   }
 
   /**

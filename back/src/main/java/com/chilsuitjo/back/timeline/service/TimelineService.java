@@ -40,7 +40,8 @@ public class TimelineService {
         ActionVisibility.cutoff(
             room.mine().sharingStoppedAt(),
             room.counterpart().sharingStoppedAt(),
-            room.counterpart().withdrawn());
+            room.counterpart().withdrawn(),
+            room.departedCutoff());
     List<ActionEntry> all = actions.findByRoom(roomRecordId);
     // 지운 사진은 기준 시각 뒤에 지웠어도 고정 표시다(불변식 16). 그래서 걸러지기 전 전체에서 찾는다
     Map<UUID, ActionPhotos.Erased> erased = ActionPhotos.erased(all);
