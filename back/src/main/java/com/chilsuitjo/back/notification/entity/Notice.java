@@ -185,6 +185,20 @@ public class Notice {
    */
   public void markSent(
       String providerMessageId, Instant at, Instant firstPollAt, Instant deliveryCheckDueAt) {
+    markSent(providerMessageId, at, firstPollAt, deliveryCheckDueAt, id);
+  }
+
+  /**
+   * 문자 모으기로 다른 통지와 한 통으로 보냈다(NOTI-1). {@code batchLeadId}는 그 문자를 이끈 통지의 ID로, 업체 사용자 정의 칸에 넣은 값이다.
+   * 같은 묶음의 통지는 같은 업체 메시지 ID·묶음 ID라 전달 결과가 함께 적힌다(04 4-2). 통지마다 따로 적히므로 한 통지의 전달이 다른 요청의 응답이 되지는
+   * 않는다.
+   */
+  public void markSent(
+      String providerMessageId,
+      Instant at,
+      Instant firstPollAt,
+      Instant deliveryCheckDueAt,
+      UUID batchLeadId) {
     if (status != NoticeStatus.REQUESTED) {
       return;
     }
@@ -203,7 +217,7 @@ public class Notice {
     this.status = NoticeStatus.SENT;
     this.sentAt = at;
     this.providerMessageId = providerMessageId;
-    this.batchLeadId = id;
+    this.batchLeadId = batchLeadId == null ? id : batchLeadId;
     this.nextPollAt = firstPollAt;
     this.deliveryCheckDueAt = deliveryCheckDueAt;
   }

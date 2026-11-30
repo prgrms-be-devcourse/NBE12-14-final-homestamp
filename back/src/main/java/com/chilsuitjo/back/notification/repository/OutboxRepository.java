@@ -39,6 +39,52 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   List<Outbox> lockDueSms(@Param("now") Instant now, @Param("limit") int limit);
 
   /**
+   * 이 통지가 문자 모으기(03 1-4 "문자 모으기", 04 4-2, NOTI-1) 대상인가: 응답 요청에 걸린 요청·재통지 문자이고 링크를 담지 않으며(초대·가입 전
+   * 상대의 기록마다 링크는 하나씩 보냄) 정산 끝내기가 아니다(03 6-6 7번 "정산 끝내기는 묶지 않고 언제나 자기 문자"). 받는 사람이 연결된 회원인지는 작업자가
+   * 번호를 읽을 때 본다.
+   */
+  @Query(
+      value =
+          """
+          SELECT EXISTS (
+            SELECT 1 FROM state.notice n
+            JOIN state.response_request r ON r.id = n.response_request_id
+            WHERE n.id = :noticeId AND n.channel = 'SMS' AND n.link_id IS NULL
+              AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.kind <> 'SETTLE_FINISH')
+          """,
+      nativeQuery = true)
+  boolean isCollectable(@Param("noticeId") UUID noticeId);
+
+  /**
+   * 모을 수 있는 다른 대기 줄을 잠가 가져온다: 같은 호실·같은 받는 자리이고, {@link #isCollectable}과 같은 조건의 발송 요청됨 통지이며, 보낼 시각이
+   * {@code dueBy} 이전인 줄. {@code SKIP LOCKED}라 다른 작업자가 잡은 줄은 건너뛴다(그 줄은 그 작업자가 따로 보냄, 같은 통지를 두 번 보내지
+   * 않음). 트랜잭션 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT o.id, o.kind, o.dedupe_key, o.payload, o.status, o.attempts, o.next_attempt_at,
+            o.created_at, o.version
+          FROM state.outbox o
+          JOIN state.notice n ON o.dedupe_key = 'sms:' || n.id::text
+          JOIN state.response_request r ON r.id = n.response_request_id
+          WHERE o.status = 'PENDING' AND o.kind = 'SMS' AND o.next_attempt_at <= :dueBy
+            AND n.room_record_id = :roomRecordId AND n.recipient_party_id = :recipientPartyId
+            AND n.id <> :leadNoticeId AND n.status = 'REQUESTED' AND n.channel = 'SMS'
+            AND n.link_id IS NULL AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.kind <> 'SETTLE_FINISH'
+          ORDER BY o.next_attempt_at, o.id
+          LIMIT :limit
+          FOR UPDATE OF o SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockCollectable(
+      @Param("roomRecordId") UUID roomRecordId,
+      @Param("recipientPartyId") UUID recipientPartyId,
+      @Param("leadNoticeId") UUID leadNoticeId,
+      @Param("dueBy") Instant dueBy,
+      @Param("limit") int limit);
+
+  /**
    * 가져간 지 오래된 {@code SENDING} 문자 줄 후보(OPS-1, 04 4-2). 잠그지 않는다: 잠금은 통지 → 아웃박스 순서여야 해서(번호 고치기 취소·작업자
    * 결과 저장과 같은 순서) 복구가 줄마다 통지를 먼저 잠근 뒤 {@link #lockById}로 다시 읽어 확인한다. {@code SENDING} 동안 {@code
    * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}).
