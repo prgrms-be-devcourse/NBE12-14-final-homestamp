@@ -68,6 +68,8 @@ app:
       # 다시 시도 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지(제안값, #554). 포기하지 않는다
       retry: 1m
       retry-max: 1h
+      # 한 판이 새 줄을 꺼내는 시간 예산(최대 실행 시간 아님: 꺼낸 줄은 S3 호출·결과 저장까지 마침). 공용 스케줄러를 오래 붙잡지 않게
+      run-budget: 10s
     # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.erase.overdue로 센다(제안값, #554)
     overdue-after: 24h
   # 06 0-1 설정값

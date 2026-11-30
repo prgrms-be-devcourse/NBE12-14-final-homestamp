@@ -295,6 +295,43 @@ class S3DeleteWorkerTest {
   }
 
   @Test
+  void 시간_예산이_지나면_새_줄을_꺼내지_않고_이미_꺼낸_줄은_결과까지_적는다() {
+    // S3가 느리지만 성공한다: 지울 때마다 6초가 흐른다(예산 10초)
+    List<String> originals = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      String o = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+      originals.add(o);
+      Instant at = NOW.minusSeconds(3 - i);
+      transaction.executeWithoutResult(
+          s -> deletes.schedule(o, o.replace("original.jpg", "thumb.jpg"), at));
+    }
+    Instant[] clock = {NOW};
+
+    S3DeleteWorker.Result result =
+        worker.runOnce(
+            (o, t) -> {
+              remove(o, t);
+              clock[0] = clock[0].plusSeconds(6);
+            },
+            () -> clock[0]);
+
+    // 두 번째 줄은 6초에 꺼내 12초(예산 뒤)에 끝났지만 끝남까지 적었다. 세 번째 줄은 꺼내지 않았다
+    assertThat(result).isEqualTo(new S3DeleteWorker.Result(2, 0));
+    assertThat(statusOf(originals.get(1))).isEqualTo("DONE");
+    assertThat(statusOf(originals.get(2))).isEqualTo("PENDING");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT attempts FROM state.outbox WHERE dedupe_key = ?",
+                Integer.class,
+                "s3-delete:" + originals.get(2)))
+        .isZero();
+
+    // 다음 판이 남은 줄을 꺼낸다
+    assertThat(worker.runOnce(this::remove, () -> NOW.plusSeconds(60)).deleted()).isEqualTo(1);
+    assertThat(statusOf(originals.get(2))).isEqualTo("DONE");
+  }
+
+  @Test
   void 끝나지_않은_줄을_생긴_시각으로_세고_끝난_줄은_세지_않는다() {
     schedule(NOW);
     Instant dayLater = NOW.plus(Duration.ofHours(24)).plusSeconds(1);
@@ -321,6 +358,13 @@ class S3DeleteWorkerTest {
 
   private void schedule(Instant at) {
     transaction.executeWithoutResult(status -> deletes.schedule(original, thumb, at));
+  }
+
+  private String statusOf(String originalKey) {
+    return jdbc.queryForObject(
+        "SELECT status FROM state.outbox WHERE dedupe_key = ?",
+        String.class,
+        "s3-delete:" + originalKey);
   }
 
   private String key() {
