@@ -106,7 +106,7 @@ public class Payment {
    */
   public void confirmCurrent() {
     this.confirmedVersionId = currentVersionId;
-    this.confirmStrength = ConfirmStrength.of(confirmStrength == ConfirmStrength.EVIDENCE, true);
+    this.confirmStrength = ConfirmStrength.BOTH;
     this.response = PaymentResponse.ACK;
   }
 }

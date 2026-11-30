@@ -62,7 +62,7 @@ public class PaymentDetailReader {
    * 보이는 금액 응답 행동({@code RESPOND_AMOUNT})의 마지막 답으로 다시 정한다: 내 지불에 상대가 그 시각 뒤 단 답은 보이지 않고 확인 전으로
    * 보인다(03 6-6 9번, 불변식 18). 맞아요는 바꿀 수 없어 마지막 답이 곧 그 시각의 답이고, 확인 금액은 그 답이 본 판({@code
    * seen_version_no})의 금액이다(그 뒤 고쳐 다시 확인한 판은 보이지 않음). 아니면 지금 응답과 같이 확인한 판 그대로다. 응답 사유·시각은 어느 쪽이든
-   * 보이는 마지막 응답 행동의 것이다.
+   * 보이는 마지막 응답 행동의 것이다. 그래서 공유를 그만두지 않았어도 이 지불들의 응답 행동을 한 번 더 읽는다(쿼리 하나).
    *
    * <p>{@link PaymentView#respondable()}은 실제 응답과 같은 판단({@code AnswerSupport.canAnswer})을 지금 상태로
    * 본다(상세의 {@code availableActions} 원칙).
