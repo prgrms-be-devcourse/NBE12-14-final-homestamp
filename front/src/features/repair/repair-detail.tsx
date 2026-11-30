@@ -25,6 +25,8 @@ import { moneyLabel } from "@/lib/activity"
 import { myTurn } from "@/lib/turn"
 import { roomSoloReason, soloReasonText } from "@/lib/repair-rules"
 import { other } from "@/data/demo"
+import { READY } from "@/api/connected"
+import { NotReady } from "@/components/common/not-ready"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
@@ -490,11 +492,22 @@ export function RepairDetail(p: RepairDetailProps) {
                       나눠요.
                     </small>
                   </div>
-                  {p.payments}
+                  {/* 아직 서버에 연결 전인 행동은 누르기 전에 준비 중으로 보여요(테스트 피드백 10) */}
+                  <NotReady
+                    ready={READY.payments()}
+                    note="지불 기록 남기기·확인은 아직 준비 중이에요."
+                  >
+                    {p.payments}
+                  </NotReady>
                   {p.money && p.payments && (
                     <hr className="border-line" aria-hidden />
                   )}
-                  {p.money}
+                  <NotReady
+                    ready={READY.proposals()}
+                    note="수리비 나누기 제안은 아직 준비 중이에요."
+                  >
+                    {p.money}
+                  </NotReady>
                 </CardContent>
               </Card>
             </div>

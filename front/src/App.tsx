@@ -27,8 +27,8 @@ import {
   type Notice as InAppNotice,
   other,
 } from "@/data/demo"
-import { API_MODE } from "@/config"
-import { isConnected } from "@/api/connected"
+import { READY } from "@/api/connected"
+import { NotReady } from "@/components/common/not-ready"
 import { useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
 import {
@@ -126,8 +126,7 @@ import { statusText } from "@/lib/plain-words"
 import { connectionText } from "@/lib/workflows"
 
 // 상대 초대를 보낼 수 있나. HTTP 모드에서는 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
-const CAN_INVITE =
-  API_MODE !== "http" || isConnected("POST", "/api/rooms/_/invite")
+const CAN_INVITE = READY.invite()
 // "집주인이"·"세입자가"처럼 받침에 맞는 조사
 const subjectOf = (who: string) => `${who}${who.endsWith("자") ? "가" : "이"}`
 import { Notice } from "@/components/common/notice"
@@ -684,7 +683,9 @@ function HomeStampApp({
   const nextAction = (r: Room) => {
     const text = nextStep(r)
     if (text.startsWith("상대를 초대"))
-      return { label: "상대 연결", onClick: () => go("connection") }
+      return CAN_INVITE
+        ? { label: "상대 연결", onClick: () => go("connection") }
+        : undefined
     if (text.startsWith("입주 점검"))
       return {
         label: "입주 점검",
@@ -1250,6 +1251,7 @@ function HomeStampApp({
       onInvite={
         // 처음 알리기: 아직 초대 전인 호실에서 이 기록을 보여 주며 초대해요
         !isGuest &&
+        CAN_INVITE &&
         roomHas("invite") &&
         room.status === "거주 중" &&
         room.connection === "연결 전"
@@ -1426,7 +1428,9 @@ function HomeStampApp({
                         role={role}
                         moneyPage={page === "money" || page === "checkout"}
                         onInvite={
-                          roomHas("invite") ? () => open("invite") : undefined
+                          CAN_INVITE && roomHas("invite")
+                            ? () => open("invite")
+                            : undefined
                         }
                       />
                     )}
@@ -1536,15 +1540,17 @@ function HomeStampApp({
                         />
                       )}
                       moneyNotice={(r) => (
-                        <MoneyLeftNotice
-                          r={r}
-                          role={role}
-                          readOnly={readOnly}
-                          onRecord={(from, to, amount) => {
-                            setMoneyPrefill({ from, to, amount })
-                            detail(r.id)
-                          }}
-                        />
+                        <NotReady ready={READY.payments()}>
+                          <MoneyLeftNotice
+                            r={r}
+                            role={role}
+                            readOnly={readOnly}
+                            onRecord={(from, to, amount) => {
+                              setMoneyPrefill({ from, to, amount })
+                              detail(r.id)
+                            }}
+                          />
+                        </NotReady>
                       )}
                     />
                   )}
