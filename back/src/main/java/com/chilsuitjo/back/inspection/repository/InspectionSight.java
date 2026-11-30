@@ -23,6 +23,7 @@ import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitService;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -173,9 +175,10 @@ public class InspectionSight {
    * 계산한다. 기록된 행동의 앞부분이라 기록될 때 이미 규칙을 통과했으므로, 덜 보일 뿐 고정 뒤 상대의 변경은 보이지 않는다. 그래도 항목이 없거나 계산할 수 없으면 지금
    * 값으로 돌아가지 않고 {@link IllegalStateException}을 던진다(보여서는 안 되는 항목을 넘겼거나 기록이 어긋남).
    *
-   * <p>지금 항목 응답을 바꾸는 행동은 더하기·응답·보충뿐이고, 판은 더할 때 만든 #1뿐이라 다시 계산의 판 번호가 응답의 본 판과 맞는다. 미확인 표시({@code
-   * MARK_UNCONFIRMED}, #370 A-9)나 판을 바꾸는 항목 고치기가 들어오면 여기도 같이 맞춘다. 상대가 탈퇴하면 응답은 지금 값이고, 탈퇴자가 남은 중단
-   * 시각 뒤 만든 판·보충 시각만 뺀다({@link #of}와 같음, #288).
+   * <p>지금 항목 응답을 바꾸는 행동은 더하기·응답·보충과 점검 대상의 미확인 처리({@code MARK_UNCONFIRMED}, 서버, #460)이고, 판은 더할 때 만든
+   * #1뿐이라 다시 계산의 판 번호가 응답의 본 판과 맞는다. 미확인 처리는 측이 없는 서버 행동이라 고정한 시각 뒤면 보이는 범위가 고정된 두 사람 모두에게 보이지
+   * 않고(잠금과 같음), 그 사람들에게는 확인 기다림으로 남는다. 판을 바꾸는 항목 고치기가 들어오면 여기도 같이 맞춘다. 상대가 탈퇴하면 응답은 지금 값이고, 탈퇴자가 남은
+   * 중단 시각 뒤 만든 판·보충 시각만 뺀다({@link #of}와 같음, #288).
    *
    * @param shown 이 사람에게 보이는 항목({@link Sight#sees}로 거른 것)
    * @param seen 이 사람의 {@link #of} 결과
@@ -200,6 +203,13 @@ public class InspectionSight {
             .filter(entry -> entry.target().kind() == TargetKind.INSPECTION_ITEM)
             .filter(entry -> ITEM_CHANGES.contains(entry.type()))
             .collect(Collectors.groupingBy(entry -> entry.target().id()));
+    // 미확인 처리는 대상이 점검이라 그 점검의 모든 항목에 함께 넣는다(decisions 2026-11-28, #460)
+    Map<UUID, List<ActionEntry>> marks =
+        recorded.stream()
+            .filter(entry -> entry.target() != null)
+            .filter(entry -> entry.target().kind() == TargetKind.INSPECTION)
+            .filter(entry -> entry.type() == ActionType.MARK_UNCONFIRMED)
+            .collect(Collectors.groupingBy(entry -> entry.target().id()));
     Map<UUID, ItemSight> out = new LinkedHashMap<>();
     for (InspectionItem item : shown) {
       List<InspectionItemVersion> all = byItem.getOrDefault(item.getId(), List.of());
@@ -215,12 +225,24 @@ public class InspectionSight {
             new ItemSight(item.getStatus(), itemVersion(item, seen, all), lastSupplementAt(kept)));
         continue;
       }
-      InspectionItemState state = itemState(item, seen, own);
+      InspectionItemState state =
+          itemState(
+              item, seen, withMarks(own, marks.getOrDefault(item.getInspectionId(), List.of())));
       out.put(
           item.getId(),
           new ItemSight(state.status(), itemVersion(item, seen, all), state.lastRerequestAt()));
     }
     return out;
+  }
+
+  /** 항목 행동과 그 점검의 미확인 처리를 호실 행동 번호 순으로 합친다. */
+  private static List<ActionEntry> withMarks(List<ActionEntry> own, List<ActionEntry> marks) {
+    if (marks.isEmpty()) {
+      return own;
+    }
+    return Stream.concat(own.stream(), marks.stream())
+        .sorted(Comparator.comparingLong(ActionEntry::roomSeq))
+        .toList();
   }
 
   private static Instant lastSupplementAt(List<ActionEntry> changes) {

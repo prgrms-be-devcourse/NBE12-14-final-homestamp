@@ -16,6 +16,7 @@ import java.util.UUID;
  * @param target 누르면 이동할 기록. 없으면 null
  * @param createdAt 만든 시각
  * @param read 읽었으면 true(읽음은 응답이 아님)
+ * @param count 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null
  */
 public record InAppNotificationView(
     UUID id,
@@ -24,4 +25,5 @@ public record InAppNotificationView(
     UUID roomRecordId,
     RequestTarget target,
     Instant createdAt,
-    boolean read) {}
+    boolean read,
+    Integer count) {}

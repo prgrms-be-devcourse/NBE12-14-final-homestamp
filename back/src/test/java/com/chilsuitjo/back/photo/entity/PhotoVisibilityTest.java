@@ -2,7 +2,10 @@ package com.chilsuitjo.back.photo.entity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import com.chilsuitjo.back.photo.rule.EraseReason;
+import com.chilsuitjo.back.photo.rule.PhotoPresentation;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -42,5 +45,48 @@ class PhotoVisibilityTest {
     assertThat(visibility.getErasedAt()).isNull();
     assertThat(visibility.getEraseReason()).isNull();
     assertThat(visibility.getVersion()).isNull();
+  }
+
+  @Test
+  void PHO_5b_지우면_시각과_이유가_함께_채워지고_표시는_그대로다() {
+    PhotoVisibility visibility = new PhotoVisibility(PHOTO_ID, ROOM_ID, CREATED_AT);
+    visibility.changePresentation(new PhotoPresentation(true, CREATED_AT));
+    Instant at = CREATED_AT.plusSeconds(60);
+
+    visibility.erase(at, EraseReason.PRIVACY);
+
+    assertThat(visibility.getErasedAt()).isEqualTo(at);
+    assertThat(visibility.getEraseReason()).isEqualTo(EraseReason.PRIVACY);
+    assertThat(visibility.presentation()).isEqualTo(new PhotoPresentation(true, CREATED_AT));
+  }
+
+  @Test
+  void 불변식_16_이미_지운_사진은_다시_지울_수_없다() {
+    PhotoVisibility visibility = new PhotoVisibility(PHOTO_ID, ROOM_ID, CREATED_AT);
+    Instant first = CREATED_AT.plusSeconds(60);
+    visibility.erase(first, EraseReason.PRIVACY);
+
+    assertThatIllegalStateException()
+        .isThrownBy(() -> visibility.erase(first.plusSeconds(60), EraseReason.THIRD_PARTY));
+    assertThat(visibility.getErasedAt()).isEqualTo(first);
+    assertThat(visibility.getEraseReason()).isEqualTo(EraseReason.PRIVACY);
+  }
+
+  @Test
+  void 지운_시각이나_이유가_없으면_거절한다() {
+    PhotoVisibility visibility = new PhotoVisibility(PHOTO_ID, ROOM_ID, CREATED_AT);
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> visibility.erase(null, EraseReason.PRIVACY));
+    assertThatIllegalArgumentException().isThrownBy(() -> visibility.erase(CREATED_AT, null));
+    assertThat(visibility.getErasedAt()).isNull();
+  }
+
+  @Test
+  void 붙이기_전_시각으로는_지울_수_없다() {
+    PhotoVisibility visibility = new PhotoVisibility(PHOTO_ID, ROOM_ID, CREATED_AT);
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> visibility.erase(CREATED_AT.minusSeconds(1), EraseReason.PRIVACY));
   }
 }
