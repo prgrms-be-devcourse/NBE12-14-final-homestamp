@@ -11,6 +11,7 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RoomPhase;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import java.time.Instant;
 import java.util.UUID;
@@ -24,7 +25,11 @@ class JpaCounterpartReaderTest extends RoomReadersTestSupport {
 
   private static final Instant STOPPED = Instant.parse("2026-11-01T00:00:00Z");
 
+  /** 테스트마다 되돌리므로(RoomReadersTestSupport) 같은 번호를 써도 된다. */
+  private static final String PHONE = "01055550123";
+
   @Autowired private CounterpartReader reader;
+  @Autowired private PhoneHmacs phoneHmacs;
 
   @Test
   void 진짜_구현이_쓰인다() {
@@ -36,7 +41,7 @@ class JpaCounterpartReaderTest extends RoomReadersTestSupport {
     UUID room = room("LIVING");
     UUID tenant = member(true);
     UUID tenantParty = party(room, "TENANT", tenant, "CONNECTED", null);
-    UUID landlordParty = party(room, "LANDLORD", null, "INVITED", null);
+    UUID landlordParty = party(room, "LANDLORD", null, "INVITED", null, PHONE);
 
     RoomParties fromTenant = reader.read(room, PartySide.TENANT);
 
@@ -106,15 +111,55 @@ class JpaCounterpartReaderTest extends RoomReadersTestSupport {
   }
 
   @Test
-  void 수신_거부와_가린_이름은_아직_채우지_않는다() {
+  void 가린_이름은_아직_채우지_않는다() {
     UUID room = room("LIVING");
     party(room, "TENANT", member(true), "CONNECTED", null);
 
-    PartyFacts mine = reader.read(room, PartySide.TENANT).mine();
-
     // 문자 보내기 기능 PR에서 채운다(JpaCounterpartReader 설명)
-    assertThat(mine.optedOut()).isFalse();
-    assertThat(mine.maskedName()).isNull();
+    assertThat(reader.read(room, PartySide.TENANT).mine().maskedName()).isNull();
+  }
+
+  @Test
+  void 그만_받기로_번호를_비운_초대됨_자리는_문자_그만_받음이다() {
+    UUID room = room("LIVING");
+    party(room, "TENANT", member(true), "CONNECTED", null);
+    // JpaInvitePhoneOptOuts가 CLEARED로 남기는 모양: 초대됨 그대로, 번호만 NULL
+    party(room, "LANDLORD", null, "INVITED", null, null);
+
+    assertThat(reader.read(room, PartySide.TENANT).counterpart().optedOut()).isTrue();
+  }
+
+  @Test
+  void 번호가_남은_초대됨_자리는_그_번호가_수신_거부_목록에_있어도_문자_그만_받음이_아니다() {
+    // 다른 호실 링크에서 그만 받은 번호: 그 사실을 이 호실에 드러내지 않는다(03 3-1, #83 7258751441)
+    jdbc.update(
+        "INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, CURRENT_TIMESTAMP)",
+        phoneHmacs.phoneHmac(PHONE));
+    UUID room = room("LIVING");
+    party(room, "TENANT", member(true), "CONNECTED", null);
+    party(room, "LANDLORD", null, "INVITED", null, PHONE);
+
+    assertThat(reader.read(room, PartySide.TENANT).counterpart().optedOut()).isFalse();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = PartyStatus.class,
+      names = {"INVITED"},
+      mode = EnumSource.Mode.EXCLUDE)
+  void 초대됨이_아닌_자리는_번호가_비어도_문자_그만_받음이_아니다(PartyStatus status) {
+    UUID room = room("LIVING");
+    boolean connected = status == PartyStatus.CONNECTED || status == PartyStatus.SHARING_STOPPED;
+    // 거절됨(CLEARED_QUIET)·연결(회원 번호는 목록에 넣지 않음, #83 Q2)·탈퇴·빈 자리·번호만 있는 자리
+    party(
+        room,
+        "LANDLORD",
+        connected ? member(true) : null,
+        status.name(),
+        status == PartyStatus.SHARING_STOPPED ? STOPPED : null,
+        null);
+
+    assertThat(reader.read(room, PartySide.TENANT).counterpart().optedOut()).isFalse();
   }
 
   @Test

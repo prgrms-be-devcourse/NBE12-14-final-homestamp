@@ -187,14 +187,27 @@ class PhoneVerificationControllerTest {
   }
 
   @Test
-  void 요청이_나가지_않았으면_실패와_같이_503이고_행이_남지_않는다() throws Exception {
+  void 요청이_나가지_않았으면_503이고_행이_남지_않으며_전체_한도를_되돌린다() throws Exception {
     sender.respondWith(VerificationSendResult.NOT_SENT);
 
     expectProblem(send(PHONE, "SIGNUP"), ErrorCode.SMS_SEND_FAILED);
     assertThat(rows()).isZero();
+    assertThat(smsTotal()).isZero();
 
     sender.respondWith(VerificationSendResult.SENT);
     send(PHONE, "SIGNUP").andExpect(status().isCreated());
+    assertThat(smsTotal()).isEqualTo(1);
+  }
+
+  @Test
+  void 업체가_거절했거나_결과를_모르면_전체_한도는_센_채로_둔다() throws Exception {
+    sender.respondWith(VerificationSendResult.FAILED);
+    expectProblem(send(PHONE, "SIGNUP"), ErrorCode.SMS_SEND_FAILED);
+    assertThat(smsTotal()).isEqualTo(1);
+
+    sender.respondWith(VerificationSendResult.UNKNOWN);
+    send(PHONE, "SIGNUP").andExpect(status().isCreated());
+    assertThat(smsTotal()).isEqualTo(2);
   }
 
   @Test
@@ -330,6 +343,18 @@ class PhoneVerificationControllerTest {
 
   private int rows() {
     return jdbc.queryForObject("SELECT count(*) FROM state.phone_verification", Integer.class);
+  }
+
+  /** 오늘(한국 날짜) {@code sms-total} 줄. 없으면 0. */
+  private int smsTotal() {
+    return jdbc
+        .queryForList(
+            "SELECT count FROM state.rate_counter WHERE counter_key = 'sms-total' AND window_date = ?",
+            Integer.class,
+            java.sql.Date.valueOf(START.atZone(ZoneId.of("Asia/Seoul")).toLocalDate()))
+        .stream()
+        .findFirst()
+        .orElse(0);
   }
 
   private static ResultActions expectProblem(ResultActions result, ErrorCode code)

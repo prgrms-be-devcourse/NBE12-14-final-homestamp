@@ -102,8 +102,9 @@ public interface WaitService {
 
   /**
    * 호실의 요청 중 이 종류들을 이유에 맞게 모두 닫고 닫은 개수를 돌려준다. 지금 받는 이유는 상대 탈퇴(열린 요청 모두, 양방향, 모든 종류)와 거주 종료(하자 확인·진행
-   * 상황 묻기·상황 변화 확인은 열린 것, 종료 확인은 기다림만), 정산 완료(열린 요청 모두, 모든 종류, 06 SET-5f)이고, 공유 중단은 #113에서 범위를 정하기
-   * 전이라 {@code UnsupportedOperationException}이다({@code CloseAllScope}).
+   * 상황 묻기·상황 변화 확인은 열린 것, 종료 확인은 기다림만), 정산 완료(열린 요청 모두, 모든 종류, 06 SET-5f), 공유 중단(거주 종료 요청을 뺀 모든 종류,
+   * 양방향, 진행 상황 묻기는 열린 것·나머지는 기다림만, #370 Q4)이다. 그 밖의 이유는 {@code
+   * UnsupportedOperationException}이다({@code CloseAllScope}).
    */
   int closeAll(UUID roomRecordId, ClosedReason reason, Set<RequestKind> kinds);
 

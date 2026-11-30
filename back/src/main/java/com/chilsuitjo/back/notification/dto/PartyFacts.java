@@ -15,7 +15,9 @@ import java.util.UUID;
  * @param memberId 연결 전·번호만 있는 자리·탈퇴면 null
  * @param sharingStoppedAt 공유 중이면 null. 탈퇴해도 남아 있을 수 있다(판단은 {@code presence}로)
  * @param smsEnabled 회원의 "응답이 필요한 일을 문자로도 받기"(03 K). 회원이 아니면 false
- * @param optedOut 그 자리 번호가 수신 거부 목록에 있음(03 K "수신 중단")
+ * @param optedOut 이 호실 링크에서 상대가 문자를 그만 받아 번호를 비운 초대됨 자리(03 K "수신 중단", 03 1-1 ②, #83 7258751441).
+ *     초대됨이고 초대 번호가 비었을 때만 참이다. 번호가 수신 거부 목록에 있는지가 아니다: 다른 호실에서 그만 받은 번호가 남은 자리는 거짓이고(이 호실에 드러내지 않음,
+ *     03 3-1), 그 번호로는 작업자가 문자를 보내지 않는다({@code OutboxWorker}). 회원 자리·거절됨·탈퇴·빈 자리·번호만 있는 자리는 늘 거짓
  * @param maskedName 가린 이름(03 K "이름 가리기", 문자 본문에 씀). 회원이 아니거나 탈퇴면 null
  */
 public record PartyFacts(
