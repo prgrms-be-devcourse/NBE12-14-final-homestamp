@@ -120,6 +120,44 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       @Param("staleBefore") Instant staleBefore,
       @Param("limit") int limit);
 
+  /**
+   * 시각이 된 사진 파일 삭제 줄과, 가져간 시각이 {@code staleBefore} 이전인 지우는 중({@code SENDING}) 줄을 잠가 가져온다(06 PHO-5b,
+   * {@code S3DeleteOutbox}). {@code SKIP LOCKED}라서 작업자 둘이 같은 줄을 가져가지 않는다. 트랜잭션 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version
+          FROM state.outbox
+          WHERE kind = 'S3_DELETE'
+            AND ((status = 'PENDING' AND next_attempt_at <= :now)
+              OR (status = 'SENDING' AND next_attempt_at <= :staleBefore))
+          ORDER BY next_attempt_at, id
+          LIMIT :limit
+          FOR UPDATE SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockDueS3Deletes(
+      @Param("now") Instant now,
+      @Param("staleBefore") Instant staleBefore,
+      @Param("limit") int limit);
+
+  /** 아직 끝나지 않은(대기·지우는 중) 사진 파일 삭제 줄 가운데 {@code createdBefore} 전에 생긴 수(지표). */
+  @Query(
+      value =
+          """
+          SELECT count(*) FROM state.outbox
+          WHERE kind = 'S3_DELETE' AND status IN ('PENDING', 'SENDING') AND created_at < :createdBefore
+          """,
+      nativeQuery = true)
+  long countOpenS3DeletesCreatedBefore(@Param("createdBefore") Instant createdBefore);
+
+  /** 지울 키를 몰라 실패로 둔 사진 파일 삭제 줄 수(지표). */
+  @Query(
+      value = "SELECT count(*) FROM state.outbox WHERE kind = 'S3_DELETE' AND status = 'FAILED'",
+      nativeQuery = true)
+  long countFailedS3Deletes();
+
   /** 고아 파일 확인 줄의 키와 상태. */
   interface OrphanCheckState {
     String getDedupeKey();
