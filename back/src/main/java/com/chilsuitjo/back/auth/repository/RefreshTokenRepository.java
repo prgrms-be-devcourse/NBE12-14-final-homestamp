@@ -3,6 +3,7 @@ package com.chilsuitjo.back.auth.repository;
 import com.chilsuitjo.back.auth.entity.RefreshToken;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -48,4 +49,34 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
       @Param("memberId") UUID memberId,
       @Param("familyId") UUID familyId,
       @Param("now") Instant now);
+
+  /**
+   * 만료된 토큰 행을 만료가 이른 것부터 {@code limit}줄까지 잠그고 ID를 돌려준다(정리, 05 {@code refresh_token}). 다른 작업자나 같은
+   * 토큰으로 온 재발급이 잠근 줄은 건너뛴다({@code SKIP LOCKED}). 폐기만 되고 만료 전인 행은 재사용 감지가 읽으므로 고르지 않는다.
+   */
+  @Query(
+      value =
+          """
+          SELECT id FROM state.refresh_token
+          WHERE expires_at <= :now
+          ORDER BY expires_at, id
+          LIMIT :limit
+          FOR UPDATE SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<UUID> lockExpired(@Param("now") Instant now, @Param("limit") int limit);
+
+  /**
+   * 이 행들을 {@code replaced_by_id}로 가리키는 행의 {@code [id, replaced_by_id]}. 가리키는 행이 남아 있으면 FK 때문에 가리켜지는
+   * 행을 지울 수 없다.
+   */
+  @Query(
+      value = "SELECT id, replaced_by_id FROM state.refresh_token WHERE replaced_by_id IN (:ids)",
+      nativeQuery = true)
+  List<Object[]> findReferrers(@Param("ids") Collection<UUID> ids);
+
+  /** 이 ID의 행을 지운다. 지운 줄 수. */
+  @Modifying
+  @Query(value = "DELETE FROM state.refresh_token WHERE id IN (:ids)", nativeQuery = true)
+  int deleteByIds(@Param("ids") Collection<UUID> ids);
 }
