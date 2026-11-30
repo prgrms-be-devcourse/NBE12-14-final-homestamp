@@ -3,6 +3,7 @@ package com.chilsuitjo.back;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.Recipient;
 import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
@@ -11,6 +12,7 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
@@ -92,6 +94,8 @@ class SmsSendGateTest {
   @Autowired private SmsSendGate sendGate;
   @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
   @Autowired private SmsQuotaCleanup quotaCleanup;
+  @Autowired private com.chilsuitjo.back.notification.repository.SmsQuotaRepository quotaRepository;
+  @Autowired private com.chilsuitjo.back.notification.service.CounterpartReader counterparts;
   @Autowired private com.chilsuitjo.back.notification.service.SendingRecovery recovery;
 
   private UUID room;
@@ -594,6 +598,120 @@ class SmsSendGateTest {
     worker(kst(12, 30)).runOnce();
     assertThat(limitNotices()).isZero();
     assertThat(totalReached()).isEqualTo(before + 1);
+  }
+
+  @Test
+  void 받는_번호_한도와_함께_차도_계정_알림과_전체_지표를_각각_낸다() {
+    double before = totalReached();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 5), (?, ?, 20)",
+        "sms:" + phoneHmacs.phoneHmac(phone),
+        day,
+        "sms-member:" + sender,
+        day);
+    UUID first = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    // 받는 번호 한도에 먼저 닿아도 계정 한도를 마저 본다. 알림은 계정 한도 하나만(받는 번호 한도는 알리지 않음)
+    assertThat(gateway.sentBatchIds()).doesNotContain(first);
+    assertThat(time(outbox(first), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(limitNotices()).isEqualTo(1);
+    assertThat(totalReached()).isEqualTo(before);
+
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 30)",
+        day);
+    enqueueDueAt(kst(10, 30));
+    worker(kst(10, 30)).runOnce();
+
+    // 세 한도가 모두 차면 전체 지표도 오른다. 계정 알림은 그날 한 번 그대로
+    assertThat(totalReached()).isEqualTo(before + 1);
+    assertThat(limitNotices()).isEqualTo(1);
+    // 닿은 것을 보느라 센 것은 모두 되돌렸다
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(5);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(20);
+    assertThat(count("sms-total", day)).isEqualTo(30);
+  }
+
+  @Test
+  void 미루기를_저장하지_못하면_한도_알림과_지표를_남기지_않고_다시_미룰_때_남긴다() {
+    double before = totalReached();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20), ('sms-total', ?, 30)",
+        "sms-member:" + sender,
+        day,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+    AtomicBoolean failOnce = new AtomicBoolean(true);
+    NoticeRepository failingOnce =
+        org.mockito.Mockito.mock(
+            NoticeRepository.class,
+            invocation -> {
+              if (invocation.getMethod().getName().equals("findForUpdate")
+                  && failOnce.getAndSet(false)) {
+                throw new IllegalStateException("미루기 저장 실패");
+              }
+              try {
+                return invocation.getMethod().invoke(noticeRepository, invocation.getArguments());
+              } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+
+    worker(kst(10, 0), 50, "fake", failingOnce).runOnce();
+
+    assertThat(failOnce).isFalse();
+    assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+    // 미루기가 커밋되지 않았으니 "내일 아침에 보내요" 알림도 지표도 없다
+    assertThat(limitNotices()).isZero();
+    assertThat(count("sms-member-notice:" + sender, day)).isZero();
+    assertThat(totalReached()).isEqualTo(before);
+
+    // 다시 시도(1분 뒤)에서 미루기가 커밋되면 그때 남긴다
+    worker(kst(10, 2)).runOnce();
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(limitNotices()).isEqualTo(1);
+    assertThat(totalReached()).isEqualTo(before + 1);
+  }
+
+  @Test
+  void 계정_한도_알림이_실패해도_커밋한_미루기는_그대로다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+    InAppNotifier failing = org.mockito.Mockito.mock(InAppNotifier.class);
+    org.mockito.Mockito.doThrow(new IllegalStateException("알림 저장 실패"))
+        .when(failing)
+        .notify(org.mockito.ArgumentMatchers.any(InfoCommand.class));
+    SmsSendGate gate =
+        new SmsSendGate(
+            quotaRepository,
+            phoneHmacs,
+            counterparts,
+            transactionManager,
+            SEOUL,
+            java.time.LocalTime.of(21, 0),
+            java.time.LocalTime.of(8, 0),
+            5,
+            20,
+            40,
+            10,
+            true,
+            new org.springframework.mock.env.MockEnvironment(),
+            failing,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+
+    worker(kst(10, 0), 50, "fake", noticeRepository, gate).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+    // 알림과 하루 한 번 세기는 같이 되돌려져 다음 미루기 때 다시 남긴다
+    assertThat(count("sms-member-notice:" + sender, day)).isZero();
   }
 
   private int limitNotices() {
