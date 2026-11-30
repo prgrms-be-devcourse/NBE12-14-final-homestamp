@@ -1013,6 +1013,7 @@ function HomeStampApp({
       {modal === "settlement" && (
         <SettlementItemForm
           roomId={roomId}
+          settlementId={room.settlement?.id}
           role={role}
           zones={Array.from(
             new Set([
