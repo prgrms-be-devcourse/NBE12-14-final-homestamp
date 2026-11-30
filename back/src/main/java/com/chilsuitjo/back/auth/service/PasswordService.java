@@ -18,8 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 비밀번호 변경(06 ACC-4a, 4-1 {@code POST /api/me/password})과 재설정(ACC-5b, {@code POST
  * /api/auth/reset-password}). 비밀번호는 member가 바꾸고, 리프레시 토큰은 {@link AuthTokenService}가 같은 트랜잭션에서 폐기한다.
  *
- * <p>아직 하지 않는 것: "비밀번호가 바뀌었어요" 문자와 서비스 안 알림(06 ACC-4a·5b, 03 L). 계정 문자를 보낼 길이 정해지면(#261) 같은 트랜잭션에
- * 더한다.
+ * <p>"비밀번호가 바뀌었어요" 서비스 안 알림은 member가 같은 트랜잭션에 남긴다(03 L, #606). 아직 하지 않는 것: 같은 내용의 계정 보안 문자(06
+ * ACC-4a·5b). D의 발송기가 생기면 커밋 뒤에 부르고, 실패해도 변경은 성공이다(#261).
  */
 @Service
 @ConditionalOnLoginTokenKeys

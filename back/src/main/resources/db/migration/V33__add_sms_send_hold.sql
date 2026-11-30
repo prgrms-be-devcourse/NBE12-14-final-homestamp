@@ -2,7 +2,7 @@
 -- 같은 이유로 실패한다. 그동안 아웃박스 문자는 꺼내지 않고(대기 그대로), 인증 문자는 인증번호를 만들기 전에 거절한다. 블루/그린 두 앱이 같은 값을 보도록 DB에
 -- 둔다. 번호별 밤 보류·하루 한도(#500)와는 다른 것이다.
 -- C 상태 행(05 0장): 보류 한 번에 한 줄. 풀면 released_at만 채우고 줄은 지우지 않는다(언제 멈췄는지 남김). 풀리지 않은 줄은 한 줄까지다.
--- 번호·업체 응답 원문·키는 담지 않는다. 번호 V31·V32는 #631·#614가 쓰므로 실제 병합 순서대로 다시 정한다(앞 번호가 뒤에 들어가면 Flyway가 거절).
+-- 번호·업체 응답 원문·키는 담지 않는다. V31(#614)·V32(#631) 다음 번호다.
 CREATE TABLE state.sms_send_hold (
     id          uuid        PRIMARY KEY,
     reason      text        NOT NULL CONSTRAINT ck_sms_send_hold_reason CHECK (reason IN ('PROVIDER_CONFIG')),
