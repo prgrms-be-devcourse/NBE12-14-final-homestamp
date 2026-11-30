@@ -37,7 +37,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>보이는 범위는 상세의 다른 영역과 같은 {@link RepairSight}다. 공유를 그만둔 뒤({@code asOf})에는 상태와 세 안을 보이는 제안 행동만으로 다시
  * 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고, 지불의 응답도 보이는 응답으로 다시 정한다. 그
- * 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불·안만 가림, 상세 Javadoc).
+ * 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head 그대로, 상세 Javadoc).
  *
  * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 호실 단위 거절은 {@code
  * RoomGate.rejection}, 기다리는 안의 답·거둠은 그 안이 지금 기다리는 안일 때만, 부담 제안은 기다리는 안이 없거나 내 안일 때만(상대 안이 기다리면
