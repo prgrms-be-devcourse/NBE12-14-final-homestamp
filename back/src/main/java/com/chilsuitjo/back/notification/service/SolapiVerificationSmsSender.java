@@ -14,8 +14,8 @@ import org.springframework.stereotype.Service;
  *   <li>접수 → {@code SENT}
  *   <li>받았는지 모름(응답 시간 초과, 5xx, 요청 전체 4xx 등) → {@code UNKNOWN}: 실제로 갔을 수 있어 보낸 것으로 센다(06 ACC-1j)
  *   <li>거절(호출 한도, 등록 실패) → {@code FAILED}: 업체가 받지 않은 것이 확실해 auth가 인증 행을 지우고 세지 않는다
- *   <li>나가지 않음(연결 실패, 요청을 만들지 못함) → {@code NOT_SENT}: auth는 {@code FAILED}와 같이 다루고, 전체 한도 되돌리기는
- *       auth 후속
+ *   <li>나가지 않음(연결 실패, 요청을 만들지 못함) → {@code NOT_SENT}: auth는 {@code FAILED}와 같이 다루고, 이 시도에 센 전체
+ *       한도({@code sms-total})도 되돌린다
  * </ul>
  */
 @Service
