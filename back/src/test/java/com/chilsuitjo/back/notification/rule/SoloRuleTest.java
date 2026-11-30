@@ -295,20 +295,27 @@ class SoloRuleTest {
   void 문자가_가지_않음은_다시_보낸_통지의_최종_실패이고_기다림_전이며_거주_종료와_수리_종료에는_없다() {
     java.time.Instant at = java.time.Instant.parse("2026-11-30T01:00:00Z");
     org.assertj.core.api.Assertions.assertThat(
-            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, at))
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, at, null))
         .isEqualTo(SoloCheck.allowedSince(SoloReason.SMS_UNDELIVERED, at));
     org.assertj.core.api.Assertions.assertThat(
-            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, false, at).allowed())
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, false, at, null).allowed())
         .as("처음 통지의 실패")
         .isFalse();
     org.assertj.core.api.Assertions.assertThat(
-            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, null).allowed())
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, null, null).allowed())
         .as("다시 보낸 것이 아직 실패 아님")
         .isFalse();
     org.assertj.core.api.Assertions.assertThat(
-            SoloRule.undelivered(RequestKind.SETTLE_FINISH, true, true, at).allowed())
+            SoloRule.undelivered(RequestKind.SETTLE_FINISH, true, true, at, null).allowed())
         .as("기다림 시작 뒤")
         .isFalse();
+    // 받는 사람 탓이 아닌 원인(확인됐든 아니든)의 실패는 문자가 가지 않음의 근거가 아니다(#588)
+    for (NoticeFailureCause cause : NoticeFailureCause.values()) {
+      org.assertj.core.api.Assertions.assertThat(
+              SoloRule.undelivered(RequestKind.SETTLE_FINISH, false, true, at, cause).allowed())
+          .as(cause.name())
+          .isFalse();
+    }
     for (RequestKind kind :
         java.util.List.of(
             RequestKind.END_REQUEST,
@@ -316,7 +323,7 @@ class SoloRuleTest {
             RequestKind.AMOUNT_CONFIRM,
             RequestKind.PROPOSAL)) {
       org.assertj.core.api.Assertions.assertThat(
-              SoloRule.undelivered(kind, false, true, at).allowed())
+              SoloRule.undelivered(kind, false, true, at, null).allowed())
           .as(kind.name())
           .isFalse();
     }

@@ -4,6 +4,8 @@ import com.chilsuitjo.back.notification.dto.DeliveryQuery;
 import com.chilsuitjo.back.notification.dto.SmsMessage;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +14,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -60,13 +63,40 @@ public class SolapiSmsGateway implements SmsGateway {
   static final Set<String> PLATFORM_REJECTED_CODES =
       Set.of("2011", "2012", "2024", "2025", "2061", "2062", "2064", "2065", "2230", "2254");
 
-  /** 발송불가 가운데 받는 사람이 수신을 거부한 것. 나머지는 계정·발신번호·형식·업체 원인이라 운영자가 알아야 한다. */
-  private static final Set<String> RECIPIENT_REJECTED_CODES = Set.of("2061", "2065");
+  /**
+   * 발송불가 가운데 받는 사람이 수신을 거부한 것(080 무료수신거부). 2065(발신자에 의해 수신거부됨)는 받는 사람이 아니라 보내는 쪽 목록에 걸린 것으로 보고
+   * 뺀다(#588 D 해석, 앱의 수신 거부는 솔라피 목록에 넣지 않음). 나머지는 계정·발신번호·형식·업체 원인이라 운영자가 알아야 한다.
+   */
+  private static final Set<String> RECIPIENT_REJECTED_CODES = Set.of("2061");
+
+  /**
+   * 운영 원인 실패(#588 코드 표 7273398225, A 확인 7276769316): 안 갔다는 공식 묶음 문장(3xxx "발송 실패(환급 대상)", 2xxx "발송은
+   * 진행되지 않습니다")과 우리 탓이라는 뜻(발신번호·계정·잔액·업체 서버)이 둘 다 있는 코드. 근거 페이지: message-processing(2026.04.30),
+   * message-status-codes(2026.09.17), msgstatus(2026.03.25). 공식 문서가 바뀌면 다시 본다.
+   */
+  static final Set<String> OPERATIONAL_CODES =
+      Set.of("3012", "3013", "3024", "3059", "3112", "2024", "2025", "2062", "2230");
+
+  /**
+   * 운영 원인으로 읽히지만 확인되지 않은 코드: KISA 신고 차단(2064, 주체 없음), 플랫폼 내부 스팸(2254), 발신자에 의해 수신거부됨(2065, "우리 솔라피
+   * 계정의 수신거부 목록"은 D 해석). 문자가 가지 않음(⑤)의 근거에서만 뺀다.
+   */
+  static final Set<String> OPERATIONAL_SUSPECTED_CODES = Set.of("2064", "2254", "2065");
+
+  /** 운영 원인 실패 수(코드 묶음만: operational·suspected). 1건이라도 오면 운영자가 보고 전체 보류를 건다(런북, 자동 보류 없음). */
+  private static final String OPERATIONAL_FAILED = "homestamp.sms.delivery.operational_failed";
 
   private final SolapiClient client;
+  private final MeterRegistry meters;
 
   public SolapiSmsGateway(SolapiClient client) {
+    this(client, new SimpleMeterRegistry());
+  }
+
+  @Autowired
+  public SolapiSmsGateway(SolapiClient client, MeterRegistry meters) {
     this.client = client;
+    this.meters = meters;
   }
 
   @Override
@@ -106,13 +136,23 @@ public class SolapiSmsGateway implements SmsGateway {
       // 메시지 ID 없이 보낸 문자(결과 모름)는 업체에서 찾을 방법이 정해지지 않아 결과 없음이다(OPS-1)
       results.put(
           query.batchLeadId(),
-          id == null ? DeliveryOutcome.NONE : outcome(query, found.get(id), unknownCodes));
+          id == null ? DeliveryOutcome.NONE : counted(outcome(query, found.get(id), unknownCodes)));
     }
     if (!unknownCodes.isEmpty()) {
       // 결과 없음은 다음 주기에 다시 묻는다. 문자마다 남기면 3일 동안 같은 줄이 쌓여 한 번의 조회에 코드별 개수 한 줄만 남긴다(ID·번호 없음)
       log.error("솔라피 결과가 접수 중·처리 중 오류인데 뜻을 몰라 결과 없음으로 둠(계정·발신번호 확인): codes={}", unknownCodes);
     }
     return results;
+  }
+
+  /** 운영 원인 실패를 묶음별로 센다(번호·ID 없음). 실패는 더 묻지 않아 문자마다 한 번이다. */
+  private DeliveryOutcome counted(DeliveryOutcome outcome) {
+    if (outcome == DeliveryOutcome.FAILED_OPERATIONAL) {
+      meters.counter(OPERATIONAL_FAILED, "cause", "operational").increment();
+    } else if (outcome == DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED) {
+      meters.counter(OPERATIONAL_FAILED, "cause", "suspected").increment();
+    }
+    return outcome;
   }
 
   private static DeliveryOutcome outcome(
@@ -135,7 +175,7 @@ public class SolapiSmsGateway implements SmsGateway {
       if (OPERATIONAL_RESULT_CODES.contains(code)) {
         log.error("솔라피 발송 실패의 원인이 받는 사람이 아님(설정·업체 확인): code={}", code);
       }
-      return DeliveryOutcome.FAILED;
+      return failed(code);
     }
     if (PLATFORM_REJECTED_CODES.contains(code)) {
       // 결과 조회가 실패를 알 뿐이다. 다시 보내기·혼자 진행은 이 결과로 정하지 않는다(통지에는 원인 칸이 없음, A에 전달). 실패가 되면 더
@@ -143,7 +183,7 @@ public class SolapiSmsGateway implements SmsGateway {
       if (!RECIPIENT_REJECTED_CODES.contains(code)) {
         log.error("솔라피가 이통사 전달 전 발송불가로 끝냄(계정·발신번호·형식 확인): code={}", code);
       }
-      return DeliveryOutcome.FAILED;
+      return failed(code);
     }
     if (code != null
         && code.length() == 4
@@ -153,5 +193,16 @@ public class SolapiSmsGateway implements SmsGateway {
       unknownCodes.merge(code, 1, Integer::sum);
     }
     return DeliveryOutcome.NONE;
+  }
+
+  /** 끝난 실패 코드의 원인 나누기(#588). 확인된 운영 원인·확인되지 않은 운영 원인·그 밖(받는 사람 탓, 상태를 모름 3014·3048, 2011·2012). */
+  static DeliveryOutcome failed(String code) {
+    if (OPERATIONAL_CODES.contains(code)) {
+      return DeliveryOutcome.FAILED_OPERATIONAL;
+    }
+    if (OPERATIONAL_SUSPECTED_CODES.contains(code)) {
+      return DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED;
+    }
+    return DeliveryOutcome.FAILED;
   }
 }
