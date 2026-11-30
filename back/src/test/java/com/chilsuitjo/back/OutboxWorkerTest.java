@@ -345,6 +345,33 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 업체가_우리_설정_탓으로_받지_않으면_다시_보내고_통지는_요청됨_그대로다() {
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID noticeId = enqueue();
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+  }
+
+  @Test
+  void 설정_오류가_3일_이어져_포기해도_통지를_최종_실패로_두지_않는다() {
+    // 최종 실패는 문자가 가지 않음·다시 보내기·혼자 진행의 근거다(03 1-1 ⑤). 받는 사람 탓이 아니라 열지 않는다(disabled와 같음)
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+  }
+
+  @Test
   void 수신자_조회_예외가_최종_실패하면_통지와_아웃박스가_함께_실패한다() {
     UUID noticeId = enqueue();
     jdbc.update(

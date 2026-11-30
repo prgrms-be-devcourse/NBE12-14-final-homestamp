@@ -10,6 +10,9 @@ package com.chilsuitjo.back.notification.dto;
  *   <li>{@code NOT_SENT}: {@code RETRY}와 같이 나중에 다시 보내지만, 요청이 업체로 나가지 않은 것까지 확실하다(연결 전 실패 등). 이 시도에
  *       센 하루 한도를 되돌린다(decisions 2026-11-29, 업체가 답한 거절·결과 모름은 되돌리지 않음)
  *   <li>{@code UNKNOWN}: 시간 제한 등으로 결과를 모른다. 보낸 것으로 보고 다시 보내지 않는다("자동으로 두 번 보내지 않는다")
+ *   <li>{@code HELD}: 업체가 우리 쪽 키·서명·시각·권한·IP 설정 때문에 요청 전체를 받지 않았다. {@code RETRY}처럼 다시 보내지만 받는 사람의
+ *       실패가 아니라서, 다시 시도 기한이 지나도 통지를 최종 실패(문자가 가지 않음·혼자 진행의 근거)로 두지 않는다(문자 꺼짐과 같음). 하루 한도는 되돌리지
+ *       않는다(되돌림은 {@code NOT_SENT}만, decisions 2026-11-29)
  * </ul>
  */
 public record SmsSendResult(Outcome outcome, String providerMessageId) {
@@ -19,7 +22,8 @@ public record SmsSendResult(Outcome outcome, String providerMessageId) {
     REJECTED,
     RETRY,
     NOT_SENT,
-    UNKNOWN
+    UNKNOWN,
+    HELD
   }
 
   public static SmsSendResult sent(String providerMessageId) {
@@ -36,6 +40,10 @@ public record SmsSendResult(Outcome outcome, String providerMessageId) {
 
   public static SmsSendResult notSent() {
     return new SmsSendResult(Outcome.NOT_SENT, null);
+  }
+
+  public static SmsSendResult held() {
+    return new SmsSendResult(Outcome.HELD, null);
   }
 
   public static SmsSendResult unknown() {

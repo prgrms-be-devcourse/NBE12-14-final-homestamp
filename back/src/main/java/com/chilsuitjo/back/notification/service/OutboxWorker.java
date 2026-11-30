@@ -444,7 +444,7 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         }
-        case RETRY, NOT_SENT -> {
+        case RETRY, NOT_SENT, HELD -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
           if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
             if (noticeId == null) {
@@ -461,8 +461,13 @@ public class OutboxWorker {
             // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
             // 다시 보내기·문자가
             // 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
-            if (notice != null && !sendingDisabled) {
+            // 업체가 우리 설정(키·권한·IP) 때문에 받지 않은 줄(HELD)도 같다: 받는 사람의 실패가 아니라 문자가 가지 않음·혼자 진행을 열지 않는다
+            if (notice != null
+                && !sendingDisabled
+                && result.outcome() != SmsSendResult.Outcome.HELD) {
               notice.markFailed(now);
+            } else if (result.outcome() == SmsSendResult.Outcome.HELD) {
+              log.error("솔라피 설정 오류가 이어져 문자를 포기함(통지는 실패로 두지 않음, 설정 확인): outbox={}", outboxId);
             }
           } else {
             row.retryAt(next);
