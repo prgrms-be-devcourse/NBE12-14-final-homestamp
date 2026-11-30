@@ -70,6 +70,18 @@ record RoomSeats(RoomRecord room, List<Party> parties) {
   }
 
   /**
+   * 이 회원에게 상대가 남긴 기록을 빼는 시각({@code RoomAccess.counterpartCutoff}). 상대가 탈퇴했으면 탈퇴 기준 시각({@link
+   * #departedCutoffFor})이고, 아니면 두 측 중 이른 공유 중단 시각이다(decisions 2026-11-30 (라), 03 6-4, 불변식 18). 상대가
+   * 탈퇴하면 내 공유 중단 시각은 보지 않아서, 내가 그만둔 동안 탈퇴자가 남긴 기록이 보인다.
+   */
+  Instant counterpartCutoffFor(Party mine) {
+    if (counterpartOf(mine).getStatus() == PartyStatus.WITHDRAWN) {
+      return departedCutoffFor(mine);
+    }
+    return earliestSharingStoppedAt();
+  }
+
+  /**
    * 이 회원이 공유를 그만둔 채라 막혀야 하는지. 상대가 탈퇴했으면 함께 볼 상대가 없어 제한이 풀린다(03 B, 06 CONS-3p). 판단은 상대 자리 상태로 하고 남아
    * 있는 {@code sharing_stopped_at}은 보지 않는다.
    */

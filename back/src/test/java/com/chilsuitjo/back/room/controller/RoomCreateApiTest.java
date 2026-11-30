@@ -389,7 +389,7 @@ class RoomCreateApiTest {
     assertThat(mine.roomStatus()).isEqualTo(RoomStatus.LIVING);
     assertThat(mine.joinedIntoRoomId()).isNull();
     assertThat(mine.counterpartStatus()).isEqualTo(PartyStatus.EMPTY);
-    assertThat(mine.sharingStoppedAt()).isNull();
+    assertThat(mine.counterpartCutoff()).isNull();
   }
 
   @Test
