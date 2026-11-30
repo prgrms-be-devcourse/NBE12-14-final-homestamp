@@ -5,7 +5,10 @@ import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
+import com.chilsuitjo.back.correction.service.CorrectionCloser;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
@@ -15,6 +18,7 @@ import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.InviteRequestLinker;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.rule.PartyState;
@@ -43,6 +47,8 @@ public class PartyStateStore {
   private final InviteRequestLinker inviteRequests;
   private final SmsOptOuts smsOptOuts;
   private final SmsCancellation smsCancellation;
+  private final WaitService waits;
+  private final CorrectionCloser corrections;
   private final ActionRequestContext requestContext;
 
   /**
@@ -93,8 +99,9 @@ public class PartyStateStore {
   }
 
   /**
-   * 거절({@code REJECT_INVITE}, "제 집이 아니에요")의 저장 방법. 자리만 거절됨으로 바꾼다. 초대 링크를 무효로 할지는 D 확인 전이라 하지
-   * 않는다(#163, #436).
+   * 거절({@code REJECT_INVITE}, "제 집이 아니에요")의 저장 방법(06 ROOM-5b, #436). 같은 트랜잭션에서 초대한 측(거절된 자리의 반대 측)이
+   * 보낸 열린 요청(기다림·미확인)을 모든 종류 닫고, 그 호실의 확인 전 고친 내용도 닫고, 그 자리의 초대 링크를 무효로 하고, 그 링크의 보내지 않은 문자를 취소한 뒤
+   * 자리를 거절됨으로 바꾼다. 이유는 모두 {@code INVITE_REJECTED}다(#392 Q2, #478 (나), decisions 2026-11-29).
    *
    * @param inviteId 요청이 보낸 초대 회차 ID(#437). 지금 회차와 다르면 규칙이 {@code INVALID_STATE}로 막는다
    */
@@ -313,10 +320,28 @@ public class PartyStateStore {
       return inviteeState(command, inviteId);
     }
 
+    /**
+     * 번호 고치기({@code ChangingPhone})처럼 자리 상태를 마지막에 바꾼다. 앞의 네 호출은 자리 상태를 읽지 않아 순서를 바꿔도 결과가 같다(#478).
+     * 고친 내용 확인 요청({@code CORRECTION_CONFIRM})은 요청 닫기가, 고친 내용 행은 {@code CorrectionCloser}가 닫는다. 호실
+     * 전체를 닫아도 거절한 측은 연결 전이라 고친 내용을 남겼을 수 없어 초대한 측 것만 닫힌다. 하나라도 실패하면 행동·자리·요청·고친 내용·링크·문자가 함께
+     * 되돌아간다(pipeline 트랜잭션).
+     */
     @Override
     public SavedState save(ActionCommand command, PartyState next) {
-      row(command).reject();
+      Party party = row(command);
+      UUID roomRecordId = command.roomRecordId();
+      waits.closeRequestedBy(roomRecordId, opposite(party.getSide()), ClosedReason.INVITE_REJECTED);
+      corrections.closeAllInRoom(roomRecordId, ClosedReason.INVITE_REJECTED);
+      List<UUID> links =
+          inviteLinks.invalidateInvites(
+              roomRecordId, party.getId(), LinkInvalidReason.INVITE_REJECTED);
+      smsCancellation.cancelPendingSms(roomRecordId, links);
+      party.reject();
       return SavedState.unchanged();
     }
+  }
+
+  private static PartySide opposite(PartySide side) {
+    return side == PartySide.TENANT ? PartySide.LANDLORD : PartySide.TENANT;
   }
 }
