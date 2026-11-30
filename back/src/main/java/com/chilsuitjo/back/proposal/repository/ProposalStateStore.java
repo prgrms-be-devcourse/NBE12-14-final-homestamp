@@ -35,8 +35,10 @@ import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -88,6 +90,18 @@ public class ProposalStateStore implements StateStore<ProposalState> {
    * @param cmd 금액 줄·비용 없음
    */
   public StateStore<ProposalState> proposing(AgendaRef agenda, ProposalCommand cmd) {
+    return new Proposing(() -> agenda, cmd);
+  }
+
+  /**
+   * 같은 요청의 앞 단계가 만든 안건에 첫 제안을 내는 저장 방법(정산 항목 넣기 = 항목 행 + 첫 제안, 06 SET-2). pipeline은 부모를 대상으로 주고 자식을
+   * 만드는 단계를 막으므로(대상 없이 만드는 단계), 안건은 처음 읽을 때 {@code agenda}에서 받는다. 앞 단계의 {@code save}가 끝난 뒤라 그때는 만든
+   * ID가 있다.
+   *
+   * @param agenda 앞 단계가 만든 안건(처음 읽을 때 한 번 부름)
+   * @param cmd 금액 줄·빼기·사유
+   */
+  public StateStore<ProposalState> proposingAfter(Supplier<AgendaRef> agenda, ProposalCommand cmd) {
     return new Proposing(agenda, cmd);
   }
 
@@ -188,16 +202,30 @@ public class ProposalStateStore implements StateStore<ProposalState> {
 
   private final class Proposing implements StateStore<ProposalState> {
 
-    private final AgendaRef agenda;
+    private final Supplier<AgendaRef> agendaSource;
     private final List<MoneyLine> lineItems;
     private final boolean noCost;
+    private final boolean exclude;
+    private final String reason;
     private final UUID seenProposalId;
 
-    private Proposing(AgendaRef agenda, ProposalCommand cmd) {
-      this.agenda = agenda;
+    /** {@link #agenda()}가 처음 부를 때 {@code agendaSource}에서 한 번 읽어 둔 안건. */
+    private AgendaRef resolvedAgenda;
+
+    private Proposing(Supplier<AgendaRef> agendaSource, ProposalCommand cmd) {
+      this.agendaSource = agendaSource;
       this.lineItems = cmd.lines() == null ? List.of() : List.copyOf(cmd.lines());
       this.noCost = cmd.noCost();
+      this.exclude = cmd.exclude();
+      this.reason = cmd.reason();
       this.seenProposalId = cmd.seenProposalId();
+    }
+
+    private AgendaRef agenda() {
+      if (resolvedAgenda == null) {
+        resolvedAgenda = Objects.requireNonNull(agendaSource.get(), "제안할 안건이 없어요");
+      }
+      return resolvedAgenda;
     }
 
     /**
@@ -209,6 +237,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       if (command.target() != null) {
         return ProposalStateStore.this.load(command);
       }
+      AgendaRef agenda = agenda();
       AgendaState head = headOf(agenda.kind()).load(command.roomRecordId(), agenda.targetId());
       long total = noCost ? 0 : lineItems.stream().mapToLong(MoneyLine::amount).sum();
       return new ProposalState(
@@ -235,6 +264,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       PartySide side = command.actor().side();
       Instant at = requestContext.at();
       UUID replacesId = next.draft().replacesId();
+      AgendaRef agenda = agenda();
       Proposal proposal = proposals.save(newProposal(roomRecordId, side, at, replacesId));
       UUID proposalId = proposal.getId();
       for (MoneyLine line : lineItems) {
@@ -266,11 +296,12 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     }
 
     /**
-     * 안건 종류마다 제안 행을 만든다. 정산 항목은 정산 작업(SET-2)에서 더한다.
+     * 안건 종류마다 제안 행을 만든다. 정산 항목 안은 빼기 여부와 사유를 함께 남긴다(SET-2).
      *
      * @param replacesId [바꾸기]로 바꾼 내 안. 새 제안이면 null
      */
     private Proposal newProposal(UUID roomRecordId, PartySide side, Instant at, UUID replacesId) {
+      AgendaRef agenda = agenda();
       return switch (agenda.kind()) {
         case REPAIR_BURDEN -> {
           int round =
@@ -288,8 +319,14 @@ public class ProposalStateStore implements StateStore<ProposalState> {
           yield Proposal.forDeposit(
               roomRecordId, agenda.targetId(), side, null, replacesId, round, at);
         }
-        case SETTLEMENT_ITEM ->
-            throw new IllegalStateException("아직 이 안건의 제안은 만들 수 없어요: " + agenda.kind());
+        case SETTLEMENT_ITEM -> {
+          int round =
+              replacesId != null
+                  ? roundOf(replacesId)
+                  : proposals.maxRoundOfSettlementItem(roomRecordId, agenda.targetId()) + 1;
+          yield Proposal.forSettlementItem(
+              roomRecordId, agenda.targetId(), side, null, replacesId, round, exclude, reason, at);
+        }
       };
     }
   }
@@ -379,7 +416,8 @@ public class ProposalStateStore implements StateStore<ProposalState> {
         current.getId(),
         current.getProposedBySide(),
         lines.sumAmount(currentId),
-        current.isNoCost());
+        current.isNoCost(),
+        current.isExclude());
   }
 
   private AgendaHeadStore headOf(AgendaKind kind) {

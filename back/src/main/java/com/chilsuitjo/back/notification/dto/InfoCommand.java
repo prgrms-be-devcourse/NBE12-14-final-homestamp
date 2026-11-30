@@ -8,8 +8,8 @@ import java.util.UUID;
  * 응답이 필요 없는 서비스 안 알림 하나(05 {@code in_app_notification}, 종류 INFO·SERVICE). 읽음은 확인이 아니다(03 K). 부르는 쪽은
  * 팩토리를 쓴다. 생성자를 직접 불러도 같은 검사를 해서 틀리면 만들 때 예외다.
  *
- * <p>지금은 계정 주제만 있어 {@link #account}뿐이다. 호실 주제·묶음(하루 묶음 키는 notification이 만든다)은 #116 C-1·C-4가 정해진 뒤
- * 더한다.
+ * <p>계정 알림은 {@link #account}, 대상 기록 없는 호실 알림은 {@link #room}이다. 대상이 있는 호실 알림은 생성자를 쓴다. 묶음(하루 묶음 키는
+ * notification이 만든다)은 #116 C-1·C-4가 정해진 뒤 더한다.
  *
  * @param recipientMemberId 받는 회원
  * @param roomRecordId 호실 주제면 그 호실, 계정 주제면 null
@@ -28,6 +28,11 @@ public record InfoCommand(
     if (topic.roomScoped() && roomRecordId == null) {
       throw new IllegalArgumentException("호실 알림에는 호실이 있어야 해요: " + topic);
     }
+  }
+
+  /** 대상 기록 없는 호실 알림. */
+  public static InfoCommand room(UUID recipientMemberId, UUID roomRecordId, InAppTopic topic) {
+    return new InfoCommand(recipientMemberId, roomRecordId, topic, null);
   }
 
   /** 계정 알림(호실·대상 없음). */
