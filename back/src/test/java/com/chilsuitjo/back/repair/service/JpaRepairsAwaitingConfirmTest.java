@@ -2,11 +2,17 @@ package com.chilsuitjo.back.repair.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
@@ -33,23 +39,54 @@ class JpaRepairsAwaitingConfirmTest {
 
   private final RepairCaseRepository cases = mock(RepairCaseRepository.class);
   private final CounterpartReader parties = mock(CounterpartReader.class);
-  private final JpaRepairsAwaitingConfirm port = new JpaRepairsAwaitingConfirm(cases, parties);
+  private final ActionReader actions = mock(ActionReader.class);
+  private final JpaRepairsAwaitingConfirm port =
+      new JpaRepairsAwaitingConfirm(cases, parties, actions);
   private final UUID room = UUID.randomUUID();
 
   @Test
-  void 끝나지_않았고_하자_인정에_답이_없으면_등록한_측의_하자_확인이다() {
+  void 시작_전_처리_중이고_하자_인정에_답이_없으면_등록한_측의_하자_확인이다() {
     RepairCase notStarted = repair(PartySide.TENANT, RepairStatus.NOT_STARTED, AckState.PENDING);
     RepairCase inProgress =
         repair(PartySide.TENANT, RepairStatus.IN_PROGRESS, AckState.UNCONFIRMED);
-    RepairCase closeWait = repair(PartySide.TENANT, RepairStatus.CLOSE_WAIT, AckState.PENDING);
-    inRoom(notStarted, inProgress, closeWait);
+    inRoom(notStarted, inProgress);
     open(PartySide.TENANT);
 
     assertThat(port.of(room))
         .containsExactly(
-            defect(notStarted, PartySide.TENANT),
-            defect(inProgress, PartySide.TENANT),
-            defect(closeWait, PartySide.TENANT));
+            defect(notStarted, PartySide.TENANT), defect(inProgress, PartySide.TENANT));
+    // 종료 확인 대기 건이 없으면 행동을 읽지 않는다
+    verify(actions, never()).findByTargets(any(), any());
+  }
+
+  @Test
+  void 종료_확인_대기_건은_마지막으로_종료를_요청한_측의_종료_확인_하나만이다() {
+    // 하자 인정에 답이 없어도 하자 확인은 주지 않는다(#314 선행 계약 2번 B 답, 다시 공유 때 쓰는 조건)
+    RepairCase closeWait = repair(PartySide.TENANT, RepairStatus.CLOSE_WAIT, AckState.PENDING);
+    inRoom(closeWait);
+    // stub 도중에 다른 mock을 부르면 Mockito가 거절해서 행동 목록과 대상을 먼저 만든다
+    List<ActionTarget> targets = List.of(ActionTarget.repairCase(closeWait.getId()));
+    List<ActionEntry> history =
+        List.of(
+            action(closeWait, ActionType.REQUEST_CLOSE, PartySide.TENANT),
+            action(closeWait, ActionType.NOT_YET, PartySide.LANDLORD),
+            action(closeWait, ActionType.REQUEST_CLOSE, PartySide.LANDLORD));
+    when(actions.findByTargets(room, targets)).thenReturn(history);
+    open(PartySide.LANDLORD);
+
+    assertThat(port.of(room))
+        .containsExactly(
+            new RepairAwaitingConfirm(
+                closeWait.getId(), RequestKind.CLOSE_CONFIRM, PartySide.LANDLORD));
+  }
+
+  @Test
+  void 종료_확인_대기인데_종료_요청_행동이_없으면_숨기지_않고_실패한다() {
+    RepairCase closeWait = repair(PartySide.TENANT, RepairStatus.CLOSE_WAIT, AckState.PENDING);
+    inRoom(closeWait);
+    when(actions.findByTargets(any(), any())).thenReturn(List.of());
+
+    assertThatThrownBy(() -> port.of(room)).isInstanceOf(IllegalStateException.class);
   }
 
   @Test
@@ -163,6 +200,15 @@ class JpaRepairsAwaitingConfirmTest {
     when(row.getStatus()).thenReturn(status);
     when(row.getDefectAck()).thenReturn(ack);
     return row;
+  }
+
+  private static ActionEntry action(RepairCase row, ActionType type, PartySide side) {
+    ActionTarget target = ActionTarget.repairCase(row.getId());
+    ActionEntry entry = mock(ActionEntry.class);
+    when(entry.type()).thenReturn(type);
+    when(entry.actorSide()).thenReturn(side);
+    when(entry.target()).thenReturn(target);
+    return entry;
   }
 
   private static RepairCase done(PartySide createdBy, ClosedBy closedBy) {

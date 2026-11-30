@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -217,6 +218,16 @@ class JpaPhotoServiceAttachTest extends PhotoAttachTestSupport {
       assertNothingAttached();
     }
 
+    @Test
+    void 원본과_다른_대상에_가린_사본을_붙이면_부르는_쪽_버그다() {
+      UUID original = existingPhoto(caseTarget(), PartySide.TENANT, NOW.minusSeconds(60), false);
+      var other = new PhotoTarget.Ref(PhotoTargetType.PROGRESS_NOTE, progressNote());
+
+      assertThatThrownBy(() -> attach(redacted(original, other, upload())))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThat(photoRows()).hasSize(1);
+    }
+
     private void assertNothingAttached() {
       assertThat(photoCount()).isZero();
       assertThat(
@@ -383,6 +394,27 @@ class JpaPhotoServiceAttachTest extends PhotoAttachTestSupport {
       assertThat(attach(upload(), upload()))
           .extracting(PhotoDigest::sortOrder)
           .containsExactly(5, 6);
+    }
+
+    @Test
+    void PHO_5d_가린_사본은_원본과_같은_순서에_원본을_가리키며_붙는다() {
+      List<UUID> existing = existingPhotos(3);
+      UUID original = existing.get(1);
+
+      List<PhotoDigest> digests = attach(redacted(original, caseTarget(), upload()));
+
+      assertThat(digests).extracting(PhotoDigest::sortOrder).containsExactly(1);
+      Map<String, Object> row = photoRow(digests.getFirst().photoId());
+      assertThat(row.get("redacted_from_photo_id")).isEqualTo(original);
+      assertThat(row.get("sort_order")).isEqualTo(1);
+    }
+
+    @Test
+    void 가린_사본은_한도를_세지_않는다() {
+      existingPhotos(REPAIR_LIMIT - 1);
+      UUID original = existingPhoto(caseTarget(), PartySide.TENANT, NOW.minusSeconds(60), false);
+
+      assertThat(attach(redacted(original, caseTarget(), upload()))).hasSize(1);
     }
 
     @Test

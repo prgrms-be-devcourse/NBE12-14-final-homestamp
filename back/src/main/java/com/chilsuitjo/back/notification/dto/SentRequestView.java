@@ -23,6 +23,7 @@ public record SentRequestView(
     boolean renotified,
     Instant remainingUntil,
     boolean remainingEstimated,
+    UUID resend,
     List<Step> history) {
 
   /** 알림 이력 한 칸. 시각은 저장한 값 그대로이고 없으면 null이다. */
@@ -37,7 +38,11 @@ public record SentRequestView(
       Instant failedAt,
       Instant cancelledAt) {}
 
-  public static SentRequestView of(SentRequest sent) {
+  /**
+   * @param resend [다시 보내기]를 띄울 통지 ID(06 NOTI-6b). 그 요청의 최종 실패한 마지막 문자를 지금 다시 보낼 수 있을 때만 있고 아니면
+   *     null이다. 화면은 이 ID로 {@code POST /api/notices/{id}/resend}를 부른다. 누른 뒤의 최종 검증은 실행 API가 한다
+   */
+  public static SentRequestView of(SentRequest sent, UUID resend) {
     return new SentRequestView(
         sent.requestId(),
         sent.request().kind(),
@@ -47,6 +52,7 @@ public record SentRequestView(
         sent.renotified(),
         sent.remainingUntil(),
         sent.remainingEstimated(),
+        resend,
         sent.history().stream()
             .map(s ->
                 new Step(

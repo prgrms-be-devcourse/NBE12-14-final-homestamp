@@ -92,7 +92,7 @@ app:
       initial-delay-ms: 5000
       interval-ms: 60000
       page-size: 100
-    # 미확인 작업자(K-11). 운영 꺼짐. 켤 종류는 지금 하자 확인·종료 확인만(#370 K-11 1차)
+    # 미확인 작업자(K-11). 운영 꺼짐. 켤 수 있는 종류는 하자 확인·종료 확인(#370 K-11 1차)과 점검 확인(#460, 자동 잠금)이고 기본값은 앞의 둘
     unconfirmed-worker:
       enabled: false
       kinds: DEFECT_CONFIRM,CLOSE_CONFIRM
@@ -157,6 +157,8 @@ terms:
     terms: v1
     privacy-notice: v1
     share-consent: v1
+    # 처리방침(CONS-4c). 확인 대상이 아니라 다시 확인을 받지 않고, 판이 바뀌면 로그인·재발급 뒤 서비스 안 알림으로 알리기만 한다(member.privacy_policy_notified_version)
+    privacy-policy: v1
 
 sms:
   daily:
