@@ -610,10 +610,19 @@ public class RepairStateStore {
     /**
      * 처리 완료(○○ 확인)로 바꾸고 혼자 진행 이유를 payload {@code solo_reason}에 남긴다(05 2-3, {@code SoloReason}). 요청은
      * 만들지 않는다. 상대에게 가는 서비스 안 알림(문자 없음)은 알리기 PR에서 붙인다. 보류·이견이 열린 채면 강행 표시도 남긴다.
+     *
+     * <p>종료 확인 대기에서 끝내면(답할 상대가 탈퇴함, #551) 아직 열린 종료 확인 요청을 상대 탈퇴로 닫는다. 보통은 탈퇴의 {@code closeAll}이 이미
+     * 닫아 아무것도 하지 않는다. 상대가 탈퇴한 뒤 연 종료 요청은 닫는 곳이 없어 여기서 닫는다(그대로 두면 처리 완료인데 요청이 기다림으로 남음).
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
-      row(command).changeProgress(next.status(), next.closedBy());
+      RepairCase row = row(command);
+      boolean fromCloseWait = row.getStatus() == RepairStatus.CLOSE_WAIT;
+      row.changeProgress(next.status(), next.closedBy());
+      if (fromCloseWait) {
+        waits.close(
+            closeRequest(command), RequestKind.CLOSE_CONFIRM, ClosedReason.COUNTERPART_WITHDRAWN);
+      }
       answerProgressCheck(command);
       SavedState saved = SavedState.unchanged().withPayload(SOLO_REASON, check.reason().name());
       return RepairTransitions.openObjection(command.type(), next)
