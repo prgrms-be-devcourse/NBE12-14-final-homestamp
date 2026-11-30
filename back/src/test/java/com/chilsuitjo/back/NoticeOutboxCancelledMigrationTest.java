@@ -110,6 +110,8 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
             "ck_notice_delivery_poll_lease",
             // V22(Q9) 취소 시각은 취소한 통지에만
             "ck_notice_cancelled_at",
+            // V25(NOTI-6) 다시 보낸 통지는 응답 요청의 문자 통지이고 자기 자신이 아니다
+            "ck_notice_resend_of",
             "notice_channel_check",
             "notice_kind_check",
             "notice_status_check",
