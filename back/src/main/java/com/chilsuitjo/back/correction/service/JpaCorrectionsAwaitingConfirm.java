@@ -29,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       하나만 준다. 순서는 그 기록의 첫 기다리는 고친 내용을 만든 순서다
  *   <li>요청할 측: 고친 측({@code requested_by_side}). 한 기록은 원래 기록한 측만 고쳐 한 방향이다(05 2-4). 한 기록에 두 측이 섞여
  *       있으면 기록이 깨진 것이라 숨기지 않고 실패한다
+ *   <li>마지막 시각({@code lastWaitingAt}): 그 기록의 기다리는 고친 내용 중 가장 늦게 만든 시각. 공유 중단으로 닫힌 요청 뒤에 새로 고친 것이
+ *       있는지 부르는 쪽이 가를 때 쓴다(#651 D 리뷰)
  *   <li>빼는 것: 고친 측이나 상대의 공유 중단 제한이 살아 있을 때(불변식 18), 상대 자리가 탈퇴일 때. {@code
  *       JpaRepairsAwaitingConfirm}과 같은 기준이다. 다른 이유(처리 완료(양측)·정산 완료·상대 탈퇴)로는 고친 내용이 이미 {@code
  *       CLOSED}라 기다리는 것으로 오지 않는다
@@ -47,21 +49,29 @@ public class JpaCorrectionsAwaitingConfirm implements CorrectionsAwaitingConfirm
   @Transactional(propagation = Propagation.MANDATORY)
   public List<CorrectionAwaitingConfirm> of(UUID roomRecordId) {
     Objects.requireNonNull(roomRecordId, "roomRecordId");
-    Map<RequestTarget, PartySide> byRecord = new LinkedHashMap<>();
+    Map<RequestTarget, CorrectionAwaitingConfirm> byRecord = new LinkedHashMap<>();
     for (CorrectionRequest row :
         corrections.findByRoomRecordIdAndStatusOrderByCreatedAtAscIdAsc(
             roomRecordId, CorrectionStatus.WAITING)) {
       RequestTarget target = RequestTarget.of(row.targetKind().targetKind(), row.targetId());
-      PartySide earlier = byRecord.putIfAbsent(target, row.getRequestedBySide());
-      if (earlier != null && earlier != row.getRequestedBySide()) {
-        throw new IllegalStateException("한 기록을 두 측이 고쳤어요: " + target);
-      }
+      byRecord.merge(
+          target,
+          new CorrectionAwaitingConfirm(target, row.getRequestedBySide(), row.getCreatedAt()),
+          JpaCorrectionsAwaitingConfirm::later);
     }
     Map<PartySide, Boolean> reachable = new EnumMap<>(PartySide.class);
-    return byRecord.entrySet().stream()
-        .filter(e -> reachable.computeIfAbsent(e.getValue(), side -> reachable(roomRecordId, side)))
-        .map(e -> new CorrectionAwaitingConfirm(e.getKey(), e.getValue()))
+    return byRecord.values().stream()
+        .filter(c -> reachable.computeIfAbsent(c.baseSide(), side -> reachable(roomRecordId, side)))
         .toList();
+  }
+
+  /** 같은 기록의 두 줄을 하나로: 측은 같아야 하고, 시각은 늦은 쪽. */
+  private static CorrectionAwaitingConfirm later(
+      CorrectionAwaitingConfirm earlier, CorrectionAwaitingConfirm next) {
+    if (earlier.baseSide() != next.baseSide()) {
+      throw new IllegalStateException("한 기록을 두 측이 고쳤어요: " + earlier.target());
+    }
+    return next.lastWaitingAt().isAfter(earlier.lastWaitingAt()) ? next : earlier;
   }
 
   /** 이 측이 상대에게 물을 수 있나: 상대 자리가 탈퇴가 아니고, 두 측 모두 공유 중단 제한이 없다. */

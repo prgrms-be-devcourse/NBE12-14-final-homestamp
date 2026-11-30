@@ -32,6 +32,9 @@ import org.junit.jupiter.api.Test;
 class JpaCorrectionsAwaitingConfirmTest {
 
   private static final Instant NOW = Instant.parse("2026-11-30T00:00:00Z");
+  private static final Instant T1 = NOW.minusSeconds(300);
+  private static final Instant T2 = NOW.minusSeconds(200);
+  private static final Instant T3 = NOW.minusSeconds(100);
 
   private final CorrectionRequestRepository corrections = mock(CorrectionRequestRepository.class);
   private final CounterpartReader parties = mock(CounterpartReader.class);
@@ -45,16 +48,42 @@ class JpaCorrectionsAwaitingConfirmTest {
     UUID payment = UUID.randomUUID();
     // 같은 수리 건의 두 칸을 고쳐도 요청은 기록당 하나다(05 2-4). 순서는 기록의 첫 고친 내용 순서
     waiting(
-        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.TENANT),
-        correction(CorrectionTargetKind.PAYMENT, payment, PartySide.LANDLORD),
-        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.TENANT));
+        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.TENANT, T1),
+        correction(CorrectionTargetKind.PAYMENT, payment, PartySide.LANDLORD, T2),
+        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.TENANT, T3));
     open(PartySide.TENANT);
     open(PartySide.LANDLORD);
 
     assertThat(port.of(room))
         .containsExactly(
-            awaiting(TargetKind.REPAIR_CASE, repairCase, PartySide.TENANT),
-            awaiting(TargetKind.PAYMENT, payment, PartySide.LANDLORD));
+            awaiting(TargetKind.REPAIR_CASE, repairCase, PartySide.TENANT, T3),
+            awaiting(TargetKind.PAYMENT, payment, PartySide.LANDLORD, T2));
+  }
+
+  @Test
+  void 공유_중단으로_닫힌_요청_뒤에_또_고쳤으면_마지막_시각은_그_뒤에_고친_시각이다() {
+    // #651 D 리뷰 반례: ① 집주인이 고침(T1) → 요청 열림 ② 세입자가 그만둠 → 요청이 SHARING_STOPPED로 닫힘
+    // ③ 중단 동안 같은 수리 건을 또 고침(T3, 요청은 열리지 않음) ④ 다시 공유 → 부르는 쪽은 T3이 닫힌 시각보다 뒤라 연다
+    UUID repairCase = UUID.randomUUID();
+    waiting(
+        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.LANDLORD, T1),
+        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.LANDLORD, T3));
+    open(PartySide.LANDLORD);
+
+    assertThat(port.of(room))
+        .containsExactly(awaiting(TargetKind.REPAIR_CASE, repairCase, PartySide.LANDLORD, T3));
+  }
+
+  @Test
+  void 마지막_시각은_읽은_순서와_상관없이_가장_늦은_시각이다() {
+    UUID repairCase = UUID.randomUUID();
+    waiting(
+        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.TENANT, T3),
+        correction(CorrectionTargetKind.REPAIR_CASE, repairCase, PartySide.TENANT, T1));
+    open(PartySide.TENANT);
+
+    assertThat(port.of(room))
+        .containsExactly(awaiting(TargetKind.REPAIR_CASE, repairCase, PartySide.TENANT, T3));
   }
 
   @Test
@@ -64,7 +93,7 @@ class JpaCorrectionsAwaitingConfirmTest {
 
     assertThat(port.of(room))
         .containsExactly(
-            new CorrectionAwaitingConfirm(RequestTarget.roomRecord(room), PartySide.TENANT));
+            new CorrectionAwaitingConfirm(RequestTarget.roomRecord(room), PartySide.TENANT, NOW));
   }
 
   @Test
@@ -78,8 +107,8 @@ class JpaCorrectionsAwaitingConfirmTest {
 
     assertThat(port.of(room))
         .containsExactly(
-            awaiting(TargetKind.INSPECTION_ITEM, item, PartySide.LANDLORD),
-            awaiting(TargetKind.SETTLEMENT_TRANSFER, transfer, PartySide.LANDLORD));
+            awaiting(TargetKind.INSPECTION_ITEM, item, PartySide.LANDLORD, NOW),
+            awaiting(TargetKind.SETTLEMENT_TRANSFER, transfer, PartySide.LANDLORD, NOW));
   }
 
   @Test
@@ -161,16 +190,23 @@ class JpaCorrectionsAwaitingConfirmTest {
     return new PartyFacts(null, null, presence, sharingStoppedAt, false, false, null);
   }
 
-  private static CorrectionAwaitingConfirm awaiting(TargetKind kind, UUID id, PartySide side) {
-    return new CorrectionAwaitingConfirm(RequestTarget.of(kind, id), side);
+  private static CorrectionAwaitingConfirm awaiting(
+      TargetKind kind, UUID id, PartySide side, Instant lastWaitingAt) {
+    return new CorrectionAwaitingConfirm(RequestTarget.of(kind, id), side, lastWaitingAt);
   }
 
   private static CorrectionRequest correction(
       CorrectionTargetKind kind, UUID targetId, PartySide requestedBy) {
+    return correction(kind, targetId, requestedBy, NOW);
+  }
+
+  private static CorrectionRequest correction(
+      CorrectionTargetKind kind, UUID targetId, PartySide requestedBy, Instant createdAt) {
     CorrectionRequest row = mock(CorrectionRequest.class);
     when(row.targetKind()).thenReturn(kind);
     when(row.targetId()).thenReturn(targetId);
     when(row.getRequestedBySide()).thenReturn(requestedBy);
+    when(row.getCreatedAt()).thenReturn(createdAt);
     return row;
   }
 }
