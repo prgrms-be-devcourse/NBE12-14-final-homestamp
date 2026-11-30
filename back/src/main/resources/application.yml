@@ -68,6 +68,8 @@ app:
       # 다시 시도 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지(제안값, #554). 포기하지 않는다
       retry: 1m
       retry-max: 1h
+      # 한 판이 새 줄을 꺼내는 시간 예산(최대 실행 시간 아님: 꺼낸 줄은 S3 호출·결과 저장까지 마침). 공용 스케줄러를 오래 붙잡지 않게
+      run-budget: 10s
     # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.erase.overdue로 센다(제안값, #554)
     overdue-after: 24h
   # 06 0-1 설정값
@@ -81,10 +83,13 @@ app:
       interval-ms: 3600000
       batch-size: 500
       max-batches: 20
-  # 만료된 인증 행·리프레시 토큰을 지우는 정리의 묶음(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
-  # 예약 실행(켜질 때 + 일정 간격)은 global/scheduler가 연결한다
+  # 만료된 인증 행·리프레시 토큰을 지우는 정리(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
+  # 켜진 뒤 1분, 그 뒤 1시간마다 돈다(AuthCleanupPoller, 04 "켜질 때 + 일정 간격")
   auth:
     cleanup:
+      enabled: true
+      initial-delay-ms: 60000
+      interval-ms: 3600000
       batch-size: 500
       max-batches: 20
   notice:
@@ -309,6 +314,7 @@ app:
       paused: false
   sms:
     mode: disabled
+    # solapi로 바꾸는 판에는 app.delivery.poller.enabled: true도 이 구역에 같이 넣는다(SmsModeGuard가 prod 솔라피에서 결과 조회 꺼짐을 막음, #653)
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
