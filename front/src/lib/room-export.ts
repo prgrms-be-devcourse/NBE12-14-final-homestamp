@@ -4,9 +4,11 @@ import type {
   PhotoUrlBody,
   RoomDownloadBody,
 } from "@/api/downloads"
+import { buildReadmeHtml, README_FILE } from "@/lib/room-readme"
 
-// 호실 기록 내려받기(S-19, DL-1 최소판). 서버는 사진을 묶지 않아 화면이 ZIP을 만들어요(04 내려받기 줄).
+// 호실 기록 내려받기(S-19, DL-1·DL-2). 서버는 사진을 묶지 않아 화면이 ZIP을 만들어요(04 내려받기 줄).
 // 기록.json은 서버가 준 record 그대로, 사진은 record.photos[].file 경로(사진/<photoId>.jpg)에 원본을 넣어요.
+// 읽어보기.html은 같은 record로 만든 사람용 사본이에요(인터넷 없이 열리고 인쇄로 PDF 저장, DL-2a).
 
 // 한 묶음에서 받지 못한 사진만 주소를 다시 받아 되풀이하는 횟수(DL-1b, S-19 "실패한 사진만 다시")
 export const PHOTO_RETRIES = 2
@@ -33,6 +35,8 @@ export interface ExportDeps {
   sha256?: (bytes: Uint8Array) => Promise<string>
   now?: () => number
   onProgress?: (p: ExportProgress) => void
+  // 읽어보기.html 제목에 쓰는 호실 이름(기록.json에는 넣지 않음)
+  roomName?: string
 }
 
 export const fetchPhotoBytes = async (url: string) => {
@@ -55,6 +59,7 @@ export async function buildRoomZip(
     sha256 = sha256Hex,
     now = Date.now,
     onProgress,
+    roomName,
   }: ExportDeps,
 ): Promise<ExportResult> {
   const files: Zippable = {
@@ -113,7 +118,11 @@ export async function buildRoomZip(
       step()
     }
   }
-  // 사진(JPEG)은 이미 압축돼 있어 다시 줄이지 않고, 기록.json만 줄여요
+  // 사진을 다 받은 뒤 만들어 받지 못한·지워진 사진을 그 자리에 표시해요
+  files[README_FILE] = strToU8(
+    buildReadmeHtml(download.record, result, roomName),
+  )
+  // 사진(JPEG)은 이미 압축돼 있어 다시 줄이지 않고, 기록.json·읽어보기.html만 줄여요
   return { zip: zipSync(files, { level: 6 }), ...result }
 }
 
