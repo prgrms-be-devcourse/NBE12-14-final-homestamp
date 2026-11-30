@@ -5,6 +5,7 @@ import com.chilsuitjo.back.auth.rule.VerificationPurpose;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.rule.VerificationSendResult;
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.SmsSendHold;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
 import java.util.UUID;
@@ -42,6 +43,7 @@ public class PhoneVerificationSendService {
   private final PhoneVerificationService verifications;
   private final VerificationSmsSender sender;
   private final SmsSendHold sendHold;
+  private final SmsRecipientScope scope;
 
   /**
    * 인증번호를 만들어 문자로 보내고 인증 ID를 돌려준다.
@@ -52,9 +54,16 @@ public class PhoneVerificationSendService {
    *     VALIDATION_FAILED})
    */
   public UUID send(String rawPhone, VerificationPurpose purpose) {
-    // 전체 신규 문자 보류 중이면 인증번호를 만들기 전에 거절한다: 인증 행·하루 횟수·전체 한도를 쓰지 않는다(#623)
+    // 전체 신규 문자 보류 중이면 인증번호를 만들기 전에 거절한다: 인증 행·하루 횟수·전체 한도를 쓰지 않는다(#639). 순서는 보류 → 범위 → 발급이다: 보류는
+    // 번호와 상관없이 모두를 멈추므로 먼저 보고, 둘 다 같은 오류라 순서가 밖으로 드러나지 않는다
     if (sendHold.isHeld()) {
       log.warn("전체 문자 보류 중이라 인증 문자를 보내지 않음: 목적 {}", purpose);
+      throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
+    }
+    // 운영 문자 범위(#588) 밖이면 인증번호를 만들기 전에 거절한다: 인증 행·하루 횟수·sms-total을 쓰지 않아 되돌릴 것이 없다. 오류는 기존
+    // SMS_SEND_FAILED라 허용 목록 여부를 드러내지 않는다
+    if (!scope.allows(rawPhone)) {
+      log.warn("인증 문자를 보내지 않음(운영 문자 범위 밖): 목적 {}", purpose);
       throw new BusinessException(ErrorCode.SMS_SEND_FAILED);
     }
     IssuedCode issued = verifications.issue(rawPhone, purpose);

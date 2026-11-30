@@ -32,6 +32,7 @@ import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
 import com.chilsuitjo.back.notification.service.SmsSendHold;
 import java.sql.Timestamp;
@@ -289,7 +290,9 @@ class OutboxWorkerTest {
             SmsSendResult.Outcome.RETRY,
             SmsSendResult.Outcome.NOT_SENT,
             SmsSendResult.Outcome.UNKNOWN,
-            SmsSendResult.Outcome.REJECTED)) {
+            SmsSendResult.Outcome.REJECTED,
+            // 업체 접점의 운영 문자 범위 밖 차단(#635)은 그 받는 사람만의 일이라 전체 보류가 아니다
+            SmsSendResult.Outcome.SUPPRESSED)) {
       gateway.respondWith(outcome);
       enqueue();
       worker.runOnce();
@@ -440,6 +443,98 @@ class OutboxWorkerTest {
 
     assertThat(notice(noticeId).get("status")).isEqualTo("FAILED");
     assertThat(outboxStatus(noticeId)).isEqualTo("DONE");
+  }
+
+  @Test
+  void 앞_범위_검사를_지나고_업체_접점에서_막혀도_다시_시도하지_않고_보내기_전_취소로_끝낸다() {
+    // 다시 시도(NOT_SENT)로 두면 포기 때 최종 실패가 되어 다시 보내기·혼자 진행이 열린다(#635 리뷰)
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID noticeId = enqueue();
+
+    scopedWorker(phone -> true).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, cancelled_at IS NOT NULL AS cancelled, failed_at IS NULL AS not_failed,"
+                    + " channel FROM notice WHERE id = ?",
+                noticeId))
+        .containsEntry("status", "CANCELLED")
+        .containsEntry("cancelled", true)
+        .containsEntry("not_failed", true)
+        .containsEntry("channel", "SMS");
+
+    gateway.respondWith(SmsSendResult.Outcome.SENT);
+    scopedWorker(phone -> true).runOnce();
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+  }
+
+  @Test
+  void 업체_접점_범위_밖_차단은_설정_오류와_달리_이번_판을_멈추지_않는다() {
+    // SUPPRESSED는 그 받는 사람만의 일이라 HELD처럼 판을 멈추거나 다시 시도로 두지 않는다(#635·#623 교차)
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID first = enqueue();
+    UUID second = enqueue();
+
+    scopedWorker(phone -> true).runOnce();
+
+    assertThat(outboxStatus(first)).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(second)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM notice WHERE id IN (?, ?) AND failed_at IS NULL"
+                    + " AND status = 'CANCELLED'",
+                Long.class,
+                first,
+                second))
+        .isEqualTo(2);
+  }
+
+  @Test
+  void 운영_문자_범위_밖이면_업체를_부르지_않고_보내기_전_취소로_끝내며_범위를_넓혀도_나가지_않는다() {
+    UUID noticeId = enqueue();
+    List<String> asked = new java.util.ArrayList<>();
+
+    scopedWorker(
+            phone -> {
+              asked.add(phone);
+              return false;
+            })
+        .runOnce();
+
+    assertThat(asked).hasSize(1);
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, cancelled_at IS NOT NULL AS cancelled, failed_at IS NULL AS not_failed,"
+                    + " channel FROM notice WHERE id = ?",
+                noticeId))
+        .containsEntry("status", "CANCELLED")
+        .containsEntry("cancelled", true)
+        .containsEntry("not_failed", true)
+        .containsEntry("channel", "SMS");
+
+    // 범위를 넓힌(모두) 뒤에도 취소한 줄은 다시 꺼내지 않는다
+    scopedWorker(phone -> true).runOnce();
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+  }
+
+  @Test
+  void 운영_문자_범위_판정이_실패하면_보내지_않고_다시_시도한다() {
+    UUID noticeId = enqueue();
+
+    scopedWorker(
+            phone -> {
+              throw new IllegalStateException("키 없음");
+            })
+        .runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
   }
 
   @Test
@@ -705,6 +800,27 @@ class OutboxWorkerTest {
     assertThat(notice(original).get("status")).isEqualTo("REQUESTED");
     assertThat(notice(other).get("status")).isEqualTo("REQUESTED");
     assertThat(gateway.sentBatchIds()).isEmpty();
+  }
+
+  /** 운영 문자 범위(#588)만 다른 작업자. */
+  private OutboxWorker scopedWorker(SmsRecipientScope scope) {
+    return new OutboxWorker(
+        outboxRepository,
+        noticeRepository,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        50,
+        List.of(Duration.ofMinutes(1)),
+        Duration.ofDays(3),
+        deliveryPollSchedule,
+        sendGate,
+        "fake",
+        scope);
   }
 
   private OutboxWorker workerWith(RecipientDirectory directory, SmsGateway sender, String smsMode) {

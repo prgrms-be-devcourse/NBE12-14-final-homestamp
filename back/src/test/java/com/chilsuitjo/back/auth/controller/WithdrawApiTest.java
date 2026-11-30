@@ -359,7 +359,9 @@ class WithdrawApiTest {
     withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
 
     assertThat(notificationsOf(me)).isZero();
-    assertThat(notificationsOf(landlord)).isOne();
+    // 상대가 받은 알림은 남고, 상대 탈퇴 알림(KEEP-4b, #601)이 하나 더해진다
+    assertThat(topicsOf(landlord))
+        .containsExactlyInAnyOrder("REPAIR_PHOTO_ADDED", "COUNTERPART_WITHDRAWN");
   }
 
   // ---- 번호 HMAC(#466) ----
@@ -517,6 +519,11 @@ class WithdrawApiTest {
         "SELECT count(*) FROM state.in_app_notification WHERE member_id = ?",
         Integer.class,
         memberId);
+  }
+
+  private List<String> topicsOf(UUID memberId) {
+    return jdbc.queryForList(
+        "SELECT topic FROM state.in_app_notification WHERE member_id = ?", String.class, memberId);
   }
 
   private void acknowledge(UUID memberId) {

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,6 +16,7 @@ import com.chilsuitjo.back.link.rule.LinkToken;
 import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.service.CounterpartWithdrawalNotices;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.room.service.RoomWithdrawalService;
@@ -75,6 +77,7 @@ class WithdrawCloseOutTest {
   @Autowired private InviteLinks inviteLinks;
   @Autowired private TransactionTemplate transaction;
   @MockitoSpyBean private RoomWithdrawalService rooms;
+  @MockitoSpyBean private CounterpartWithdrawalNotices withdrawalNotices;
 
   private final List<UUID> createdRooms = new ArrayList<>();
   private final List<UUID> createdMembers = new ArrayList<>();
@@ -142,6 +145,58 @@ class WithdrawCloseOutTest {
     assertThat(linkRow(othersLink)).isEqualTo("null null");
     assertThat(sms(myPending)).isEqualTo("CANCELLED CANCELLED");
     assertThat(sms(othersPending)).isEqualTo("REQUESTED PENDING");
+  }
+
+  @Test
+  void 호실마다_연결된_남은_회원에게만_상대_탈퇴_알림을_하나_남긴다() {
+    // 내가 집주인인 다른 호실: 남은 세입자도 받는다(탈퇴자의 자리는 호실마다 다름)
+    UUID second = room();
+    UUID secondTenant = member();
+    seat(second, "LANDLORD", me, "CONNECTED");
+    seat(second, "TENANT", secondTenant, "CONNECTED");
+    // 상대가 연결된 적 없는 호실(KEEP-4a): 받을 회원이 없다
+    UUID solo = room();
+    seat(solo, "TENANT", me, "CONNECTED");
+    seat(solo, "LANDLORD", null, "INVITED");
+
+    withdrawals.withdraw(me, new WithdrawRequest(PASSWORD));
+
+    assertThat(withdrawnNotices(other)).containsExactly(room);
+    assertThat(withdrawnNotices(secondTenant)).containsExactly(second);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.in_app_notification"
+                    + " WHERE topic = 'COUNTERPART_WITHDRAWN' AND room_record_id = ?",
+                Integer.class,
+                solo))
+        .isZero();
+  }
+
+  @Test
+  void 상대_탈퇴_알림_저장이_실패하면_요청_닫기_링크_무효_문자_취소_자리_회원까지_모두_되돌아간다() {
+    UUID waiting = request(room, "CORRECTION_CONFIRM", "LANDLORD", "WAITING");
+    UUID myLink = link(room, otherSeat, me, "INVITE");
+    UUID pending = enqueue(room, otherSeat, myLink);
+    // 알림 쪽이 실패를 숨기지 않고 던진다(#601 "저장이 실패하면 탈퇴도 되돌아간다")
+    doThrow(new IllegalStateException("알림 저장 실패"))
+        .when(AopTestUtils.<CounterpartWithdrawalNotices>getTargetObject(withdrawalNotices))
+        .counterpartWithdrew(any(), any());
+
+    assertThatThrownBy(() -> withdrawals.withdraw(me, new WithdrawRequest(PASSWORD)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("알림 저장 실패");
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status || ' ' || (email IS NOT NULL) FROM state.member WHERE id = ?",
+                String.class,
+                me))
+        .isEqualTo("ACTIVE true");
+    assertThat(seatStatus(mySeat)).isEqualTo("CONNECTED");
+    assertThat(requestRow(waiting)).isEqualTo("WAITING null null");
+    assertThat(linkRow(myLink)).isEqualTo("null null");
+    assertThat(sms(pending)).isEqualTo("REQUESTED PENDING");
+    assertThat(withdrawnNotices(other)).isEmpty();
   }
 
   @Test
@@ -492,6 +547,14 @@ class WithdrawCloseOutTest {
                 + " "
                 + (rs.getTimestamp(2) == null ? null : rs.getTimestamp(2).toInstant()),
         id);
+  }
+
+  private List<UUID> withdrawnNotices(UUID memberId) {
+    return jdbc.queryForList(
+        "SELECT room_record_id FROM state.in_app_notification"
+            + " WHERE member_id = ? AND topic = 'COUNTERPART_WITHDRAWN'",
+        UUID.class,
+        memberId);
   }
 
   private String sms(UUID noticeId) {
