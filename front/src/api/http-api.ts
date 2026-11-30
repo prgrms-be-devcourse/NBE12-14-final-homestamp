@@ -7,11 +7,11 @@ import { httpAvailableActions } from "./http-available-actions"
 import { createHttpDownloads } from "./downloads"
 import { createHttpPhotoUploads } from "./photo-uploads"
 import type { HttpRequest } from "./http-client"
+import { createHttpAnswers } from "./http-answers"
 import { listAllRooms, roomFromSummary } from "./http-rooms"
-import type { Notice } from "@/data/demo"
+import { toNotices } from "./http-notifications"
 
 // 백엔드 연결용 구현. 응답 본문 형식이 아직 정의되지 않은 곳은 연결 때 아래 변환 함수에서 화면 모델로 맞춥니다.
-const toNotices = (body: unknown) => body as Notice[]
 const toRegions = (body: unknown) => body as Region[]
 const toRegionOptions = (body: unknown) => body as RegionOption[]
 export function createHttpApi(request: HttpRequest): HomeStampApi {
@@ -25,6 +25,7 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
     actions: httpAvailableActions,
     downloads: createHttpDownloads(request),
     photoUploads,
+    answers: createHttpAnswers(request),
     async listRooms(s) {
       return (await listAllRooms(request)).map((b) =>
         roomFromSummary(b, s.accountId),
@@ -47,11 +48,16 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
       })
     },
     // 명세에 '모두 읽음' API가 없어 한 건씩 읽음 처리합니다.
+    // 응답 필요 알림은 빼요: 그 알림의 읽음은 "회원이 알림을 열었다"(기다림 시작, 03 1-1)라 열어 볼 때만 보내요(#507)
     async readAllNotifications(s) {
       const list = await this.listNotifications(s)
-      await Promise.all(
-        list.filter((n) => !n.read).map((n) => this.readNotification(s, n.id)),
+      const results = await Promise.allSettled(
+        list
+          .filter((n) => !n.read && n.kind !== "RESPONSE")
+          .map((n) => this.readNotification(s, n.id)),
       )
+      const failed = results.find((r) => r.status === "rejected")
+      if (failed) throw failed.reason
     },
   }
 }

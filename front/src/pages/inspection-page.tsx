@@ -38,6 +38,7 @@ import type {
   Room,
   Settlement,
 } from "@/data/demo"
+import { other } from "@/data/demo"
 import {
   confirmItem,
   respondItem,
@@ -51,7 +52,9 @@ import {
   finishSoloInspection,
   inspectionStatus,
   kindLabel,
-  lockedWithNoDefects,
+  lockedAloneAwaiting,
+  lockedText,
+  lockInspectionAlone,
   sessionOf,
   startInspection,
 } from "@/lib/inspection-rules"
@@ -208,7 +211,9 @@ export function InspectionPage({
                 : "작성 중"
               : i.solo
                 ? "혼자 남긴 기록(상대 확인 없음)"
-                : ackText(i.ack)}
+                : lockedAloneAwaiting(session, i)
+                  ? `${sideName(other(i.author))} 확인 없음`
+                  : ackText(i.ack)}
           </StatusTag>
         </div>
         <small className="rec-meta">
@@ -345,11 +350,7 @@ export function InspectionPage({
                     : `${kindLabel(sessKind)} 점검 · ${session!.author} 기준 기록 · ${moveIn}`}
                 </StatusTag>
                 {inspectionLocked && (
-                  <StatusTag>
-                    {lockedWithNoDefects(session)
-                      ? "점검 완료 · 잠김 · 하자 기록 없음"
-                      : "점검 완료 · 잠김"}
-                  </StatusTag>
+                  <StatusTag>{lockedText(session)}</StatusTag>
                 )}
                 {room.since && (
                   <span className="text-[13px] text-sub">
@@ -485,11 +486,7 @@ export function InspectionPage({
         action={
           inspectionLocked ? (
             <div className="actions">
-              <Status>
-                {lockedWithNoDefects(session)
-                  ? "점검 완료 · 잠김 · 하자 기록 없음"
-                  : "점검 완료 · 잠김"}
-              </Status>
+              <Status>{lockedText(session)}</Status>
               {has("items") && (
                 <Button variant="outline" onClick={() => setMissingOpen(true)}>
                   <Plus />
@@ -545,6 +542,33 @@ export function InspectionPage({
               >
                 혼자 마치기
               </Button>
+            )}
+            {/* 상대 사정으로 혼자 진행할 수 있을 때만 서버가 줘요(06 4-7 lock-alone). 버튼과 안내 한 줄(08 8장 "혼자 진행 가능") */}
+            {has("lock-alone") && (
+              <>
+                <small className="muted">
+                  {/* 상대 없음의 이유 줄은 호실 맨 위에 한 번만 있어요(08 8장 "상대가 아직 없음") */}
+                  기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로
+                  남아요.
+                </small>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    commit(
+                      post(
+                        endpoints.inspectionAction(
+                          inspectionIdIn(room, sessKind),
+                          "lock-alone",
+                        ),
+                      ),
+                      `${kindLabel(sessKind)} 점검 혼자 잠그기 · 단독 기록`,
+                      (d) => lockInspectionAlone(d, roomId, role),
+                    )
+                  }
+                >
+                  혼자 잠그기
+                </Button>
+              </>
             )}
             {session?.soloLocked && (
               <small className="muted">
@@ -827,8 +851,39 @@ export function InspectionPage({
           혼자 남겼어요.
         </Notice>
       )}
-      {page === "checkout" && (
+      {/* HTTP: 정산은 서버에서 받은 것만 보여요(06 4-8, #442). 아직 열지 않았으면(404) [정산 열기] */}
+      {page === "checkout" && mode === "http" && !room.settlement && (
+        <Panel title="정산" className="my-[22px]">
+          {room.settlement === null ? (
+            <>
+              <p className="muted">아직 정산을 열지 않았어요.</p>
+              {!readOnly && (
+                <div className="actions mt-4">
+                  <Button
+                    onClick={() =>
+                      commit(
+                        post(endpoints.openSettlement(roomId)),
+                        "정산 열기",
+                        () => {},
+                      )
+                    }
+                  >
+                    정산 열기
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            // 받는 중이거나 받기가 실패했어요(실패는 호실 받기 때 다시 받아요)
+            <p className="muted">
+              정산을 불러오는 중이에요. 오래 걸리면 잠시 뒤 다시 들어와 주세요.
+            </p>
+          )}
+        </Panel>
+      )}
+      {page === "checkout" && (mode !== "http" || room.settlement) && (
         <RoomFinancials
+          server={room.settlement ?? undefined}
           room={room}
           role={role}
           items={settlements}

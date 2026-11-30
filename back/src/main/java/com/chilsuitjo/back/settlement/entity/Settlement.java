@@ -65,4 +65,20 @@ public class Settlement {
     this.depositStatus = DepositStatus.NOT_ENTERED;
     this.snapshotNo = 1;
   }
+
+  /**
+   * 보증금 안건의 head를 옮긴다(돈 안건 장치가 정한 값, {@code DepositAgendaHeadStore}). 규칙은 검사하지 않는다(규칙은 {@code
+   * ProposalTransitions}에만).
+   */
+  public void moveDepositHead(
+      DepositStatus status, UUID currentDepositProposalId, UUID agreedDepositProposalId) {
+    this.depositStatus = Objects.requireNonNull(status, "보증금 상태가 있어야 해요");
+    this.currentDepositProposalId = currentDepositProposalId;
+    this.agreedDepositProposalId = agreedDepositProposalId;
+  }
+
+  /** 정산이 바뀌었다(항목·송금·보증금, 누가 했든). 그 행동의 트랜잭션에서 정산 모습 번호를 올린다(05 2-7, 불변식 19). */
+  public void changed() {
+    this.snapshotNo++;
+  }
 }

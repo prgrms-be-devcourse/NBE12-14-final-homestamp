@@ -36,6 +36,9 @@ export const endpoints = {
   room: (rid: string) => `/api/rooms/${id(rid)}`,
   // 부위 목록·부위 더하기(ROOM-3)
   roomParts: (rid: string) => `/api/rooms/${id(rid)}/parts`,
+  // 부위 숨기기·다시 보이기·설비·가전 켜고 끔(ROOM-3a·3b·3d)
+  roomPart: (rid: string, pid: string, verb: "hide" | "show" | "toggle") =>
+    `/api/rooms/${id(rid)}/parts/${id(pid)}/${verb}`,
   timeline: (rid: string) => `/api/rooms/${id(rid)}/timeline`,
   // 내려받기 목록(기록.json 내용 + 사진 묶음, DL-1)
   roomDownload: (rid: string) => `/api/rooms/${id(rid)}/download`,
@@ -109,11 +112,16 @@ export const endpoints = {
   inspectionAction: (
     iid: string,
     action:
-      "items" | "part-photos" | "request-confirm" | "confirm-all" | "finish",
+      | "items"
+      | "part-photos"
+      | "request-confirm"
+      | "confirm-all"
+      | "lock-alone"
+      | "finish",
   ) => `/api/inspections/${id(iid)}/${action}`,
   inspectionItemAction: (itemId: string, action: "respond" | "supplement") =>
     `/api/inspection-items/${id(itemId)}/${action}`,
-  // 4-8 정산
+  // 4-8 정산. 같은 주소의 GET은 호실의 정산(아직 열지 않았으면 404, #442)
   openSettlement: (rid: string) => `/api/rooms/${id(rid)}/settlement`,
   settlement: (sid: string) => `/api/settlements/${id(sid)}`,
   settlementAction: (

@@ -83,7 +83,9 @@ class RoomBoundarySchemaTest extends SchemaTestSupport {
   void notificationCannotBypassRoomBoundaryWithNullRoom() {
     UUID room = room();
     UUID request = request(room, "END_REQUEST", null, "WAITING", "TENANT");
-    // CHECK가 먼저 거절하도록 회원 FK도 실제 값으로 채운다.
+    // CHECK가 먼저 거절하도록 회원 FK도 실제 값으로 채운다. 응답 필요 알림은 통지를 가리켜야 해(V18 ck_in_app_notice_kind) 그 칸도
+    // 채운다(FK는
+    // CHECK 뒤라 없는 통지여도 호실 CHECK가 먼저 거절한다).
     UUID member = UUID.randomUUID();
     jdbc.update(
         "INSERT INTO member (id, status, created_at, version) VALUES (?, 'ACTIVE', CURRENT_TIMESTAMP, 0)",
@@ -95,12 +97,13 @@ class RoomBoundarySchemaTest extends SchemaTestSupport {
                 jdbc.update(
                     """
                     INSERT INTO in_app_notification (id, member_id, kind, response_request_id,
-                      created_at, expires_at, version)
-                    VALUES (?, ?, 'RESPONSE', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '30 days', 0)
+                      notice_id, created_at, expires_at, version)
+                    VALUES (?, ?, 'RESPONSE', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '30 days', 0)
                     """,
                     UUID.randomUUID(),
                     member,
-                    request));
+                    request,
+                    UUID.randomUUID()));
     assertTrue(error.getMessage().contains("ck_in_app_request_room"));
   }
 

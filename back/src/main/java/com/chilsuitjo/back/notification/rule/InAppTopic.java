@@ -1,0 +1,49 @@
+package com.chilsuitjo.back.notification.rule;
+
+/**
+ * 알려 줌·서비스 안내의 주제(V14 {@code ck_in_app_topic}, #116). 주제가 종류와 범위(계정·호실)를 정한다. 이름은 받는 사람이 겪은 사건을
+ * 과거형으로 쓰고, 문구는 08이 정한다. 주제를 더하면 새 V 파일로 CHECK도 다시 만든다.
+ */
+public enum InAppTopic {
+  /**
+   * 번호 인증 해제(03 L, 불변식 8): 다른 계정이 같은 번호를 인증해 이 계정의 번호 인증이 풀렸다. 계정 알림이라 호실·대상·요청 ID가 없고 묶지 않는다. 가입과
+   * 같은 트랜잭션에 저장하고 실패하면 가입도 실패한다(#106).
+   */
+  PHONE_VERIFICATION_RELEASED(InAppKind.SERVICE, false),
+
+  /**
+   * 상대가 수리 건에 사진을 더했다(06 REP-7g, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그 수리 건이다. 사진 추가와 같은
+   * 트랜잭션에 저장한다(#381).
+   */
+  REPAIR_PHOTO_ADDED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 자기가 올린 사진에 "잘못 올린 사진" 표시를 붙였다(03 1-3 PHO-9, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그
+   * 사진이다. 표시를 떼면 보내지 않는다. 표시 행동과 같은 트랜잭션에 저장한다(#485).
+   */
+  PHOTO_MARKED_WRONG(InAppKind.INFO, true),
+
+  /**
+   * 같이 확인된 지불의 합이 바뀌어 수리비 부담 안건이 움직였다(03 E "(자동) 지불 합계 변경", 06 MONEY-3b·3e): 합의가 풀렸거나 합이 맞지 않는 기다리던
+   * 안이 "금액이 바뀌어 닫힘"으로 닫혔다. 누구의 차례도 아니라 응답 요청·문자 없이 알려 줌만 두 사람에게 간다(#484 D 리뷰). 호실 알림이고 대상은 그 수리
+   * 건이다. {@code PaymentAmountConfirmed}를 낸 행동(지불 확인)과 같은 트랜잭션에 저장하고, 저장이 실패하면 그 행동도 함께 되돌아간다(#224).
+   */
+  REPAIR_TOTAL_CHANGED(InAppKind.INFO, true);
+
+  private final InAppKind kind;
+  private final boolean roomScoped;
+
+  InAppTopic(InAppKind kind, boolean roomScoped) {
+    this.kind = kind;
+    this.roomScoped = roomScoped;
+  }
+
+  public InAppKind kind() {
+    return kind;
+  }
+
+  /** 호실 알림이면 true(호실 필수), 계정 알림이면 false(호실·대상 없음). */
+  public boolean roomScoped() {
+    return roomScoped;
+  }
+}

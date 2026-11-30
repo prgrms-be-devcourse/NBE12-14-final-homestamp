@@ -1,0 +1,300 @@
+import { fireEvent, render, screen } from "@testing-library/react"
+import { describe, expect, test, vi } from "vitest"
+import { isConnected } from "../src/api/connected"
+import { endpoints } from "../src/api/endpoints"
+import { ApiError } from "../src/api/errors"
+import type { HttpRequest } from "../src/api/http-client"
+import { createHttpRecords } from "../src/api/http-records"
+import {
+  repairFromDetail,
+  type RepairCaseDetailBody,
+  type ServerPhotoCard,
+} from "../src/api/http-repair-view"
+import {
+  photoIdIn,
+  photoIdOf,
+  post,
+  type RecordChange,
+  type RecordRequest,
+} from "../src/api/records"
+import type { Repair } from "../src/data/demo"
+import { PhotoVisibility } from "../src/features/repair/repair-records"
+
+// 수리 건 사진의 링크 숨김·잘못 올림 표시를 서버에 연결(06 4-5 PHO-3·9, #543)
+const card = (patch: Partial<ServerPhotoCard>): ServerPhotoCard => ({
+  id: "p1",
+  stage: "BEFORE",
+  uploadedBy: "TENANT",
+  sortOrder: 0,
+  createdAt: "2026-11-25T16:30:00Z",
+  hiddenOnLink: false,
+  markedWrongAt: null,
+  erased: null,
+  availableActions: [],
+  ...patch,
+})
+const body = (photos: ServerPhotoCard[]): RepairCaseDetailBody => ({
+  id: "c1",
+  roomRecordId: "r1",
+  mySide: "TENANT",
+  registeredBy: "TENANT",
+  status: "NOT_STARTED",
+  closeRequestedBy: null,
+  closedBy: null,
+  closeObjection: null,
+  solo: false,
+  createdAt: "2026-11-25T16:30:00Z",
+  asOf: null,
+  content: {
+    no: 1,
+    roomPartId: "part-1",
+    partName: "세면대",
+    title: "수전에서 물이 새요",
+    description: null,
+  },
+  defect: { ack: "PENDING", nextRerequestAt: null },
+  money: { status: "UNDECIDED" },
+  photos,
+  causeNotes: [],
+  progressNotes: [],
+  availableActions: [],
+})
+
+describe("사진 카드의 서버 값을 화면 모델로 옮겨요", () => {
+  test("수리 전 사진마다 화면 키(b:순번)로 서버 ID·내 사진인지·행동을 두고, 숨김·잘못 올림은 서버 값 그대로", () => {
+    const { repair } = repairFromDetail(
+      body([
+        card({
+          id: "p-wrong",
+          sortOrder: 2,
+          stage: "EVIDENCE",
+          markedWrongAt: "2026-11-26T00:00:00Z",
+          availableActions: ["hide-on-link", "unmark-wrong"],
+        }),
+        card({
+          id: "p-hidden",
+          sortOrder: 0,
+          hiddenOnLink: true,
+          availableActions: ["show-on-link", "mark-wrong", "erase"],
+        }),
+        card({
+          id: "p-erased",
+          sortOrder: 1,
+          erased: {
+            side: "TENANT",
+            at: "2026-11-26T00:00:00Z",
+            reason: "PRIVACY",
+          },
+        }),
+      ]),
+    )
+    expect(repair.serverPhotos).toEqual({
+      // 화면이 모르는 행동(erase, 아직 연결 전)은 빼요
+      "b:0": {
+        id: "p-hidden",
+        mine: true,
+        availableActions: ["show-on-link", "mark-wrong"],
+      },
+      // 지운 사진(b:1)은 행동이 없어 두지 않아요
+      "b:2": {
+        id: "p-wrong",
+        mine: true,
+        availableActions: ["hide-on-link", "unmark-wrong"],
+      },
+    })
+    expect(repair.hiddenPhotos).toEqual(["b:0"])
+    expect(repair.wrongPhotos).toEqual([2])
+  })
+
+  test("상대가 올린 사진은 내 사진이 아니에요. 숨김·표시가 없으면 칸을 두지 않아요", () => {
+    const { repair } = repairFromDetail(
+      body([card({ id: "p-other", uploadedBy: "LANDLORD" })]),
+    )
+    expect(repair.serverPhotos).toEqual({
+      "b:0": { id: "p-other", mine: false, availableActions: [] },
+    })
+    expect(repair.hiddenPhotos).toBeUndefined()
+    expect(repair.wrongPhotos).toBeUndefined()
+  })
+
+  test("사진 주소에는 서버 사진 ID를 쓰고, 서버 값이 없는 목업은 자리표를 써요", () => {
+    const { repair } = repairFromDetail(body([card({ id: "p-1" })]))
+    expect(photoIdIn(repair, "b:0")).toBe("p-1")
+    const mock = { id: "c1", photos: ["a.jpg"] } as Repair
+    expect(photoIdIn(mock, "b:0")).toBe(photoIdOf("c1", "b:0"))
+  })
+
+  test("사진 행동 네 가지는 서버로 보내고, 지우기는 아직", () => {
+    for (const a of [
+      "hide-on-link",
+      "show-on-link",
+      "mark-wrong",
+      "unmark-wrong",
+    ])
+      expect(isConnected("POST", `/api/photos/p1/${a}`)).toBe(true)
+    expect(isConnected("POST", "/api/photos/p1/erase")).toBe(false)
+  })
+})
+
+describe("내 사진 관리 버튼은 서버가 준 행동으로만 그려요", () => {
+  const show = (photos: ServerPhotoCard[]) => {
+    const onAction = vi.fn<(request: RecordRequest) => void>()
+    const { repair } = repairFromDetail(body(photos), new Map())
+    render(<PhotoVisibility r={repair} role="임차인" onAction={onAction} />)
+    fireEvent.click(screen.getByText("내 사진 관리"))
+    return onAction
+  }
+
+  test("숨길 수 있으면 [링크에서 숨김]을 보이고, 누르면 서버 사진 ID로 보내요", () => {
+    const onAction = show([
+      card({ id: "p-1", availableActions: ["hide-on-link", "mark-wrong"] }),
+    ])
+    fireEvent.click(screen.getByRole("button", { name: "링크에서 숨김" }))
+    expect(onAction.mock.calls[0][0]).toEqual(
+      post(endpoints.photoAction("p-1", "hide-on-link")),
+    )
+  })
+
+  test("숨긴 사진은 [다시 공개]로 보여요", () => {
+    show([
+      card({
+        id: "p-1",
+        hiddenOnLink: true,
+        availableActions: ["show-on-link"],
+      }),
+    ])
+    expect(screen.getByRole("button", { name: "다시 공개" })).toBeTruthy()
+    expect(screen.getByText("링크에서 숨김")).toBeTruthy()
+  })
+
+  test("서버가 행동을 주지 않으면 버튼을 그리지 않아요(잘못 올림 표시도 못 골라요)", () => {
+    show([card({ id: "p-1", availableActions: [] })])
+    expect(screen.queryByRole("button", { name: "링크에서 숨김" })).toBeNull()
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "잘못 올린 사진 표시",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true)
+  })
+
+  test("상대가 올린 사진은 내 사진 관리에 없어요", () => {
+    show([
+      card({
+        id: "p-1",
+        uploadedBy: "LANDLORD",
+        availableActions: ["hide-on-link"],
+      }),
+    ])
+    expect(screen.getByText("내가 올린 사진이 없어요.")).toBeTruthy()
+  })
+})
+
+describe("사진 행동 보내기(http-records)", () => {
+  const ROOM = "r1"
+  const roomDetail = {
+    id: ROOM,
+    alias: "302호",
+    region: {
+      code: "1144012400",
+      sido: "서울특별시",
+      sigungu: "마포구",
+      dong: "연남동",
+    },
+    moveInDate: "2026-03-01",
+    status: "LIVING",
+    mySide: "TENANT",
+    createdBySide: "TENANT",
+    myStatus: "CONNECTED",
+    counterpartStatus: "CONNECTED",
+    joinedAway: false,
+    asOf: null,
+    createdAt: "2026-11-01T00:00:00Z",
+    availableActions: [],
+  }
+  const s = { accountId: "dev-tenant" }
+  function fakeServer(fail?: ApiError) {
+    const calls: { method: string; path: string }[] = []
+    const request = (async (method: string, path: string) => {
+      calls.push({ method, path })
+      if (method === "POST") {
+        if (fail) throw fail
+        return undefined
+      }
+      if (path.startsWith(`${endpoints.rooms}?`))
+        return {
+          items: [{ ...roomDetail, nextStep: "NONE" }],
+          nextCursor: null,
+        }
+      if (path === endpoints.room(ROOM)) return roomDetail
+      if (path.startsWith(endpoints.repairCases(ROOM)))
+        return { asOf: null, mySide: "TENANT", items: [], nextCursor: null }
+      if (path === endpoints.timeline(ROOM))
+        return { mySide: "TENANT", asOf: null, items: [] }
+      if (path === endpoints.notifications) return []
+      if (path === endpoints.invitations) return []
+      throw new Error(`모르는 주소: ${path}`)
+    }) as HttpRequest
+    return { calls, request }
+  }
+  const change = (request: RecordChange["request"]): RecordChange => ({
+    request,
+    role: "임차인",
+    text: "사진 · 시험",
+    update: () => {},
+    options: { roomId: ROOM },
+  })
+  const roomGets = (calls: { method: string; path: string }[]) =>
+    calls.filter((c) => c.method === "GET" && c.path === endpoints.room(ROOM))
+      .length
+
+  test("서버 사진 ID를 받기 전 자리표 주소로는 보내지 않아요", async () => {
+    const { calls, request } = fakeServer()
+    const records = createHttpRecords(request)
+    await records.load(s)
+    await expect(
+      records.send(
+        s,
+        change(
+          post(endpoints.photoAction(photoIdOf("c1", "b:0"), "hide-on-link")),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "PHOTO_NOT_LOADED" })
+    expect(calls.some((c) => c.method === "POST")).toBe(false)
+  })
+
+  test("서버 사진 ID면 보내고 호실을 다시 받아요", async () => {
+    const { calls, request } = fakeServer()
+    const records = createHttpRecords(request)
+    await records.load(s)
+    const before = roomGets(calls)
+    await records.send(
+      s,
+      change(post(endpoints.photoAction("p-1", "mark-wrong"))),
+    )
+    expect(calls.filter((c) => c.method === "POST")).toEqual([
+      { method: "POST", path: "/api/photos/p-1/mark-wrong" },
+    ])
+    expect(roomGets(calls)).toBe(before + 1)
+  })
+
+  test("그사이 지운 사진이라 거절되면(ALREADY_ERASED) 호실을 다시 받아 지금 상태로 그려요", async () => {
+    const { calls, request } = fakeServer(
+      new ApiError({ status: 409, code: "ALREADY_ERASED" }),
+    )
+    const records = createHttpRecords(request)
+    await records.load(s)
+    const before = roomGets(calls)
+    await expect(
+      records.send(
+        s,
+        change([
+          post(endpoints.photoAction("p-1", "mark-wrong")),
+          post(endpoints.photoAction("p-2", "mark-wrong")),
+        ]),
+      ),
+    ).rejects.toMatchObject({ code: "ALREADY_ERASED" })
+    expect(roomGets(calls)).toBe(before + 1)
+  })
+})

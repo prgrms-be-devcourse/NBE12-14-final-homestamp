@@ -1,6 +1,7 @@
 import type { InspectionAction, InspectionItemAction } from "@/api/actions"
 import type { DemoState, Inspection, Role, Room } from "@/data/demo"
 import {
+  canLockAloneMock,
   confirmableItems,
   inspectionStatus,
   sessionOf,
@@ -47,6 +48,11 @@ export function inspectionAvailableActions(
       (Boolean(session?.noDefects) || confirmableItems(items, role).length > 0),
   )
   add("finish-alone", drafting && room.connection === "연결 전")
+  // 확인 요청 중인 내 입주 점검을 상대 사정으로 혼자 잠그기(06 4-7 lock-alone, 퇴거 점검은 INSP-3에서)
+  add(
+    "lock-alone",
+    kind === "in" && status === "확인 요청" && mine && canLockAloneMock(room),
+  )
   return out
 }
 
