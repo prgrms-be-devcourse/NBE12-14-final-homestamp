@@ -72,7 +72,7 @@ public class Notice {
   private Instant failedAt;
 
   /**
-   * 보내기 전에 취소한 시각(Q9, V21). {@link #markCancelled}가 실제로 바꿀 때 한 번만 적는다. 이 칸 전에 취소된 행은 비어 있다(시각을 만들지
+   * 보내기 전에 취소한 시각(Q9, V22). {@link #markCancelled}가 실제로 바꿀 때 한 번만 적는다. 이 칸 전에 취소된 행은 비어 있다(시각을 만들지
    * 않음).
    */
   @Column(name = "cancelled_at")
