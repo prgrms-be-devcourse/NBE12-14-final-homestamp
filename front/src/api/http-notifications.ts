@@ -44,6 +44,8 @@ const TOPIC_TITLE: Record<string, string> = {
   // 내 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘어요(06 NOTI-9b, #540). 하루 한 번, 계정 알림이에요
   SMS_DAILY_LIMIT_REACHED:
     "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요",
+  // 함께 쓰던 상대가 탈퇴했어요(03 6-4, 06 KEEP-4b). 건수·이름은 담지 않아요(#370 Q11, #601 A 답). 남은 기록은 혼자 이어 갈 수 있어요
+  COUNTERPART_WITHDRAWN: "상대가 탈퇴했어요",
 }
 
 export function noticeTitle(b: InAppNotificationBody): string {

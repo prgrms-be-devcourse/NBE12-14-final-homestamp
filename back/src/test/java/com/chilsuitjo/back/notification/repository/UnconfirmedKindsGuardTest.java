@@ -4,12 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import java.util.EnumSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * 미확인을 켤 종류(#370 K-11 1차 + 점검 확인 #460): 거주 종료처럼 도메인 후속이 아직 없는 종류는 켜지 못한다. 점검 확인은 inspection 리스너가 붙어
- * 켤 수 있지만 기본값에는 없다.
+ * 미확인을 켤 종류(#370 K-11 1차 + 점검 확인 #460 + 거주 종료 요청 A-10): 도메인 후속이 아직 없는 종류는 켜지 못한다. 점검 확인·거주 종료 요청은 각
+ * 리스너가 붙어 켤 수 있지만 기본값에는 없다.
  */
 class UnconfirmedKindsGuardTest {
 
@@ -18,17 +19,23 @@ class UnconfirmedKindsGuardTest {
   }
 
   @Test
-  void 하자_확인_종료_확인_점검_확인만_켤_수_있다() {
+  void 하자_확인_종료_확인_점검_확인_거주_종료_요청을_켤_수_있다() {
     assertThat(store(List.of(RequestKind.DEFECT_CONFIRM, RequestKind.CLOSE_CONFIRM)).enabledKinds())
         .containsExactlyInAnyOrder(RequestKind.DEFECT_CONFIRM, RequestKind.CLOSE_CONFIRM);
     assertThat(store(List.of(RequestKind.INSPECTION_CONFIRM)).enabledKinds())
         .containsExactly(RequestKind.INSPECTION_CONFIRM);
+    assertThat(store(List.of(RequestKind.END_REQUEST)).enabledKinds())
+        .containsExactly(RequestKind.END_REQUEST);
     assertThat(store(List.of()).enabledKinds()).isEmpty();
   }
 
   @Test
-  void 거주_종료를_켜면_기동하지_않는다() {
-    assertThatThrownBy(() -> store(List.of(RequestKind.END_REQUEST)))
-        .isInstanceOf(IllegalStateException.class);
+  void 그_밖의_종류를_켜면_기동하지_않는다() {
+    EnumSet<RequestKind> others =
+        EnumSet.complementOf(EnumSet.copyOf(UnconfirmedStateStore.FIRST_KINDS));
+    assertThat(others).isNotEmpty();
+    for (RequestKind kind : others) {
+      assertThatThrownBy(() -> store(List.of(kind))).isInstanceOf(IllegalStateException.class);
+    }
   }
 }

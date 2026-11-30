@@ -1,14 +1,21 @@
 package com.chilsuitjo.back.room.repository;
 
 import com.chilsuitjo.back.action.dto.ActionCommand;
+import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.SavedState;
+import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.service.ActionFollowUps;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.dto.RequestUnconfirmed;
 import com.chilsuitjo.back.notification.dto.SoloCheck;
 import com.chilsuitjo.back.notification.dto.SoloQuery;
 import com.chilsuitjo.back.notification.rule.CloseAllScope;
@@ -21,8 +28,10 @@ import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.RoomState;
+import com.chilsuitjo.back.room.rule.RoomTransitions;
 import java.time.Duration;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,7 +44,8 @@ import org.springframework.stereotype.Component;
  * <p>{@code load}는 pipeline이 호실을 잠근 뒤에 불리므로 여기서 읽은 요청·자리 상태는 최신이다(09 3-1 "계약"). 혼자 진행 판단은 room이 하지
  * 않고 {@code WaitService.canGoSoloDirectly}가 한다(03 1-1 "함수 하나").
  *
- * <p><b>거주 종료가 되는 트랜잭션</b>(이사했어요, 거주 종료 요청 확인)에서 같이 하는 일:
+ * <p><b>거주 종료가 되는 트랜잭션</b>(이사했어요, 거주 종료 요청 확인, 거주 종료 요청 미확인 뒤 적용 {@link #applyUnconfirmed})에서 같이 하는
+ * 일:
  *
  * <ol>
  *   <li>호실을 거주 종료로(종료 시각, 정산 자동 마감 기한)
@@ -46,16 +56,17 @@ import org.springframework.stereotype.Component;
  * </ol>
  *
  * <p><b>아직 하지 않는 것</b>(#415): 양쪽 거주 종료 안내 알림과 받는 사람이 요청했던 닫힌 건수(실제 {@code InAppNotifier}와 측별 건수 계약,
- * NOTI-7·#116 A-5), 거주 종료 요청 문자(NOTI-1), 미확인 뒤 적용(기다림 작업자), 퇴거 점검 마침의 거주 종료(INSP-3), 닫힌 요청의 보내지 않은
- * 문자 취소(#100).
+ * NOTI-7·#116 A-5), 거주 종료 요청 문자(NOTI-1), 퇴거 점검 마침의 거주 종료(INSP-3), 닫힌 요청의 보내지 않은 문자 취소(#100). 미확인 뒤
+ * 적용은 만들었지만 미확인 작업자의 켠 종류에 거주 종료 요청이 없어 운영에서는 돌지 않는다(#370 A-10 (4)).
  */
 @Component
 public class RoomEndStateStore implements StateStore<RoomState> {
 
   /**
-   * 혼자 진행으로 바로 거주 종료한 {@code MOVE_OUT}(집주인 측)의 혼자 진행 이유(05 2-3 payload, {@code CLOSE_ALONE}과 같은 키).
+   * 혼자 거주 종료한 {@code MOVE_OUT}의 혼자 진행 이유(05 2-3 payload, {@code CLOSE_ALONE}과 같은 키). 집주인 측이 바로 거주
+   * 종료했거나, 거주 종료 요청이 미확인이 되어 서버가 적용했을 때({@code UNCONFIRMED}) 있다.
    */
-  public static final String SOLO_REASON = "solo_reason";
+  public static final String SOLO_REASON = RoomTransitions.SOLO_REASON;
 
   private static final Set<RequestStatus> OPEN =
       EnumSet.of(RequestStatus.WAITING, RequestStatus.UNCONFIRMED);
@@ -70,6 +81,8 @@ public class RoomEndStateStore implements StateStore<RoomState> {
   private final WaitQuery waitQuery;
   private final InviteLinks inviteLinks;
   private final ActionRequestContext requestContext;
+  private final ActionFollowUps followUps;
+  private final RoomTransitions transitions;
   private final Duration autocloseAfter;
 
   public RoomEndStateStore(
@@ -79,6 +92,8 @@ public class RoomEndStateStore implements StateStore<RoomState> {
       WaitQuery waitQuery,
       InviteLinks inviteLinks,
       ActionRequestContext requestContext,
+      ActionFollowUps followUps,
+      RoomTransitions transitions,
       @Value("${app.settlement.autoclose-after:90d}") Duration autocloseAfter) {
     if (autocloseAfter.isNegative() || autocloseAfter.isZero()) {
       throw new IllegalArgumentException("app.settlement.autoclose-after는 0보다 커야 해요");
@@ -89,6 +104,8 @@ public class RoomEndStateStore implements StateStore<RoomState> {
     this.waitQuery = waitQuery;
     this.inviteLinks = inviteLinks;
     this.requestContext = requestContext;
+    this.followUps = followUps;
+    this.transitions = transitions;
     this.autocloseAfter = autocloseAfter;
   }
 
@@ -124,6 +141,10 @@ public class RoomEndStateStore implements StateStore<RoomState> {
     RequestTarget roomTarget = RequestTarget.roomRecord(roomRecordId);
     return switch (command.type()) {
       case MOVE_OUT -> {
+        if (command.actor().isSystem()) {
+          // 서버 거주 종료는 미확인 뒤 적용의 딸린 행동으로만 남는다(applyUnconfirmed). 단계로 오면 부르는 쪽 버그다
+          throw new IllegalStateException("서버 MOVE_OUT은 단계로 남기지 않아요: " + roomRecordId);
+        }
         SavedState saved = SavedState.unchanged();
         if (command.actor().side() == PartySide.LANDLORD) {
           // 잠근 뒤 다시 묻고 그 이유를 행동 기록에 남긴다(canGoSoloDirectly "실행할 때 다시 부른다")
@@ -153,6 +174,75 @@ public class RoomEndStateStore implements StateStore<RoomState> {
       }
       default -> throw new IllegalArgumentException("거주 종료 행동이 아니에요: " + command.type());
     };
+  }
+
+  /**
+   * 집주인 측 거주 종료 요청이 미확인이 되어 거주 종료를 적용한다(03 A "응답이 없으면 미확인 뒤 적용", 06 ROOM-9d, #370 A-10). 미확인 작업자의
+   * {@code MARK_UNCONFIRMED} 단계 {@code save} 안에서 동기로 도는 room 리스너만 부른다. 호실은 그 단계가 이미 잠갔다.
+   *
+   * <p>잠근 뒤 확인(#370 A-10 답의 "리스너가 확인하는 것"). 하나라도 다르면 기록이 어긋난 것이라 {@link IllegalStateException}이고
+   * 미확인 전환·행동·알림까지 모두 되돌아간다(다음 작업자 실행에서 다시 시도):
+   *
+   * <ul>
+   *   <li>이벤트가 이 호실을 가리키는 거주 종료 요청이고 집주인 측이 요청했다
+   *   <li>이 호실의 가장 최근 거주 종료 요청이 집주인 측이고 지금 미확인이다. 열린 요청이 있으면 새 요청을 열 수 없고({@code canRequestEnd}) 같은
+   *       트랜잭션의 동기 이벤트라, 가장 최근 요청이 곧 이벤트의 요청이다(#370 7239572950)
+   *   <li>규칙({@link RoomTransitions}의 서버 {@code MOVE_OUT}): 거주 중이고 열린 거주 종료 요청이 있다
+   * </ul>
+   *
+   * <p>그 뒤 다른 거주 종료와 같은 일(클래스 설명의 1~4)을 하고, 딸린 서버 행동 {@code MOVE_OUT}(payload {@code solo_reason =
+   * UNCONFIRMED}·{@code responseRequestId})을 남긴다. 거주 종료 시각은 작업자 처리 시각({@code at()})이고 저장된 미확인 기한과는
+   * 다르다. 요청은 {@code ROOM_ENDED}로 닫힌다(A-10 (3): "확인 없이 적용"은 요청 상태가 아니라 이 payload로 읽는다).
+   */
+  public void applyUnconfirmed(RequestUnconfirmed event) {
+    UUID roomRecordId = event.roomRecordId();
+    RequestTarget roomTarget = RequestTarget.roomRecord(roomRecordId);
+    if (event.kind() != RequestKind.END_REQUEST
+        || !roomTarget.equals(event.target())
+        || event.requestedBySide() != PartySide.LANDLORD) {
+      throw new IllegalStateException("이 호실의 집주인 측 거주 종료 요청이 아니에요: " + event.responseRequestId());
+    }
+    boolean latestUnconfirmed =
+        waitQuery
+            .latest(RequestKind.END_REQUEST, roomTarget)
+            .filter(view -> view.requestedBySide() == PartySide.LANDLORD)
+            .filter(view -> view.status() == RequestStatus.UNCONFIRMED)
+            .isPresent();
+    if (!latestUnconfirmed) {
+      throw new IllegalStateException(
+          "가장 최근 거주 종료 요청이 방금 미확인이 된 요청이 아니에요: " + event.responseRequestId());
+    }
+    Map<String, Object> payload =
+        Map.of(
+            SOLO_REASON,
+            RoomTransitions.UNCONFIRMED,
+            RoomTransitions.RESPONSE_REQUEST_ID,
+            event.responseRequestId().toString());
+    RoomState now = read(roomRecordId, null);
+    ActionEntry preview =
+        new ActionEntry(
+            null,
+            roomRecordId,
+            0,
+            ActionType.MOVE_OUT,
+            null,
+            Actor.server().key(),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            payload,
+            requestContext.at());
+    try {
+      transitions.apply(now, preview); // 규칙은 RoomTransitions에만. 다시 계산(Replay)과 같은 전이다
+    } catch (BusinessException e) {
+      throw new IllegalStateException("거주 중이 아니거나 열린 거주 종료 요청이 없어요: " + roomRecordId, e);
+    }
+    end(roomRecordId);
+    followUps.add(
+        Actor.server(), ActionType.MOVE_OUT, ActionTarget.roomRecord(roomRecordId), payload);
   }
 
   /** 거주 종료가 되는 트랜잭션에서 같이 하는 일(클래스 설명의 1~4). 시각은 행동 기록과 같은 {@code at()}이다. */

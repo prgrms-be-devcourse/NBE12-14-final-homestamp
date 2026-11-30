@@ -1,4 +1,10 @@
-import { post, settlementIdOf, type RecordRequest } from "@/api/records"
+import {
+  notInSpec,
+  post,
+  settlementIdOf,
+  type RecordRequest,
+} from "@/api/records"
+import { API_MODE } from "@/config"
 import { endpoints } from "@/api/endpoints"
 import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
@@ -92,13 +98,18 @@ export function RepairCandidates({
                       variant="outline"
                       onClick={() =>
                         onAct(
-                          post(
-                            endpoints.settlementAction(
-                              settlementIdOf(r.roomId),
-                              "items",
-                            ),
-                            { repairCaseId: r.id },
-                          ),
+                          // 서버는 아직 후보 넣기를 받지 않아요(06 4-8 items는 직접 입력만, 후보 계산은 #487)
+                          API_MODE === "http"
+                            ? notInSpec(
+                                "수리 건 후보 넣기(#487 후보 계산 연결 뒤)",
+                              )
+                            : post(
+                                endpoints.settlementAction(
+                                  settlementIdOf(r.roomId),
+                                  "items",
+                                ),
+                                { repairCaseId: r.id },
+                              ),
                           `${r.title} · 수리 건 후보 정산 항목 넣기 제안`,
                           (d) => {
                             d.settlements.push({

@@ -64,8 +64,15 @@ public enum InAppTopic {
   PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false),
 
   /**
+   * 함께 쓰던 상대가 탈퇴했다(03 6-4 "상대가 탈퇴한 뒤 남은 사람", 06 KEEP-4b). 그 호실에 연결된 남은 회원에게 가는 호실 알림이고 대상 기록은 없다.
+   * 닫힌 요청 건수·이름은 담지 않는다(#116, #370 Q11, #601 A 답). 탈퇴 저장과 같은 트랜잭션에 저장한다({@code
+   * CounterpartWithdrawalNotices}, V30).
+   */
+  COUNTERPART_WITHDRAWN(InAppKind.INFO, true),
+
+  /**
    * 초대받은 사람이 연결했다(03 1-4 "연결하는 순간", 06 LINK-1g). 초대한 쪽에 가는 호실 알림이고 대상 기록은 없다. 이름은 담지 않는다(#116). 연결
-   * 저장과 같은 트랜잭션에 저장한다({@code ConnectionFollowUp}, V30).
+   * 저장과 같은 트랜잭션에 저장한다({@code ConnectionFollowUp}, V31).
    */
   COUNTERPART_CONNECTED(InAppKind.INFO, true);
 
