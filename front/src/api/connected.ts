@@ -8,7 +8,7 @@ export const CONNECTED_APIS: readonly {
   method: "GET" | "POST"
   path: RegExp
 }[] = [
-  // 수리 건 상세와 그 버튼(06 4-6, REP-2~5·8, #179). 하자 등록·사진 추가는 부위(A)·업로드 표(C) 연결 뒤에 더해요
+  // 수리 건 상세와 그 버튼(06 4-6, REP-2~5·8, #179)
   { method: "GET", path: /^\/api\/repair-cases\/[^/]+$/ },
   // 호실의 수리 건 목록(06 4-6, #290)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/repair-cases$/ },
@@ -17,6 +17,9 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/repair-cases\/[^/]+\/(respond|supplement|start|request-close|confirm-close|not-yet|close-alone|cause-notes)$/,
   },
   { method: "POST", path: /^\/api\/cause-notes\/[^/]+\/respond$/ },
+  // 하자 등록·사진 추가(06 4-6, REP-1·REP-7g). 사진은 아래 업로드 표로 먼저 올리고 표만 보내요
+  { method: "POST", path: /^\/api\/rooms\/[^/]+\/repair-cases$/ },
+  { method: "POST", path: /^\/api\/repair-cases\/[^/]+\/photos$/ },
   // 진행 상황 묻기·남기기·상황 변화 응답(06 4-6, REP-6, #367)
   {
     method: "POST",
@@ -82,8 +85,22 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/settlements\/[^/]+$/ },
+  // 보증금 금액 적기·정산 항목 직접 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607). 수리 건 후보 넣기는 후보 계산(#487) 뒤에 보내요
+  {
+    method: "POST",
+    path: /^\/api\/settlements\/[^/]+\/(deposit-proposals|items)$/,
+  },
+  {
+    method: "POST",
+    path: /^\/api\/settlement-items\/[^/]+\/(exclude|proposals)$/,
+  },
+  // 돈 안건의 동의·이견·거두기(06 4-6, 보증금·정산 항목·부담 공통). 화면이 서버 안 ID를 아는 정산 쪽만 보내요.
+  // 수리 건 부담의 자리표 안 ID는 http-records가 막아요(#545 뒤 연결)
+  {
+    method: "POST",
+    path: /^\/api\/proposals\/[^/]+\/(agree|dispute|withdraw)$/,
+  },
   // 정산 끝내기 제안·확인·아직 안 끝났어요·혼자 끝내기(06 4-8, SET-5, #442). 버튼은 서버가 availableActions에 줄 때만 보여요.
-  // 보증금·항목은 요청 본문이 서버와 맞춰지면 더해요
   // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기는 주소(POST /api/corrections)는 열렸지만 정산 화면에 아직 버튼이 없어요
   { method: "POST", path: /^\/api\/settlements\/[^/]+\/transfers$/ },
   { method: "POST", path: /^\/api\/settlement-transfers\/[^/]+\/respond$/ },

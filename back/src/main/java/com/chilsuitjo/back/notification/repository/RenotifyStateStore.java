@@ -16,6 +16,7 @@ import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RenotifyPlan;
+import com.chilsuitjo.back.notification.rule.RequestReach;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppResponseNotices;
@@ -132,8 +133,7 @@ public class RenotifyStateStore implements StateStore<RenotifyPlan> {
     PartyFacts answering = parties.counterpart();
     if (answering.partyId() == null
         || !CAN_ANSWER.contains(answering.presence())
-        || parties.counterpartSharingStoppedApplies()
-        || parties.mySharingStoppedApplies()) {
+        || RequestReach.blockedBySharingStop(parties, request.getKind())) {
       throw new RenotifySkipped("답할 자리가 답할 수 없음");
     }
     if (answering.presence() == PartyPresence.CONNECTED && answering.memberId() != null) {
