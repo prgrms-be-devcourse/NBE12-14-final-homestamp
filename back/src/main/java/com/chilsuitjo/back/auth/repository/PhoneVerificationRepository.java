@@ -81,7 +81,8 @@ public interface PhoneVerificationRepository extends JpaRepository<PhoneVerifica
 
   /**
    * 서비스 전체 하루 문자 한도(05 {@code rate_counter}, 키 {@code sms-total}). 인증 문자는 이 한 줄만 센다. 한도 미만일 때만 +1을
-   * 한 문장으로 해서, 번호가 달라 잠금이 겹치지 않아도 한도를 넘지 않는다. 0이면 한도에 닿았다. 발송이 실패해도 되돌리지 않는다.
+   * 한 문장으로 해서, 번호가 달라 잠금이 겹치지 않아도 한도를 넘지 않는다. 0이면 한도에 닿았다. 업체가 실패로 답하거나 결과를 모르면 되돌리지 않고, 요청이 나가지 않은
+   * 것이 확실할 때만 {@link #giveBackSmsTotal}로 되돌린다.
    */
   @Modifying
   @Query(
@@ -94,4 +95,23 @@ public interface PhoneVerificationRepository extends JpaRepository<PhoneVerifica
           """,
       nativeQuery = true)
   int countSmsTotal(@Param("day") LocalDate day, @Param("limit") int limit);
+
+  /**
+   * {@link #countSmsTotal}로 센 하나를 그 날짜 줄에서 되돌린다(0 밑으로는 내리지 않음, decisions 2026-11-29 문자 한도 ②). 요청이
+   * 업체로 나가지 않은 것이 확실할 때만 부른다.
+   */
+  @Modifying
+  @Query(
+      value =
+          """
+          UPDATE state.rate_counter SET count = count - 1
+           WHERE counter_key = 'sms-total' AND window_date = :day AND count > 0
+          """,
+      nativeQuery = true)
+  int giveBackSmsTotal(@Param("day") LocalDate day);
+
+  /** 인증 전 행을 지운다. 지운 행 수(없거나 이미 인증한 행이면 0). */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("DELETE FROM PhoneVerification v WHERE v.id = :id AND v.verifiedAt IS NULL")
+  int deleteUnverified(@Param("id") UUID id);
 }
