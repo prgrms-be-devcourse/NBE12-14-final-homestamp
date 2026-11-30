@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/common/states"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RepairListItem } from "@/components/common/home-dashboard"
 import type { Event, Repair, Role } from "@/data/demo"
-import { daysSince, lastActivity } from "@/lib/activity"
+import { daysSince, lastActivity, moneyLabel } from "@/lib/activity"
 import {
   nextForMe,
   REPAIR_GROUP_TITLE,
@@ -138,7 +138,7 @@ export function RepairsPage({
                   : page === "money"
                     ? filter === "돈이 남은 건"
                       ? moneyLeft.some((m) => m.id === r.id)
-                      : (r.proposal?.status || "미정") === filter
+                      : moneyLabel(r) === filter
                     : filter === "진행 중"
                       ? r.status !== "처리 완료"
                       : r.status === filter)),
