@@ -64,6 +64,19 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("상대가 연결했어요 · 이제 함께 확인할 수 있어요")
   })
+  test("비밀번호가 바뀌면 호실 없는 계정 알림 문구이고 이동할 기록은 없다", () => {
+    const [n] = toNotices([
+      body({
+        kind: "SERVICE",
+        topic: "PASSWORD_CHANGED",
+        roomRecordId: null,
+        target: null,
+      }),
+    ])
+    expect(n.roomId).toBe("")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toBe("비밀번호가 바뀌었어요")
+  })
   test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
     const list = toNotices([
       body({ id: "a", kind: "INFO", topic: "SOMETHING_NEW", target: null }),
