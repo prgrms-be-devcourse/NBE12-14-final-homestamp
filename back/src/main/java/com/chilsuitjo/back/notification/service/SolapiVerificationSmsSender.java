@@ -34,7 +34,11 @@ public class SolapiVerificationSmsSender implements VerificationSmsSender {
       case SolapiClient.Accepted accepted -> VerificationSendResult.SENT;
       case SolapiClient.Unknown unknown -> VerificationSendResult.UNKNOWN;
       case SolapiClient.NotSent notSent -> VerificationSendResult.NOT_SENT;
-      case SolapiClient.Refused refused -> VerificationSendResult.FAILED;
+      // 설정 오류는 인증·권한 단계 거절이라 업체 비용도 받는 사람에게 간 것도 없다: 나가지 않음으로 sms-total을 되돌린다(#623 A 답)
+      case SolapiClient.Refused refused ->
+          refused.kind() == SolapiClient.RefusalKind.CONFIG
+              ? VerificationSendResult.NOT_SENT
+              : VerificationSendResult.FAILED;
     };
   }
 
