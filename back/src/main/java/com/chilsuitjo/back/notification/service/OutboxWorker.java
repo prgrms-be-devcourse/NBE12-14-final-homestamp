@@ -239,12 +239,22 @@ public class OutboxWorker {
       return;
     }
     if (holdUntil.isPresent()) {
+      boolean held;
       try {
-        hold(outboxId, notice.get().getId(), holdUntil.get());
+        held = hold(outboxId, notice.get().getId(), holdUntil.get());
       } catch (RuntimeException e) {
         // 업체에 넘기지 않은 것이 확실하다. SENDING으로 남기면 "보냈을 수 있음"으로 다뤄져 다시 꺼내지 않으므로 다시 시도로 둔다
         log.warn("문자 미루기 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
         finish(outboxId, null, SmsSendResult.retry());
+        return;
+      }
+      // 한도 알림·지표는 미루기가 커밋된 뒤에만(06 NOTI-9b·9c). 실패해도 미루기는 그대로다
+      if (held) {
+        try {
+          gate.reportHeld(taken);
+        } catch (RuntimeException e) {
+          log.warn("문자 한도 알림 실패(미루기는 그대로): outbox={}, error={}", outboxId, e.getClass().getName());
+        }
       }
       return;
     }
@@ -271,18 +281,20 @@ public class OutboxWorker {
    * <p>통지의 보낼 예정 시각(포기 기준, {@link #giveUpBase})은 <b>업체에 아직 한 번도 시도하지 않은 줄</b>일 때만 옮긴다(#370 Q1). 업체에
    * 닿지 못해 다시 시도하던 줄이 밤에 걸릴 때마다 옮기면 기준이 매일 아침 새로 잡혀 최종 실패("문자가 가지 않았어요"·[다시 보내기])가 끝내 오지 않는다.
    */
-  private void hold(UUID outboxId, UUID noticeId, Instant until) {
-    transaction.executeWithoutResult(status -> {
-      Outbox row = outbox.findById(outboxId).orElse(null);
-      if (row == null || !row.holdUntil(until)) {
-        return;
-      }
-      // holdUntil이 이번 가져감을 되돌린 뒤의 횟수다. 0이면 업체를 부른 적이 없다. 한도 확인·미루기 저장 실패의 다시 시도도 횟수에 남아
-      // 그 뒤 미루기는 기준을 옮기지 않는다(최종 실패가 이를 뿐 끝나지 않는 일은 없음)
-      if (row.getAttempts() == 0) {
-        notices.findForUpdate(noticeId).ifPresent(n -> n.deferTo(until));
-      }
-    });
+  private boolean hold(UUID outboxId, UUID noticeId, Instant until) {
+    return Boolean.TRUE.equals(
+        transaction.execute(status -> {
+          Outbox row = outbox.findById(outboxId).orElse(null);
+          if (row == null || !row.holdUntil(until)) {
+            return false;
+          }
+          // holdUntil이 이번 가져감을 되돌린 뒤의 횟수다. 0이면 업체를 부른 적이 없다. 한도 확인·미루기 저장 실패의 다시 시도도 횟수에 남아
+          // 그 뒤 미루기는 기준을 옮기지 않는다(최종 실패가 이를 뿐 끝나지 않는 일은 없음)
+          if (row.getAttempts() == 0) {
+            notices.findForUpdate(noticeId).ifPresent(n -> n.deferTo(until));
+          }
+          return true;
+        }));
   }
 
   /**
