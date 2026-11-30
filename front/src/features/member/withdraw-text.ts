@@ -7,13 +7,9 @@ export const SHARED_KEEP_NOTE =
   "함께 만든 기록은 상대의 기록이기도 해서 보관 기간까지 남을 수 있어요. 삭제·처리정지 요구는 별도로 검토해요."
 export const DOWNLOAD_NOTE =
   "내려받기는 호실마다 해요. 내 호실 목록에서 호실을 골라 받아 주세요."
-export const PREVIEW_UNAVAILABLE_MESSAGE =
-  "탈퇴 전 안내를 아직 불러올 수 없어요."
 export const NO_ROOM_IMPACT_MESSAGE = "탈퇴해도 영향받는 호실이 없어요."
 // 탈퇴에 성공한 뒤 로그인 전 화면에 보여요
 export const WITHDRAWN_MESSAGE = "탈퇴했어요."
-// 탈퇴할 함수(onWithdraw)를 받지 못했을 때만 보여요
-export const WITHDRAW_NOT_READY_MESSAGE = "탈퇴는 아직 준비 중이에요."
 export const WITHDRAW_NEEDS_PREVIEW_MESSAGE =
   "탈퇴 전 안내를 불러온 뒤 탈퇴할 수 있어요."
 // 탈퇴하면 함께 쓴 호실의 상대에게 서비스 안 알림이 가요(06 KEEP-4b·4e, 03 6-4)

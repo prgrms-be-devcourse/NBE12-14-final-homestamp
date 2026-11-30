@@ -6,19 +6,17 @@ import App from "../src/App"
 import { WithdrawSection } from "../src/features/member/withdraw-section"
 import {
   NO_ROOM_IMPACT_MESSAGE,
-  PREVIEW_UNAVAILABLE_MESSAGE,
   SHARED_KEEP_NOTE,
   SOLO_PURGE_NOTE,
   WITHDRAW_CONFIRM_MESSAGE,
   WITHDRAW_NEEDS_PREVIEW_MESSAGE,
-  WITHDRAW_NOT_READY_MESSAGE,
   WITHDRAW_PASSWORD_MISMATCH,
   WITHDRAW_PASSWORD_REQUIRED,
   WITHDRAWN_MESSAGE,
   withdrawPreviewLines,
 } from "../src/features/member/withdraw-text"
 
-// 탈퇴 전 안내(06 S-18 탈퇴 칸, KEEP-4c·4e, #464). 응답 칸은 #461 제안 계약이에요.
+// 탈퇴 전 안내(06 S-18 탈퇴 칸, KEEP-4c·4e, #464). 응답 칸은 06 4-1 GET /api/me/withdraw-preview(#461) 기준이에요.
 const preview = (p: Partial<WithdrawPreview> = {}): WithdrawPreview => ({
   sharedRooms: 0,
   counterparts: 0,
@@ -27,6 +25,7 @@ const preview = (p: Partial<WithdrawPreview> = {}): WithdrawPreview => ({
   openRepairs: 0,
   ...p,
 })
+const noWithdraw = async () => undefined
 // 앞 테스트의 주소가 남지 않게 해요(App 테스트가 /rooms로 가는지 봐요)
 beforeEach(() => window.history.replaceState(null, "", "/"))
 const section = () => screen.getByRole("region", { name: "탈퇴" })
@@ -46,6 +45,7 @@ test("KEEP-4e: 함께 쓴 호실·상대 수, 혼자 쓴 호실, 진행 중인 �
           openRepairs: 3,
         })
       }
+      onWithdraw={noWithdraw}
       onOpenRooms={() => undefined}
     />,
   )
@@ -79,6 +79,7 @@ test("영향받는 호실이 없으면 그렇다고 알린다", async () => {
   render(
     <WithdrawSection
       loadPreview={async () => preview()}
+      onWithdraw={noWithdraw}
       onOpenRooms={() => undefined}
     />,
   )
@@ -92,7 +93,13 @@ test("안내를 못 불러오면 알리고 다시 불러올 수 있다", async (
     .fn<() => Promise<WithdrawPreview>>()
     .mockRejectedValueOnce(new Error("연결이 끊겼어요."))
     .mockResolvedValueOnce(preview({ soloRooms: 1 }))
-  render(<WithdrawSection loadPreview={load} onOpenRooms={() => undefined} />)
+  render(
+    <WithdrawSection
+      loadPreview={load}
+      onWithdraw={noWithdraw}
+      onOpenRooms={() => undefined}
+    />,
+  )
 
   expect((await within(section()).findByRole("alert")).textContent).toContain(
     "탈퇴 전 안내를 불러오지 못했어요",
@@ -113,28 +120,12 @@ test("[내려받기]는 내 호실 목록으로 보낸다", async () => {
   render(
     <WithdrawSection
       loadPreview={async () => preview()}
+      onWithdraw={noWithdraw}
       onOpenRooms={onOpenRooms}
     />,
   )
   fireEvent.click(within(section()).getByRole("button", { name: "내려받기" }))
   expect(onOpenRooms).toHaveBeenCalledOnce()
-})
-
-test("탈퇴 API를 연결하기 전에는 안내를 못 불러온다고 알리고 [탈퇴하기]를 막아 둔다", () => {
-  render(<WithdrawSection onOpenRooms={() => undefined} />)
-  expect(within(section()).getByText(PREVIEW_UNAVAILABLE_MESSAGE)).toBeTruthy()
-  const button = within(section()).getByRole("button", {
-    name: "탈퇴하기",
-  }) as HTMLButtonElement
-  expect(button.disabled).toBe(true)
-  expect(button.getAttribute("aria-describedby")).toBe(
-    "account-withdraw-not-ready",
-  )
-  expect(within(section()).getByText(WITHDRAW_NOT_READY_MESSAGE)).toBeTruthy()
-  expect(
-    (within(section()).getByLabelText("비밀번호 다시 입력") as HTMLInputElement)
-      .disabled,
-  ).toBe(true)
 })
 
 test("KEEP-4c: 비밀번호 없이는 확인으로 넘어가지 않는다", async () => {
@@ -290,7 +281,13 @@ test("안내를 불러오는 중이거나 못 불러왔으면 탈퇴할 수 없�
     />,
   )
   typePassword("aaaa1111")
+  // 불러오는 중
+  expect(within(section()).getByRole("status")).toBeTruthy()
   expect(withdrawButton().disabled).toBe(true)
+  expect(withdrawButton().getAttribute("aria-describedby")).toBe(
+    "account-withdraw-not-ready",
+  )
+  // 못 불러옴
   await within(section()).findByRole("button", { name: "다시 불러오기" })
   expect(withdrawButton().disabled).toBe(true)
   expect(

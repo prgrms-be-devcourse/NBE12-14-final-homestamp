@@ -487,4 +487,23 @@ describe("탈퇴(06 4-1 POST /api/me/withdraw)", () => {
     })
     expect(store.get()).toBe("A1")
   })
+
+  it("탈퇴 전 안내는 GET /api/me/withdraw-preview로 받아 응답 칸을 그대로 준다(KEEP-4e, #461)", async () => {
+    const value = {
+      sharedRooms: 2,
+      counterparts: 1,
+      soloRooms: 1,
+      deletedOnBothWithdrawn: 1,
+      openRepairs: 3,
+    }
+    const calls = fakeServer({
+      "GET /api/me/withdraw-preview": () => json(value),
+    })
+    const { auth, store } = setup()
+    store.set("A1")
+
+    await expect(auth.withdrawPreview()).resolves.toEqual(value)
+    expect(calls[0].headers.Authorization).toBe("Bearer A1")
+    expect(calls[0].headers["Idempotency-Key"]).toBeUndefined()
+  })
 })

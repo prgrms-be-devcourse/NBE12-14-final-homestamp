@@ -7,13 +7,11 @@ import { Input } from "@/components/ui/input"
 import {
   DOWNLOAD_NOTE,
   NO_ROOM_IMPACT_MESSAGE,
-  PREVIEW_UNAVAILABLE_MESSAGE,
   SHARED_KEEP_NOTE,
   SOLO_PURGE_NOTE,
   WITHDRAW_CONFIRM_MESSAGE,
   WITHDRAW_NEEDS_PREVIEW_MESSAGE,
   WITHDRAW_NOTIFY_NOTE,
-  WITHDRAW_NOT_READY_MESSAGE,
   WITHDRAW_PASSWORD_MISMATCH,
   WITHDRAW_PASSWORD_REQUIRED,
   withdrawPreviewLines,
@@ -23,7 +21,6 @@ type Preview =
   | { state: "loading" }
   | { state: "ready"; value: WithdrawPreview }
   | { state: "failed"; message: string }
-  | { state: "unavailable" }
 
 // 내 계정 창의 탈퇴 칸(06 S-18, KEEP-4c·4e). 영향받는 호실·진행 중인 수리 건을 보여 주고,
 // 내려받기는 내 호실 목록의 호실별 내려받기(S-19)로 보내요. 비밀번호를 다시 넣고 한 번 더 확인한 뒤 탈퇴해요.
@@ -34,19 +31,16 @@ export function WithdrawSection({
   disabled,
   onBusyChange,
 }: {
-  // 없으면 안내를 불러올 수 없다고 보여요(서버 창구 #461 머지 전 HTTP 모드)
-  loadPreview?: () => Promise<WithdrawPreview>
-  // 없으면 [탈퇴하기]를 막아 둬요. 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
-  onWithdraw?: (password: string) => Promise<void>
+  loadPreview: () => Promise<WithdrawPreview>
+  // 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
+  onWithdraw: (password: string) => Promise<void>
   onOpenRooms: () => void
   // 창의 다른 칸이 보내는 중일 때. 이 칸의 버튼을 모두 막아요
   disabled?: boolean
   // 탈퇴를 보내는 동안 창의 다른 칸을 막게 알려요
   onBusyChange?: (busy: boolean) => void
 }) {
-  const [preview, setPreview] = useState<Preview>(
-    loadPreview ? { state: "loading" } : { state: "unavailable" },
-  )
+  const [preview, setPreview] = useState<Preview>({ state: "loading" })
   const [attempt, setAttempt] = useState(0)
   const [password, setPassword] = useState("")
   const [fieldError, setFieldError] = useState("")
@@ -69,7 +63,6 @@ export function WithdrawSection({
   })
 
   useEffect(() => {
-    if (!loadPreview) return
     let alive = true
     loadPreview().then(
       (value) => alive && setPreview({ state: "ready", value }),
@@ -96,7 +89,6 @@ export function WithdrawSection({
     focusNext.current = "confirm"
   }
   const withdraw = async () => {
-    if (!onWithdraw) return
     setBusy(true)
     onBusyChange?.(true)
     setError("")
@@ -121,15 +113,9 @@ export function WithdrawSection({
 
   const lines =
     preview.state === "ready" ? withdrawPreviewLines(preview.value) : []
-  const connected = onWithdraw !== undefined
   // 영향받는 호실·진행 중인 건을 보여 준 뒤에만 탈퇴할 수 있어요(06 KEEP-4e, 03 6-4)
-  const ready = connected && preview.state === "ready"
+  const ready = preview.state === "ready"
   const locked = busy || disabled === true
-  const blockedNote = !connected
-    ? WITHDRAW_NOT_READY_MESSAGE
-    : !ready
-      ? WITHDRAW_NEEDS_PREVIEW_MESSAGE
-      : undefined
   return (
     <section aria-labelledby="account-withdraw" className="space-y-2">
       <h3 id="account-withdraw" className="font-medium">
@@ -140,9 +126,6 @@ export function WithdrawSection({
           <Loader2 className="inline animate-spin" /> 탈퇴하면 바뀌는 것을
           불러오고 있어요
         </p>
-      )}
-      {preview.state === "unavailable" && (
-        <p className="muted">{PREVIEW_UNAVAILABLE_MESSAGE}</p>
       )}
       {preview.state === "failed" && (
         <div className="space-y-2">
@@ -187,7 +170,7 @@ export function WithdrawSection({
           type="password"
           autoComplete="current-password"
           value={password}
-          disabled={!connected || locked}
+          disabled={locked}
           aria-invalid={fieldError ? true : undefined}
           aria-describedby={
             fieldError ? "account-withdraw-password-error" : undefined
@@ -213,9 +196,9 @@ export function WithdrawSection({
           {error}
         </p>
       )}
-      {blockedNote && (
+      {!ready && (
         <small id="account-withdraw-not-ready" className="muted">
-          {blockedNote}
+          {WITHDRAW_NEEDS_PREVIEW_MESSAGE}
         </small>
       )}
       {confirming ? (

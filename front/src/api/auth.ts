@@ -137,7 +137,7 @@ export interface AccountPatch {
   name?: string
   smsEnabled?: boolean
 }
-// 탈퇴 전 안내(06 KEEP-4e, 4-1 GET /api/me/withdraw-preview). 응답 칸은 #461 제안 계약이에요.
+// 탈퇴 전 안내(06 KEEP-4e, 4-1 GET /api/me/withdraw-preview, #461).
 // 호실은 한 칸에만 세요: 혼자 쓴 기록(soloRooms) → 상대도 탈퇴(deletedOnBothWithdrawn) → 공동 기록(sharedRooms).
 // counterparts는 sharedRooms의 상대 회원 수(같은 사람은 한 번), openRepairs는 sharedRooms 중 정산 완료가 아닌
 // 호실에서 내가 볼 수 있는 미완료 수리 건 수예요.
@@ -193,9 +193,9 @@ export interface AuthApi {
   // 탈퇴(06 4-1 POST /api/me/withdraw, KEEP-4c). 비밀번호를 다시 받아 보내고, 성공하면 모든 기기 토큰이 폐기돼
   // 이 기기의 토큰도 지워요. 틀리면 PASSWORD_MISMATCH, 같은 회원의 연결이 계속 끼어들면 VERSION_CONFLICT예요
   withdraw(password: string): Promise<void>
-  // 탈퇴 전 안내(06 KEEP-4e). 서버 창구(#461)가 머지되기 전이라 서버 없이 개발할 때만 있어요.
-  // 없으면 화면이 "탈퇴 전 안내를 아직 불러올 수 없어요"를 보여요
-  withdrawPreview?(): Promise<WithdrawPreview>
+  // 탈퇴 전 안내(06 4-1 GET /api/me/withdraw-preview, KEEP-4e). 읽기만 하고 행동을 남기지 않아요.
+  // 화면은 이 안내를 불러온 뒤에만 [탈퇴하기]를 열어요
+  withdrawPreview(): Promise<WithdrawPreview>
 }
 
 // 임시(개발용) 고정 인증번호. 서버 없이 개발할 때(createLocalAuth)만 쓰여요.
@@ -348,6 +348,9 @@ export function createHttpAuth({
       })
       token.set(undefined)
     },
+    // 탈퇴 전 안내(06 4-1): 200 + 호실 수·진행 중인 수리 건 수. 읽기라 Idempotency-Key가 없어요
+    withdrawPreview: () =>
+      request<WithdrawPreview>("GET", endpoints.withdrawPreview),
     // 인증 문자(06 4-1): 서버는 201 + 인증 ID(id)만 줘요. 만료 시각은 받은 때부터 verify.code.ttl(5분)로 계산해요.
     // 가입·인증 문자는 행동 기록을 남기지 않아 Idempotency-Key를 보내지 않아요(06 4-0).
     async requestPhoneCode(phone, purpose = "SIGNUP") {
