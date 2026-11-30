@@ -49,6 +49,26 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
+  void 운영_문자_범위_밖_번호는_솔라피_접점에서도_보내지_않는다() {
+    // 부르는 쪽이 먼저 거르지만, 새로 부르는 코드가 생겨도 업체로 나가지 않게 접점에서 한 번 더 본다(#588)
+    SolapiVerificationSmsSender scoped =
+        new SolapiVerificationSmsSender(
+            new SolapiClient(
+                new SolapiSettings(
+                    solapi.baseUrl(),
+                    "k",
+                    "s",
+                    "0212345678",
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(2)),
+                Clock.systemUTC(),
+                phone -> false));
+
+    assertThat(scoped.send(PHONE, CODE)).isEqualTo(VerificationSendResult.NOT_SENT);
+    assertThat(solapi.received()).isEmpty();
+  }
+
+  @Test
   void 답이_늦으면_실제로_갔을_수_있어_UNKNOWN이다() {
     solapi.reply(SEND, new MockSolapi.Reply(200, "{}", Duration.ofMillis(1500)));
 
