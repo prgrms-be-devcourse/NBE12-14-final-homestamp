@@ -92,6 +92,13 @@ app:
       initial-delay-ms: 5000
       interval-ms: 60000
       page-size: 100
+    # 미확인 작업자(K-11). 운영 꺼짐. 켤 종류는 지금 하자 확인·종료 확인만(#370 K-11 1차)
+    unconfirmed-worker:
+      enabled: false
+      kinds: DEFECT_CONFIRM,CLOSE_CONFIRM
+      initial-delay-ms: 5000
+      interval-ms: 60000
+      page-size: 100
   delivery:
     unknown-after: 3d
     # 전달 결과 조회 일정: 보내고 첫 조회, 보내고 두 번째 조회, 그 뒤 조회 간격(06 0-1)

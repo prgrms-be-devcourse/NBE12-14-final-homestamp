@@ -445,7 +445,10 @@ public class OutboxWorker {
               }
             }
             row.markFailed();
-            if (notice != null) {
+            // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
+            // 다시 보내기·문자가
+            // 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
+            if (notice != null && !sendingDisabled) {
               notice.markFailed(now);
             }
           } else {
