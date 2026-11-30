@@ -170,6 +170,47 @@ class SmsBodyLinkTest {
   }
 
   @Test
+  void 연결된_회원의_요청_문자에는_r_주소를_붙이고_토큰은_넣지_않는다() {
+    UUID room = room();
+    UUID party = party(room);
+    UUID member = UUID.randomUUID();
+    recipients.seedRecipient(party, new Recipient.VerifiedMember(member, "01055550009"));
+    UUID request = request(room);
+    UUID notice =
+        transaction.execute(s ->
+            noticeOutbox.enqueueSms(
+                new SmsNoticeCommand(room, party, NoticeKind.REQUEST, request, null)));
+
+    worker().runOnce();
+
+    assertThat(sent.get(notice))
+        .isEqualTo(NoticeText.ofMember(NoticeKind.REQUEST, linkAddresses.memberAddress(notice)))
+        .contains("/r/" + notice)
+        .doesNotContain("/l#");
+  }
+
+  @Test
+  void 응답_요청이_없는_회원_문자와_초대_자리_문자에는_r_주소를_붙이지_않는다() {
+    UUID room = room();
+    UUID memberParty = party(room);
+    recipients.seedRecipient(
+        memberParty, new Recipient.VerifiedMember(UUID.randomUUID(), "01055550010"));
+    UUID info = enqueue(room, memberParty, NoticeKind.INFO, null);
+    UUID inviteeParty = party(room, "LANDLORD");
+    recipients.seedRecipient(inviteeParty, new Recipient.Invitee("01055550011"));
+    UUID request = request(room);
+    UUID invitee =
+        transaction.execute(s ->
+            noticeOutbox.enqueueSms(
+                new SmsNoticeCommand(room, inviteeParty, NoticeKind.REQUEST, request, null)));
+
+    worker().runOnce();
+
+    assertThat(sent.get(info)).isEqualTo(NoticeText.of(NoticeKind.INFO));
+    assertThat(sent.get(invitee)).isEqualTo(NoticeText.of(NoticeKind.REQUEST));
+  }
+
+  @Test
   void 링크의_받는_자리가_통지와_다르면_보내지_않고_통지는_그대로_둔다(CapturedOutput output) {
     UUID room = room();
     UUID party = party(room);
@@ -289,6 +330,19 @@ class SmsBodyLinkTest {
   private UUID enqueue(UUID roomId, UUID partyId, NoticeKind kind, UUID linkId) {
     return transaction.execute(
         s -> noticeOutbox.enqueueSms(new SmsNoticeCommand(roomId, partyId, kind, null, linkId)));
+  }
+
+  private UUID request(UUID roomId) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO response_request (id, room_record_id, kind, requested_by_side, status,
+          created_at, version)
+        VALUES (?, ?, 'CORRECTION_CONFIRM', 'LANDLORD', 'WAITING', CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        roomId);
+    return id;
   }
 
   private String outboxStatus(UUID noticeId) {
