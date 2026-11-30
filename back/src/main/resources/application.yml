@@ -81,6 +81,12 @@ app:
       interval-ms: 3600000
       batch-size: 500
       max-batches: 20
+  # 만료된 인증 행·리프레시 토큰을 지우는 정리의 묶음(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
+  # 예약 실행(켜질 때 + 일정 간격)은 global/scheduler가 연결한다
+  auth:
+    cleanup:
+      batch-size: 500
+      max-batches: 20
   notice:
     send:
       retry: 1m,5m,15m
@@ -160,6 +166,8 @@ auth:
 verify:
   code:
     ttl: 5m
+    # 만료 뒤 이만큼 지나고 오늘(app.zone) 하루 횟수 창 밖인 인증 행을 지운다(05 "하루 뒤 정리", #587)
+    retention: 1d
   attempts:
     max: 5
   daily:
