@@ -33,6 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 06 SET-2 정산 항목 직접 입력·빼기·[바꾸기](4-8 {@code items}·{@code exclude}·{@code proposals}, 답은 {@code
@@ -47,6 +48,7 @@ class SettlementItemApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
+  @Autowired private TransactionTemplate transaction;
 
   private UUID room;
   private UUID tenant;
@@ -155,7 +157,9 @@ class SettlementItemApiTest {
         .andExpect(jsonPath("$.items[0].status").value("EXCLUDED"))
         .andExpect(jsonPath("$.items[0].availableActions").isEmpty());
     // 제외된 항목은 끝난 안건이다
-    change(landlord, item, "again", "DEDUCT", 10_000, "다시", null).andExpect(status().isConflict());
+    change(landlord, item, "again", "DEDUCT", 10_000, "다시", null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
   }
 
   @Test
@@ -189,16 +193,125 @@ class SettlementItemApiTest {
         .containsEntry("replaces_id", second)
         .containsEntry("round", 1);
     assertThat(request(item, PartySide.LANDLORD)).contains(RequestStatus.WAITING);
+    // 바꿔도 상대가 답할 요청은 하나로 묶인다(MONEY-3f). 기한을 다시 세는 것은 WaitService 구현의 몫이라 여기서는 보지 않는다
+    assertThat(waits.awaiting(room, PartySide.TENANT))
+        .filteredOn(r -> r.kind() == RequestKind.PROPOSAL)
+        .hasSize(1);
     detail(tenant)
         .andExpect(jsonPath("$.items[0].waiting.terms.direction").value("ADD"))
         .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(10_000));
   }
 
   @Test
+  void SET_2d_합의_뒤_바꾸자는_안에_이견이면_합의는_그대로다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
+    agree(tenant, waitingOf(item), "ok").andExpect(status().isOk());
+    UUID changeId = created(change(landlord, item, "c1", "DEDUCT", 40_000, "일부만", null));
+
+    dispute(tenant, changeId, "d1", "전부 찢어졌어요").andExpect(status().isOk());
+
+    assertThat(itemStatus(item)).isEqualTo("AGREED");
+    detail(landlord)
+        .andExpect(jsonPath("$.items[0].agreed.amount").value(50_000))
+        .andExpect(jsonPath("$.items[0].waiting").doesNotExist())
+        .andExpect(jsonPath("$.items[0].last").doesNotExist());
+  }
+
+  @Test
+  void 합의_없는_첫_안에_이견이면_무엇에_이견인지_마지막_안으로_보인다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 찢어짐"));
+    UUID first = waitingOf(item);
+
+    dispute(tenant, first, "d1", "원래 있던 자국").andExpect(status().isOk());
+
+    assertThat(itemStatus(item)).isEqualTo("DISPUTE");
+    detail(tenant)
+        .andExpect(jsonPath("$.items[0].agreed").doesNotExist())
+        .andExpect(jsonPath("$.items[0].waiting").doesNotExist())
+        .andExpect(jsonPath("$.items[0].last.proposalId").value(first.toString()))
+        .andExpect(jsonPath("$.items[0].last.terms.amount").value(50_000))
+        .andExpect(jsonPath("$.items[0].last.terms.reason").value("벽지 찢어짐"))
+        .andExpect(jsonPath("$.items[0].last.proposedBySide").value("LANDLORD"));
+  }
+
+  @Test
+  void 합의_없는_안은_거두지_못하고_빼기_제안으로_무른다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
+    UUID first = waitingOf(item);
+
+    detail(landlord).andExpect(jsonPath("$.items[0].waiting.availableActions").isEmpty());
+    withdraw(landlord, first, "w1")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+    assertThat(waitingOf(item)).isEqualTo(first);
+    assertThat(itemStatus(item)).isEqualTo("PENDING");
+    // 내 안이 기다리면 빼기 제안이 그 안을 바꾼다
+    created(exclude(landlord, item, "ex", "잘못 넣었어요", first));
+    detail(tenant).andExpect(jsonPath("$.items[0].waiting.exclude").value(true));
+  }
+
+  @Test
+  void 합의_뒤_바꾸자는_안은_거둘_수_있고_합의는_그대로다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
+    agree(tenant, waitingOf(item), "ok").andExpect(status().isOk());
+    UUID changeId = created(change(landlord, item, "c1", "DEDUCT", 40_000, "일부만", null));
+
+    detail(landlord)
+        .andExpect(jsonPath("$.items[0].waiting.availableActions", contains("withdraw")));
+    detail(tenant)
+        .andExpect(jsonPath("$.items[0].waiting.availableActions", contains("agree", "dispute")));
+
+    withdraw(landlord, changeId, "w1").andExpect(status().isOk());
+
+    assertThat(itemStatus(item)).isEqualTo("AGREED");
+    assertThat(waitingOf(item)).isNull();
+    detail(tenant)
+        .andExpect(jsonPath("$.items[0].agreed.amount").value(50_000))
+        .andExpect(jsonPath("$.items[0].waiting").doesNotExist());
+  }
+
+  @Test
   void 상대가_낸_안이_기다리면_빼기를_내지_못한다() throws Exception {
     UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
 
-    exclude(tenant, item, "ex", "아니에요", null).andExpect(status().isConflict());
+    // 본 안을 맞게 보내야 NOT_CURRENT_PROPOSAL이 아니라 역제안 거절(INVALID_STATE)까지 간다
+    exclude(tenant, item, "ex", "아니에요", waitingOf(item))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+  }
+
+  @Test
+  void 본_안이_지금_기다리는_안과_다르면_NOT_CURRENT_PROPOSAL이다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
+
+    change(landlord, item, "c1", "DEDUCT", 40_000, "다시", null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("NOT_CURRENT_PROPOSAL"));
+  }
+
+  @Test
+  void 빼기와_바꾸기에_사유가_없으면_REASON_REQUIRED다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
+    UUID first = waitingOf(item);
+
+    exclude(landlord, item, "ex", " ", first)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("REASON_REQUIRED"));
+    change(landlord, item, "c1", "DEDUCT", 40_000, " ", first)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("REASON_REQUIRED"));
+    assertThat(waitingOf(item)).isEqualTo(first);
+  }
+
+  @Test
+  void 수리_건에서_온_항목은_바꾸지_못하고_남의_호실이면_출처를_알리지_않고_NOT_FOUND다() throws Exception {
+    UUID item = repairItem();
+
+    change(landlord, item, "c1", "DEDUCT", 40_000, "다시", null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SOURCE_IS_REPAIR"));
+    change(member(), item, "c2", "DEDUCT", 40_000, "다시", null).andExpect(status().isNotFound());
   }
 
   @Test
@@ -318,6 +431,62 @@ class SettlementItemApiTest {
         post("/api/proposals/{id}/agree", proposal)
             .with(loginAs(member))
             .header("Idempotency-Key", key));
+  }
+
+  private ResultActions dispute(UUID member, UUID proposal, String key, String reason)
+      throws Exception {
+    return send(
+        post("/api/proposals/{id}/dispute", proposal),
+        member,
+        key,
+        "{\"reason\":\"" + reason + "\"}");
+  }
+
+  private ResultActions withdraw(UUID member, UUID proposal, String key) throws Exception {
+    return mvc.perform(
+        post("/api/proposals/{id}/withdraw", proposal)
+            .with(loginAs(member))
+            .header("Idempotency-Key", key));
+  }
+
+  /** 수리 건에서 온 항목(후보 넣기는 #487에서 열리므로 행을 직접 넣는다). 수리 건의 지금 판 FK는 지연 검사라 한 트랜잭션에 넣는다. */
+  private UUID repairItem() {
+    UUID part = UUID.randomUUID();
+    UUID repair = UUID.randomUUID();
+    UUID content = UUID.randomUUID();
+    UUID item = UUID.randomUUID();
+    transaction.executeWithoutResult(status -> {
+      jdbc.update(
+          "INSERT INTO state.room_part (id, room_record_id, zone, name, sort_order, created_at,"
+              + " version) VALUES (?, ?, '욕실', '천장', 0, CURRENT_TIMESTAMP, 0)",
+          part,
+          room);
+      jdbc.update(
+          "INSERT INTO state.repair_case (id, room_record_id, current_content_id, status,"
+              + " defect_ack, money_status, created_by_side, created_at, version)"
+              + " VALUES (?, ?, ?, 'NOT_STARTED', 'PENDING', 'UNDECIDED', 'TENANT',"
+              + " CURRENT_TIMESTAMP, 0)",
+          repair,
+          room,
+          content);
+      jdbc.update(
+          "INSERT INTO record.repair_content (id, room_record_id, repair_case_id, no,"
+              + " room_part_id, title, created_by_side, created_at)"
+              + " VALUES (?, ?, ?, 1, ?, '누수', 'TENANT', CURRENT_TIMESTAMP)",
+          content,
+          room,
+          repair,
+          part);
+      jdbc.update(
+          "INSERT INTO state.settlement_item (id, room_record_id, settlement_id, source,"
+              + " repair_case_id, category, status, created_at, version)"
+              + " VALUES (?, ?, ?, 'REPAIR', ?, '누수', 'PENDING', CURRENT_TIMESTAMP, 0)",
+          item,
+          room,
+          settlement,
+          repair);
+    });
+    return item;
   }
 
   private ResultActions detail(UUID member) throws Exception {

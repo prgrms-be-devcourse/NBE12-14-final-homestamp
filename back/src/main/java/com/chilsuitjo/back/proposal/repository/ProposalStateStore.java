@@ -175,7 +175,9 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     private final boolean exclude;
     private final String reason;
     private final UUID seenProposalId;
-    private AgendaRef agenda;
+
+    /** {@link #agenda()}가 처음 부를 때 {@code agendaSource}에서 한 번 읽어 둔 안건. */
+    private AgendaRef resolvedAgenda;
 
     private Proposing(Supplier<AgendaRef> agendaSource, ProposalCommand cmd) {
       this.agendaSource = agendaSource;
@@ -187,10 +189,10 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     }
 
     private AgendaRef agenda() {
-      if (agenda == null) {
-        agenda = Objects.requireNonNull(agendaSource.get(), "제안할 안건이 없어요");
+      if (resolvedAgenda == null) {
+        resolvedAgenda = Objects.requireNonNull(agendaSource.get(), "제안할 안건이 없어요");
       }
-      return agenda;
+      return resolvedAgenda;
     }
 
     /**
@@ -261,7 +263,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     }
 
     /**
-     * 안건 종류마다 제안 행을 만든다. 정산 항목은 정산 작업(SET-2)에서 더한다.
+     * 안건 종류마다 제안 행을 만든다. 정산 항목 안은 빼기 여부와 사유를 함께 남긴다(SET-2).
      *
      * @param replacesId [바꾸기]로 바꾼 내 안. 새 제안이면 null
      */

@@ -11,9 +11,7 @@ import org.junit.jupiter.api.Test;
 class SettlementItemHeadStoreTest {
 
   @Test
-  void 미정과_합의_대기는_확인_대기로_쓴다() {
-    assertThat(SettlementItemHeadStore.toItemStatus(AgendaStatus.NONE))
-        .isEqualTo(SettlementItemStatus.PENDING);
+  void 합의_대기는_확인_대기로_쓴다() {
     assertThat(SettlementItemHeadStore.toItemStatus(AgendaStatus.PENDING))
         .isEqualTo(SettlementItemStatus.PENDING);
   }
@@ -29,7 +27,10 @@ class SettlementItemHeadStoreTest {
   }
 
   @Test
-  void 정산_항목에는_비용_없음이_없다() {
+  void 정산_항목에는_미정과_비용_없음이_없다() {
+    // 미정은 합의 없는 안을 거둘 때만 생기는데, 정산 항목은 ProposalTransitions가 막는다(decisions 2026-11-30)
+    assertThatThrownBy(() -> SettlementItemHeadStore.toItemStatus(AgendaStatus.NONE))
+        .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> SettlementItemHeadStore.toItemStatus(AgendaStatus.NO_COST))
         .isInstanceOf(IllegalArgumentException.class);
   }

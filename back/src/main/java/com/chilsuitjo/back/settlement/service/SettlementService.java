@@ -8,6 +8,7 @@ import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.BatchResult;
 import com.chilsuitjo.back.action.dto.PipelineResult;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.global.common.ResidentIdGuard;
@@ -32,6 +33,7 @@ import com.chilsuitjo.back.settlement.dto.ItemProposalRequest;
 import com.chilsuitjo.back.settlement.dto.ItemRequest;
 import com.chilsuitjo.back.settlement.dto.SettlementCreated;
 import com.chilsuitjo.back.settlement.dto.TransferRequest;
+import com.chilsuitjo.back.settlement.entity.SettlementItem;
 import com.chilsuitjo.back.settlement.repository.SettlementItemRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementItemStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementRepository;
@@ -68,6 +70,7 @@ public class SettlementService {
   private final ProposalService proposals;
   private final SettlementItemStateStore itemStore;
   private final SettlementItemRepository items;
+  private final RoomGateReader gates;
 
   /** 정산 항목 종류 길이(V1 {@code settlement_item.category varchar(30)}). */
   static final int MAX_CATEGORY = 30;
@@ -148,11 +151,13 @@ public class SettlementService {
     if (request == null || request.amount() == null) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
-    UUID roomRecordId = itemRoomOf(itemId);
-    if (items
-        .findById(itemId)
-        .map(i -> i.getSource() == SettlementItemSource.REPAIR)
-        .orElse(false)) {
+    SettlementItem item =
+        items.findById(itemId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    UUID roomRecordId = item.getRoomRecordId();
+    // 남의 호실이면 출처를 알려 주지 않고 NOT_FOUND(ROOM-2a). 출처는 바뀌지 않는 칸이라 잠그기 전에 봐도 된다.
+    // 호실 단위 거절(SETTLED 등)은 pipeline이 잠근 뒤에 다시 본다
+    gates.read(roomRecordId, Actor.member(memberId));
+    if (item.getSource() == SettlementItemSource.REPAIR) {
       throw new BusinessException(ErrorCode.SOURCE_IS_REPAIR);
     }
     ProposalResult result =

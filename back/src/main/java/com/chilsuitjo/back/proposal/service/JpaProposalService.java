@@ -196,7 +196,10 @@ public class JpaProposalService implements ProposalService {
         rules);
   }
 
-  /** 모양 검사에 넘기는 자리표 대상. 검사는 안건 종류만 본다. */
+  /**
+   * 모양 검사에 넘기는 자리표 대상. {@link #proposeStep}은 앞 단계가 항목을 만들기 전(pipeline 전)에 모양을 보는데 그때는 대상 ID가 없다.
+   * 검사는 안건 종류만 보므로 이 값은 어디에도 저장되지 않는다.
+   */
   private static final UUID PLACEHOLDER = new UUID(0, 0);
 
   /**
@@ -225,21 +228,31 @@ public class JpaProposalService implements ProposalService {
   /** {@inheritDoc} 비용 없음 안은 줄이 없어 합이 0이다. */
   @Override
   public Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId) {
-    return proposalRepository
-        .findByIdAndRoomRecordId(proposalId, roomRecordId)
-        .map(p -> {
-          List<ProposalLine> rows = lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId());
-          long total = rows.stream().mapToLong(ProposalLine::getAmount).sum();
-          LineKind kind = rows.size() == 1 ? rows.get(0).getLineKind() : null;
-          return new ProposalBrief(
-              p.getId(),
-              p.getProposedBySide(),
-              total,
-              p.getCreatedAt(),
-              kind,
-              p.isExclude(),
-              p.getReason());
-        });
+    return proposalRepository.findByIdAndRoomRecordId(proposalId, roomRecordId).map(this::briefOf);
+  }
+
+  /** {@inheritDoc} 호실의 제안은 많지 않아 호실 단위로 읽고 안건으로 거른다. */
+  @Override
+  public List<ProposalBrief> briefs(UUID roomRecordId, AgendaRef agenda) {
+    return proposalRepository.findByRoomRecordId(roomRecordId).stream()
+        .filter(p -> p.agenda().equals(agenda))
+        .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
+        .map(this::briefOf)
+        .toList();
+  }
+
+  private ProposalBrief briefOf(Proposal p) {
+    List<ProposalLine> rows = lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId());
+    long total = rows.stream().mapToLong(ProposalLine::getAmount).sum();
+    LineKind kind = rows.size() == 1 ? rows.get(0).getLineKind() : null;
+    return new ProposalBrief(
+        p.getId(),
+        p.getProposedBySide(),
+        total,
+        p.getCreatedAt(),
+        kind,
+        p.isExclude(),
+        p.getReason());
   }
 
   /**

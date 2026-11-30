@@ -10,6 +10,7 @@ import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import com.chilsuitjo.back.proposal.rule.ProposalState;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
@@ -165,6 +166,16 @@ public interface ProposalService {
    * @return 요약. 없는 제안이거나 다른 호실의 제안이면 비어 있다
    */
   Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId);
+
+  /**
+   * 안건 하나의 제안 요약 모두, 낸 순서대로(바꾸기·빼기 안 포함). 읽기만 한다. head가 아무 안도 가리키지 않을 때(이견 뒤, 정산 완료로 닫힌 뒤) 안건 주인이
+   * 마지막 안을 화면에 보일 때 부른다(정산 항목, SET-2).
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   * @return 요약 목록. 제안이 없거나 다른 호실의 안건이면 비어 있다
+   */
+  List<ProposalBrief> briefs(UUID roomRecordId, AgendaRef agenda);
 
   /**
    * 같은 요청의 앞 단계가 만든 안건에 첫 제안을 내는 단계({@code PROPOSE}). 정산 항목 넣기처럼 안건 행과 첫 제안을 한 요청·한 트랜잭션으로 남길 때

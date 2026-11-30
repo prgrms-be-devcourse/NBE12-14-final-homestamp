@@ -220,6 +220,8 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * <ol>
    *   <li>거둘 안이 지금 기다리는 안이 아니면(기다리는 안이 없을 때, 이미 동의·바꾸기로 밀려났을 때 포함) {@code NOT_CURRENT_PROPOSAL}
    *   <li>낸 측이 아니면 {@code NOT_COUNTERPART_SIDE}(고친 내용 거두기 {@code CorrectionTransitions}와 같은 코드)
+   *   <li>정산 항목인데 합의가 없으면 {@code INVALID_STATE}. 정산 항목에는 미정이 없고 안이 곧 항목 내용이라, 거두면 빈 항목이 남는다. 무르려면
+   *       빼기 제안을 낸다(혼자 빼지 못함, 03 I, decisions 2026-11-30)
    * </ol>
    *
    * <p>기다리는 안은 비운다. 합의가 있으면 합의와 그 상태를 그대로 두고, 없으면 미정이다(이견 뒤 낸 안을 거둬도 미정, 이견은 이력에 남음).
@@ -230,6 +232,9 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new BusinessException(ErrorCode.NOT_COUNTERPART_SIDE);
     }
     AgendaState head = now.head();
+    if (head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM && head.agreedProposalId() == null) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
     return new ProposalState(withoutWaiting(head, status), null);
   }

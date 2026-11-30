@@ -89,6 +89,8 @@ public record SettlementDetail(
    * @param createdAt 넣은 시각
    * @param agreed 지금 합의(정산 계산에 쓰는 것). 없으면 null. 바꾸자는 안이 기다려도 상대가 동의할 때까지 그대로다
    * @param waiting 답을 기다리는 안. 없으면 null
+   * @param last 합의도 기다리는 안도 없을 때(이견 뒤, 정산 완료로 닫힌 뒤) 마지막으로 낸 안. 화면이 "청소비 · 이견"만이 아니라 무엇에 이견인지 보이게
+   *     한다. 합의나 기다리는 안이 있으면 null. 공유를 그만둔 시각 뒤 상대가 낸 안은 건너뛴다
    * @param availableActions 이 항목에 지금 누를 수 있는 행동({@code exclude}, 직접 입력 항목의 {@code
    *     proposals}([바꾸기]))
    */
@@ -101,7 +103,24 @@ public record SettlementDetail(
       Instant createdAt,
       ItemTerms agreed,
       ItemWaiting waiting,
+      ItemProposal last,
       List<String> availableActions) {}
+
+  /**
+   * 이미 끝난(답을 받았거나 닫힌) 정산 항목 안 하나. 누를 행동은 없다.
+   *
+   * @param proposalId 그 안
+   * @param exclude 빼기 안인지
+   * @param terms 안의 내용({@link ItemWaiting#terms()}와 같음)
+   * @param proposedBySide 낸 측
+   * @param proposedAt 낸 시각
+   */
+  public record ItemProposal(
+      UUID proposalId,
+      boolean exclude,
+      ItemTerms terms,
+      PartySide proposedBySide,
+      Instant proposedAt) {}
 
   /**
    * 정산 항목의 한 안의 내용.
@@ -120,7 +139,9 @@ public record SettlementDetail(
    * @param terms 금액 안의 내용. 빼기 안이면 방향·금액 없이 사유만({@code direction} null, {@code amount} 0)
    * @param proposedBySide 낸 측
    * @param proposedAt 낸 시각
-   * @param availableActions 이 안에 지금 누를 수 있는 행동({@code agree}·{@code dispute}, 내지 않은 측만)
+   * @param availableActions 이 안에 지금 누를 수 있는 행동. 내지 않은 측은 {@code agree}·{@code dispute}, 낸 측은 합의가 있을
+   *     때(합의 뒤 바꾸자는 안)만 {@code withdraw}({@code POST /api/proposals/{id}/withdraw}). 합의 없는 안은 거두지
+   *     못한다(빼기 제안으로 무름, decisions 2026-11-30)
    */
   public record ItemWaiting(
       UUID proposalId,

@@ -18,7 +18,9 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
+import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.entity.Settlement;
@@ -199,6 +201,12 @@ public class SettlementQueryService {
         answers.add("agree");
         answers.add("dispute");
       }
+      // 합의 없는 정산 항목 안은 거두지 못한다(ProposalTransitions.withdraw, decisions 2026-11-30)
+      if (current.proposedBy() == viewer
+          && item.getAgreedProposalId() != null
+          && gate.rejection(ActionType.WITHDRAW).isEmpty()) {
+        answers.add("withdraw");
+      }
       waiting =
           new SettlementDetail.ItemWaiting(
               current.id(),
@@ -208,6 +216,8 @@ public class SettlementQueryService {
               current.createdAt(),
               List.copyOf(answers));
     }
+    SettlementDetail.ItemProposal last =
+        agreed == null && waiting == null ? lastOf(item, viewer, cutoff) : null;
     List<String> actions = new ArrayList<>();
     boolean open =
         item.getStatus() != SettlementItemStatus.EXCLUDED
@@ -228,7 +238,27 @@ public class SettlementQueryService {
         item.getCreatedAt(),
         agreed,
         waiting,
+        last,
         List.copyOf(actions));
+  }
+
+  /**
+   * 보는 사람에게 보이는 마지막 안(내가 낸 안이거나 공유를 그만둔 시각까지 낸 안). 항목은 첫 안과 함께 생기므로 보통 하나는 있다. 상대가 그 시각 뒤에 넣은 항목이면
+   * 보이는 안이 없을 수 있다.
+   */
+  private SettlementDetail.ItemProposal lastOf(
+      SettlementItem item, PartySide viewer, Instant cutoff) {
+    List<ProposalBrief> all =
+        proposals.briefs(
+            item.getRoomRecordId(), new AgendaRef(AgendaKind.SETTLEMENT_ITEM, item.getId()));
+    for (int i = all.size() - 1; i >= 0; i--) {
+      ProposalBrief brief = all.get(i);
+      if (brief.proposedBy() == viewer || cutoff == null || !brief.createdAt().isAfter(cutoff)) {
+        return new SettlementDetail.ItemProposal(
+            brief.id(), brief.exclude(), termsOf(brief), brief.proposedBy(), brief.createdAt());
+      }
+    }
+    return null;
   }
 
   private ProposalBrief briefOf(UUID roomRecordId, UUID proposalId) {

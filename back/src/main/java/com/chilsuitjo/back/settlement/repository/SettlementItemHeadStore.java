@@ -20,10 +20,10 @@ import org.springframework.stereotype.Component;
  * agreed_proposal_id})를 읽고 쓴다({@code AgendaHeadStore}, decisions 2026-11-24). 규칙은 검사하지 않는다(규칙은
  * {@code ProposalTransitions}에만).
  *
- * <p>정산 항목에는 나눌 바탕 금액이 없어 기준 금액은 늘 {@code null}이다. 항목은 첫 제안과 함께 생겨 "미정"이 없다. 그래서 첫 안을 거둬 기다리는 안과
- * 합의가 모두 없는 {@code NONE}은 확인 대기({@code PENDING})로 쓰고, 읽을 때 {@code PENDING}인데 둘 다 없으면 {@code NONE}으로
- * 돌려준다(V1 {@code status} CHECK에 미정이 없음). 상태·합의가 바뀌거나 새 안이 생기면 {@link SettlementChanges#changed}를
- * 부른다({@code DepositAgendaHeadStore}와 같음).
+ * <p>정산 항목에는 나눌 바탕 금액이 없어 기준 금액은 늘 {@code null}이다. 항목은 첫 제안과 함께 생겨 "미정"이 없다(V1 {@code status}
+ * CHECK). 미정으로 가는 길은 합의 없는 안을 거두는 것뿐인데, 정산 항목에서는 {@code ProposalTransitions}가 막는다(decisions
+ * 2026-11-30). 그래서 {@code NONE}이 오면 버그로 보고 거절한다. 상태·합의가 바뀌거나 새 안이 생기면 {@link
+ * SettlementChanges#changed}를 부른다({@code DepositAgendaHeadStore}와 같음).
  */
 @Component
 @RequiredArgsConstructor
@@ -71,6 +71,8 @@ public class SettlementItemHeadStore implements AgendaHeadStore {
     boolean changed =
         row.getStatus() != status
             || !Objects.equals(row.getAgreedProposalId(), next.agreedProposalId())
+            // 기다리는 안이 비는 것(거둠·정산 완료의 closeAllInRoom)은 세지 않는다. 정산 완료도 기다리는 안을 비우므로,
+            // 끝내기를 확인한 사람이 본 결과와 같다. closeAllInRoom까지 세면 끝내는 중에 번호가 오르고 끝내기 요청이 닫힌다
             || (next.currentProposalId() != null
                 && !next.currentProposalId().equals(row.getCurrentProposalId()));
     row.moveHead(status, next.currentProposalId(), next.agreedProposalId());
@@ -79,27 +81,24 @@ public class SettlementItemHeadStore implements AgendaHeadStore {
     }
   }
 
-  /** 항목 행 → {@code AgendaStatus}. 기다리는 안·합의 없이 확인 대기면 미정이다(클래스 설명). */
+  /** 항목 행 → {@code AgendaStatus}. */
   static AgendaStatus toAgendaStatus(SettlementItem row) {
     return switch (row.getStatus()) {
-      case PENDING ->
-          row.getCurrentProposalId() == null && row.getAgreedProposalId() == null
-              ? AgendaStatus.NONE
-              : AgendaStatus.PENDING;
+      case PENDING -> AgendaStatus.PENDING;
       case AGREED -> AgendaStatus.AGREED;
       case DISPUTE -> AgendaStatus.DISPUTE;
       case EXCLUDED -> AgendaStatus.EXCLUDED;
     };
   }
 
-  /** {@code AgendaStatus} → 항목 상태. 정산 항목에는 비용 없음이 없다. */
+  /** {@code AgendaStatus} → 항목 상태. 정산 항목에는 미정·비용 없음이 없다. */
   static SettlementItemStatus toItemStatus(AgendaStatus status) {
     return switch (status) {
-      case NONE, PENDING -> SettlementItemStatus.PENDING;
+      case PENDING -> SettlementItemStatus.PENDING;
       case AGREED -> SettlementItemStatus.AGREED;
       case DISPUTE -> SettlementItemStatus.DISPUTE;
       case EXCLUDED -> SettlementItemStatus.EXCLUDED;
-      case NO_COST -> throw new IllegalArgumentException("정산 항목에는 비용 없음이 없어요");
+      case NONE, NO_COST -> throw new IllegalArgumentException("정산 항목에는 " + status + " 상태가 없어요");
     };
   }
 }
