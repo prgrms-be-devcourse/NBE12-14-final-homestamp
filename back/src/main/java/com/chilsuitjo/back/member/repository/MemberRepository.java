@@ -61,6 +61,28 @@ public interface MemberRepository extends JpaRepository<Member, UUID> {
   Optional<Member> lockById(@Param("id") UUID id);
 
   /**
+   * 활동 중인 회원의 알린 처리방침 판이 {@code version}과 다를 때만 그 판으로 바꾼다(CONS-4c, #332). 1줄이면 이 트랜잭션이 알릴 차례다. 같은
+   * 회원의 요청이 동시에 와도 뒤의 요청은 행 잠금을 기다린 뒤 조건에서 걸려 0줄이다. 이 칸은 엔티티에 두지 않아 다른 업무의 UPDATE가 되돌리지 않는다({@code
+   * version}도 올리지 않음).
+   */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value =
+          """
+          UPDATE state.member SET privacy_policy_notified_version = :version
+          WHERE id = :id AND status = 'ACTIVE' AND privacy_policy_notified_version IS DISTINCT FROM :version
+          """,
+      nativeQuery = true)
+  int markPrivacyPolicyNotified(@Param("id") UUID id, @Param("version") String version);
+
+  /** 가입한 회원의 알린 처리방침 판을 지금 판으로 적는다. 가입 화면이 지금 처리방침을 보여 주므로 따로 알리지 않는다(CONS-4c). */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value = "UPDATE state.member SET privacy_policy_notified_version = :version WHERE id = :id",
+      nativeQuery = true)
+  int recordPrivacyPolicySeenAtSignup(@Param("id") UUID id, @Param("version") String version);
+
+  /**
    * 탈퇴한 회원의 약관·처리 안내·14세 확인 기록을 지우고 지운 개수를 돌려준다(06 KEEP-4f, 05 0장 "탈퇴 전용 삭제 경로"). V1 함수 {@code
    * record.purge_member_acknowledgements}가 회원 행을 잠그고 {@code WITHDRAWN}을 확인한 뒤 확인 기록마다 삭제 기록과 {@code
    * AUDIT_WRITE} 아웃박스를 남긴다. 회원 가림을 {@code flush}한 같은 트랜잭션에서 부른다(실패하면 탈퇴 전체가 되돌아감).
