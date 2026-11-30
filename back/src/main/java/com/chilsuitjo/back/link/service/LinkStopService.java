@@ -41,7 +41,8 @@ import org.springframework.stereotype.Service;
  * </ul>
  *
  * <p>{@code CLEARED}면 링크를 발급한 회원에게 서비스 안 알림({@code COUNTERPART_OPTED_OUT})을 남긴다({@code
- * LinkStopStateStore#save}). 아직 없는 것(#83): 혼자 진행 이유 {@code OPTED_OUT} 열기.
+ * LinkStopStateStore#save}). 혼자 진행 이유 {@code OPTED_OUT}은 비운 자리를 {@code SoloRule.direct}가 읽어
+ * 연다(#83).
  */
 @Service
 public class LinkStopService {
