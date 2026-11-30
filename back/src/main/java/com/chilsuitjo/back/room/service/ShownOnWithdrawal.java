@@ -37,8 +37,9 @@ public interface ShownOnWithdrawal {
    *
    * @param roomRecordId 잠근 호실
    * @param withdrawerSide 탈퇴하는 측
-   * @param withdrawerStoppedAt 탈퇴하는 측 자신의 지금 공유 중단 시각(탈퇴 기준 시각, {@code
-   *     RoomParties.departedCutoff()}와 같은 값). 그만두지 않았으면 null
+   * @param withdrawerStoppedAt 탈퇴하는 측 자신의 지금 공유 중단 시각(탈퇴 기준 시각). 탈퇴 뒤 남은 사람 기준 {@code
+   *     RoomParties.departedCutoff()}가 줄 값이다. 이 창구는 탈퇴자 자리를 바꾸기 전에 불려 그 시점의 {@code
+   *     departedCutoff()}는 아직 null이다. 그만두지 않았거나 다시 공유했으면 null
    * @param at 탈퇴 시각(회원 {@code withdrawn_at}과 같은 값)
    */
   void markShownOnWithdrawal(
