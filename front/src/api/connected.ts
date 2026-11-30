@@ -104,6 +104,10 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/me$/ },
   { method: "POST", path: /^\/api\/me\/password$/ },
   { method: "POST", path: /^\/api\/auth\/reset-password$/ },
+  // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
+  // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
+  { method: "GET", path: /^\/api\/me\/notifications$/ },
+  { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
   { method: "GET", path: /^\/api\/me\/home$/ },
   // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303). 문자 그만 받기(`links/stop`)는 서버에 아직 없어요
