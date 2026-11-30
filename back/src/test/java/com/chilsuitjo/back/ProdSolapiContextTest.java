@@ -50,6 +50,12 @@ class ProdSolapiContextTest {
             prefix + "app.sms.solapi.api-secret", "test-secret", "SecureString"));
     parameters.add(
         new SsmConfigParameter(prefix + "app.sms.solapi.sender", "0212345678", "SecureString"));
+    // prod yml의 운영 문자 범위는 team-only라 허용 목록(번호 HMAC)이 있어야 시작한다(#588)
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.allowlist",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "SecureString"));
     SsmTestParameterSource.setParameters(parameters);
   }
 

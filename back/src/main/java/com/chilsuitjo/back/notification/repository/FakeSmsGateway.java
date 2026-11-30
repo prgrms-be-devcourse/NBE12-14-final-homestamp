@@ -41,6 +41,7 @@ public class FakeSmsGateway implements SmsGateway {
     SmsSendResult.Outcome outcome = next.get();
     if (outcome != SmsSendResult.Outcome.RETRY
         && outcome != SmsSendResult.Outcome.NOT_SENT
+        && outcome != SmsSendResult.Outcome.SUPPRESSED
         && outcome != SmsSendResult.Outcome.HELD) {
       sentBatchIds.add(message.batchLeadId());
     }
@@ -49,6 +50,7 @@ public class FakeSmsGateway implements SmsGateway {
       case REJECTED -> SmsSendResult.rejected();
       case RETRY -> SmsSendResult.retry();
       case NOT_SENT -> SmsSendResult.notSent();
+      case SUPPRESSED -> SmsSendResult.suppressed();
       case UNKNOWN -> SmsSendResult.unknown();
       case HELD -> SmsSendResult.held();
     };
