@@ -376,7 +376,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+              "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -411,7 +411,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -457,7 +457,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -503,7 +503,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -549,7 +549,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"

@@ -254,7 +254,7 @@ class NoticeTest {
     Notice failed = sent();
     failed.markDeliveryFailed(LATER);
     Notice cancelled = requested();
-    cancelled.markCancelled();
+    cancelled.markCancelled(java.time.Instant.parse("2026-11-30T01:00:00Z"));
     Notice viewed = sent();
     viewed.markViewed(LATER);
 
