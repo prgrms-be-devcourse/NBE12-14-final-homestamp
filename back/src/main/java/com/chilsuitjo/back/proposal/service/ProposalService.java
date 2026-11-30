@@ -7,6 +7,7 @@ import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
+import com.chilsuitjo.back.proposal.rule.AgendaState;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import com.chilsuitjo.back.proposal.rule.ProposalState;
 import java.time.Instant;
@@ -159,6 +160,22 @@ public interface ProposalService {
    */
   AgendaStatus statusAsSeen(
       UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
+
+  /** 보이는 지불 ACK 직후의 기준 합계. 행동 번호는 복원 순서를 정하는 데만 쓴다. */
+  record ConfirmedTotal(long roomSeq, long total) {}
+
+  /** 보이는 안건 head와 기준 금액 변경으로 마지막에 풀린 합의의 ID. */
+  record AgendaAsSeen(AgendaState head, UUID previousAgreedId) {}
+
+  /**
+   * 보이는 수리비 부담 안건. 보이는 제안 행동 사이에 지불 ACK의 합계를 반영해 복원한다. 호출자는 읽기 트랜잭션 안에서 {@code sees}와 같은 범위로 계산한
+   * 합계를 행동 번호 순으로 넘긴다.
+   */
+  AgendaAsSeen agendaAsSeen(
+      UUID roomRecordId,
+      AgendaRef agenda,
+      BiPredicate<PartySide, Instant> sees,
+      List<ConfirmedTotal> confirmedTotals);
 
   /**
    * 제안 하나의 요약(낸 측·금액 합·시각). 읽기만 한다. 안건 주인이 head가 가리키는 기다리는 안·합의한 안을 화면에 보일 때 부른다(정산의 보증금, SET-1).

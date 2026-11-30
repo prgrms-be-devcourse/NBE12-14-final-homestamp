@@ -47,8 +47,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 돈 안건 장치({@link ProposalService}). 행동은 {@link ActionPipeline}을 지나므로 여기에는 {@code @Transactional}을
- * 두지 않는다(09 3-1 트랜잭션 경계). 행동이 아닌 {@link #rebase}만 원인 행동의 트랜잭션을 요구한다({@code MANDATORY}, 새로 열지 않음).
+ * 돈 안건 장치({@link ProposalService}). 행동의 트랜잭션은 {@link ActionPipeline}에 둔다(09 3-1 트랜잭션 경계). {@link
+ * #rebase}는 원인 행동의 트랜잭션을, {@link #agendaAsSeen}은 조회의 트랜잭션을 요구한다({@code MANDATORY}).
  *
  * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, [바꾸기] 포함, 수리비 부담만)·동의({@link #agree})·이견({@link
  * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이다. {@link #rebase}는
@@ -88,6 +88,16 @@ public class JpaProposalService implements ProposalService {
   @Override
   public AgendaStatus statusAsSeen(
       UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
+    return agendaAsSeen(roomRecordId, agenda, sees, List.of()).head().status();
+  }
+
+  @Override
+  @Transactional(readOnly = true, propagation = Propagation.MANDATORY)
+  public AgendaAsSeen agendaAsSeen(
+      UUID roomRecordId,
+      AgendaRef agenda,
+      BiPredicate<PartySide, Instant> sees,
+      List<ConfirmedTotal> confirmedTotals) {
     if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
       throw new IllegalStateException("아직 이 안건은 다시 계산하지 않아요: " + agenda.kind());
     }
@@ -106,47 +116,101 @@ public class JpaProposalService implements ProposalService {
       }
     }
     history.sort(Comparator.comparingLong(ActionEntry::roomSeq));
-    AgendaState head = new AgendaState(roomRecordId, agenda, AgendaStatus.NONE, null, null, null);
-    ProposalState.Waiting waiting = null;
-    for (ActionEntry entry : history) {
-      if (entry.type() == ActionType.PROPOSE) {
-        Proposal proposal = byId.get(entry.target().id());
-        long total = proposal.isNoCost() ? 0 : lines.sumAmount(proposal.getId());
-        UUID replacesId = proposal.getReplacesId();
-        // 기다리던 안이 행동 없이(금액이 바뀌어) 닫혔으면 비운다(ProposalTransitions.beforeReplayedPropose)
-        ProposalState before =
-            rules.beforeReplayedPropose(new ProposalState(head, waiting), replacesId);
-        head = before.head();
-        waiting = before.waiting();
-        // 본 안(seenProposalId)은 그때 화면이 본 기다리는 안이다: 바꾸기면 바꾼 안(replaces_id), 새 제안이면 없음.
-        // 역제안이 제안 경로로 오면(PR ③) 본 안은 counter_of_id라 여기서 따로 채운다
-        AgendaState next =
-            rules
-                .apply(
-                    new ProposalState(
-                        head,
-                        waiting,
-                        new ProposalState.Draft(total, proposal.isNoCost(), replacesId)),
-                    entry)
-                .head();
-        head =
-            new AgendaState(
-                roomRecordId,
-                agenda,
-                next.status(),
-                proposal.getId(),
-                next.agreedProposalId(),
-                null);
-        waiting =
-            new ProposalState.Waiting(
-                proposal.getId(), proposal.getProposedBySide(), total, proposal.isNoCost());
-      } else {
-        // 동의·이견·철회는 기다림을 끝낸다(기다리는 안을 비움, ProposalTransitions 설명)
-        head = rules.apply(new ProposalState(head, waiting), entry).head();
-        waiting = null;
+    return replayAgenda(roomRecordId, agenda, byId, history, confirmedTotals);
+  }
+
+  private AgendaAsSeen replayAgenda(
+      UUID roomRecordId,
+      AgendaRef agenda,
+      Map<UUID, Proposal> byId,
+      List<ActionEntry> history,
+      List<ConfirmedTotal> confirmedTotals) {
+    ProposalState state =
+        new ProposalState(
+            new AgendaState(roomRecordId, agenda, AgendaStatus.NONE, null, null, null), null);
+    UUID previousAgreedId = null;
+    int nextAction = 0;
+
+    for (ConfirmedTotal confirmed : confirmedTotals) {
+      while (nextAction < history.size()
+          && history.get(nextAction).roomSeq() < confirmed.roomSeq()) {
+        state = applyProposalAsSeen(state, history.get(nextAction++), byId);
+      }
+
+      UUID agreedBefore = state.head().agreedProposalId();
+      state = rebaseAsSeen(state, byId, confirmed.total());
+      if (agreedBefore != null && state.head().agreedProposalId() == null) {
+        previousAgreedId = agreedBefore;
       }
     }
-    return head.status();
+
+    while (nextAction < history.size()) {
+      state = applyProposalAsSeen(state, history.get(nextAction++), byId);
+    }
+    return new AgendaAsSeen(state.head(), previousAgreedId);
+  }
+
+  private ProposalState applyProposalAsSeen(
+      ProposalState state, ActionEntry entry, Map<UUID, Proposal> byId) {
+    if (entry.type() != ActionType.PROPOSE) {
+      return rules.apply(state, entry);
+    }
+
+    Proposal proposal = byId.get(entry.target().id());
+    long total = proposal.isNoCost() ? 0 : lines.sumAmount(proposal.getId());
+    UUID replacesId = proposal.getReplacesId();
+    ProposalState before = rules.beforeReplayedPropose(state, replacesId);
+    // 바꾸기면 본 안은 replaces_id다. 역제안(#224)이 들어오면 counter_of_id도 본다.
+    AgendaState next =
+        rules
+            .apply(
+                new ProposalState(
+                    before.head(),
+                    before.waiting(),
+                    new ProposalState.Draft(total, proposal.isNoCost(), replacesId)),
+                entry)
+            .head();
+    AgendaState head =
+        new AgendaState(
+            next.roomRecordId(),
+            next.agenda(),
+            next.status(),
+            proposal.getId(),
+            next.agreedProposalId(),
+            null);
+    return new ProposalState(
+        head,
+        new ProposalState.Waiting(
+            proposal.getId(), proposal.getProposedBySide(), total, proposal.isNoCost()));
+  }
+
+  private ProposalState rebaseAsSeen(ProposalState state, Map<UUID, Proposal> byId, long total) {
+    ProposalState.Agreed agreed = null;
+    UUID agreedId = state.head().agreedProposalId();
+    if (agreedId != null) {
+      Proposal proposal = byId.get(agreedId);
+      if (proposal == null) {
+        throw new IllegalStateException("복원한 합의의 제안이 없어요: " + agreedId);
+      }
+      long agreedTotal = proposal.isNoCost() ? 0 : lines.sumAmount(agreedId);
+      agreed = new ProposalState.Agreed(agreedId, agreedTotal, proposal.isNoCost());
+    }
+
+    ProposalState rebased =
+        rules.rebase(
+            new ProposalState(
+                withRequiredTotal(state.head(), total), state.waiting(), null, agreed));
+    return new ProposalState(withRequiredTotal(rebased.head(), null), rebased.waiting());
+  }
+
+  private static AgendaState withRequiredTotal(AgendaState head, Long total) {
+    return new AgendaState(
+        head.roomRecordId(),
+        head.agenda(),
+        head.status(),
+        head.currentProposalId(),
+        head.agreedProposalId(),
+        total);
   }
 
   /**

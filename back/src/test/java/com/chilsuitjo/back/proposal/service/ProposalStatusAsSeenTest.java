@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.proposal.service;
 
+import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.noCost;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.seen;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.split;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,8 +11,11 @@ import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.RequestContextTestSupport;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
+import com.chilsuitjo.back.payment.service.PaymentReader;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
+import com.chilsuitjo.back.proposal.service.ProposalService.AgendaAsSeen;
+import com.chilsuitjo.back.proposal.service.ProposalService.ConfirmedTotal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
@@ -33,8 +37,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 바꾸기·철회를 넣어도 지금 head와 같은 답을 내는지 본다. 모든 행동이 보이면 다시 계산한 상태는 head의 {@code money_status}와 같아야 한다(03
  * 6-6 9번 "상태도 그 시각까지로 다시 계산").
  *
- * <p>기대값: 06 MONEY-3f·3g, 03 1-2 "바꾸기"·"철회"·"합의 대기", decisions 2026-11-29. 금액이 바뀌어 풀린 합의(rebase)는
- * 행동이 없어 다시 계산에 보이지 않는 알려진 한계라 여기서 보지 않는다.
+ * <p>기대값: 06 MONEY-3b·3e·3f·3g, 03 1-2 "바꾸기"·"철회"·"합의 대기", decisions 2026-11-29. {@code
+ * agendaAsSeen}에는 보이는 지불 ACK의 합계도 넘겨, 기준 금액이 바뀔 때 합의와 기다리는 안을 복원하는지 본다.
  */
 @Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
@@ -47,6 +51,7 @@ class ProposalStatusAsSeenTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PaymentFixtures payments;
+  @Autowired private PaymentReader paymentReader;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private ProposalService proposals;
   @Autowired private ActionRequestContext requestContext;
@@ -146,6 +151,71 @@ class ProposalStatusAsSeenTest {
     f.agree(next, f.landlord, "a1").andExpect(status().isOk());
 
     assertThat(statusAsSeen()).isEqualTo(AgendaStatus.AGREED);
+  }
+
+  @Test
+  void 비용_없음_합의를_푼_맞아요가_보이는_측에게만_이전_합의로_보인다() throws Exception {
+    MoneyAgendaFixture zero = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
+    UUID agreed = zero.proposed(zero.landlord, "p1", noCost());
+    zero.agree(agreed, zero.tenant, "a1").andExpect(status().isOk());
+    UUID payment = payments.confirmed(zero.room, zero.repair, zero.tenant, zero.landlord, 50_000);
+    Instant confirmedAt =
+        jdbc.queryForObject(
+                "SELECT created_at FROM record.action WHERE payment_id = ? AND type = 'RESPOND_AMOUNT'",
+                Timestamp.class,
+                payment)
+            .toInstant();
+
+    assertThat(zero.caseRow()).containsEntry("money_status", "UNDECIDED");
+    AgendaAsSeen visible = agendaAsSeen(zero, ALL);
+    assertThat(visible.head().status()).isEqualTo(AgendaStatus.NONE);
+    assertThat(visible.head().agreedProposalId()).isNull();
+    assertThat(visible.previousAgreedId()).isEqualTo(agreed);
+
+    // 세입자가 집주인의 ACK 직전에 공유를 그만둔 시점의 범위.
+    AgendaAsSeen hidden =
+        agendaAsSeen(zero, (side, at) -> side == PartySide.TENANT || at.isBefore(confirmedAt));
+    assertThat(hidden.head().status()).isEqualTo(AgendaStatus.NO_COST);
+    assertThat(hidden.head().agreedProposalId()).isEqualTo(agreed);
+    assertThat(hidden.previousAgreedId()).isNull();
+  }
+
+  @Test
+  void 합의가_풀린_뒤_낸_새_안은_이전_합의와_함께_복원된다() throws Exception {
+    UUID agreed = f.proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    confirmTotal(92_000);
+    UUID waiting = f.proposed(f.tenant, "p2", split(46_000, 46_000));
+
+    AgendaAsSeen shown = agendaAsSeen(f, ALL);
+    assertThat(shown.head().status()).isEqualTo(AgendaStatus.PENDING);
+    assertThat(shown.head().currentProposalId()).isEqualTo(waiting);
+    assertThat(shown.head().agreedProposalId()).isNull();
+    assertThat(shown.previousAgreedId()).isEqualTo(agreed);
+  }
+
+  @Test
+  void 기다리는_안만_있을_때_기준_합계가_달라지면_미정으로_복원된다() throws Exception {
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+    confirmTotal(92_000);
+
+    AgendaAsSeen shown = agendaAsSeen(f, ALL);
+    assertThat(shown.head().status()).isEqualTo(AgendaStatus.NONE);
+    assertThat(shown.head().currentProposalId()).isNull();
+    assertThat(shown.previousAgreedId()).isNull();
+  }
+
+  private AgendaAsSeen agendaAsSeen(
+      MoneyAgendaFixture fixture, BiPredicate<PartySide, Instant> sees) {
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    tx.setReadOnly(true);
+    return tx.execute(status -> {
+      var totals =
+          paymentReader.confirmedTotalsAsSeen(fixture.room, fixture.repair, sees).stream()
+              .map(point -> new ConfirmedTotal(point.roomSeq(), point.total()))
+              .toList();
+      return proposals.agendaAsSeen(fixture.room, fixture.agenda(), sees, totals);
+    });
   }
 
   /** 확인된 합을 바꾸고 원인 행동의 트랜잭션·행동 시각 안에서 rebase를 부른다(리스너가 하는 일, #468 뒤). */
