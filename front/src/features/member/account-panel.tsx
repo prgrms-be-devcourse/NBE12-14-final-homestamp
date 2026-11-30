@@ -75,7 +75,7 @@ export function AccountPanel({
   onChangePassword: (current: string, next: string) => Promise<void>
   // 탈퇴 전 안내(GET /api/me/withdraw-preview). 없으면 아직 불러올 수 없다고 보여요(#461 머지 전 HTTP 모드)
   loadWithdrawPreview?: () => Promise<WithdrawPreview>
-  // 탈퇴(KEEP-4c). 없으면 [탈퇴하기]를 막아 둬요(#432 머지 전)
+  // 탈퇴(POST /api/me/withdraw, KEEP-4c). 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
   onWithdraw?: (password: string) => Promise<void>
   // [내려받기]: 내 호실 목록으로 보내요(호실마다 S-19)
   onOpenRooms: () => void

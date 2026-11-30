@@ -44,6 +44,7 @@ import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { clearAllDrafts } from "@/lib/answer-draft"
+import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
 import { recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
 import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
@@ -291,6 +292,15 @@ export default function App() {
             setEnded(undefined)
           })
         }
+        // 탈퇴(KEEP-4c)에 성공하면 서버가 모든 기기 토큰을 폐기해서, 로그아웃처럼 정리하고 로그인 전 화면에서 알려요
+        onWithdraw={(password) =>
+          auth.withdraw(password).then(() => {
+            clearAllDrafts()
+            replaceUrl(null, "", "/")
+            setAccount(null)
+            setEnded(WITHDRAWN_MESSAGE)
+          })
+        }
       />
     </ApiProvider>
   )
@@ -302,12 +312,14 @@ function HomeStampApp({
   onAccountChange,
   onRequireAuth,
   onLogout,
+  onWithdraw,
 }: {
   account: Account | null
   auth: AuthApi
   onAccountChange: (a: Account) => void
   onRequireAuth: () => void
   onLogout: () => Promise<void>
+  onWithdraw: (password: string) => Promise<void>
 }) {
   const query = new URLSearchParams(window.location.search)
   const accountId = account?.id
@@ -973,8 +985,8 @@ function HomeStampApp({
             auth.changePassword(current, next)
           }
           // 탈퇴 전 안내(KEEP-4e). auth는 바뀌지 않아 같은 함수를 넘겨, 창이 다시 그려져도 한 번만 불러요.
-          // [탈퇴하기](onWithdraw)는 탈퇴 API(#432)가 머지된 뒤 연결해요(#464)
           loadWithdrawPreview={auth.withdrawPreview}
+          onWithdraw={onWithdraw}
           onOpenRooms={() => {
             closeModal()
             go("rooms")

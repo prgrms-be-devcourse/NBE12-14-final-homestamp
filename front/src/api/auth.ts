@@ -190,6 +190,9 @@ export interface AuthApi {
   // 비밀번호 재설정(06 4-1 POST /api/auth/reset-password, ACC-5b). RESET 인증 표로 부르고 모든 기기가 로그아웃돼요.
   // 그 번호를 인증한 회원이 없어도 가입 여부를 따로 알리지 않고 CODE_EXPIRED예요(ACC-5c)
   resetPassword(phoneToken: string, newPassword: string): Promise<void>
+  // 탈퇴(06 4-1 POST /api/me/withdraw, KEEP-4c). 비밀번호를 다시 받아 보내고, 성공하면 모든 기기 토큰이 폐기돼
+  // 이 기기의 토큰도 지워요. 틀리면 PASSWORD_MISMATCH, 같은 회원의 연결이 계속 끼어들면 VERSION_CONFLICT예요
+  withdraw(password: string): Promise<void>
   // 탈퇴 전 안내(06 KEEP-4e). 서버 창구(#461)가 머지되기 전이라 서버 없이 개발할 때만 있어요.
   // 없으면 화면이 "탈퇴 전 안내를 아직 불러올 수 없어요"를 보여요
   withdrawPreview?(): Promise<WithdrawPreview>
@@ -335,6 +338,15 @@ export function createHttpAuth({
         body: { verificationTicket: phoneToken, newPassword },
         idempotent: false,
       })
+    },
+    // 탈퇴(06 4-1): 204. 행동 기록이 아니라 Idempotency-Key를 보내지 않아요(06 4-0).
+    // 서버가 모든 기기 토큰을 폐기해서, 성공하면 로그아웃처럼 이 기기의 토큰을 지워요
+    async withdraw(password) {
+      await request<void>("POST", endpoints.withdraw, {
+        body: { password },
+        idempotent: false,
+      })
+      token.set(undefined)
     },
     // 인증 문자(06 4-1): 서버는 201 + 인증 ID(id)만 줘요. 만료 시각은 받은 때부터 verify.code.ttl(5분)로 계산해요.
     // 가입·인증 문자는 행동 기록을 남기지 않아 Idempotency-Key를 보내지 않아요(06 4-0).
@@ -657,6 +669,14 @@ export function createLocalAuth(): AuthApi {
       if (current?.id === a!.id) current = null
     },
     async logout() {
+      current = null
+    },
+    // 탈퇴: 서버처럼 비밀번호가 비었거나 틀리면 PASSWORD_MISMATCH, 성공하면 계정을 지우고 로그인 전으로 돌아가요
+    async withdraw(password) {
+      const a = signedInAccount()
+      if (!password || a.password !== password)
+        fail("PASSWORD_MISMATCH", "비밀번호가 맞지 않아요")
+      accounts.splice(accounts.indexOf(a), 1)
       current = null
     },
     // 서버 없이 개발할 때는 상대가 연결된 적 있는지·상대가 탈퇴했는지를 알 수 없어, 06 KEEP-4e 예시와 같은 고정 값을 줘요

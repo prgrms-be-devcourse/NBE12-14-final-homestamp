@@ -14,6 +14,7 @@ import {
   WITHDRAW_NOT_READY_MESSAGE,
   WITHDRAW_PASSWORD_MISMATCH,
   WITHDRAW_PASSWORD_REQUIRED,
+  WITHDRAWN_MESSAGE,
   withdrawPreviewLines,
 } from "../src/features/member/withdraw-text"
 
@@ -209,39 +210,63 @@ test("한 번 더 확인에서 취소하면 탈퇴하지 않는다", async () =>
   expect(onWithdraw).not.toHaveBeenCalled()
 })
 
-test("내 계정 창에 탈퇴 칸이 있고, [내려받기]는 창을 닫고 내 호실 목록으로 간다", async () => {
-  render(<App />)
+async function login(email = "test@gmail.com", password = "aaaa1111") {
   fireEvent.change(await screen.findByLabelText("이메일"), {
-    target: { value: "test@gmail.com" },
+    target: { value: email },
   })
   fireEvent.change(screen.getByLabelText("비밀번호"), {
-    target: { value: "aaaa1111" },
+    target: { value: password },
   })
   fireEvent.click(screen.getByRole("button", { name: "로그인", exact: true }))
+}
+async function openWithdraw() {
   await screen.findAllByText(/이 호실에서 세입자 쪽/)
   fireEvent.click(screen.getByRole("button", { name: "내 계정" }))
   const dialog = await screen.findByRole("dialog", { name: "내 계정" })
-  const withdraw = within(dialog).getByRole("region", { name: "탈퇴" })
-
+  const region = within(dialog).getByRole("region", { name: "탈퇴" })
   // 서버 없이 개발할 때의 고정 값(DEV_WITHDRAW_PREVIEW, 06 KEEP-4e 예시)
-  expect(
-    await within(withdraw).findByText(
-      "함께 쓴 기록이 남는 호실 2개 · 상대 2명",
-    ),
-  ).toBeTruthy()
-  // #432 머지 전이라 막아 둬요
-  expect(
-    (
-      within(withdraw).getByRole("button", {
-        name: "탈퇴하기",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true)
+  await within(region).findByText("함께 쓴 기록이 남는 호실 2개 · 상대 2명")
+  return region
+}
+
+test("내 계정 창에 탈퇴 칸이 있고, [내려받기]는 창을 닫고 내 호실 목록으로 간다", async () => {
+  render(<App />)
+  await login()
+  const withdraw = await openWithdraw()
 
   fireEvent.click(within(withdraw).getByRole("button", { name: "내려받기" }))
   expect(screen.queryByRole("dialog", { name: "내 계정" })).toBeNull()
   // 06 5-1: /rooms = 내 호실 목록
   expect(window.location.pathname).toBe("/rooms")
+})
+
+test("KEEP-4c: 틀린 비밀번호는 칸 오류, 맞으면 탈퇴하고 로그인 전 화면에서 알린다", async () => {
+  render(<App />)
+  await login()
+  const withdraw = await openWithdraw()
+  const input = within(withdraw).getByLabelText("비밀번호 다시 입력")
+  const press = () =>
+    fireEvent.click(within(withdraw).getByRole("button", { name: "탈퇴하기" }))
+
+  fireEvent.change(input, { target: { value: "wrong1234" } })
+  press()
+  press()
+  expect((await within(withdraw).findByRole("alert")).textContent).toBe(
+    WITHDRAW_PASSWORD_MISMATCH,
+  )
+
+  fireEvent.change(input, { target: { value: "aaaa1111" } })
+  press()
+  press()
+  expect(await screen.findByText(WITHDRAWN_MESSAGE)).toBeTruthy()
+  expect(screen.queryByRole("dialog", { name: "내 계정" })).toBeNull()
+  expect(window.location.pathname).toBe("/")
+
+  // 탈퇴한 계정으로는 다시 로그인할 수 없어요
+  await login()
+  expect(
+    await screen.findByText("이메일이나 비밀번호가 맞지 않아요."),
+  ).toBeTruthy()
 })
 
 const withdrawButton = () =>

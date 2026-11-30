@@ -15,6 +15,7 @@ export const endpoints = {
   me: "/api/me",
   // 비밀번호 변경(ACC-4a)
   password: "/api/me/password",
+  withdraw: "/api/me/withdraw",
   // 바뀐 약관·확인 항목 다시 확인(CONS-4)
   agreements: "/api/me/agreements",
   // 4-2 홈·알림

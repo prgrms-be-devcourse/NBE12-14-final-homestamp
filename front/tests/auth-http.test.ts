@@ -455,3 +455,36 @@ describe("로그아웃 실패와 이미 끝난 세션", () => {
     expect(store.get()).toBeUndefined()
   })
 })
+
+describe("탈퇴(06 4-1 POST /api/me/withdraw)", () => {
+  it("탈퇴는 비밀번호를 담아 Idempotency-Key 없이 보내고, 204면 이 기기의 토큰도 지운다(06 4-1)", async () => {
+    let body: unknown
+    const calls = fakeServer({
+      "POST /api/me/withdraw": (init) => {
+        body = JSON.parse(init.body as string)
+        return new Response(null, { status: 204 })
+      },
+    })
+    const { auth, store } = setup()
+    store.set("A1")
+
+    await auth.withdraw("aaaa1111")
+    expect(body).toEqual({ password: "aaaa1111" })
+    expect(calls[0].headers.Authorization).toBe("Bearer A1")
+    expect(calls[0].headers["Idempotency-Key"]).toBeUndefined()
+    expect(store.get()).toBeUndefined()
+  })
+
+  it("틀린 비밀번호(PASSWORD_MISMATCH)는 그대로 알리고 토큰을 남긴다", async () => {
+    fakeServer({
+      "POST /api/me/withdraw": () => problem(400, "PASSWORD_MISMATCH"),
+    })
+    const { auth, store } = setup()
+    store.set("A1")
+
+    await expect(auth.withdraw("wrong")).rejects.toMatchObject({
+      code: "PASSWORD_MISMATCH",
+    })
+    expect(store.get()).toBe("A1")
+  })
+})

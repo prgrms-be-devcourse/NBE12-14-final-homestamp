@@ -36,7 +36,7 @@ export function WithdrawSection({
 }: {
   // 없으면 안내를 불러올 수 없다고 보여요(서버 창구 #461 머지 전 HTTP 모드)
   loadPreview?: () => Promise<WithdrawPreview>
-  // 없으면 [탈퇴하기]를 막아 둬요(#432 머지 전). 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
+  // 없으면 [탈퇴하기]를 막아 둬요. 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
   onWithdraw?: (password: string) => Promise<void>
   onOpenRooms: () => void
   // 창의 다른 칸이 보내는 중일 때. 이 칸의 버튼을 모두 막아요
