@@ -232,21 +232,28 @@ public record RepairCaseDetail(
    *
    * @param status 미정 / 확인 기다림 / 합의 / 이견 / 비용 없음
    * @param confirmedTotal 같이 확인된 지불 합(보이는 지불 기준, 받는 사람이 상대 당사자인 지불은 뺌). 부담 제안 줄의 합이 이 값과 같아야
-   *     한다(MONEY-3a). 0이면 비용 없음만 받는다
+   *     한다(MONEY-3a). 0이면 비용 없음만 받고, 0이 아니면 비용 없음은 받지 않는다(#508)
+   * @param pendingTotal 확인 중인 지불 합(03 1-2 "확인 중 +○원 · 확인되면 나누기에 들어가요"). 보이는 응답이 확인 전인 지불의 지금 판 금액이고
+   *     받는 사람이 상대 당사자인 지불은 뺀다. 보류·이견은 넣지 않는다
    * @param payments 지불(기록 순서)
    * @param agreed 지금 합의한 안. 없으면 null
+   * @param previousAgreed 바탕 금액이 바뀌어 풀린 이전 합의(03 1-2 "전체 금액이 바뀌었어요"와 함께 참고로). 지금 합의가 있으면 null
    * @param waiting 답 기다리는 안. 합의 뒤 바꾸자는 안이면 {@code agreed}와 함께 온다. 없으면 null
    * @param last 합의도 기다리는 안도 없을 때(이견·거둠·금액이 바뀌어 닫힌 뒤) 보이는 마지막 안. 그 밖에는 null
+   * @param dispute 지금 화면에 해당하는 이견(이견 상태, 또는 합의 뒤 바꾸자는 안에 이견을 남겨 합의가 그대로일 때). 없으면 null
    * @param availableActions {@code payments}(지불 기록), {@code proposals}(부담 제안: 기다리는 안이 없거나 내 안일 때, 내
    *     안이면 [바꾸기])
    */
   public record Money(
       MoneyStatus status,
       long confirmedTotal,
+      long pendingTotal,
       List<Payment> payments,
       ProposalTerms agreed,
+      ProposalTerms previousAgreed,
       ProposalWaiting waiting,
       ProposalTerms last,
+      ProposalDispute dispute,
       List<String> availableActions) {}
 
   /**
@@ -291,7 +298,7 @@ public record RepairCaseDetail(
   public record PaymentParty(String kind, String label) {}
 
   /**
-   * 부담 안 하나(합의한 안·마지막 안).
+   * 부담 안 하나(합의한 안·풀린 이전 합의·마지막 안·이견의 대상).
    *
    * @param proposalId 제안 ID
    * @param lines 줄(부담 제안 요청과 같은 모양). 비용 없음이면 빈 목록
@@ -305,6 +312,15 @@ public record RepairCaseDetail(
       boolean noCost,
       PartySide proposedBySide,
       Instant proposedAt) {}
+
+  /**
+   * 부담 안에 남긴 이견(03 E "합의 대기 → 이견(사유)").
+   *
+   * @param proposal 이견의 대상 안
+   * @param reason 사유
+   * @param at 이견을 남긴 시각
+   */
+  public record ProposalDispute(ProposalTerms proposal, String reason, Instant at) {}
 
   /**
    * 답 기다리는 부담 안.

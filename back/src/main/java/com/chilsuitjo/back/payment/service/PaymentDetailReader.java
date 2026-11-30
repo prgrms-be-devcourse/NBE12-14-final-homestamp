@@ -55,7 +55,7 @@ public class PaymentDetailReader {
   public record ConfirmedTotal(long roomSeq, long total) {}
 
   /**
-   * 이 수리 건에서 보는 사람에게 보이는 지불과 그 확인된 합.
+   * 이 수리 건에서 보는 사람에게 보이는 지불과 그 확인된 합·확인 중인 합.
    *
    * <p>지불은 기록한 측·기록한 시각이 {@code sees}를 지날 때만 보인다(공유를 그만둔 뒤 상대가 남긴 지불, 상대 탈퇴 때 탈퇴자가 중단 동안 남긴 지불은 빠짐.
    * 응답할 때 {@code PaymentStateStore}가 막는 범위와 같음). {@code recount}면(공유를 그만둔 뒤, 상세의 {@code asOf}) 응답도
@@ -81,7 +81,7 @@ public class PaymentDetailReader {
       boolean recount) {
     Visible visible = visible(roomRecordId, repairCaseId, sees);
     if (visible.rows().isEmpty()) {
-      return new PaymentsSeen(List.of(), 0);
+      return new PaymentsSeen(List.of(), 0, 0);
     }
     Map<UUID, ActionEntry> lastAnswers = new HashMap<>();
     if (recount) {
@@ -91,6 +91,7 @@ public class PaymentDetailReader {
     }
     List<PaymentView> views = new ArrayList<>();
     long confirmedTotal = 0;
+    long pendingTotal = 0;
     for (Payment row : visible.rows()) {
       PaymentVersion current = visible.version(row.getCurrentVersionId());
       ActionEntry answer = lastAnswers.get(row.getId());
@@ -108,6 +109,9 @@ public class PaymentDetailReader {
         if (confirmed.getPayeeKind() != PayeeKind.COUNTERPART) {
           confirmedTotal = Math.addExact(confirmedTotal, confirmed.getAmount());
         }
+      }
+      if (response == PaymentResponse.PENDING && current.getPayeeKind() != PayeeKind.COUNTERPART) {
+        pendingTotal = Math.addExact(pendingTotal, current.getAmount());
       }
       boolean respondable =
           AnswerSupport.canAnswer(
@@ -132,7 +136,7 @@ public class PaymentDetailReader {
               respondable,
               row.getCreatedAt()));
     }
-    return new PaymentsSeen(views, confirmedTotal);
+    return new PaymentsSeen(views, confirmedTotal, pendingTotal);
   }
 
   /**

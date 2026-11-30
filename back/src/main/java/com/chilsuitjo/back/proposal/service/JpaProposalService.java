@@ -104,24 +104,9 @@ public class JpaProposalService implements ProposalService {
       AgendaRef agenda,
       BiPredicate<PartySide, Instant> sees,
       List<ConfirmedTotal> confirmedTotals) {
-    if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
-      throw new IllegalStateException("아직 이 안건은 다시 계산하지 않아요: " + agenda.kind());
-    }
-    Map<UUID, Proposal> byId = new HashMap<>();
-    List<ActionEntry> history = new ArrayList<>();
-    for (Proposal proposal :
-        proposalRepository.findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
-            roomRecordId, agenda.targetId())) {
-      byId.put(proposal.getId(), proposal);
-      for (ActionEntry entry :
-          actionReader.findByTarget(ActionTarget.of(TargetKind.PROPOSAL, proposal.getId()))) {
-        if (AGENDA_ACTIONS.contains(entry.type())
-            && sees.test(entry.actorSide(), entry.createdAt())) {
-          history.add(entry);
-        }
-      }
-    }
-    history.sort(Comparator.comparingLong(ActionEntry::roomSeq));
+    VisibleHistory visible = visibleHistory(roomRecordId, agenda, sees);
+    Map<UUID, Proposal> byId = visible.byId();
+    List<ActionEntry> history = visible.actions();
     ProposalState state =
         new ProposalState(
             new AgendaState(roomRecordId, agenda, AgendaStatus.NONE, null, null, null), null);
@@ -150,7 +135,73 @@ public class JpaProposalService implements ProposalService {
         head.status(),
         head.currentProposalId(),
         head.agreedProposalId(),
-        head.agreedProposalId() == null ? previousAgreed : null);
+        head.agreedProposalId() == null ? previousAgreed : null,
+        disputeOf(head, history));
+  }
+
+  @Override
+  public AgendaHead currentHead(
+      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
+    AgendaState head = stateStore.readCurrent(roomRecordId, agenda).head();
+    List<ActionEntry> history = visibleHistory(roomRecordId, agenda, sees).actions();
+    UUID previousAgreed = null;
+    if (head.agreedProposalId() == null) {
+      previousAgreed =
+          history.reversed().stream()
+              .filter(entry -> entry.type() == ActionType.AGREE)
+              .map(entry -> entry.target().id())
+              .findFirst()
+              .orElse(null);
+    }
+    return new AgendaHead(
+        head.status(),
+        head.currentProposalId(),
+        head.agreedProposalId(),
+        previousAgreed,
+        disputeOf(head, history));
+  }
+
+  /** 안건의 제안(행 ID로)과 보는 사람에게 보이는 안건 행동(행동 번호 순). */
+  private record VisibleHistory(Map<UUID, Proposal> byId, List<ActionEntry> actions) {}
+
+  private VisibleHistory visibleHistory(
+      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
+    if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
+      throw new IllegalStateException("아직 이 안건은 다시 계산하지 않아요: " + agenda.kind());
+    }
+    Map<UUID, Proposal> byId = new HashMap<>();
+    List<ActionEntry> history = new ArrayList<>();
+    for (Proposal proposal :
+        proposalRepository.findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
+            roomRecordId, agenda.targetId())) {
+      byId.put(proposal.getId(), proposal);
+      for (ActionEntry entry :
+          actionReader.findByTarget(ActionTarget.of(TargetKind.PROPOSAL, proposal.getId()))) {
+        if (AGENDA_ACTIONS.contains(entry.type())
+            && sees.test(entry.actorSide(), entry.createdAt())) {
+          history.add(entry);
+        }
+      }
+    }
+    history.sort(Comparator.comparingLong(ActionEntry::roomSeq));
+    return new VisibleHistory(byId, history);
+  }
+
+  /**
+   * 지금 화면에 해당하는 이견: 기다리는 안이 없고, 이견 상태이거나 합의가 남아 있으며(합의 뒤 바꾸자는 안에 이견), 보이는 마지막 안건 행동이 이견일 때. 이견 뒤에
+   * 금액이 바뀌어 합의가 풀렸으면(미정) 그 이견은 지난 일이라 보이지 않는다. 아니면 null.
+   */
+  private static AgendaHead.Dispute disputeOf(AgendaState head, List<ActionEntry> history) {
+    if (head.currentProposalId() != null
+        || history.isEmpty()
+        || (head.status() != AgendaStatus.DISPUTE && head.agreedProposalId() == null)) {
+      return null;
+    }
+    ActionEntry last = history.getLast();
+    if (last.type() != ActionType.DISPUTE_PROPOSAL) {
+      return null;
+    }
+    return new AgendaHead.Dispute(last.target().id(), last.reason(), last.createdAt());
   }
 
   /** 다시 쌓기에서 제안 행동 하나를 적용한다({@link #headAsSeen}). */

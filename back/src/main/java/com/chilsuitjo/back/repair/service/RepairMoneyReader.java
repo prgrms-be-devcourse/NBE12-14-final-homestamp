@@ -76,10 +76,9 @@ class RepairMoneyReader {
     AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId());
     boolean recount = sight.asOf() != null;
     MoneyStatus status = current;
-    UUID currentId = row.getCurrentProposalId();
-    UUID agreedId = row.getAgreedProposalId();
+    AgendaHead head;
     if (recount) {
-      AgendaHead head =
+      head =
           proposals.headAsSeen(
               room,
               agenda,
@@ -87,9 +86,11 @@ class RepairMoneyReader {
               RepairProposalTotals.fromPayments(
                   payments.confirmedTotalsAsSeen(room, row.getId(), sight::sees)));
       status = RepairAgendaHeadStore.toMoneyStatus(head.status());
-      currentId = head.currentProposalId();
-      agreedId = head.agreedProposalId();
+    } else {
+      head = proposals.currentHead(room, agenda, sight::sees);
     }
+    UUID currentId = head.currentProposalId();
+    UUID agreedId = head.agreedProposalId();
     List<ProposalView> all = proposals.views(room, agenda);
     Map<UUID, ProposalView> byId =
         all.stream().collect(Collectors.toMap(ProposalView::id, Function.identity()));
@@ -103,6 +104,17 @@ class RepairMoneyReader {
             .toList();
 
     RepairCaseDetail.ProposalTerms agreed = agreedId == null ? null : terms(view(byId, agreedId));
+    RepairCaseDetail.ProposalTerms previousAgreed =
+        head.previousAgreedProposalId() == null
+            ? null
+            : terms(view(byId, head.previousAgreedProposalId()));
+    RepairCaseDetail.ProposalDispute dispute =
+        head.dispute() == null
+            ? null
+            : new RepairCaseDetail.ProposalDispute(
+                terms(view(byId, head.dispute().proposalId())),
+                head.dispute().reason(),
+                head.dispute().at());
     RepairCaseDetail.ProposalWaiting waiting =
         currentId == null ? null : waiting(view(byId, currentId), realWaiting, allowed);
     RepairCaseDetail.ProposalTerms last =
@@ -119,7 +131,16 @@ class RepairMoneyReader {
       actions.add(PROPOSALS);
     }
     return new RepairCaseDetail.Money(
-        status, seen.confirmedTotal(), paymentViews, agreed, waiting, last, List.copyOf(actions));
+        status,
+        seen.confirmedTotal(),
+        seen.pendingTotal(),
+        paymentViews,
+        agreed,
+        previousAgreed,
+        waiting,
+        last,
+        dispute,
+        List.copyOf(actions));
   }
 
   /**

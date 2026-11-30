@@ -169,7 +169,8 @@ public interface ProposalService {
       List<ConfirmedTotal> confirmedTotals);
 
   /**
-   * 보는 사람에게 보이는 행동만으로 다시 쌓은 head 전체(상태·기다리는 안·합의한 안·풀린 이전 합의). 수리 건 상세의 {@code money}가 상태와 안들을 같은
+   * 보는 사람에게 보이는 행동만으로 다시 쌓은 head 전체(상태·기다리는 안·합의한 안·풀린 이전 합의·이견). 이견은 기다리는 안이 없고 보이는 마지막 안건 행동이 이견일
+   * 때 그 대상 안·사유·시각이다(이견 상태이거나, 합의 뒤 바꾸자는 안에 이견을 남겨 합의가 그대로일 때). 수리 건 상세의 {@code money}가 상태와 안들을 같은
    * 시점으로 보이려고 부른다(06 4-6).
    *
    * <p>이 안건의 제안 행동(제안·바꾸기·동의·이견·철회)과 보이는 지불 [맞아요] 지점을 행동 번호 순으로 섞어, 제안 행동은 {@code
@@ -190,6 +191,20 @@ public interface ProposalService {
       AgendaRef agenda,
       BiPredicate<PartySide, Instant> sees,
       List<ConfirmedTotal> confirmedTotals);
+
+  /**
+   * 지금 head(다시 계산하지 않음)에 보는 사람에게 보이는 행동으로 정한 풀린 이전 합의와 이견을 더한 것. 공유를 그만두지 않았을 때(상대가 탈퇴해 {@code
+   * asOf}가 없을 때 포함) 수리 건 상세의 {@code money}가 부른다(06 4-6). 풀린 이전 합의는 지금 합의가 없을 때 보이는 마지막 동의의 안이다: 합의는
+   * 바탕 금액이 바뀔 때만 풀리기 때문이다(03 1-2 "합의가 풀리는 유일한 경우"). 이견은 {@link #headAsSeen}과 같은 기준이다.
+   *
+   * <p>읽기만 한다(잠그지 않음). 지금은 수리비 부담({@code REPAIR_BURDEN})만 받는다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 안건
+   * @param sees 행동을 남긴 측(서버 행동이면 null)과 시각을 받아 보는 사람에게 보이는지
+   * @return 지금 head와 풀린 이전 합의·이견
+   */
+  AgendaHead currentHead(UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees);
 
   /**
    * 이 측이 지금 이 안건에 할 수 있는 돈 안건 행동(제안·동의·이견·철회). 실제 요청과 같은 규칙({@code ProposalTransitions.available})을
