@@ -40,8 +40,9 @@ public final class PhoneHmacPrintCommand {
 
   private PhoneHmacPrintCommand() {}
 
+  /** 이 이름으로 시작하는 인자가 하나라도 있으면 늘 이 명령이다. 잘못 친 이름이 앱 기동(웹·작업자·DB)으로 넘어가지 않게 한다. */
   public static boolean isRequested(String[] args) {
-    return Arrays.asList(args).contains(ARGUMENT);
+    return Arrays.stream(args).anyMatch(a -> a.startsWith(ARGUMENT));
   }
 
   /** 운영에서 부르는 입구. 터미널이면 보이지 않게 받는다. */
@@ -77,15 +78,35 @@ public final class PhoneHmacPrintCommand {
     return lines;
   }
 
+  /**
+   * 인자는 {@value #ARGUMENT} 하나만 받는다. 다른 인자(키·설정 위치 등)를 Spring으로 넘기면 앱과 다른 키로 계산한 값이 조용히 나오고 키가 셸 기록에
+   * 남으므로 종료 2로 거절한다. 키는 앱과 같은 곳(prod는 SSM)에서만 읽는다.
+   */
   static int run(String[] args, List<String> lines, PrintStream out, PrintStream err) {
-    String[] springArgs =
-        Arrays.stream(args).filter(a -> !a.equals(ARGUMENT)).toArray(String[]::new);
+    if (args.length != 1 || !args[0].equals(ARGUMENT)) {
+      err.println(ARGUMENT + " 하나만 받아요(다른 인자 없이). 번호는 표준 입력으로 넣어요");
+      return 2;
+    }
+    return compute(new String[0], lines, out, err);
+  }
+
+  /** 시험만 키 인자를 더한다({@code extraArgs}). 운영 입구({@link #run})는 늘 빈 배열이다. */
+  static int compute(String[] extraArgs, List<String> lines, PrintStream out, PrintStream err) {
+    if (lines.stream().allMatch(String::isBlank)) {
+      // 빈 목록을 SSM에 넣으면 앱이 시작하지 않는다. 넣기 전에 알게 한다
+      err.println("번호가 없어요. 아무것도 출력하지 않았어요");
+      return 2;
+    }
+    // 명령줄 인자는 yml보다 앞서므로 로그 끄기를 여기에 둔다. 나중에 부품에 로그가 생겨도 번호가 새지 않게 프로젝트 패키지도 끈다
+    String[] springArgs = new String[extraArgs.length + 2];
+    springArgs[0] = "--logging.level.root=OFF";
+    springArgs[1] = "--logging.level.com.chilsuitjo=OFF";
+    System.arraycopy(extraArgs, 0, springArgs, 2, extraArgs.length);
     try (ConfigurableApplicationContext context =
         new SpringApplicationBuilder(Keys.class)
             .web(WebApplicationType.NONE)
             .bannerMode(Banner.Mode.OFF)
             .logStartupInfo(false)
-            .properties("logging.level.root=OFF")
             .run(springArgs)) {
       PhoneHmacs hmacs = context.getBean(PhoneHmacs.class);
       Set<String> values = new LinkedHashSet<>();

@@ -20,14 +20,14 @@ class PhoneHmacPrintCommandTest {
   private final ByteArrayOutputStream out = new ByteArrayOutputStream();
   private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
+  /** 시험 키를 더해 계산한다(운영 입구는 키 인자를 받지 않음). */
   private int run(List<String> lines, String... extra) {
-    String[] args = new String[3 + extra.length + 1];
-    args[0] = PhoneHmacPrintCommand.ARGUMENT;
-    args[1] = CODE;
-    args[2] = TICKET;
-    args[3] = PHONE;
-    System.arraycopy(extra, 0, args, 4, extra.length);
-    return PhoneHmacPrintCommand.run(
+    String[] args = new String[3 + extra.length];
+    args[0] = CODE;
+    args[1] = TICKET;
+    args[2] = PHONE;
+    System.arraycopy(extra, 0, args, 3, extra.length);
+    return PhoneHmacPrintCommand.compute(
         args,
         lines,
         new PrintStream(out, true, StandardCharsets.UTF_8),
@@ -72,9 +72,37 @@ class PhoneHmacPrintCommandTest {
   }
 
   @Test
-  void 번호가_없어도_빈_출력으로_끝난다() {
-    assertThat(run(List.of())).isZero();
-    assertThat(out().strip()).isEmpty();
+  void 번호가_없으면_빈_목록을_내지_않고_종료_2다() {
+    assertThat(run(List.of())).isEqualTo(2);
+    assertThat(run(List.of("", "  "))).isEqualTo(2);
+    assertThat(out()).isEmpty();
+    assertThat(err()).contains("번호가 없어요");
+  }
+
+  @Test
+  void 명령_인자_하나_밖의_인자는_키를_읽기_전에_거절한다() {
+    for (String[] args :
+        List.of(
+            new String[] {PhoneHmacPrintCommand.ARGUMENT, "--app.keys.phone-hmac=other"},
+            new String[] {PhoneHmacPrintCommand.ARGUMENT, "--spring.config.location=/tmp/x.yml"},
+            new String[] {"--print-phone-hmacs"},
+            new String[] {PhoneHmacPrintCommand.ARGUMENT, PhoneHmacPrintCommand.ARGUMENT},
+            new String[] {})) {
+      out.reset();
+      assertThat(
+              PhoneHmacPrintCommand.run(
+                  args,
+                  List.of("01012345678"),
+                  new PrintStream(out, true, StandardCharsets.UTF_8),
+                  new PrintStream(err, true, StandardCharsets.UTF_8)))
+          .as(String.join(" ", args))
+          .isEqualTo(2);
+      assertThat(out()).isEmpty();
+    }
+    assertThat(err()).doesNotContain("other").doesNotContain("01012345678");
+    // 잘못 친 이름도 앱 기동으로 넘어가지 않는다
+    assertThat(PhoneHmacPrintCommand.isRequested(new String[] {"--print-phone-hmacs"})).isTrue();
+    assertThat(PhoneHmacPrintCommand.isRequested(new String[] {"--migrate"})).isFalse();
   }
 
   @Test
@@ -94,8 +122,8 @@ class PhoneHmacPrintCommandTest {
   @Test
   void 키가_없으면_예외_이름만_알리고_실패한다() {
     int code =
-        PhoneHmacPrintCommand.run(
-            new String[] {PhoneHmacPrintCommand.ARGUMENT, CODE, TICKET, "--app.keys.phone-hmac="},
+        PhoneHmacPrintCommand.compute(
+            new String[] {CODE, TICKET, "--app.keys.phone-hmac="},
             List.of("01012345678"),
             new PrintStream(out, true, StandardCharsets.UTF_8),
             new PrintStream(err, true, StandardCharsets.UTF_8));
