@@ -8,7 +8,7 @@ export const CONNECTED_APIS: readonly {
   method: "GET" | "POST"
   path: RegExp
 }[] = [
-  // 수리 건 상세와 그 버튼(06 4-6, REP-2~5·8, #179). 하자 등록·사진 추가는 부위(A)·업로드 표(C) 연결 뒤에 더해요
+  // 수리 건 상세와 그 버튼(06 4-6, REP-2~5·8, #179)
   { method: "GET", path: /^\/api\/repair-cases\/[^/]+$/ },
   // 호실의 수리 건 목록(06 4-6, #290)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/repair-cases$/ },
@@ -17,6 +17,9 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/repair-cases\/[^/]+\/(respond|supplement|start|request-close|confirm-close|not-yet|close-alone|cause-notes)$/,
   },
   { method: "POST", path: /^\/api\/cause-notes\/[^/]+\/respond$/ },
+  // 하자 등록·사진 추가(06 4-6, REP-1·REP-7g). 사진은 아래 업로드 표로 먼저 올리고 표만 보내요
+  { method: "POST", path: /^\/api\/rooms\/[^/]+\/repair-cases$/ },
+  { method: "POST", path: /^\/api\/repair-cases\/[^/]+\/photos$/ },
   // 진행 상황 묻기·남기기·상황 변화 응답(06 4-6, REP-6, #367)
   {
     method: "POST",

@@ -28,7 +28,8 @@ public class WithdrawController {
    * 비밀번호를 다시 넣어 탈퇴한다. 204. 모든 기기의 리프레시 토큰을 폐기한다.
    *
    * <p>{@code PASSWORD_MISMATCH}(400, 본문이나 비밀번호가 없어도), {@code LOGIN_REQUIRED}(401), {@code
-   * VERSION_CONFLICT}(409, 같은 회원의 자리가 동시에 바뀜)
+   * VERSION_CONFLICT}(409, 같은 회원의 자리가 동시에 바뀜), {@code RATE_LIMITED}(429 + {@code Retry-After}, 현재
+   * 비밀번호 확인이 오늘 {@code password.check.daily.member}번을 넘음. 비밀번호 변경과 합산, #269)
    */
   @PostMapping("/api/me/withdraw")
   @ResponseStatus(HttpStatus.NO_CONTENT)
