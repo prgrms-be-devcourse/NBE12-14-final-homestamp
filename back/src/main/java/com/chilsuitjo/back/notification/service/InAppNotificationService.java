@@ -87,6 +87,7 @@ public class InAppNotificationService {
         n.getRoomRecordId(),
         n.getTargetKind() == null ? null : RequestTarget.of(n.getTargetKind(), n.getTargetId()),
         n.getCreatedAt(),
-        n.isRead());
+        n.isRead(),
+        n.getGroupCount());
   }
 }
