@@ -43,7 +43,6 @@ public enum InAppTopic {
    */
   REQUEST_UNCONFIRMED(InAppKind.INFO, true);
 
-
   private final InAppKind kind;
   private final boolean roomScoped;
 
