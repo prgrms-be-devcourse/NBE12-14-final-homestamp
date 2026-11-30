@@ -773,7 +773,8 @@ export function InspectionPage({
         />
 
         {/* 퇴거 점검 맨 아래 [점검 마침](06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청(물을 세입자가
-            없으면 바로 거주 종료). 서버가 finish를 줄 때만 보여요. 요청에 답하기는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445) */}
+            없으면 바로 거주 종료). 서버가 finish를 줄 때만 보여요. 요청에 답하기는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445).
+            아직 퇴거 점검 상세를 서버에서 받지 않아(http-available-actions가 입주 점검만) 서버 모드에서는 퇴거 점검 화면 연결 뒤에 보여요 */}
         {page === "checkout" && has("finish") && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <small className="muted basis-full">
