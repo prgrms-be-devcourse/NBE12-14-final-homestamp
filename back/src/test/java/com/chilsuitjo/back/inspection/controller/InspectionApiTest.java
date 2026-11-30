@@ -921,9 +921,9 @@ class InspectionApiTest {
   }
 
   @Test
-  void 공유를_그만둔_뒤_상대가_채운_입주일과_시작한_점검은_상대가_탈퇴해도_보이지_않는다() throws Exception {
-    // 상대가 탈퇴하면 보이는 범위는 고정하지 않지만(asOf 없음, 06 CONS-3p) 중단 동안 탈퇴자가 남긴 기록은 상대가 본 적이 없어
-    // 계속 숨긴다(03 6-4, #288). 탈퇴는 sharing_stopped_at을 지우지 않는다(decisions 2026-11-26)
+  void 내가_그만둔_동안_상대가_채운_입주일은_상대가_탈퇴하면_보이고_작성_중_점검은_가린다() throws Exception {
+    // 탈퇴 기준 시각은 탈퇴자 자신의 공유 중단 시각이다(decisions 2026-11-30 (라)). 내가 그만둔 동안 탈퇴자가 남긴 기록은
+    // 공동 기록으로 보인다(03 6-4). 작성 중 점검은 여전히 작성 중으로만 보인다(05 2-10 초안 ①)
     clearMoveInDate();
     stopSharing(PartySide.LANDLORD, Instant.now().minusSeconds(3600));
     UUID inspection = created(start(tenant, "then-withdraw", "MOVE_IN", "2026-02-15"));
@@ -932,25 +932,42 @@ class InspectionApiTest {
     roomDetail(landlord)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.asOf").doesNotExist())
+        .andExpect(jsonPath("$.moveInDate").value("2026-02-15"));
+    detail(landlord, inspection)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DRAFT"))
+        .andExpect(jsonPath("$.items").isEmpty());
+  }
+
+  @Test
+  void 탈퇴자가_자신이_그만둔_뒤_채운_입주일과_시작한_점검은_보이지_않는다() throws Exception {
+    // 그만둔 사람은 점검을 시작할 수 없어(pipeline) 순서를 시각으로 만든다. 탈퇴는 sharing_stopped_at을 지우지 않는다
+    clearMoveInDate();
+    UUID inspection = created(start(tenant, "then-withdraw", "MOVE_IN", "2026-02-15"));
+    stopSharing(PartySide.TENANT, Instant.now().minusSeconds(3600));
+    withdraw(PartySide.TENANT);
+
+    roomDetail(landlord)
+        .andExpect(status().isOk())
         .andExpect(jsonPath("$.moveInDate").doesNotExist());
     detail(landlord, inspection).andExpect(status().isNotFound());
   }
 
   @Test
-  void 공유를_그만두기_전에_상대가_채운_입주일은_상대가_탈퇴해도_보인다() throws Exception {
+  void 탈퇴자가_공유를_그만두기_전에_채운_입주일은_탈퇴해도_보인다() throws Exception {
     clearMoveInDate();
     created(start(tenant, "before-withdraw", "MOVE_IN", "2026-02-15"));
-    stopSharing(PartySide.LANDLORD, Instant.now().plusSeconds(3600));
+    stopSharing(PartySide.TENANT, Instant.now().plusSeconds(3600));
     withdraw(PartySide.TENANT);
 
     roomDetail(landlord).andExpect(jsonPath("$.moveInDate").value("2026-02-15"));
   }
 
   @Test
-  void 불변식_18_탈퇴자가_그만둔_뒤_보낸_확인_요청으로도_작성_중_항목이_드러나지_않는다() throws Exception {
-    // 그만둘 때 작성 중이던 탈퇴자의 점검은 상대가 본 적이 없다(03 6-4 "작성 중 점검", #288). 상태 값은 지금 값이다(#314 한계)
+  void 내가_그만둔_동안_상대가_보낸_점검은_상대가_탈퇴하면_항목까지_보인다() throws Exception {
+    // 상대 공유 중단 동안 보낸 점검은 공동 기록이다(03 6-4, decisions 2026-11-30 (라)). 상태는 다시 계산하지 않는다
     UUID inspection = created(start(tenant, "s", "MOVE_IN", null));
-    created(addItem(tenant, inspection, "i1", "벽지 찢어짐", "[]"));
+    UUID item = created(addItem(tenant, inspection, "i1", "벽지 찢어짐", "[]"));
     stopSharing(PartySide.LANDLORD, Instant.now());
     requestConfirm(tenant, inspection, "after-stop").andExpect(status().isOk());
     withdraw(PartySide.TENANT);
@@ -958,12 +975,13 @@ class InspectionApiTest {
     detail(landlord, inspection)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.asOf").doesNotExist())
-        .andExpect(jsonPath("$.items").isEmpty());
+        .andExpect(jsonPath("$.status").value("REQUESTED"))
+        .andExpect(jsonPath("$.items[0].id").value(item.toString()));
   }
 
   @Test
-  void 불변식_18_상대가_탈퇴해도_항목은_남은_중단_시각까지_더한_것만_보인다() throws Exception {
-    // 확인 요청 뒤 더한 항목은 API로 만들 수 없는 순서라 항목 시각을 옮겨 경계만 본다(위 그만둔 경우 테스트와 같음)
+  void 불변식_18_상대가_탈퇴해도_항목은_탈퇴자_자신의_중단_시각까지_더한_것만_보인다() throws Exception {
+    // 그만둔 사람은 항목을 더할 수 없어 항목 시각을 옮겨 경계만 본다. 남은 사람도 그만뒀지만 그 시각은 보지 않는다
     UUID inspection = created(start(tenant, "s", "MOVE_IN", null));
     UUID item = created(addItem(tenant, inspection, "i1", "벽지 찢어짐", "[]"));
     requestConfirm(tenant, inspection, "r1").andExpect(status().isOk());
@@ -974,7 +992,8 @@ class InspectionApiTest {
                 Timestamp.class,
                 inspection)
             .toInstant();
-    stopSharing(PartySide.LANDLORD, requestedAt);
+    stopSharing(PartySide.LANDLORD, requestedAt.minusSeconds(3600));
+    stopSharing(PartySide.TENANT, requestedAt);
     withdraw(PartySide.TENANT);
 
     moveItemCreatedAt(item, requestedAt);
