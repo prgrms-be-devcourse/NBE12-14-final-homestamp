@@ -323,7 +323,8 @@ function fakeRequest() {
   ) => {
     sent.push({ method, path, body: opts?.body })
     if (method === "GET") return body()
-    return undefined
+    // 하자 등록은 201 {id}로 답해요. 다른 행동은 응답 본문을 쓰지 않아요
+    return { id: "c1" }
   }) as unknown as HttpRequest
   return { request, sent }
 }
@@ -414,6 +415,78 @@ describe("수리 건 행동은 06 4-6 본문 모양으로 보내고 상세를 �
       uploadTickets: ["t0", "t1"],
     })
     expect(posts[1].body).toMatchObject({ uploadTickets: ["t0"] })
+  })
+
+  test("하자 등록은 그 호실에 사진을 올리고 {roomPartId, title, description, uploadTickets}로 보내요(재발 칸은 빼요)", async () => {
+    const { request, sent } = fakeRequest()
+    const uploads: { roomId: string; photos: readonly string[] }[] = []
+    const api = createHttpRepairCases(request, {
+      upload: async (roomId, photos) => {
+        uploads.push({ roomId, photos })
+        return photos.map((_, i) => `t${i}`)
+      },
+    })
+    const view = await api.create(session, "r9", {
+      roomPartId: "p1",
+      title: "수전에서 물이 새요",
+      description: "",
+      photos: ["data:a", "data:b"],
+      recurrenceOf: "c0",
+    })
+    expect(uploads).toEqual([{ roomId: "r9", photos: ["data:a", "data:b"] }])
+    expect(sent[0]).toEqual({
+      method: "POST",
+      path: endpoints.repairCases("r9"),
+      body: {
+        roomPartId: "p1",
+        title: "수전에서 물이 새요",
+        description: "",
+        uploadTickets: ["t0", "t1"],
+      },
+    })
+    // 만든 수리 건의 상세를 다시 받아 돌려줘요
+    expect(sent[1]).toMatchObject({
+      method: "GET",
+      path: endpoints.repairCase("c1"),
+    })
+    expect(view.repair.title).toBe("수전에서 물이 새요")
+  })
+
+  test("사진 추가는 {uploadTickets}만 보내고 수리 후 기록 제목·설명은 빼요", async () => {
+    const { request, sent } = fakeRequest()
+    const api = createHttpRepairCases(request, {
+      upload: async (_roomId, photos) => photos.map((_, i) => `t${i}`),
+    })
+    await api.addPhotos(session, "c1", {
+      photos: ["data:a"],
+      afterRecord: { title: "수리 후 상태", description: "고쳤어요" },
+    })
+    const posts = sent.filter((x) => x.method === "POST")
+    expect(posts).toEqual([
+      {
+        method: "POST",
+        path: endpoints.repairAction("c1", "photos"),
+        body: { uploadTickets: ["t0"] },
+      },
+    ])
+  })
+
+  test("사진을 올리지 못하면 하자 등록을 보내지 않아요", async () => {
+    const { request, sent } = fakeRequest()
+    const api = createHttpRepairCases(request, {
+      upload: async () => {
+        throw new ApiError({ status: 429, code: "UPLOAD_LIMIT" })
+      },
+    })
+    await expect(
+      api.create(session, "r1", {
+        roomPartId: "p1",
+        title: "제목",
+        description: "",
+        photos: ["data:a"],
+      }),
+    ).rejects.toMatchObject({ code: "UPLOAD_LIMIT" })
+    expect(sent).toEqual([])
   })
 
   test("사진을 올리지 못하면 행동을 보내지 않아요", async () => {
@@ -600,9 +673,12 @@ describe("수리 건 API 중 연결한 것만 서버로 보내요", () => {
     expect(isConnected("POST", "/api/corrections/x1/other")).toBe(false)
   })
 
-  test("하자 등록·사진 추가·다시 열기는 아직", () => {
-    expect(isConnected("POST", "/api/rooms/r1/repair-cases")).toBe(false)
-    expect(isConnected("POST", "/api/repair-cases/c1/photos")).toBe(false)
+  test("하자 등록·사진 추가", () => {
+    expect(isConnected("POST", "/api/rooms/r1/repair-cases")).toBe(true)
+    expect(isConnected("POST", "/api/repair-cases/c1/photos")).toBe(true)
+  })
+
+  test("다시 열기는 서버에 없어 보내지 않아요", () => {
     expect(isConnected("POST", "/api/repair-cases/c1/reopen")).toBe(false)
     expect(isConnected("GET", "/api/repair-cases/c1/extra")).toBe(false)
   })
