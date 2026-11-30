@@ -64,9 +64,16 @@ public enum InAppTopic {
   PRIVACY_POLICY_CHANGED(InAppKind.SERVICE, false),
 
   /**
+   * 함께 쓰던 상대가 탈퇴했다(03 6-4 "상대가 탈퇴한 뒤 남은 사람", 06 KEEP-4b). 그 호실에 연결된 남은 회원에게 가는 호실 알림이고 대상 기록은 없다.
+   * 닫힌 요청 건수·이름은 담지 않는다(#116, #370 Q11, #601 A 답). 탈퇴 저장과 같은 트랜잭션에 저장한다({@code
+   * CounterpartWithdrawalNotices}, V30).
+   */
+  COUNTERPART_WITHDRAWN(InAppKind.INFO, true),
+
+  /**
    * 이 계정의 비밀번호가 바뀌었다(06 ACC-4a 변경·ACC-5b 재설정, 03 L). 내가 하지 않은 변경을 알아채게 하는 계정 알림이라 호실·대상·요청 ID가 없고
    * 묶지 않는다. 원인 행동이 서비스 안에 있어 변경·재설정과 같은 트랜잭션에 저장하고, 실패하면 변경도 되돌아간다(#606). 문자는 D의 계정 보안 문자 발송기
-   * 몫이다(#261, V30).
+   * 몫이다(#261, V31).
    */
   PASSWORD_CHANGED(InAppKind.SERVICE, false);
 
