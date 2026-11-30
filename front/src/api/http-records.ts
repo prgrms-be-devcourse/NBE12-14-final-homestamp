@@ -21,6 +21,7 @@ import {
   type SettlementDetailBody,
 } from "./http-settlement-view"
 import { endpoints } from "./endpoints"
+import { toNotices } from "./http-notifications"
 import { ApiError } from "./errors"
 import type { HttpRequest } from "./http-client"
 import { createHttpPhotoUploads, type PhotoUploadsApi } from "./photo-uploads"
@@ -74,14 +75,7 @@ const isPhotoAction = (path: string) => path.startsWith("/api/photos/")
 
 // HTTP 기록 API: 서버에서 받은 기록을 화면 모델로 바꿔 두고, 기록을 바꾸는 요청은 POST로 보낸 뒤 다시 받아요.
 // 호실은 http-rooms가 서버 모양(06 4-3)을 화면 모델로 바꿔요. 나머지는 연결할 때 변환 함수를 서버 모양에 맞춰 바꿔요.
-const toNotices = (body: unknown) => body as Notice[]
 // 아직 연결 전인 목록은 빈 목록으로 두고, 다른 목록(호실)은 그대로 받아요
-const unlessNotConnected =
-  <T>(fallback: T) =>
-  (e: unknown) => {
-    if (e instanceof ApiError && e.code === "NOT_CONNECTED") return fallback
-    throw e
-  }
 // 수리 건은 서버 목록과 같은 순서(등록 시각 새것부터, 같으면 ID, 06 4-6)로 둬요
 const atMs = (r: Repair) => (r.createdAt ? Date.parse(r.createdAt) || 0 : 0)
 const newestFirst = (a: Repair, b: Repair) =>
@@ -298,7 +292,12 @@ export function createHttpRecords(
       listAllRooms(request),
       request<unknown>("GET", endpoints.notifications)
         .then(toNotices)
-        .catch(unlessNotConnected<Notice[]>([])),
+        // 알림은 곁들이는 정보라 받지 못해도 호실·수리 건은 그대로 받아요. 연결 전이면 빈 목록, 그 밖의 오류면 앞서 받은 알림을 둬요
+        .catch((e: unknown) =>
+          e instanceof ApiError && e.code === "NOT_CONNECTED"
+            ? ([] as Notice[])
+            : state.notices,
+        ),
     ])
     const invitations = await invited
     const before = new Map(state.rooms.map((r) => [r.id, r]))

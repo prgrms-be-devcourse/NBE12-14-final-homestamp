@@ -586,11 +586,18 @@ export interface InspectionSession {
 }
 export interface Notice {
   id: string
+  // 계정 알림(번호 인증 해제 등)은 빈 문자열
   roomId: string
   title: string
-  to: Role
+  // 받는 측. 목업만 채워요(서버는 이미 내 알림만 줘요)
+  to?: Role
   read: boolean
   repairId?: string
+  // 서버 알림(HTTP)만 채워요: 응답 필요·알려 줌·서비스 안내, 주제, 만든 시각, 누르면 갈 기록
+  kind?: "RESPONSE" | "INFO" | "SERVICE"
+  topic?: string
+  createdAt?: string
+  target?: { kind: string; id: string }
 }
 export interface DemoState {
   rooms: Room[]
