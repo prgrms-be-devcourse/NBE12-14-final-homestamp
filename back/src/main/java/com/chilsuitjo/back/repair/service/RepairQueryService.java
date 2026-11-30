@@ -212,8 +212,10 @@ public class RepairQueryService {
     List<ActionEntry> visible = visibleActions(row, sight);
     // 탈퇴(departed)면 asOf가 null이라 다시 쌓지 않는다: 남은 사람의 행동이 기댄 실제 상태가 줄어든 이력 위에서 깨지지 않게(#294 리뷰)
     RepairState shown = asOf == null ? state : Replay.fold(rules, visible);
-    if (state.status() == RepairStatus.IN_PROGRESS) {
-      // 혼자 종료 버튼은 실제 혼자 종료와 같은 판단(06 4-0). 측마다 달라 상세에서만 채운다
+    if (state.status() == RepairStatus.IN_PROGRESS
+        || (state.status() == RepairStatus.CLOSE_WAIT && gate.side() == state.closeRequestedBy())) {
+      // 혼자 종료 버튼은 실제 혼자 종료와 같은 판단(06 4-0). 측마다 달라 상세에서만 채운다.
+      // 종료 확인 대기면 요청한 측만 본다(답할 상대가 탈퇴했을 때만 열림, #551)
       state = state.withCanCloseAlone(store.canCloseAlone(row, gate.side()));
     }
     RepairContent content =
