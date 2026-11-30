@@ -283,7 +283,8 @@ abstract class PhotoAttachTestSupport {
       Instant createdAt,
       boolean erased,
       Integer sortOrder) {
-    UUID id = UUID.randomUUID();
+    // 실제 사진 ID처럼 v7이다: 같은 순서끼리는 ID 순이라, 뒤에 붙는 가린 사본이 원본 뒤에 선다(PHO-5d)
+    UUID id = Uuids.v7();
     String column =
         switch (target.type()) {
           case REPAIR_CASE -> "repair_case_id";

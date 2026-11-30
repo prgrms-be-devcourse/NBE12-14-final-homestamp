@@ -58,8 +58,7 @@ class TermsGateApiTest {
    * 면제 목록에 있지만 아직 컨트롤러가 없는 주소(06 4장 표에만 있음). 컨트롤러를 만들면 아래 테스트가 실패하므로 여기서 빼고, 주소가 06과 같은지 다시 본다. 사진
    * 지우기의 {@code redactedUpload}(가린 사본 등록)를 확인 전에 받을지는 그때 정한다(#338 리뷰 4).
    */
-  private static final Set<String> NOT_YET_MAPPED =
-      Set.of("/api/rooms/*/stop-sharing");
+  private static final Set<String> NOT_YET_MAPPED = Set.of("/api/rooms/*/stop-sharing");
 
   private static final Path SPEC = Path.of("../docs/rules/06-요구사항-명세.md");
 
