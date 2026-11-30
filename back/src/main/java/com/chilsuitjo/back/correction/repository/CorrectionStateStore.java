@@ -23,6 +23,7 @@ import com.chilsuitjo.back.correction.service.Correctable;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.Answer;
 import com.chilsuitjo.back.global.common.ClosedReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
@@ -147,9 +148,16 @@ public class CorrectionStateStore {
     return corrections.findIdsByTargetKey(targetKey);
   }
 
-  /** 지금 호실 단계에서 고친 내용 확인 요청을 열 수 있나(03 K). 상세에서 고친 내용마다 다시 묻지 않게 한 번 읽는다. */
-  public boolean canOpenConfirm(UUID roomRecordId) {
-    return waits.canOpen(roomRecordId, RequestKind.CORRECTION_CONFIRM);
+  /**
+   * 이 측이 지금 상대에게 고친 내용 확인을 물을 수 있나(03 K 호실 단계 + #569 D 공통 판단 {@code WaitService.canAsk}: 양쪽 공유 중단
+   * 제한·받을 자리). 고친 내용은 같이 확인한 기록에만 생겨 상대는 연결된 적이 있다. 상대가 공유를 그만뒀거나 탈퇴했으면 거짓이다(#314 B 답 4번). 상세에서 고친
+   * 내용마다 다시 묻지 않게 측마다 한 번 읽는다.
+   *
+   * @param requestedBySide 고친 측(확인 요청을 여는 측)
+   */
+  public boolean canAskConfirm(UUID roomRecordId, PartySide requestedBySide) {
+    return waits.canOpen(roomRecordId, RequestKind.CORRECTION_CONFIRM)
+        && waits.canAsk(roomRecordId, RequestKind.CORRECTION_CONFIRM, requestedBySide);
   }
 
   private CorrectionState resubmitState(
@@ -163,7 +171,7 @@ public class CorrectionStateStore {
         row.getClosedReason() == ClosedReason.CLOSED_BY_BOTH || recordClosedByBoth,
         answerOf(row),
         latestOfField(row),
-        canOpenConfirm(row.getRoomRecordId()),
+        canAskConfirm(row.getRoomRecordId(), row.getRequestedBySide()),
         lastRerequestAt,
         sameValue);
   }
@@ -336,12 +344,16 @@ public class CorrectionStateStore {
                   command.actor().side(),
                   reason,
                   requestContext.at()));
-      waits.restart(
-          new OpenRequestCommand(
-              command.roomRecordId(),
-              RequestKind.CORRECTION_CONFIRM,
-              recordRequest(kind, targetId),
-              command.actor().side()));
+      // 상대가 공유를 그만뒀거나 탈퇴했으면 고친 내용(사실)은 남기고 확인 요청만 열지 않는다(#314 (iii), B 답 4번, #569).
+      // 상대가 다시 공유하면 03 1-4 "그 판에 요청이 없었으면 만든다"로 열린다
+      if (canAskConfirm(command.roomRecordId(), command.actor().side())) {
+        waits.restart(
+            new OpenRequestCommand(
+                command.roomRecordId(),
+                RequestKind.CORRECTION_CONFIRM,
+                recordRequest(kind, targetId),
+                command.actor().side()));
+      }
       target.pendingChanged(targetId);
       return new SavedState(ActionTarget.correctionRequest(row.getId()), digest(row));
     }
