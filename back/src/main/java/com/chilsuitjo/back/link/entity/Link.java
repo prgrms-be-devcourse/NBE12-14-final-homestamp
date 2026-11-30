@@ -53,8 +53,8 @@ public class Link {
   private String tokenHash;
 
   /**
-   * 발급할 때 받은 번호의 HMAC({@code PhoneHmacs} 값, 원문 없음, V21, #83). 그만 받기가 이 링크를 받은 번호를 목록에 넣는 근거다. 발급 때
-   * 받는 자리에 초대 번호가 없었거나 V21 전에 발급한 링크는 비어 있다.
+   * 발급할 때 받은 번호의 HMAC({@code PhoneHmacs} 값, 원문 없음, V23, #83). 그만 받기가 이 링크를 받은 번호를 목록에 넣는 근거다. 발급 때
+   * 받는 자리에 초대 번호가 없었거나 V23 전에 발급한 링크는 비어 있다.
    */
   @Column(name = "phone_hmac", length = 64, updatable = false)
   private String phoneHmac;

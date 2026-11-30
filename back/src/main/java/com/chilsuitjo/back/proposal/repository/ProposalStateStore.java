@@ -10,12 +10,16 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
+import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.MoneyLine;
@@ -57,6 +61,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
   private final WaitService waits;
   private final CounterpartReader parties;
   private final ActionRequestContext requestContext;
+  private final InAppNotifier inApp;
 
   public ProposalStateStore(
       ProposalRepository proposals,
@@ -64,13 +69,15 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       List<AgendaHeadStore> heads,
       WaitService waits,
       CounterpartReader parties,
-      ActionRequestContext requestContext) {
+      ActionRequestContext requestContext,
+      InAppNotifier inApp) {
     this.proposals = proposals;
     this.lines = lines;
     this.heads = byKind(heads);
     this.waits = waits;
     this.parties = parties;
     this.requestContext = requestContext;
+    this.inApp = inApp;
   }
 
   /**
@@ -139,6 +146,9 @@ public class ProposalStateStore implements StateStore<ProposalState> {
    * 2026-11-24). 기다리던 안이 닫혔으면 그 안건의 응답 요청을 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫아 재통지를 멈춘다(05
    * {@code proposal} ④). 행동은 남기지 않는다(decisions 2026-11-17).
    *
+   * <p>head가 바뀌었으면 두 사람에게 알려 준다({@link #notifyTotalChanged}). 규칙은 안을 내리기만 하므로 head가 바뀌었다는 것은 합의가
+   * 풀렸거나 기다리던 안이 닫혔다는 뜻이다. 둘 다 일어나도 알림은 한 번이다.
+   *
    * @param now {@link #loadForRebase}가 읽은 상태
    * @param next 규칙이 정한 다음 상태
    */
@@ -150,6 +160,29 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     headOf(head.agenda().kind()).save(head);
     if (now.waiting() != null && next.waiting() == null) {
       waits.close(requestTarget(head.agenda()), RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
+    }
+    notifyTotalChanged(head);
+  }
+
+  /**
+   * 두 사람에게 "전체 금액이 바뀌었어요"를 알려 준다({@code REPAIR_TOTAL_CHANGED}, 03 E "(자동) 지불 합계 변경"). 누구의 차례도 아니라
+   * 응답 요청·문자는 없다. 연결된 회원에게만 보내고, 어느 쪽이든 공유 중단 제한이 살아 있으면 보내지 않는다(사진 추가 알림과 같은 조건).
+   */
+  private void notifyTotalChanged(AgendaState head) {
+    // 두 사람을 다 쓰므로 어느 측으로 읽어도 같다
+    RoomParties room = parties.read(head.roomRecordId(), PartySide.TENANT);
+    if (room.mySharingStoppedApplies() || room.counterpartSharingStoppedApplies()) {
+      return;
+    }
+    for (PartyFacts party : List.of(room.mine(), room.counterpart())) {
+      if (party.presence() == PartyPresence.CONNECTED && party.memberId() != null) {
+        inApp.notify(
+            new InfoCommand(
+                party.memberId(),
+                head.roomRecordId(),
+                InAppTopic.REPAIR_TOTAL_CHANGED,
+                requestTarget(head.agenda())));
+      }
     }
   }
 
@@ -233,7 +266,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     }
 
     /**
-     * 안건 종류마다 제안 행을 만든다. 정산 항목·보증금은 정산 작업(SET-1·2)에서 더한다.
+     * 안건 종류마다 제안 행을 만든다. 정산 항목은 정산 작업(SET-2)에서 더한다.
      *
      * @param replacesId [바꾸기]로 바꾼 내 안. 새 제안이면 null
      */
@@ -247,7 +280,15 @@ public class ProposalStateStore implements StateStore<ProposalState> {
           yield Proposal.forRepairCase(
               roomRecordId, agenda.targetId(), side, null, replacesId, round, noCost, at);
         }
-        case SETTLEMENT_ITEM, DEPOSIT ->
+        case DEPOSIT -> {
+          int round =
+              replacesId != null
+                  ? roundOf(replacesId)
+                  : proposals.maxRoundOfDeposit(roomRecordId, agenda.targetId()) + 1;
+          yield Proposal.forDeposit(
+              roomRecordId, agenda.targetId(), side, null, replacesId, round, at);
+        }
+        case SETTLEMENT_ITEM ->
             throw new IllegalStateException("아직 이 안건의 제안은 만들 수 없어요: " + agenda.kind());
       };
     }

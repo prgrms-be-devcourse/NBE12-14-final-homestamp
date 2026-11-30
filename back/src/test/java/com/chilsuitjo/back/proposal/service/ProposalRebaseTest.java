@@ -21,6 +21,8 @@ import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,15 +38,16 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 바탕 금액이 같이 확인돼 바뀔 때의 {@code ProposalService.rebase}(06 MONEY-3b·3e). 부르는 리스너({@code
- * PaymentAmountConfirmed}를 듣는 repair)는 PR ②라 여기서는 실제 지불을 더 남겨 확인된 합을 올리고({@code PaymentFixtures})
- * 바로 부른다(rebase는 금액을 받지 않고 head 저장소가 읽은 합과 비교함). 원인 행동({@code RESPOND_AMOUNT} 등)의 트랜잭션·행동 시각 안에서만
- * 불리므로 테스트도 트랜잭션과 행동 시각 창구를 열고 부른다.
+ * 바탕 금액이 같이 확인돼 바뀔 때의 {@code ProposalService.rebase}(06 MONEY-3b·3e). 금액이 바뀌는 경우는 실제 지불을 남기고 상대가
+ * [맞아요]를 눌러({@code PaymentFixtures}) pipeline이 낸 {@code PaymentAmountConfirmed}를 repair의 {@code
+ * PaymentAmountConfirmedListener}가 듣고 부르는 흐름 그대로 본다. 금액이 그대로인 이벤트(날짜만 고친 확인 등)와 API로 만들 수 없는 상태(행으로
+ * 넣은 바꾸자는 안)만 원인 행동의 트랜잭션·행동 시각 창구를 열고 {@code rebase}를 직접 부른다({@link #rebaseNow()}).
  *
- * <p>기대값: 06 3장 MONEY-3b·3e, 03 1-2 "합의가 풀리는 유일한 경우"·"합의 대기", 03 E "(자동) 지불 합계 변경", 05 {@code
- * proposal} ④, decisions 2026-11-17(행동으로 남기지 않음)·2026-11-24(금액이 그대로여도 불림)·2026-11-29.
+ * <p>기대값: 06 3장 MONEY-3b·3e, 03 1-2 "합의가 풀리는 유일한 경우"·"합의 대기", 03 E "(자동) 지불 합계 변경"(두 사람에게 알려 줌, 응답
+ * 요청 없음), 05 {@code proposal} ④, decisions 2026-11-17(행동으로 남기지 않음)·2026-11-24(금액이 그대로여도
+ * 불림)·2026-11-29.
  *
- * <p>앞 상태는 실제 API(제안·동의)로 만든다. 응답 요청은 가짜({@code FakeWaitService})다.
+ * <p>앞 상태는 실제 API(제안·동의)로 만든다. 응답 요청은 가짜({@code FakeWaitService})이고 서비스 안 알림은 실제로 저장한다.
  */
 @Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
@@ -70,13 +73,14 @@ class ProposalRebaseTest {
     confirmTotal(82_000);
   }
 
+  // ---- 지불 [맞아요]로 금액이 바뀜(리스너 흐름) ----
+
   @Test
   void MONEY_3b_합의한_금액과_다른_금액이_같이_확인되면_합의가_풀려_미정이_된다() throws Exception {
     UUID agreed = agreedOn(split(82_000, 0));
-    confirmTotal(92_000);
-    long actionsBefore = f.countActions(); // 지불 기록·맞아요 행동까지 센 뒤
+    int actionsBefore = f.actionTypes().size();
 
-    rebaseNow();
+    confirmTotal(92_000);
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
@@ -84,20 +88,18 @@ class ProposalRebaseTest {
     // 이전 합의는 제안 행과 AGREE 행동으로 참고로 남는다(05 ④)
     assertThat(f.proposalRow(agreed)).containsEntry("id", agreed);
     assertThat(f.actions(agreed, "AGREE")).hasSize(1);
-    // rebase는 행동으로 남기지 않는다(decisions 2026-11-17)
-    assertThat(f.countActions()).isEqualTo(actionsBefore);
+    // rebase는 행동으로 남기지 않는다(decisions 2026-11-17): 새 행동은 지불 기록과 맞아요뿐
+    List<String> added = f.actionTypes().subList(actionsBefore, f.actionTypes().size());
+    assertThat(added).containsExactly("RECORD_PAYMENT", "RESPOND_AMOUNT");
   }
 
   @Test
-  void 합의한_금액과_같은_금액이면_아무것도_바꾸지_않는다() throws Exception {
-    // PaymentAmountConfirmed는 금액이 그대로여도 늘 나온다(decisions 2026-11-24)
-    UUID agreed = agreedOn(split(60_000, 22_000));
+  void MONEY_3b_합의가_풀리면_두_사람에게_전체_금액이_바뀌었다고_한_번씩_알려_준다() throws Exception {
+    agreedOn(split(82_000, 0));
 
-    rebase(82_000);
+    confirmTotal(92_000);
 
-    assertThat(f.caseRow())
-        .containsEntry("money_status", "AGREED")
-        .containsEntry("agreed_proposal_id", agreed);
+    assertNotifiedBothOnce(f);
   }
 
   @Test
@@ -110,12 +112,12 @@ class ProposalRebaseTest {
     assertThat(early.caseRow()).containsEntry("money_status", "NO_COST");
 
     payments.confirmed(early.room, early.repair, early.tenant, early.landlord, 50_000);
-    rebaseNow(early);
 
     assertThat(early.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(early.caseRow().get("agreed_proposal_id")).isNull();
     // 이전 합의는 참고로 남는다(05 ④)
     assertThat(early.actions(agreed, "AGREE")).hasSize(1);
+    assertNotifiedBothOnce(early);
   }
 
   @Test
@@ -123,7 +125,7 @@ class ProposalRebaseTest {
     agreedOn(split(82_000, 0));
     UUID change = f.proposed(f.tenant, "c1", split(50_000, 32_000));
 
-    rebase(92_000);
+    confirmTotal(92_000);
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
@@ -133,6 +135,16 @@ class ProposalRebaseTest {
         .contains(RequestStatus.CLOSED);
     assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
         .contains(ClosedReason.AMOUNT_CHANGED);
+  }
+
+  @Test
+  void MONEY_3e_합의가_풀리고_기다리던_안도_닫혀도_알림은_한_사람에_한_번이다() throws Exception {
+    agreedOn(split(82_000, 0));
+    f.proposed(f.tenant, "c1", split(50_000, 32_000));
+
+    confirmTotal(92_000);
+
+    assertNotifiedBothOnce(f);
   }
 
   @Test
@@ -140,7 +152,7 @@ class ProposalRebaseTest {
     // 합의 대기이면 기다리는 안이 있다(03 1-2): 합의도 기다리는 안도 없으면 미정
     f.proposed(f.landlord, "p1", split(82_000, 0));
 
-    rebase(92_000);
+    confirmTotal(92_000);
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(f.caseRow().get("current_proposal_id")).isNull();
@@ -148,6 +160,16 @@ class ProposalRebaseTest {
         .contains(RequestStatus.CLOSED);
     assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
         .contains(ClosedReason.AMOUNT_CHANGED);
+  }
+
+  @Test
+  void MONEY_3e_합의_전_기다리던_안만_닫혀도_두_사람에게_알려_준다() throws Exception {
+    // 풀린 합의가 없어도 03 E "(자동) 지불 합계 변경" 줄이라 두 사람에게 알린다(#224 PR ② 결정)
+    f.proposed(f.landlord, "p1", split(82_000, 0));
+
+    confirmTotal(92_000);
+
+    assertNotifiedBothOnce(f);
   }
 
   @Test
@@ -155,28 +177,12 @@ class ProposalRebaseTest {
     f.proposed(f.landlord, "p1", split(82_000, 0));
     waits.markUnconfirmed(f.agendaRequest(), RequestKind.PROPOSAL);
 
-    rebase(92_000);
+    confirmTotal(92_000);
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
         .contains(RequestStatus.CLOSED);
-  }
-
-  @Test
-  void 합의_금액은_그대로이고_바꾸자는_안의_합만_다르면_그_안만_닫는다() throws Exception {
-    // 합의(82,000)는 새 합과 맞고 기다리는 바꾸자는 안(92,000)만 맞지 않는 경우(05 ④ "맞지 않는 안을 모두 내린다")
-    UUID agreed = agreedOn(split(82_000, 0));
-    UUID change = insertWaitingChange(agreed, 92_000);
-
-    rebase(82_000);
-
-    assertThat(f.caseRow())
-        .containsEntry("money_status", "AGREED")
-        .containsEntry("agreed_proposal_id", agreed);
-    assertThat(f.caseRow().get("current_proposal_id")).isNull();
-    assertThat(f.proposalRow(change)).containsEntry("id", change);
-    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
-        .contains(ClosedReason.AMOUNT_CHANGED);
+    assertNotifiedBothOnce(f);
   }
 
   @Test
@@ -184,7 +190,7 @@ class ProposalRebaseTest {
     agreedOn(split(82_000, 0));
     UUID change = f.proposed(f.tenant, "c1", noCost());
 
-    rebase(92_000);
+    confirmTotal(92_000);
 
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
     assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
@@ -192,40 +198,39 @@ class ProposalRebaseTest {
     assertThat(f.proposalRow(change)).containsEntry("id", change);
     assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
         .contains(ClosedReason.AMOUNT_CHANGED);
+    assertNotifiedBothOnce(f);
   }
 
   @Test
-  void 확인된_합이_있을_때_낸_비용_없음_합의는_다음_확인_때_금액이_그대로여도_풀린다() throws Exception {
-    // 알려진 한계(decisions 2026-11-29): 제안·동의는 비용 없음을 확인된 합과 견주지 않는데(requireSum), rebase는 비용 없음을 확인된
-    // 합이 0일 때만 맞다고 본다(fits). setUp에서 82,000이 이미 확인돼 있다
-    UUID agreed = agreedOn(noCost());
-    assertThat(f.caseRow()).containsEntry("money_status", "NO_COST");
-
-    rebase(82_000); // PaymentAmountConfirmed는 금액이 그대로여도 나온다(decisions 2026-11-24)
-
-    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
-    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
-    assertThat(f.actions(agreed, "AGREE")).hasSize(1);
-  }
-
-  @Test
-  void 안이_없거나_이견이면_아무것도_바꾸지_않는다() throws Exception {
-    rebase(92_000);
-    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
-
+  void 안이_없거나_이견이면_아무것도_바꾸지_않고_알리지도_않는다() throws Exception {
     confirmTotal(92_000);
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+
     UUID p = f.proposed(f.landlord, "p1", split(92_000, 0));
     f.dispute(p, f.tenant, "d1", "달라요").andExpect(status().isOk());
 
-    rebase(100_000);
+    confirmTotal(100_000);
 
     assertThat(f.caseRow()).containsEntry("money_status", "DISPUTE");
+    assertThat(totalChanged(f)).isEmpty();
+  }
+
+  @Test
+  void 풀린_뒤_또_확인돼도_내릴_안이_없으면_다시_알리지_않는다() throws Exception {
+    agreedOn(split(82_000, 0));
+    confirmTotal(92_000);
+    assertNotifiedBothOnce(f);
+
+    confirmTotal(100_000);
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertNotifiedBothOnce(f);
   }
 
   @Test
   void 금액이_바뀌어_풀린_뒤에는_새_금액으로_누구든_다시_제안한다() throws Exception {
     agreedOn(split(82_000, 0));
-    rebase(92_000);
+    confirmTotal(92_000);
 
     UUID next = f.proposed(f.tenant, "p2", split(46_000, 46_000));
 
@@ -238,7 +243,7 @@ class ProposalRebaseTest {
   @Test
   void 금액이_바뀌어_닫힌_안은_거두거나_바꿀_수_없다() throws Exception {
     UUID waiting = f.proposed(f.landlord, "p1", split(82_000, 0));
-    rebase(92_000);
+    confirmTotal(92_000);
 
     f.withdraw(waiting, f.landlord, "w1").andExpect(status().isConflict());
     f.propose(f.landlord, "p2", seen(split(92_000, 0), waiting)).andExpect(status().isConflict());
@@ -246,16 +251,137 @@ class ProposalRebaseTest {
     assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
   }
 
+  // ---- 금액이 그대로인 이벤트·행으로 넣은 상태(rebase를 직접 부름) ----
+
   @Test
-  void 원인_행동의_트랜잭션_없이_부르면_거절하고_head를_옮기지_않는다() throws Exception {
+  void 합의한_금액과_같은_금액이면_아무것도_바꾸지_않고_알리지도_않는다() throws Exception {
+    // PaymentAmountConfirmed는 금액이 그대로여도 늘 나온다(decisions 2026-11-24)
+    UUID agreed = agreedOn(split(60_000, 22_000));
+
+    rebaseNow();
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", agreed);
+    assertThat(totalChanged(f)).isEmpty();
+  }
+
+  @Test
+  void 기다리는_안의_합이_그대로면_닫지_않고_요청도_그대로다() throws Exception {
+    UUID waiting = f.proposed(f.landlord, "p1", split(82_000, 0));
+
+    rebaseNow();
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", waiting);
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.WAITING);
+    assertThat(totalChanged(f)).isEmpty();
+  }
+
+  @Test
+  void 합의_금액은_그대로이고_바꾸자는_안의_합만_다르면_그_안만_닫고_두_사람에게_알려_준다() throws Exception {
+    // 합의(82,000)는 새 합과 맞고 기다리는 바꾸자는 안(92,000)만 맞지 않는 경우(05 ④ "맞지 않는 안을 모두 내린다")
+    UUID agreed = agreedOn(split(82_000, 0));
+    UUID change = insertWaitingChange(agreed, 92_000);
+
+    rebaseNow();
+
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", agreed);
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(f.proposalRow(change)).containsEntry("id", change);
+    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.AMOUNT_CHANGED);
+    assertNotifiedBothOnce(f);
+  }
+
+  @Test
+  void 확인된_합이_있을_때_낸_비용_없음_합의는_다음_확인_때_금액이_그대로여도_풀린다() throws Exception {
+    // 알려진 한계(decisions 2026-11-29): 제안·동의는 비용 없음을 확인된 합과 견주지 않는데(requireSum), rebase는 비용 없음을 확인된
+    // 합이 0일 때만 맞다고 본다(fits). setUp에서 82,000이 이미 확인돼 있다
+    UUID agreed = agreedOn(noCost());
+    assertThat(f.caseRow()).containsEntry("money_status", "NO_COST");
+
+    rebaseNow(); // PaymentAmountConfirmed는 금액이 그대로여도 나온다(decisions 2026-11-24)
+
+    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
+    assertThat(f.actions(agreed, "AGREE")).hasSize(1);
+    assertNotifiedBothOnce(f);
+  }
+
+  // ---- 알림을 받는 사람 ----
+
+  @Test
+  void 세입자가_공유를_그만뒀으면_안은_닫되_아무에게도_알리지_않는다() throws Exception {
+    // 공유 중단 제한이 살아 있으면 두 사람 모두에게 만들지 않는다(사진 추가 알림과 같은 조건, 03 B)
+    UUID agreed = agreedOn(split(82_000, 0));
+    insertWaitingChange(agreed, 92_000);
+    f.setParty(PartySide.TENANT, "SHARING_STOPPED", f.tenant, true);
+
+    rebaseNow();
+
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.AMOUNT_CHANGED);
+    assertThat(totalChanged(f)).isEmpty();
+  }
+
+  @Test
+  void 집주인이_공유를_그만뒀으면_안은_닫되_아무에게도_알리지_않는다() throws Exception {
+    UUID agreed = agreedOn(split(82_000, 0));
+    insertWaitingChange(agreed, 92_000);
+    f.setParty(PartySide.LANDLORD, "SHARING_STOPPED", f.landlord, true);
+
+    rebaseNow();
+
+    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(totalChanged(f)).isEmpty();
+  }
+
+  @Test
+  void 탈퇴한_쪽에는_알리지_않고_남은_사람에게만_알린다() throws Exception {
+    UUID agreed = agreedOn(split(82_000, 0));
+    insertWaitingChange(agreed, 92_000);
+    f.setParty(PartySide.LANDLORD, "WITHDRAWN", f.landlord, false);
+
+    rebaseNow();
+
+    assertThat(totalChanged(f)).extracting(n -> n.get("member_id")).containsExactly(f.tenant);
+  }
+
+  @Test
+  void 연결_전_자리에는_알리지_않고_연결된_사람에게만_알린다() throws Exception {
+    UUID agreed = agreedOn(split(82_000, 0));
+    insertWaitingChange(agreed, 92_000);
+    f.setParty(PartySide.TENANT, "INVITED", null, false);
+
+    rebaseNow();
+
+    assertThat(totalChanged(f)).extracting(n -> n.get("member_id")).containsExactly(f.landlord);
+  }
+
+  // ---- 거절 ----
+
+  @Test
+  void 원인_행동의_트랜잭션_없이_부르면_거절하고_head도_요청도_알림도_그대로다() throws Exception {
     // 행동이 아니라 pipeline 잠금을 지나지 않으므로 원인 행동의 트랜잭션 안에서만 받는다(MANDATORY)
-    agreedOn(split(82_000, 0));
-    confirmTotal(92_000);
+    UUID agreed = agreedOn(split(82_000, 0));
+    UUID change = insertWaitingChange(agreed, 92_000);
 
     assertThatThrownBy(() -> proposals.rebase(f.room, f.agenda()))
         .isInstanceOf(IllegalTransactionStateException.class);
 
-    assertThat(f.caseRow()).containsEntry("money_status", "AGREED");
+    assertThat(f.caseRow())
+        .containsEntry("money_status", "AGREED")
+        .containsEntry("agreed_proposal_id", agreed)
+        .containsEntry("current_proposal_id", change);
+    assertThat(waits.statusOf(f.agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.WAITING);
+    assertThat(totalChanged(f)).isEmpty();
   }
 
   @Test
@@ -282,27 +408,43 @@ class ProposalRebaseTest {
     return proposal;
   }
 
-  /** 확인된 합을 바꾸고 rebase를 부른다(리스너가 하는 일). */
-  private void rebase(long newTotal) {
-    confirmTotal(newTotal);
-    rebaseNow();
-  }
-
-  /** 원인 행동의 트랜잭션·행동 시각 안에서 rebase만 부른다. */
+  /**
+   * 확인된 합은 그대로 두고 원인 행동의 트랜잭션·행동 시각 안에서 rebase만 부른다. 금액이 그대로인 {@code PaymentAmountConfirmed}(날짜만 고친
+   * 확인 등)와 행으로 넣은 상태({@link #insertWaitingChange})에 쓴다. 금액이 바뀌는 경우는 {@link #confirmTotal}이 리스너로
+   * 부른다.
+   */
   private void rebaseNow() {
-    rebaseNow(f);
-  }
-
-  private void rebaseNow(MoneyAgendaFixture on) {
     RequestContextTestSupport.within(
         requestContext,
         AT,
         () ->
             new TransactionTemplate(transactionManager)
                 .execute(tx -> {
-                  proposals.rebase(on.room, on.agenda());
+                  proposals.rebase(f.room, f.agenda());
                   return null;
                 }));
+  }
+
+  /** 그 호실의 "전체 금액이 바뀌었어요" 알림({@code REPAIR_TOTAL_CHANGED}). */
+  private static List<Map<String, Object>> totalChanged(MoneyAgendaFixture on) {
+    return on.inAppNotifications().stream()
+        .filter(n -> "REPAIR_TOTAL_CHANGED".equals(n.get("topic")))
+        .toList();
+  }
+
+  /** 두 사람에게 한 번씩, 수리 건을 가리키는 알려 줌(응답 요청 없음, 03 E). */
+  private static void assertNotifiedBothOnce(MoneyAgendaFixture on) {
+    List<Map<String, Object>> rows = totalChanged(on);
+    assertThat(rows)
+        .extracting(n -> n.get("member_id"))
+        .containsExactlyInAnyOrder(on.tenant, on.landlord);
+    assertThat(rows)
+        .allSatisfy(n ->
+            assertThat(n)
+                .containsEntry("kind", "INFO")
+                .containsEntry("target_kind", "REPAIR_CASE")
+                .containsEntry("target_id", on.repair)
+                .containsEntry("response_request_id", null));
   }
 
   /**
@@ -345,7 +487,7 @@ class ProposalRebaseTest {
 
   /**
    * 확인된 합을 {@code total}로 올린다. 실제 지불을 남겨 모자란 만큼만 더한다({@code PaymentFixtures}, 세입자가 남기고 집주인이 맞아요).
-   * 같으면 지불을 남기지 않는다. 확인된 합은 줄일 수 없다.
+   * 맞아요가 낸 {@code PaymentAmountConfirmed}를 리스너가 들어 rebase를 부른다. 같으면 지불을 남기지 않는다. 확인된 합은 줄일 수 없다.
    */
   private void confirmTotal(long total) {
     if (total < confirmedTotal) {
