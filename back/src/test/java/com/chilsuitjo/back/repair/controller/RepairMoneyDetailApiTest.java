@@ -420,6 +420,46 @@ class RepairMoneyDetailApiTest {
   }
 
   @Test
+  void 공유_중단_전에_보충한_지불은_다시_확인하기_전까지_PENDING으로_보인다() throws Exception {
+    repair = registered();
+    UUID payment = recordPayment(f.tenant, "m1", 82_000);
+    mvc.perform(
+            post("/api/payments/{id}/respond", payment)
+                .with(loginAs(f.landlord))
+                .header("Idempotency-Key", "r1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"answer":"NEED_MORE","reason":"영수증을 더 보여 주세요","seenVersionNo":1}
+                    """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.state").value("NEED_MORE"));
+    mvc.perform(
+            post("/api/payments/{id}/supplement", payment)
+                .with(loginAs(f.tenant))
+                .header("Idempotency-Key", "s1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"description":"영수증 내역을 덧붙였어요"}
+                    """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.state").value("PENDING"));
+
+    stopSharing(PartySide.LANDLORD);
+
+    detail(f.landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.asOf").value(notNullValue()))
+        .andExpect(jsonPath("$.money.payments[0].id").value(payment.toString()))
+        .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+        .andExpect(jsonPath("$.money.payments[0].responseReason").value(nullValue()))
+        .andExpect(jsonPath("$.money.payments[0].confirmedAmount").value(nullValue()))
+        .andExpect(jsonPath("$.money.pendingTotal").value(82_000))
+        .andExpect(jsonPath("$.money.confirmedTotal").value(0));
+  }
+
+  @Test
   void 받는_사람이_상대_당사자인_지불은_확인돼도_확인된_합에_넣지_않는다() throws Exception {
     UUID payment =
         idOf(
