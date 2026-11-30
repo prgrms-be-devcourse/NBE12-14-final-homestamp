@@ -1568,7 +1568,6 @@ function HomeStampApp({
                   {page === "rooms" && (
                     <RoomsPage
                       db={db}
-                      role={role}
                       roomId={roomId}
                       accountId={accountId}
                       accessibleRooms={accessibleRooms}
