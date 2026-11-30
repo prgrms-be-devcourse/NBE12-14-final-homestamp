@@ -2,6 +2,7 @@ import { listMockRegions, searchMockRegions } from "./regions"
 import type { HomeStampApi, Session } from "../types"
 import type { MockStore } from "./store"
 import type { Notice } from "@/data/demo"
+import { ApiError } from "../errors"
 import { canAccessRoom, sideOf } from "@/lib/workflows"
 import { createMockRepairCases } from "./repair-cases"
 import { createMockRoomParts } from "./parts"
@@ -63,6 +64,27 @@ export function createMockApi(store: MockStore): HomeStampApi {
     async listRegions(parent) {
       await delay()
       return listMockRegions(parent)
+    },
+    // 서버처럼 내 알림만 열어요. 목업 알림은 따로 통지 줄이 없어 알림 ID를 통지 ID로 쓰고, 열어도 읽음만 바꿔요
+    async openMemberNotice(s, id) {
+      await delay()
+      const n = store.getState().notices.find((x) => x.id === id)
+      if (!n || !n.roomId || !mine(s)(n))
+        throw new ApiError({
+          status: 404,
+          code: "NOT_FOUND",
+          detail: "찾을 수 없어요.",
+        })
+      store.setState((d) => ({
+        ...d,
+        notices: d.notices.map((x) => (x.id === id ? { ...x, read: true } : x)),
+      }))
+      const target =
+        n.target ??
+        (n.repairId
+          ? { kind: "REPAIR_CASE", id: n.repairId }
+          : { kind: "ROOM_RECORD", id: n.roomId })
+      return { roomRecordId: n.roomId, target }
     },
     async readAllNotifications(s) {
       await delay()
