@@ -152,7 +152,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 ## 사진 파일 삭제 (`S3_DELETE`, #618)
 
-개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C 확인 전).
+개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C가 #622 리뷰에서 확인).
 
 **배포 전 설정 검사** (시작 단계)
 - 사진 지우기는 설정 없이 열려 있다. 그래서 `prod`에서 `app.photo-erase.worker.enabled`가 정확히 `true`가 아니면 앱이 시작하지 않는다(`S3DeleteWorkerGuard`, 오류 "사진 파일 삭제 작업자 … 꺼져 있어 시작하지 않는다"). 블루/그린 상태 확인을 통과하지 못해 새 판은 트래픽을 받지 않고 이전 판이 그대로 받는다
