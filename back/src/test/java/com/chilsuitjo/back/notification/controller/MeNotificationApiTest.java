@@ -176,6 +176,7 @@ class MeNotificationApiTest {
         jdbc.queryForObject(
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_in_app_topic'",
             String.class);
+    assertThat(check).as("되돌릴 CHECK 정의").isNotNull();
     UUID future = null;
     try {
       jdbc.execute("ALTER TABLE state.in_app_notification DROP CONSTRAINT ck_in_app_topic");
