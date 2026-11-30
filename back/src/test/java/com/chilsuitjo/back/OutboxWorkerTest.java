@@ -334,6 +334,27 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 업체_접점_범위_밖_차단은_설정_오류와_달리_이번_판을_멈추지_않는다() {
+    // SUPPRESSED는 그 받는 사람만의 일이라 HELD처럼 판을 멈추거나 다시 시도로 두지 않는다(#635·#623 교차)
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID first = enqueue();
+    UUID second = enqueue();
+
+    scopedWorker(phone -> true).runOnce();
+
+    assertThat(outboxStatus(first)).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(second)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM notice WHERE id IN (?, ?) AND failed_at IS NULL"
+                    + " AND status = 'CANCELLED'",
+                Long.class,
+                first,
+                second))
+        .isEqualTo(2);
+  }
+
+  @Test
   void 운영_문자_범위_밖이면_업체를_부르지_않고_보내기_전_취소로_끝내며_범위를_넓혀도_나가지_않는다() {
     UUID noticeId = enqueue();
     List<String> asked = new java.util.ArrayList<>();
