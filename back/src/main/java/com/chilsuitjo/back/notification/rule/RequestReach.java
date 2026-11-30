@@ -33,11 +33,21 @@ public final class RequestReach {
     if (!parties.canOpen(kind)) {
       return false;
     }
-    if (kind != RequestKind.END_REQUEST
-        && (parties.mySharingStoppedApplies() || parties.counterpartSharingStoppedApplies())) {
+    if (blockedBySharingStop(parties, kind)) {
       return false;
     }
     return receives(parties.counterpart(), kind);
+  }
+
+  /**
+   * 공유 중단 때문에 이 종류를 지금 묻거나 이어 갈 수 없나: 어느 쪽이든 제한이 살아 있으면 막고, 그만둔 사람도 답하는 거주 종료 요청({@code
+   * END_REQUEST})만 예외다(03 B). 여는 것({@link #canAskNow})·재통지·미확인 처리가 같은 규칙을 쓴다(#603 D 답).
+   */
+  public static boolean blockedBySharingStop(RoomParties parties, RequestKind kind) {
+    Objects.requireNonNull(parties, "parties");
+    Objects.requireNonNull(kind, "kind");
+    return kind != RequestKind.END_REQUEST
+        && (parties.mySharingStoppedApplies() || parties.counterpartSharingStoppedApplies());
   }
 
   /** 받을 자리가 이 종류를 받을 수 있는 상태인가. */
