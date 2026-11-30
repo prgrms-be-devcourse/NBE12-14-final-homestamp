@@ -114,6 +114,16 @@ class ProdStartupIntegrationTest {
   }
 
   @Test
+  void 긴급_멈춤은_켜진_채로_시작하고_멈췄다고_알린다(CapturedOutput output) {
+    SsmTestParameterSource.setParameters(ssmParameters(trustedRoot));
+
+    try (ConfigurableApplicationContext ignored =
+        start("--app.photo-erase.worker.enabled=true", "--app.photo-erase.worker.paused=true")) {
+      assertThat(output.getAll()).contains("사진 파일 삭제 작업자가 멈춰 있음");
+    }
+  }
+
+  @Test
   void 신뢰하지_않는_CA의_인증서면_prod는_시작하지_않는다(CapturedOutput output) {
     SsmTestParameterSource.setParameters(ssmParameters(otherRoot));
 

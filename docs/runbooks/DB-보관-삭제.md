@@ -161,6 +161,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 - local·test는 막지 않는다. 버킷이 있는데 꺼져 있으면 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`만 남는다
 
 **실행 중 장애 대응** (시작한 뒤)
+- **긴급 중단**: `prod`는 작업자가 꺼진 채로 시작하지 않으므로 끄지 않고 멈춘다. `app.photo-erase.worker.paused: true`를 넣은 판을 배포한다(`enabled: true`는 그대로). 멈춘 동안 줄은 `PENDING`으로 남고(가져가지 않음, 시도 수도 늘지 않음) error 로그 "사진 파일 삭제 작업자가 멈춰 있음"과 지표 `homestamp.photo.erase.worker.off = 1`이 남는다. 이미 가져간 줄은 그 시도를 끝낸다(지운 파일은 되돌릴 수 없음, 버전 관리 꺼짐). 다시 켜려면 `paused`를 빼고 배포한다. 이전 판으로 되돌리기(블루/그린)도 같은 효과지만 그 판의 작업자 설정을 따른다
 - 배포 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`, `homestamp.photo.erase.failed = 0`
 
 **추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
@@ -175,11 +176,12 @@ ORDER BY created_at;
 ```
 - `PENDING`이 오래 남음: 지우기가 계속 실패한다(권한·버킷 정책·S3 장애). 앱 로그 "사진 파일을 지우지 못해 다시 시도함"의 `error` 종류를 본다. 원인을 고치면 작업자가 다음 시도에서 지운다(포기하지 않음, 간격 1분 → 최대 1시간)
 - `SENDING`이 오래 남음: 가져간 작업자가 멈췄다. `app.outbox.recovery.stale-after`(10분) 뒤 다시 가져가 다시 지운다. 그보다 오래면 작업자가 꺼졌는지 본다
-- `FAILED`: 지울 키를 알 수 없는 줄이라 작업자가 지우지 않았다(지표 `homestamp.photo.erase.failed`). 사람이 `ERASE_PHOTO` 행동의 사진 ID로 사진 카드의 두 키를 찾아 payload와 비교한다. 다른 파일을 가리킬 수 있으니 payload를 고쳐 되살리지 않는다
+- `FAILED`: 다시 대기로 돌리지 않는다(작업자가 다시 꺼내도 같은 키 검사에서 또 `FAILED`가 된다). 지울 키를 알 수 없는 줄이라 작업자가 지우지 않았다(지표 `homestamp.photo.erase.failed`). 사람이 `ERASE_PHOTO` 행동의 사진 ID로 사진 카드의 두 키를 찾아 payload와 비교한다. 다른 파일을 가리킬 수 있으니 payload를 고쳐 되살리지 않는다
 
 **복구** (운영 DB 쓰기라 두 사람 확인)
 - `FAILED` 줄: 사진 카드의 키로 S3 두 파일을 직접 지우고, 그 줄은 `FAILED` 그대로 둔 채 처리 기록을 이슈에 남긴다
 - `PENDING`·`SENDING`은 고치지 않는다(작업자가 처리)
+- 기록 보존: `S3_DELETE` 줄은 끝나도(`DONE`·`FAILED`) 지우지 않는다. 지금 아웃박스를 정리하는 작업은 없다. 정리 작업을 더하게 되면 파일 삭제 완료 기록을 어디에 남길지(감사 사본 등)를 먼저 정한다(#618, C 답 대기)
 
 ## 배포 검증
 
