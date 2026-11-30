@@ -42,6 +42,15 @@ public class S3DeleteWorker {
   private final Duration retry;
   private final Duration retryMax;
 
+  /**
+   * 저장소 실패가 이어진 수와 그때까지 판을 건너뛸 시각(이 앱 메모리, 스케줄러 스레드 하나만 씀). 판을 멈춰도 다음 판은 다른 줄을 꺼내 같은 제한 시간을 또
+   * 기다리므로, 저장소가 죽어 있는 동안 공용 스케줄러(문자·재통지·미확인 타이머)가 판마다 막힌다. 그래서 실패하면 줄의 다시 시도와 같은 간격(1분부터 두 배, 1시간
+   * 상한)만큼 판 전체를 건너뛴다. 성공하면 지운다. 앱을 다시 띄우면 처음부터 센다.
+   */
+  private int storeFailures;
+
+  private Instant skipUntil = Instant.MIN;
+
   S3DeleteWorker(
       S3DeleteOutbox deletes,
       ObjectProvider<ErasedPhotoFiles> files,
@@ -89,6 +98,9 @@ public class S3DeleteWorker {
    * FAILED}로 둔 줄은 그 줄만의 일이라 이어 간다({@link S3DeleteOutbox#lockDue}).
    */
   Result runOnce(ErasedPhotoFiles store, Supplier<Instant> now) {
+    if (now.get().isBefore(skipUntil)) {
+      return new Result(0, 0);
+    }
     int deleted = 0;
     int retried = 0;
     for (int i = 0; i < batchSize; i++) {
@@ -106,8 +118,13 @@ public class S3DeleteWorker {
       try {
         if (erase(store, due, now)) {
           deleted++;
+          storeFailures = 0;
         } else {
           retried++;
+          storeFailures++;
+          skipUntil = now.get().plus(delay(storeFailures));
+          log.warn(
+              "사진 저장소 삭제가 실패해 이 앱의 사진 파일 삭제를 잠시 쉼: 연속 실패={}, 다시 시작={}", storeFailures, skipUntil);
           break;
         }
       } catch (RuntimeException e) {
@@ -145,6 +162,12 @@ public class S3DeleteWorker {
   }
 
   /** 이번까지 시도한 횟수로 정한 다음 간격: retry × 2^(시도−1), retry-max에서 멈춘다. */
+  /** 시험에서 판 건너뛰기를 지운다(같은 작업자 빈을 여러 시험이 씀). */
+  void clearStoreBackoff() {
+    storeFailures = 0;
+    skipUntil = Instant.MIN;
+  }
+
   Duration delay(int attempts) {
     Duration next = retry;
     for (int i = 1; i < attempts && next.compareTo(retryMax) < 0; i++) {

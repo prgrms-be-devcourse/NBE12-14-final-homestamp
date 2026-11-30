@@ -43,6 +43,7 @@ class S3DeleteWorkerTest {
 
   @AfterEach
   void cleanUp() {
+    worker.clearStoreBackoff();
     jdbc.update("DELETE FROM state.outbox WHERE dedupe_key LIKE ?", "s3-delete:photos/%/a/%");
   }
 
@@ -250,6 +251,47 @@ class S3DeleteWorkerTest {
                 "s3-delete:" + otherOriginal))
         .containsEntry("status", "PENDING")
         .containsEntry("attempts", 0);
+  }
+
+  @Test
+  void 저장소가_실패하면_다음_판들은_다시_시도_간격만큼_저장소를_부르지_않고_성공하면_원래대로_돈다() {
+    String otherOriginal = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+    schedule(NOW.minusSeconds(1));
+    transaction.executeWithoutResult(s ->
+        deletes.schedule(otherOriginal, otherOriginal.replace("original.jpg", "thumb.jpg"), NOW));
+    List<String> tried = new ArrayList<>();
+    ErasedPhotoFiles down =
+        (o, t) -> {
+          tried.add(o);
+          throw new IllegalStateException("S3 down");
+        };
+
+    worker.runOnce(down, () -> NOW);
+    // 판을 멈춘 뒤에도 다음 판(60초 뒤)이 다른 줄로 같은 제한 시간을 또 기다리지 않게 1분 동안 판 전체를 건너뛴다
+    assertThat(worker.runOnce(down, () -> NOW.plusSeconds(30)))
+        .isEqualTo(new S3DeleteWorker.Result(0, 0));
+    assertThat(tried).containsExactly(original);
+
+    // 1분 뒤 다시 실패하면 두 배(2분) 쉰다
+    worker.runOnce(down, () -> NOW.plusSeconds(60));
+    assertThat(tried).hasSize(2);
+    assertThat(worker.runOnce(down, () -> NOW.plusSeconds(170)).deleted()).isZero();
+    assertThat(tried).hasSize(2);
+
+    // 저장소가 살아나면 지우고 간격을 처음으로 되돌린다
+    assertThat(worker.runOnce(this::remove, () -> NOW.plus(Duration.ofHours(2))).deleted())
+        .isEqualTo(2);
+    // 한 번 더 실패해도 쉬는 간격은 처음(1분)부터 다시 센다
+    String third = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+    transaction.executeWithoutResult(s ->
+        deletes.schedule(
+            third, third.replace("original.jpg", "thumb.jpg"), NOW.plus(Duration.ofHours(3))));
+    worker.runOnce(down, () -> NOW.plus(Duration.ofHours(3)));
+    assertThat(
+            worker
+                .runOnce(this::remove, () -> NOW.plus(Duration.ofHours(3)).plusSeconds(61))
+                .deleted())
+        .isEqualTo(1);
   }
 
   @Test

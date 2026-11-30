@@ -161,6 +161,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 - local·test는 막지 않는다. 버킷이 있는데 꺼져 있으면 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`만 남는다
 
 **실행 중 장애 대응** (시작한 뒤)
+- **저장소 장애 때 스스로 쉼**: 사진 저장소 삭제가 실패하면 그 판을 멈추고, 그 앱의 작업자는 다시 시도 간격(1분부터 두 배, 1시간 상한)만큼 판 전체를 건너뛴다(warn 로그 "사진 파일 삭제를 잠시 쉼"). 한 번 성공하면 처음부터 센다. 공용 스케줄러가 판마다 S3 제한 시간(호출당 30초)을 기다려 문자 작업이 막히지 않게 하는 것이다. 앱을 다시 띄우면 바로 다시 시도한다. 사람이 할 일은 없고, 오래 이어지면 `overdue` 경보로 드러난다
 - **긴급 중단**: `prod`는 작업자가 꺼진 채로 시작하지 않으므로 끄지 않고 멈춘다. `app.photo-erase.worker.paused: true`를 넣은 판을 배포한다(`enabled: true`는 그대로). 멈춘 동안 줄은 `PENDING`으로 남고(가져가지 않음, 시도 수도 늘지 않음) error 로그 "사진 파일 삭제 작업자가 멈춰 있음"과 지표 `homestamp.photo.erase.worker.off = 1`이 남는다. 이미 가져간 줄은 그 시도를 끝낸다(지운 파일은 되돌릴 수 없음, 버전 관리 꺼짐). 다시 켜려면 `paused`를 빼고 배포한다. 이전 판으로 되돌리기(블루/그린)도 같은 효과지만 그 판의 작업자 설정을 따른다
 - 배포 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`, `homestamp.photo.erase.failed = 0`
 
