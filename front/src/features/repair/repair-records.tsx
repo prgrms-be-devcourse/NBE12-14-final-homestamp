@@ -1,4 +1,5 @@
-import { notInSpec, photoIdOf, post, type RecordRequest } from "@/api/records"
+import { notInSpec, photoIdIn, post, type RecordRequest } from "@/api/records"
+import type { PhotoAction } from "@/api/actions"
 import { endpoints } from "@/api/endpoints"
 import { useImperativeHandle, useState, type Ref } from "react"
 import { Button } from "@/components/ui/button"
@@ -434,11 +435,19 @@ export function PhotoVisibility({
   role: Role
   onAction: OnAction
 }) {
+  // HTTP: 서버가 준 사진이면 내 사진·버튼을 서버 값(PhotoCard의 uploadedBy·availableActions)으로 정해요(06 4-5, #543).
+  // 목업에는 serverPhotos가 없어 기록한 쪽이 수리 전 사진을 모두 관리해요
+  const server = r.serverPhotos
+  const mine = (key: string) =>
+    server ? Boolean(server[key]?.mine) : r.author === role
+  const can = (key: string, ...actions: PhotoAction[]) =>
+    !server ||
+    actions.some((a) => server[key]?.availableActions.includes(a) ?? false)
   const items: { key: string; src: string; label: string }[] = []
-  if (r.author === role)
-    r.photos.forEach((src, i) =>
-      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` }),
-    )
+  r.photos.forEach((src, i) => {
+    if (mine(`b:${i}`))
+      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` })
+  })
   r.afterRecords
     ?.filter((a) => a.by === role)
     .forEach((a) =>
@@ -466,7 +475,7 @@ export function PhotoVisibility({
                   items.map((it) =>
                     post(
                       endpoints.photoAction(
-                        photoIdOf(r.id, it.key),
+                        photoIdIn(r, it.key),
                         "show-on-link",
                       ),
                     ),
@@ -488,36 +497,38 @@ export function PhotoVisibility({
           <PhotoManageList
             items={items.map((it) => {
               const b = it.key.startsWith("b:") ? Number(it.key.slice(2)) : -1
+              const linkAction = isHidden(r, it.key)
+                ? "show-on-link"
+                : "hide-on-link"
               return {
                 ...it,
-                canWrong: b >= 0,
+                canWrong: b >= 0 && can(it.key, "mark-wrong", "unmark-wrong"),
                 wrong: b >= 0 && Boolean(r.wrongPhotos?.includes(b)),
                 masked: Boolean(maskOf(r, it.key)),
                 note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
-                extra: maskOf(r, it.key) ? undefined : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      onAction(
-                        post(
-                          endpoints.photoAction(
-                            photoIdOf(r.id, it.key),
-                            isHidden(r, it.key)
-                              ? "show-on-link"
-                              : "hide-on-link",
+                extra:
+                  maskOf(r, it.key) || !can(it.key, linkAction) ? undefined : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        onAction(
+                          post(
+                            endpoints.photoAction(
+                              photoIdIn(r, it.key),
+                              linkAction,
+                            ),
                           ),
-                        ),
-                        `사진 ${isHidden(r, it.key) ? "링크 공개" : "링크에서 숨김"} · ${it.label}`,
-                        (x) => togglePhoto(x, it.key),
-                      )
-                    }
-                  >
-                    {r.hiddenPhotos?.includes(it.key)
-                      ? "다시 공개"
-                      : "링크에서 숨김"}
-                  </Button>
-                ),
+                          `사진 ${isHidden(r, it.key) ? "링크 공개" : "링크에서 숨김"} · ${it.label}`,
+                          (x) => togglePhoto(x, it.key),
+                        )
+                      }
+                    >
+                      {r.hiddenPhotos?.includes(it.key)
+                        ? "다시 공개"
+                        : "링크에서 숨김"}
+                    </Button>
+                  ),
               }
             })}
             onWrong={(keys, mark) => {
@@ -531,7 +542,7 @@ export function PhotoVisibility({
                 keys.map((k) =>
                   post(
                     endpoints.photoAction(
-                      photoIdOf(r.id, k),
+                      photoIdIn(r, k),
                       mark ? "mark-wrong" : "unmark-wrong",
                     ),
                   ),

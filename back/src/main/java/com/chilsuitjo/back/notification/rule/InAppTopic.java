@@ -18,8 +18,28 @@ public enum InAppTopic {
   REPAIR_PHOTO_ADDED(InAppKind.INFO, true),
 
   /**
+   * 상대가 자기가 올린 사진에 "잘못 올린 사진" 표시를 붙였다(03 1-3 PHO-9, 08 "덧붙이기": 확인이 필요 없어 서비스 안 알림만). 호실 알림이고 대상은 그
+   * 사진이다. 표시를 떼면 보내지 않는다. 표시 행동과 같은 트랜잭션에 저장한다(#485).
+   */
+  PHOTO_MARKED_WRONG(InAppKind.INFO, true),
+
+  /**
+   * 같이 확인된 지불의 합이 바뀌어 수리비 부담 안건이 움직였다(03 E "(자동) 지불 합계 변경", 06 MONEY-3b·3e): 합의가 풀렸거나 합이 맞지 않는 기다리던
+   * 안이 "금액이 바뀌어 닫힘"으로 닫혔다. 누구의 차례도 아니라 응답 요청·문자 없이 알려 줌만 두 사람에게 간다(#484 D 리뷰). 호실 알림이고 대상은 그 수리
+   * 건이다. {@code PaymentAmountConfirmed}를 낸 행동(지불 확인)과 같은 트랜잭션에 저장하고, 저장이 실패하면 그 행동도 함께 되돌아간다(#224).
+   */
+  REPAIR_TOTAL_CHANGED(InAppKind.INFO, true),
+
+  /**
+   * 초대받은 사람이 링크에서 문자 그만 받기를 눌러 초대 번호가 비었다(06 NOTI-8a, 03 K "상대가 문자를 그만 받기로 했어요", #83). 그 링크를 발급한
+   * 회원에게 가는 호실 알림이고 대상 기록은 없다. 번호를 비운 그만 받기({@code CLEARED})와 같은 트랜잭션에 저장한다. 거절된 자리·초대한 측 탈퇴({@code
+   * CLEARED_QUIET})와 번호를 비우지 않은 경우에는 만들지 않는다(V24).
+   */
+  COUNTERPART_OPTED_OUT(InAppKind.INFO, true),
+
+  /**
    * 내가 보낸 확인 요청에 상대가 답하지 않아 미확인이 됐다(03 1-1 "미확인", K-11). 호실 알림이고 대상은 그 요청의 대상이다. 미확인 처리({@code
-   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V18).
+   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V26).
    */
   REQUEST_UNCONFIRMED(InAppKind.INFO, true);
 

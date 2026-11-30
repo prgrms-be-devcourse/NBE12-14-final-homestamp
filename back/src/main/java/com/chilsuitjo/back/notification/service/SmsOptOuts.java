@@ -8,8 +8,8 @@ import java.time.Instant;
  * 쪽은 그대로다).
  *
  * <p>조회·등록·해제가 있다(#163 7184980200, #370 A-1~A-4 A 동의 7211690277). 해제는 가입 완료(auth {@code
- * SignupService}, #438)가 부른다. 등록을 부르는 곳(그만 받기 {@code links/stop})과 번호 변경 완료의 해제는 아직 없다. 그래서 지금
- * {@code false}는 "그 번호의 거부 행이 없음"일 뿐, 그만 받기 기능이 켜져서 아무도 거부하지 않았다는 뜻은 아니다.
+ * SignupService}, #438)가 부른다. 등록은 링크 그만 받기({@code links/stop}, NOTI-8a)가 링크에 남은 번호 HMAC으로
+ * 부른다({@link #optOutHmac}). 번호 변경 완료의 해제는 아직 없다.
  *
  * <p>기본값을 돌려주는 가짜를 main에 두지 않는다(수신 거부 확인을 운영에서 조용히 건너뛰지 않게). 테스트 가짜는 test 코드에만 둔다.
  *
@@ -43,6 +43,15 @@ public interface SmsOptOuts {
    * @param at 거부 행의 시각(부르는 쪽 행동 시각)
    */
   boolean optOut(String phone, Instant at);
+
+  /**
+   * {@link #optOut}과 같지만 번호 원문 대신 이미 계산한 {@link PhoneHmacs} 값을 받는다. 링크 그만 받기가 원문 없이 링크의 {@code
+   * phone_hmac}(발급 때 남긴 값)으로 부른다(#83). 부르는 쪽 트랜잭션 안에서만 부른다({@code MANDATORY}).
+   *
+   * @param phoneHmac 소문자 hex 64자. 아니면 {@code IllegalArgumentException}(서버 버그)
+   * @return 새로 넣었으면 {@code true}, 이미 있었으면 {@code false}
+   */
+  boolean optOutHmac(String phoneHmac, Instant at);
 
   /**
    * 번호 주인이 가입·번호 인증을 <b>완료</b>한 트랜잭션에서 그 번호의 수신 거부를 푼다(06 NOTI-8c, decisions 2026-11-16, #370 A-1).

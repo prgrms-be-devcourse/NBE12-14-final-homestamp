@@ -24,6 +24,7 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.error.GlobalExceptionHandler;
 import com.chilsuitjo.back.member.dto.SignupRequest;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import java.sql.Timestamp;
@@ -91,6 +92,7 @@ class SignupControllerTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private MutableClock clock;
   @MockitoSpyBean private SmsOptOuts smsOptOuts;
+  @MockitoSpyBean private InAppNotifier inAppNotifier;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private TransactionTemplate transaction;
 
@@ -340,12 +342,79 @@ class SignupControllerTest {
     UUID previous = signUpOk(body(newEmail(), ticket(phone, SIGNUP)));
     clock.advance(Duration.ofSeconds(61)); // 다시 받기 간격
 
+    assertThat(notificationsOf(previous)).isEmpty(); // 처음 가입은 풀린 계정이 없어 알림도 없다
+
     UUID current = signUpOk(body(newEmail(), ticket(phone, SIGNUP)));
 
     assertThat(phoneOf(previous)).isNull();
     assertThat(phoneVerifiedAtOf(previous)).isNull();
     assertThat(phoneOf(current)).isEqualTo(phone);
     assertThat(phoneVerifiedAtOf(current)).isNotNull();
+  }
+
+  @Test
+  void ACC_3a_번호가_풀린_이전_계정에_번호_인증_해제_서비스_안내가_하나_남고_새_계정에는_없다() throws Exception {
+    String phone = newPhone();
+    UUID previous = signUpOk(body(newEmail(), ticket(phone, SIGNUP)));
+    clock.advance(Duration.ofSeconds(61)); // 다시 받기 간격
+    Instant signedUpAt = clock.instant();
+
+    UUID current = signUpOk(body(newEmail(), ticket(phone, SIGNUP)));
+
+    List<Map<String, Object>> rows = notificationsOf(previous);
+    assertThat(rows).hasSize(1);
+    Map<String, Object> row = rows.getFirst();
+    assertThat(row)
+        .containsEntry("kind", "SERVICE")
+        .containsEntry("topic", "PHONE_VERIFICATION_RELEASED")
+        .containsEntry("room_record_id", null)
+        .containsEntry("target_kind", null)
+        .containsEntry("target_id", null)
+        .containsEntry("response_request_id", null)
+        .containsEntry("group_key", null)
+        .containsEntry("read_at", null);
+    assertThat(((Timestamp) row.get("created_at")).toInstant()).isEqualTo(signedUpAt);
+    assertThat(((Timestamp) row.get("expires_at")).toInstant())
+        .isEqualTo(signedUpAt.plus(Duration.ofDays(30)));
+    assertThat(notificationsOf(current)).isEmpty();
+  }
+
+  @Test
+  void ACC_3a_알림_저장이_실패하면_가입_전체가_되돌아가고_같은_표로_다시_가입할_수_있다() throws Exception {
+    String phone = newPhone();
+    UUID previous = signUpOk(body(newEmail(), ticket(phone, SIGNUP)));
+    clock.advance(Duration.ofSeconds(61)); // 다시 받기 간격
+    String ticket = ticket(phone, SIGNUP);
+    String email = newEmail();
+    // 실제 저장을 끝낸 뒤 던져서, 아래 "없음"이 실행 안 됨이 아니라 롤백임을 본다
+    AtomicReference<Boolean> saved = new AtomicReference<>();
+    doAnswer(
+            invocation -> {
+              invocation.callRealMethod();
+              saved.set(true);
+              throw new IllegalStateException("알림 저장 뒤 실패");
+            })
+        .when(spiedNotifier())
+        .notify(any());
+
+    assertThatThrownBy(() -> signups.signUp(request(email, ticket)))
+        .isInstanceOf(IllegalStateException.class);
+
+    assertThat(saved.get()).isTrue();
+    assertThat(notificationsOf(previous)).isEmpty();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.member WHERE email = ?", Integer.class, email))
+        .isZero();
+    assertThat(phoneOf(previous)).isEqualTo(phone); // 번호 비우기도 되돌아감
+    assertThat(phoneVerifiedAtOf(previous)).isNotNull();
+
+    // 인증 표도 쓰지 않은 채로 남아 같은 표로 다시 가입되고, 그때 알림이 하나 생긴다(ACC-1f)
+    reset(spiedNotifier());
+    UUID current = signUpOk(body(email, ticket));
+    assertThat(phoneOf(current)).isEqualTo(phone);
+    assertThat(phoneOf(previous)).isNull();
+    assertThat(notificationsOf(previous)).hasSize(1);
   }
 
   @Test
@@ -365,6 +434,16 @@ class SignupControllerTest {
             jdbc.queryForObject(
                 "SELECT count(*) FROM state.member WHERE phone = ?", Integer.class, phone))
         .isOne();
+    // 나중에 처리된 가입이 먼저 가입한 계정의 번호를 풀고, 그 계정에만 알림이 하나 간다
+    UUID a = (UUID) results.get(0);
+    UUID b = (UUID) results.get(1);
+    UUID released = phoneOf(a) == null ? a : b;
+    UUID kept = released.equals(a) ? b : a;
+    assertThat(phoneOf(kept)).isEqualTo(phone);
+    assertThat(notificationsOf(released))
+        .singleElement()
+        .satisfies(row -> assertThat(row).containsEntry("topic", "PHONE_VERIFICATION_RELEASED"));
+    assertThat(notificationsOf(kept)).isEmpty();
   }
 
   // #105 비밀번호·인증 표·번호는 가입이 실패해도 로그에 남지 않는다. 기본 로그 수준에서 본다.
@@ -562,6 +641,19 @@ class SignupControllerTest {
   /** 스파이 자신. {@code @Transactional} 프록시를 거치면 준비·검사 호출도 MANDATORY 검사에 걸려서 그 안의 대상에 건다. */
   private SmsOptOuts spiedOptOuts() {
     return AopTestUtils.getUltimateTargetObject(smsOptOuts);
+  }
+
+  /** 스파이 자신. 구현이 {@code MANDATORY}라 {@link #spiedOptOuts}와 같은 이유로 프록시 안의 대상에 건다. */
+  private InAppNotifier spiedNotifier() {
+    return AopTestUtils.getUltimateTargetObject(inAppNotifier);
+  }
+
+  private List<Map<String, Object>> notificationsOf(UUID memberId) {
+    return jdbc.queryForList(
+        "SELECT kind, topic, room_record_id, target_kind, target_id, response_request_id,"
+            + " group_key, read_at, created_at, expires_at FROM state.in_app_notification"
+            + " WHERE member_id = ?",
+        memberId);
   }
 
   private String hmac(String phone) {

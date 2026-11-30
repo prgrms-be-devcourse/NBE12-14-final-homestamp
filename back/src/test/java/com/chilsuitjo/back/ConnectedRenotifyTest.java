@@ -17,12 +17,14 @@ import com.chilsuitjo.back.notification.rule.RenotifyKey;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotificationService;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.RenotifyWorker;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -88,10 +90,12 @@ class ConnectedRenotifyTest {
   @MockitoSpyBean private NoticeOutbox noticeOutbox;
   @Autowired private OutboxRepository outboxRepository;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private RecipientDirectory recipients;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private SmsGateway gateway;
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
+  @Autowired private SmsSendGate sendGate;
 
   private Instant now;
   private UUID room;
@@ -594,6 +598,7 @@ class ConnectedRenotifyTest {
         outboxRepository,
         notices,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         gateway,
@@ -603,6 +608,7 @@ class ConnectedRenotifyTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "disabled");
   }
 

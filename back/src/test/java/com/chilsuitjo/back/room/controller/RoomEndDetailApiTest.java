@@ -35,7 +35,8 @@ import org.springframework.test.web.servlet.ResultActions;
 @ActiveProfiles("test")
 class RoomEndDetailApiTest {
 
-  static final String REGION = "9799999903";
+  /** 시·도 이름이 "종료시"라 앞 두 자리를 따로 쓴다. 앞 두 자리가 같은 테스트 지역은 시·도 이름이 같아야 한다(RegionApiTest). */
+  static final String REGION = "9699999903";
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -188,15 +189,21 @@ class RoomEndDetailApiTest {
   }
 
   @Test
-  void 세입자_자리가_거절_탈퇴이면_집주인에게_이사함이_없다() throws Exception {
+  void 세입자_자리가_거절이면_집주인에게_이사함이_없다() throws Exception {
     // 실제 요청이 INVALID_STATE인 동안(#415, #421 댓글 3번)은 버튼도 없다. 판단이 바뀌면 같은 함수라 함께 바뀐다
-    for (String seatStatus : new String[] {"REJECTED", "WITHDRAWN"}) {
-      UUID room = room(jdbc, "LIVING");
-      seat(jdbc, room, "TENANT", null, seatStatus);
-      seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
-      detail(mvc, room, landlord)
-          .andExpect(jsonPath("$.availableActions", not(hasItem("move-out"))));
-    }
+    UUID room = room(jdbc, "LIVING");
+    seat(jdbc, room, "TENANT", null, "REJECTED");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    detail(mvc, room, landlord).andExpect(jsonPath("$.availableActions", not(hasItem("move-out"))));
+  }
+
+  @Test
+  void 세입자가_탈퇴했으면_집주인에게_이사함이_있다() throws Exception {
+    // 03 6-4 남은 사람의 혼자 진행(③ 상대 탈퇴, #432 (가)). 실제 요청과 같은 판단이다
+    UUID room = room(jdbc, "LIVING");
+    seat(jdbc, room, "TENANT", null, "WITHDRAWN");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    detail(mvc, room, landlord).andExpect(jsonPath("$.availableActions", hasItem("move-out")));
   }
 
   @Test

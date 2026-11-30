@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.photo.entity;
 
 import com.chilsuitjo.back.photo.rule.EraseReason;
+import com.chilsuitjo.back.photo.rule.PhotoPresentation;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -18,9 +19,8 @@ import lombok.NoArgsConstructor;
  * 사진 공개 상태({@code state.photo_visibility}, 05 2-8, C 테이블). 사진 하나에 한 행이고, 링크에서 숨김·잘못 올린 사진 표시·파일 지움을
  * 담는다. 사진 카드({@link Photo})는 고칠 수 없어서 바뀌는 칸을 여기에 둔다.
  *
- * <p>행동으로만 바뀐다: {@code HIDE_PHOTO}·{@code SHOW_PHOTO}(06 PHO-3), {@code MARK_PHOTO_WRONG}·{@code
- * UNMARK_PHOTO_WRONG}(PHO-9), {@code ERASE_PHOTO}(PHO-5·7)는 각 기능 PR에서 이 엔티티에 바꾸는 메서드를 더한다. 그래서 새 행은
- * 숨기지 않고 표시·지움도 없는 빈 상태로 시작한다. 숨김은 올린 뒤 {@code hide-on-link}로만 한다(06 API 표).
+ * <p>새 행은 숨기지 않고 표시·지움도 없는 상태로 시작한다. 링크 공개와 잘못 올림 표시는 {@code PhotoVisibilityStateStore}가 PHO-3·9
+ * 행동을 남길 때 바꾼다.
  *
  * <p>{@code released_at}만 예외다. 점검 확인 요청({@code REQUEST_INSPECTION_CONFIRM})이 그 점검의 사진을 한꺼번에 채우므로
  * 엔티티 메서드 없이 {@code PhotoTargetRepository.releaseByTargets}(네이티브 일괄 UPDATE)가 바꾼다. "한 번 채우면 바꾸지 않음"은
@@ -93,5 +93,15 @@ public class PhotoVisibility {
     this.roomRecordId = roomRecordId;
     this.createdAt = createdAt;
     this.releasedAt = releasedAt;
+  }
+
+  public PhotoPresentation presentation() {
+    return new PhotoPresentation(hiddenOnLink, markedWrongAt);
+  }
+
+  /** 사진 공개 상태 전이에서 계산한 값을 쓴다. */
+  public void changePresentation(PhotoPresentation next) {
+    hiddenOnLink = next.hiddenOnLink();
+    markedWrongAt = next.markedWrongAt();
   }
 }

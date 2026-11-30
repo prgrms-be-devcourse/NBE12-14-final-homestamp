@@ -125,6 +125,16 @@ class UnconfirmedWorkerTest {
                 .containsEntry("response_request_id", request)
                 .containsEntry(
                     "idempotency_key", UnconfirmedKey.of(request, now.minusSeconds(60))));
+    // 행동만 보고 어느 요청·종류·요청한 쪽인지 읽을 수 있다(decisions 2026-11-28 payload)
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT payload->>'responseRequestId' AS id, payload->>'kind' AS kind,"
+                    + " payload->>'requestedBySide' AS side FROM record.action"
+                    + " WHERE room_record_id = ? AND type = 'MARK_UNCONFIRMED'",
+                room))
+        .containsEntry("id", request.toString())
+        .containsEntry("kind", "DEFECT_CONFIRM")
+        .containsEntry("side", "TENANT");
     assertThat(notifications(tenantMember))
         .singleElement()
         .satisfies(n ->

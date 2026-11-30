@@ -9,6 +9,11 @@ import {
   netExpenditure,
   hasResidentId,
 } from "../src/lib/service-rules.ts"
+import {
+  moneyGap,
+  moneyLeftDetail,
+  thirdPartyShare,
+} from "../src/lib/repair-rules.ts"
 
 test("이견·대기 금액은 합의된 정산액에 들어가지 않는다", () => {
   const db = createDemo()
@@ -38,6 +43,20 @@ test("합의됐어도 실제 지불과 부담이 다르면 돈이 남는다", ()
   assert.equal(hasUnsettledMoney(r), true)
   r.payments = [{ id: "p", by: "임대인", amount: 65000, confirmed: true }]
   assert.equal(hasUnsettledMoney(r), false)
+})
+test("제안 없이 서버 수리비 상태만 있으면 그 상태로 남은 돈을 센다", () => {
+  const r = createDemo().repairs[0]
+  r.status = "처리 완료"
+  r.proposal = undefined
+  r.payments = undefined
+  r.moneyStatus = "합의됨"
+  assert.equal(hasUnsettledMoney(r), false)
+  r.moneyStatus = "비용 없음"
+  assert.equal(hasUnsettledMoney(r), false)
+  r.moneyStatus = "이견"
+  assert.deepEqual(moneyLeftDetail(r), { kind: "status", status: "이견" })
+  r.moneyStatus = undefined
+  assert.deepEqual(moneyLeftDetail(r), { kind: "status", status: "미정" })
 })
 test("비용 없음은 상대 동의 후 완료 상태로 본다", () => {
   const r = createDemo().repairs[0]
@@ -129,6 +148,97 @@ test("나눠서 부담과 역방향 상환에도 같은 순지출 계산을 적�
   ]
   assert.equal(hasUnsettledMoney(r), false)
   r.proposal.status = "합의 대기"
+  assert.equal(hasUnsettledMoney(r), true)
+})
+
+// 제3자 몫은 정산 밖(decisions 2026-11-29): 윗집 200,000·집주인 100,000, 세입자가 업체에 300,000을 냈다
+function thirdPartyRepair() {
+  const r = createDemo().repairs[0]
+  r.status = "처리 완료"
+  r.proposal = {
+    by: "임차인",
+    amount: 300000,
+    payer: "나눠서",
+    status: "합의됨",
+    lines: [
+      { side: "제3자", label: "윗집", amount: 200000 },
+      { side: "임대인", amount: 100000 },
+    ],
+  }
+  r.payments = [
+    {
+      id: "vendor",
+      by: "임차인",
+      payer: "임차인",
+      payee: "업체",
+      amount: 300000,
+      confirmed: true,
+    },
+  ]
+  return r
+}
+test("제3자가 끼면 당사자 사이에는 집주인 몫만 오간다", () => {
+  const r = thirdPartyRepair()
+  assert.deepEqual(moneyGap(r), {
+    from: "임대인",
+    owedTo: "임차인",
+    amount: 100000,
+    burden: { tenant: 0, landlord: 100000, third: 200000 },
+  })
+  assert.equal(hasUnsettledMoney(r), true)
+})
+test("집주인 몫을 돌려받으면 제3자 몫이 남아도 돈이 남은 건이 아니다", () => {
+  const r = thirdPartyRepair()
+  r.payments!.push({
+    id: "refund",
+    by: "임대인",
+    payer: "임대인",
+    payee: "임차인",
+    amount: 100000,
+    confirmed: true,
+  })
+  assert.equal(hasUnsettledMoney(r), false)
+  assert.equal(moneyLeftDetail(r), undefined)
+  assert.deepEqual(thirdPartyShare(r), {
+    label: "윗집",
+    side: "임차인",
+    amount: 200000,
+  })
+})
+test("제3자 몫을 돌려받기 전에도 대신 낸 제3자 몫은 따로 알린다", () => {
+  assert.deepEqual(thirdPartyShare(thirdPartyRepair()), {
+    label: "윗집",
+    side: "임차인",
+    amount: 200000,
+  })
+})
+test("제3자가 자기 몫을 직접 냈으면 알릴 것이 없다", () => {
+  const r = thirdPartyRepair()
+  r.payments = [
+    {
+      id: "upstairs",
+      by: "임차인",
+      payer: "제3자",
+      payee: "업체",
+      amount: 200000,
+      confirmed: true,
+    },
+    {
+      id: "landlord",
+      by: "임대인",
+      payer: "임대인",
+      payee: "업체",
+      amount: 100000,
+      confirmed: true,
+    },
+  ]
+  assert.equal(hasUnsettledMoney(r), false)
+  assert.equal(thirdPartyShare(r), undefined)
+})
+test("아무도 내지 않은 돈이 있으면 오갈 금액이 없어도 돈이 남은 건이다", () => {
+  const r = thirdPartyRepair()
+  r.payments = []
+  assert.equal(moneyGap(r), undefined)
   assert.equal(hasUnsettledMoney(r), true)
 })
 

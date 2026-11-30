@@ -99,6 +99,11 @@ public class UnconfirmedWorker {
     }
   }
 
+  /**
+   * 요청 하나를 미확인으로 만든다. 행동 payload는 {@code responseRequestId}·{@code kind}·{@code
+   * requestedBySide}다(decisions 2026-11-28): 행동은 나중에 채울 수 없어서, 경과·내려받기가 행동만 보고 종류와 요청한 쪽을 읽게 한다.
+   * 종류와 요청한 쪽은 요청을 만든 뒤 바뀌지 않아 잠그기 전 읽은 값을 쓴다.
+   */
   private boolean mark(ResponseRequest request) {
     UUID roomRecordId = request.getRoomRecordId();
     UUID requestId = request.getId();

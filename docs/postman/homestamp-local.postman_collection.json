@@ -376,7 +376,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+              "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -411,7 +411,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -457,7 +457,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -503,7 +503,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -549,7 +549,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"2026-11-01\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"2026-11-01\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"2026-11-01\"\n}",
+                  "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"homestamp123\",\n  \"displayName\": \"서윤\",\n  \"verificationTicket\": \"{{verificationTicket}}\",\n  \"ageConfirmed\": true,\n  \"ageTextVersion\": \"v1\",\n  \"termsAgreed\": true,\n  \"termsTextVersion\": \"v1\",\n  \"privacyNoticeAcknowledged\": true,\n  \"privacyNoticeTextVersion\": \"v1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -3875,6 +3875,187 @@
       "name": "05 payment · proposal · settlement",
       "item": [
         {
+          "name": "지불 기록 (업체에 낸 수리비)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('paymentId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payer\": {\"kind\": \"TENANT\"},\n  \"payee\": {\"kind\": \"VENDOR\"},\n  \"amount\": 82000,\n  \"paidOn\": \"2026-11-28\",\n  \"evidenceKind\": \"영수증\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repair-cases/{{repairCaseId}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repair-cases",
+                "{{repairCaseId}}",
+                "payments"
+              ]
+            },
+            "description": "누가 누구에게 얼마를 냈는지 남긴다(MONEY-1). 성공하면 201과 지불 ID이고 paymentId가 갱신된다. 상대가 연결된 회원이면 상대에게 금액 확인 요청이 열린다.\n\npayer.kind는 TENANT·LANDLORD·THIRD_PARTY, payee.kind는 VENDOR·COUNTERPART·THIRD_PARTY다. THIRD_PARTY면 label(관계, 1~30자)이 필요하고 아니면 빼야 한다. evidenceKind·uploadTickets(증빙 사진 10장까지)는 선택이다.\n\n같은 수리 건·방향·금액의 지불이 이미 있으면 409 DUPLICATE_PAYMENT와 duplicateOf(기존 지불 ID)·similar다. 상대가 남긴 확인 전 기록과 같으면 similar: false(그 기록에 응답한다). 낸 날짜가 30일 안인 비슷한 기록이면 similar: true이고, 본문에 \"similarConfirmed\": true를 더해 보내면 남는다."
+          },
+          "response": []
+        },
+        {
+          "name": "지불 금액 맞아요 (상대 측)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{counterpart_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"answer\": \"ACK\",\n  \"seenVersionNo\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/respond",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}",
+                "respond"
+              ]
+            },
+            "description": "직전에 저장한 paymentId에 상대 측으로 맞아요를 남긴다(MONEY-2). 200이면 state가 ACK이고, 이 금액이 수리 건의 확인된 지불 합계에 더해진다(payee가 COUNTERPART인 지불은 빼고 센다). 그 뒤 부담 제안 줄 금액의 합을 이 합계에 맞춰 보낸다.\n\n지불을 남긴 측이 보내면 403 NOT_COUNTERPART_SIDE, seenVersionNo가 지금 판이 아니면 409 VERSION_CONFLICT다. 맞아요 뒤에는 다른 답으로 바꿀 수 없다(ACK_FINAL)."
+          },
+          "response": []
+        },
+        {
+          "name": "지불 금액 더 필요해요 (상대 측)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{counterpart_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"answer\": \"NEED_MORE\",\n  \"reason\": \"지불 내역을 볼 수 있게 영수증을 더 보내 주세요.\",\n  \"seenVersionNo\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/respond",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}",
+                "respond"
+              ]
+            },
+            "description": "직전에 저장한 paymentId에 상대 측으로 보류를 남긴다(MONEY-2). 사유가 필요하며 200 응답의 state는 NEED_MORE다. 이 지불은 확인된 지불 합계에 들어가지 않는다. 이후 같은 판에 맞아요를 남길 수 있다."
+          },
+          "response": []
+        },
+        {
+          "name": "지불 금액 이견 (상대 측)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{counterpart_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"answer\": \"DISPUTE\",\n  \"reason\": \"영수증 금액과 달라요.\",\n  \"seenVersionNo\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/respond",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}",
+                "respond"
+              ]
+            },
+            "description": "상대 측으로 사실과 달라요를 남긴다(MONEY-2a). 원래 기록은 그대로 두고 응답만 DISPUTE가 된다. 보류·이견은 reason이 필수다(없으면 400 REASON_REQUIRED). 맞아요 흐름을 함께 시험하려면 지불을 새로 기록한 뒤 보낸다. 같은 금액·날짜로 다시 기록하면 DUPLICATE_PAYMENT(similar: true)이니 amount를 바꾸거나 본문에 \"similarConfirmed\": true를 더한다."
+          },
+          "response": []
+        },
+        {
           "name": "수리비 부담 제안 (비용 없음)",
           "event": [
             {
@@ -3967,6 +4148,52 @@
           "response": []
         },
         {
+          "name": "내 수리비 부담안 바꾸기",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('proposalId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lines\": [\n    {\n      \"kind\": \"LANDLORD\",\n      \"amount\": 50000\n    },\n    {\n      \"kind\": \"TENANT\",\n      \"amount\": 32000\n    }\n  ],\n  \"seenProposalId\": \"{{proposalId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repair-cases/{{repairCaseId}}/proposals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repair-cases",
+                "{{repairCaseId}}",
+                "proposals"
+              ]
+            },
+            "description": "수리비 부담 제안 (금액 나누기)을 보낸 뒤 응답이 오기 전에 같은 토큰으로 호출한다(MONEY-3f). 줄 금액의 합은 확인된 지불 합계와 같아야 한다. seenProposalId는 지금 기다리는 내 안의 ID이며, 이미 바뀌거나 닫힌 안의 ID면 409 NOT_CURRENT_PROPOSAL이다. 201이면 새 안의 ID가 proposalId에 저장된다."
+          },
+          "response": []
+        },
+        {
           "name": "수리비 부담안 동의 (상대 측)",
           "request": {
             "auth": {
@@ -4041,9 +4268,30 @@
             "description": "직전에 저장한 proposalId에 상대 측으로 이견을 남깁니다. 사유는 필수입니다."
           },
           "response": []
+        },
+        {
+          "name": "내 수리비 부담안 철회",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/proposals/{{proposalId}}/withdraw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "proposals",
+                "{{proposalId}}",
+                "withdraw"
+              ]
+            },
+            "description": "지금 기다리는 안을 제안한 회원이 철회한다(MONEY-3g). 본문 없이 보내면 200 응답에 proposalId와 replayed가 온다. 같은 키로 다시 보내면 Idempotent-Replayed 헤더가 온다. 이미 닫히거나 교체된 안은 409 NOT_CURRENT_PROPOSAL, 상대 측이 보내면 403 NOT_COUNTERPART_SIDE다."
+          },
+          "response": []
         }
       ],
-      "description": "하자를 등록해 repairCaseId를 채우고 상대 측 개발용 토큰을 counterpart_token에 넣으세요. 비용 없음 또는 금액 예시 중 하나를 보낸 뒤 상대 측에서 동의나 이견 중 하나를 보내세요."
+      "description": "하자를 등록해 repairCaseId를 채우고 상대 측 개발용 토큰을 counterpart_token에 넣으세요. 금액을 나누려면 지불 기록 → 상대 측 맞아요 → 금액 나누기 순서로 보내세요. 기다리는 안은 상대 측이 동의·이견을 보내거나, 제안한 측이 바꾸기·철회로 이어서 시험할 수 있습니다."
     },
     {
       "name": "06 photo",
@@ -4158,7 +4406,91 @@
                 "view-urls"
               ]
             },
-            "description": "호실 회원이 사진 1~50장의 주소를 받는다(PHO-2). variant는 THUMB(썸네일) 또는 ORIGINAL(원본, 짧은 주소)이다. 응답 items는 요청한 순서대로이고, 지운 사진은 url 대신 erased 흔적이 온다.\n\n사진 줄을 DB에서 읽으므로 photo.service=jpa와 PHOTO_S3_BUCKET·AWS 자격 증명을 준비한 서버에서 실제로 붙인 사진만 찾는다. 기본값(photo.service=fake)으로 붙인 사진은 메모리에만 있어 404 NOT_FOUND다.\n\nphotoId는 호실 기록(GET /api/rooms/{{roomId}}/timeline)의 items[].photos[].photoId에서 골라 Variables에 직접 넣는다. 볼 수 없는 사진(없는 ID, 다른 호실, 공유를 그만둔 뒤 상대가 올린 사진, 상대의 작성 중 점검 사진)이 한 장이라도 섞이면 요청 전체가 404다. 같은 ID를 두 번 넣거나 51장 이상이면 400 VALIDATION_FAILED다."
+            "description": "호실 회원이 사진 1~50장의 주소를 받는다(PHO-2). variant는 THUMB(썸네일) 또는 ORIGINAL(원본, 짧은 주소)이다. 응답 items는 요청한 순서대로이고, 지운 사진은 url 대신 erased 흔적이 온다.\n\n사진 줄을 DB에서 읽으므로 photo.service=jpa와 PHOTO_S3_BUCKET·AWS 자격 증명을 준비한 서버에서 실제로 붙인 사진만 찾는다. 기본값(photo.service=fake)으로 붙인 사진은 메모리에만 있어 404 NOT_FOUND다.\n\nphotoId는 수리 건 상세의 photos[].id 또는 호실 기록의 items[].photos[].photoId에서 골라 Variables에 직접 넣는다. 볼 수 없는 사진(없는 ID, 다른 호실, 공유를 그만둔 뒤 상대가 올린 사진, 상대의 작성 중 점검 사진)이 한 장이라도 섞이면 요청 전체가 404다. 같은 ID를 두 번 넣거나 51장 이상이면 400 VALIDATION_FAILED다."
+          },
+          "response": []
+        },
+        {
+          "name": "사진 링크에서 숨기기",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/photos/{{photoId}}/hide-on-link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "photos",
+                "{{photoId}}",
+                "hide-on-link"
+              ]
+            },
+            "description": "사진을 올린 회원이 링크에서 사진을 숨긴다(PHO-3). 200이면 hiddenOnLink가 true다. 회원 화면에서는 계속 보인다."
+          },
+          "response": []
+        },
+        {
+          "name": "사진 링크에 다시 보이기",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/photos/{{photoId}}/show-on-link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "photos",
+                "{{photoId}}",
+                "show-on-link"
+              ]
+            },
+            "description": "사진을 올린 회원이 링크에서 숨겼던 사진을 다시 보이게 한다(PHO-3). 200이면 hiddenOnLink가 false다."
+          },
+          "response": []
+        },
+        {
+          "name": "잘못 올린 사진 표시",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/photos/{{photoId}}/mark-wrong",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "photos",
+                "{{photoId}}",
+                "mark-wrong"
+              ]
+            },
+            "description": "사진을 올린 회원이 잘못 올린 사진으로 표시한다(PHO-9). 200이면 markedWrongAt에 표시 시각이 온다. 사진을 볼 수 있는 연결된 상대에게 서비스 안 알림이 간다."
+          },
+          "response": []
+        },
+        {
+          "name": "잘못 올린 사진 표시 떼기",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/photos/{{photoId}}/unmark-wrong",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "photos",
+                "{{photoId}}",
+                "unmark-wrong"
+              ]
+            },
+            "description": "사진을 올린 회원이 잘못 올린 사진 표시를 뗀다(PHO-9). 200이면 markedWrongAt이 null이다."
           },
           "response": []
         }
@@ -4231,6 +4563,10 @@
     },
     {
       "key": "proposalId",
+      "value": ""
+    },
+    {
+      "key": "paymentId",
       "value": ""
     },
     {

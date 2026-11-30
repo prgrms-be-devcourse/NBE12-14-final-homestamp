@@ -24,12 +24,14 @@ import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxPoller;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -85,11 +87,13 @@ class OutboxWorkerTest {
     }
   }
 
+  @Autowired private SmsSendGate sendGate;
   @Autowired private NoticeOutbox noticeOutbox;
   @Autowired private OutboxWorker worker;
   @Autowired private FakeSmsGateway gateway;
   @Autowired private InMemoryRecipientDirectory recipients;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private TransactionTemplate transaction;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private ApplicationContext context;
@@ -245,6 +249,7 @@ class OutboxWorkerTest {
             outboxRepository,
             noticeRepository,
             inviteLinks,
+            linkAddresses,
             recipients,
             smsOptOuts,
             gateway,
@@ -254,6 +259,7 @@ class OutboxWorkerTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             configured,
+            sendGate,
             "fake");
 
     sender.runOnce();
@@ -481,6 +487,7 @@ class OutboxWorkerTest {
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         directory,
         smsOptOuts,
         sender,
@@ -490,6 +497,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         smsMode);
   }
 
@@ -499,6 +507,7 @@ class OutboxWorkerTest {
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         directory,
         optOuts,
         sender,
@@ -508,6 +517,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 
@@ -516,6 +526,7 @@ class OutboxWorkerTest {
         outboxRepository,
         repository,
         inviteLinks,
+        linkAddresses,
         directory,
         smsOptOuts,
         gateway,
@@ -525,6 +536,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 
@@ -660,6 +672,7 @@ class OutboxWorkerTest {
             outboxRepository,
             noticeRepository,
             inviteLinks,
+            linkAddresses,
             recipients,
             smsOptOuts,
             new SmsGateway() {
@@ -682,6 +695,7 @@ class OutboxWorkerTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "fake");
     CompletableFuture<Integer> result = CompletableFuture.supplyAsync(blockedWorker::runOnce);
     try {
@@ -731,6 +745,7 @@ class OutboxWorkerTest {
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         gateway,
@@ -740,6 +755,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         giveUpAfter,
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 
