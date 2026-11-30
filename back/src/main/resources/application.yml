@@ -81,10 +81,13 @@ app:
       interval-ms: 3600000
       batch-size: 500
       max-batches: 20
-  # 만료된 인증 행·리프레시 토큰을 지우는 정리의 묶음(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
-  # 예약 실행(켜질 때 + 일정 간격)은 global/scheduler가 연결한다
+  # 만료된 인증 행·리프레시 토큰을 지우는 정리(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
+  # 켜진 뒤 1분, 그 뒤 1시간마다 돈다(AuthCleanupPoller, 04 "켜질 때 + 일정 간격")
   auth:
     cleanup:
+      enabled: true
+      initial-delay-ms: 60000
+      interval-ms: 3600000
       batch-size: 500
       max-batches: 20
   notice:
