@@ -724,8 +724,15 @@ function moneyParts(r: Repair) {
 // 당사자 사이에 오갈 금액이 있으면 '돌려줬다면 기록하기'로 안내합니다.
 export function moneyLeftDetail(r: Repair) {
   const p = r.proposal
-  if (!p || !["합의됨", "비용 없음"].includes(p.status))
-    return { kind: "status" as const, status: p?.status || "미정" }
+  if (!p) {
+    // 서버 목록은 제안 없이 수리비 상태(moneyStatus)만 줘요. 지불 정보가 없어 합의됨·비용 없음이면 남은 돈으로 세지 않아요(서버 moneyLeft가 생기면 바꿈)
+    const s = r.moneyStatus || "미정"
+    return s === "합의됨" || s === "비용 없음"
+      ? undefined
+      : { kind: "status" as const, status: s }
+  }
+  if (!["합의됨", "비용 없음"].includes(p.status))
+    return { kind: "status" as const, status: p.status }
   const { b, paid, thirdLeft } = moneyParts(r)
   const transfer = partyTransfer(b, paid)
   const leftT = b.tenant - paid.tenant,

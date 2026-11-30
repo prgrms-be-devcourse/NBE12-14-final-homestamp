@@ -44,6 +44,20 @@ test("합의됐어도 실제 지불과 부담이 다르면 돈이 남는다", ()
   r.payments = [{ id: "p", by: "임대인", amount: 65000, confirmed: true }]
   assert.equal(hasUnsettledMoney(r), false)
 })
+test("제안 없이 서버 수리비 상태만 있으면 그 상태로 남은 돈을 센다", () => {
+  const r = createDemo().repairs[0]
+  r.status = "처리 완료"
+  r.proposal = undefined
+  r.payments = undefined
+  r.moneyStatus = "합의됨"
+  assert.equal(hasUnsettledMoney(r), false)
+  r.moneyStatus = "비용 없음"
+  assert.equal(hasUnsettledMoney(r), false)
+  r.moneyStatus = "이견"
+  assert.deepEqual(moneyLeftDetail(r), { kind: "status", status: "이견" })
+  r.moneyStatus = undefined
+  assert.deepEqual(moneyLeftDetail(r), { kind: "status", status: "미정" })
+})
 test("비용 없음은 상대 동의 후 완료 상태로 본다", () => {
   const r = createDemo().repairs[0]
   r.proposal!.status = "비용 없음"
