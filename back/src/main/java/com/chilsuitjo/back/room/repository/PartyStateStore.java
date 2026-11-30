@@ -14,6 +14,7 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.member.service.MemberQueryService;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.service.ConnectionFollowUp;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.InviteRequestLinker;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
@@ -49,6 +50,7 @@ public class PartyStateStore {
   private final SmsCancellation smsCancellation;
   private final WaitService waits;
   private final CorrectionCloser corrections;
+  private final ConnectionFollowUp connectionFollowUp;
   private final ActionRequestContext requestContext;
 
   /**
@@ -90,7 +92,8 @@ public class PartyStateStore {
 
   /**
    * 연결({@code CONNECT}, 06 ROOM-5a)의 저장 방법. 자리를 연결됨으로 바꾸고(초대 번호는 지움), 호실에 상대가 처음 연결한 시각을 남기고, 그 자리로
-   * 보낸 초대 링크를 모두 무효로 한다({@code CONNECTED}, 03 C, #236 {@code InviteLinks}).
+   * 보낸 초대 링크를 모두 무효로 한다({@code CONNECTED}, 03 C, #236 {@code InviteLinks}). 그다음 연결 뒤에 이어지는 일(초대한 쪽
+   * 알림 등)을 {@code ConnectionFollowUp}에 넘긴다(#532 (가)).
    *
    * @param inviteId 요청이 보낸 초대 회차 ID(#437). 지금 회차와 다르면 규칙이 {@code INVALID_STATE}로 막는다
    */
@@ -285,7 +288,12 @@ public class PartyStateStore {
     }
 
     /**
-     * 자리 → 호실 → 링크 순서로 한 트랜잭션에 넣는다. 시각은 행동 기록과 같은 {@code at()}이다.
+     * 자리 → 호실 → 링크 → 연결 후속 순서로 한 트랜잭션에 넣는다. 시각은 행동 기록과 같은 {@code at()}이다.
+     *
+     * <p>연결 후속({@code ConnectionFollowUp.onConnected})은 연결한 자리를 {@code flush}하고 링크를 무효로 한 뒤 한 번
+     * 부른다(#532 7267940155, #614). 알릴지(초대한 측 탈퇴 등)는 포트가 정하고 room은 조건 없이 부른다. 시각은 넘기지 않는다(포트가 같은
+     * {@code requestContext.at()}을 읽음). 포트가 던지면 잡지 않고 올려 행동·자리·호실·링크가 함께 되돌아간다(pipeline 트랜잭션). 같은
+     * 키로 다시 온 연결은 pipeline이 처음 결과를 돌려주고, 다른 키는 자리가 이미 연결됨이라 규칙이 막아 이 저장까지 오지 않으므로 포트도 다시 불리지 않는다.
      *
      * <p>먼저 연결하는 회원 행을 공유 잠금하고 활동 중인지 다시 본다({@link MemberQueryService#holdActive}, #424). 같은 회원의
      * 탈퇴가 진행 중이면 그 탈퇴가 끝날 때까지 기다렸다가 {@code LOGIN_REQUIRED}로 거절된다(탈퇴한 회원의 남은 토큰과 같음). 이 잠금을 먼저 잡았으면
@@ -303,6 +311,7 @@ public class PartyStateStore {
       parties.flush();
       inviteLinks.invalidateInvites(
           command.roomRecordId(), party.getId(), LinkInvalidReason.CONNECTED);
+      connectionFollowUp.onConnected(command.roomRecordId(), party.getId());
       return SavedState.unchanged();
     }
   }
