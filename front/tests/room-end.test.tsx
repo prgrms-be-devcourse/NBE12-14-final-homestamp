@@ -284,6 +284,28 @@ describe("거주 종료 카드", () => {
     ).toBeTruthy()
   })
 
+  test("거주 종료 요청이 미확인이 되어 적용됐으면 양쪽에 확인 없이 적용을 이유로 보인다", () => {
+    for (const [mySide, role] of [
+      ["LANDLORD", "임대인"],
+      ["TENANT", "임차인"],
+    ] as const) {
+      const { unmount } = card(
+        body({
+          status: "ENDED",
+          mySide,
+          endedAt: "2026-11-28T01:00:00Z",
+          endSoloReason: "UNCONFIRMED",
+          availableActions: [],
+        }),
+        role,
+      )
+      expect(
+        screen.getByText("11월 28일 거주 종료 · 세입자 확인 없이 적용"),
+      ).toBeTruthy()
+      unmount()
+    }
+  })
+
   test("버튼 문구는 세입자 이사했어요, 집주인 이사함", () => {
     const onMoveOut = vi.fn()
     card(body({ availableActions: ["move-out"] }), "임차인", { onMoveOut })
