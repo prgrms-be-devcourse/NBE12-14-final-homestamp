@@ -170,6 +170,74 @@ class MeNotificationApiTest {
   }
 
   @Test
+  void 앱이_모르는_주제와_대상도_목록을_깨지_않고_그대로_남으며_읽을_수_있다() throws Exception {
+    // 뒤 버전이 더한 주제·대상 종류가 저장된 DB를 이 앱이 읽는 경우(되돌리기). 그 버전의 CHECK는 이 값을 받으므로 여기서는 잠시 푼다
+    String check =
+        jdbc.queryForObject(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_in_app_topic'",
+            String.class);
+    UUID future = null;
+    try {
+      jdbc.execute("ALTER TABLE state.in_app_notification DROP CONSTRAINT ck_in_app_topic");
+      future = insertRaw(me, "INFO", "SOMETHING_FROM_LATER", Instant.now().plusSeconds(600));
+      UUID target = UUID.randomUUID();
+      jdbc.update(
+          "UPDATE state.in_app_notification SET target_kind = 'SOMETHING_LATER', target_id = ?"
+              + " WHERE id = ?",
+          target,
+          future);
+      jdbc.update(
+          "UPDATE state.in_app_notification SET created_at = created_at - INTERVAL '1 hour' WHERE id = ?",
+          future);
+      notifyReleased(me);
+
+      mvc.perform(get("/api/me/notifications").with(loginAs(me)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.length()").value(2))
+          .andExpect(jsonPath("$[0].topic").value("PHONE_VERIFICATION_RELEASED"))
+          .andExpect(jsonPath("$[1].id").value(future.toString()))
+          .andExpect(jsonPath("$[1].kind").value("INFO"))
+          .andExpect(jsonPath("$[1].topic").value("SOMETHING_FROM_LATER"))
+          // 모르는 대상 종류는 이동을 열지 않는다
+          .andExpect(jsonPath("$[1].target").doesNotExist());
+      mvc.perform(get("/api/me/notifications/unread-count").with(loginAs(me)))
+          .andExpect(jsonPath("$.count").value(2));
+
+      // 읽음은 알려 줌이라 그대로 되고(응답 필요가 아니라 기다림은 건드리지 않음), 남의 알림이면 여전히 404다
+      mvc.perform(post("/api/me/notifications/{id}/read", future).with(loginAs(other)))
+          .andExpect(status().isNotFound());
+      mvc.perform(post("/api/me/notifications/{id}/read", future).with(loginAs(me)))
+          .andExpect(status().isNoContent());
+
+      // 원본 값은 읽음 표시 뒤에도 그대로다(고치지 않고 지우지 않음)
+      var row =
+          jdbc.queryForMap(
+              "SELECT topic, target_kind, target_id, read_at FROM state.in_app_notification WHERE id = ?",
+              future);
+      assertThat(row)
+          .containsEntry("topic", "SOMETHING_FROM_LATER")
+          .containsEntry("target_kind", "SOMETHING_LATER")
+          .containsEntry("target_id", target);
+      assertThat(row.get("read_at")).isNotNull();
+    } finally {
+      // 이 테스트가 넣은 줄만 지우고 CHECK를 처음 정의대로 되돌린다
+      if (future != null) {
+        jdbc.update("DELETE FROM state.in_app_notification WHERE id = ?", future);
+      }
+      jdbc.execute(
+          "ALTER TABLE state.in_app_notification DROP CONSTRAINT IF EXISTS ck_in_app_topic");
+      jdbc.execute("ALTER TABLE state.in_app_notification ADD CONSTRAINT ck_in_app_topic " + check);
+    }
+  }
+
+  @Test
+  void 새로_쓰는_주제는_여전히_DB_CHECK가_막는다() {
+    assertThatThrownBy(
+            () -> insertRaw(me, "INFO", "SOMETHING_FROM_LATER", Instant.now().plusSeconds(600)))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
   void 로그인하지_않으면_401이다() throws Exception {
     mvc.perform(get("/api/me/notifications")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/me/notifications/unread-count")).andExpect(status().isUnauthorized());
