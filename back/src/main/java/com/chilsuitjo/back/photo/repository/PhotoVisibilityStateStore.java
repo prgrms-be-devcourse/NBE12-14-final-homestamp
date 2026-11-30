@@ -124,6 +124,7 @@ public class PhotoVisibilityStateStore implements StateStore<State> {
                   photo.getStage(),
                   redactedUpload,
                   at,
+                  next.releasedAt() != null,
                   photoId));
     }
     visibility(photoId).erase(at, EraseReason.PRIVACY);

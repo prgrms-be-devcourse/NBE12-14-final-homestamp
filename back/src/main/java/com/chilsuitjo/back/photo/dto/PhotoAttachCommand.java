@@ -19,7 +19,7 @@ import java.util.UUID;
  * @param released 붙이는 순간 상대에게 보이나({@code photo_visibility.released_at = at}). 기준 측이 작성 중 점검에 붙이는
  *     사진만 false이고, 확인 요청 때 {@code PhotoService.release}로 보이게 한다(#295, 03 3-1 "작성 중 점검")
  * @param redactedFromPhotoId 가린 사본이면 지운 원본 사진(06 PHO-5d). 보통 사진은 null. 사본은 한 장이고, 원본과 같은 대상·같은
- *     {@code sortOrder}에 붙는다
+ *     {@code sortOrder}에 붙으며 공개 상태({@code released})는 원본을 따른다
  */
 public record PhotoAttachCommand(
     RoomAccess uploader,
@@ -32,8 +32,8 @@ public record PhotoAttachCommand(
     UUID redactedFromPhotoId) {
 
   public PhotoAttachCommand {
-    if (redactedFromPhotoId != null && (uploadTickets.size() != 1 || !released)) {
-      throw new IllegalArgumentException("가린 사본은 한 장이고 붙이는 순간 보여요");
+    if (redactedFromPhotoId != null && uploadTickets.size() != 1) {
+      throw new IllegalArgumentException("가린 사본은 한 장이에요");
     }
   }
 
@@ -63,6 +63,9 @@ public record PhotoAttachCommand(
   /**
    * 지운 원본 자리에 붙일 가린 사본(06 PHO-5d). 원본의 대상·단계를 그대로 쓰고 한도는 세지 않는다. 원본 한 장을 갈아 끼우는 것이라 한도에 막히면 지우기 자체를
    * 못 하기 때문이다.
+   *
+   * @param released 원본이 이미 상대에게 보였나. 공개 전 원본(작성 중 점검 사진)의 사본은 확인 요청 때 {@code PhotoService.release}가
+   *     같은 대상으로 함께 보이게 한다
    */
   public static PhotoAttachCommand redactedCopy(
       RoomAccess uploader,
@@ -70,6 +73,7 @@ public record PhotoAttachCommand(
       PhotoStage stage,
       String uploadTicket,
       Instant at,
+      boolean released,
       UUID originalPhotoId) {
     return new PhotoAttachCommand(
         uploader,
@@ -78,7 +82,7 @@ public record PhotoAttachCommand(
         List.of(uploadTicket),
         PhotoQuota.none(),
         at,
-        true,
+        released,
         Objects.requireNonNull(originalPhotoId, "originalPhotoId"));
   }
 }

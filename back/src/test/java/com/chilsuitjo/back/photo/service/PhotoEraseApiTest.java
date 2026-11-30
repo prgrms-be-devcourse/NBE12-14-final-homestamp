@@ -11,6 +11,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.room.service.RoomAccessService;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -285,6 +286,32 @@ class PhotoEraseApiTest extends PhotoAttachTestSupport {
   }
 
   @Test
+  void PHO_5d_공개_전_사진의_가린_사본은_확인_요청_때_함께_보인다() throws Exception {
+    UUID photo = unreleased(photo());
+
+    String body =
+        erase(photo, tenant, "draft-redact", upload().ticket())
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    UUID copyId = UUID.fromString(body.replaceAll(".*\"redactedPhotoId\":\"([^\"]+)\".*", "$1"));
+
+    assertThat(releasedAt(copyId)).isNull();
+    mvc.perform(viewUrls(landlord, copyId))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    mvc.perform(viewUrls(tenant, copyId)).andExpect(status().isOk());
+
+    transaction.executeWithoutResult(status -> photos.release(room, List.of(caseTarget()), NOW));
+
+    assertThat(releasedAt(copyId)).isEqualTo(NOW);
+    mvc.perform(viewUrls(landlord, copyId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].url").isNotEmpty());
+  }
+
+  @Test
   void 빈_사본_표는_VALIDATION_FAILED() throws Exception {
     UUID photo = photo();
 
@@ -327,6 +354,15 @@ class PhotoEraseApiTest extends PhotoAttachTestSupport {
 
   private List<PhotoCard> myCards() {
     return photos.cards(access.require(room, tenant), List.of(caseTarget())).get(caseTarget());
+  }
+
+  private Instant releasedAt(UUID photo) {
+    Timestamp at =
+        jdbc.queryForObject(
+            "SELECT released_at FROM state.photo_visibility WHERE photo_id = ?",
+            Timestamp.class,
+            photo);
+    return at == null ? null : at.toInstant();
   }
 
   private void assertNothingErased(UUID photo) {

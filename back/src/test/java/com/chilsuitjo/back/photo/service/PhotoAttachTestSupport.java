@@ -212,7 +212,7 @@ abstract class PhotoAttachTestSupport {
   /** {@code original} 자리에 붙일 가린 사본(06 PHO-5d). */
   PhotoAttachCommand redacted(UUID original, PhotoTarget target, Upload upload) {
     return PhotoAttachCommand.redactedCopy(
-        tenantAccess(), target, PhotoStage.BEFORE, upload.ticket(), NOW, original);
+        tenantAccess(), target, PhotoStage.BEFORE, upload.ticket(), NOW, true, original);
   }
 
   List<PhotoDigest> attach(Upload... uploads) {

@@ -26,31 +26,41 @@ class PhotoAttachCommandTest {
   }
 
   @Test
-  void PHO_5d_가린_사본은_한_장이고_한도를_세지_않고_바로_보인다() {
-    var copy = PhotoAttachCommand.redactedCopy(null, null, PhotoStage.BEFORE, "t", AT, ORIGINAL);
+  void PHO_5d_가린_사본은_한_장이고_한도를_세지_않는다() {
+    var copy =
+        PhotoAttachCommand.redactedCopy(null, null, PhotoStage.BEFORE, "t", AT, true, ORIGINAL);
 
     assertThat(copy.uploadTickets()).containsExactly("t");
     assertThat(copy.quota()).isEqualTo(PhotoQuota.none());
-    assertThat(copy.released()).isTrue();
     assertThat(copy.redactedFromPhotoId()).isEqualTo(ORIGINAL);
   }
 
   @Test
-  void 가린_사본에_표가_두_장이거나_보이지_않으면_만들_수_없다() {
+  void PHO_5d_가린_사본의_공개_상태는_원본을_따른다() {
+    assertThat(
+            PhotoAttachCommand.redactedCopy(null, null, PhotoStage.BEFORE, "t", AT, true, ORIGINAL)
+                .released())
+        .isTrue();
+    assertThat(
+            PhotoAttachCommand.redactedCopy(null, null, PhotoStage.BEFORE, "t", AT, false, ORIGINAL)
+                .released())
+        .isFalse();
+  }
+
+  @Test
+  void 가린_사본에_표가_두_장이면_만들_수_없다() {
     assertThatThrownBy(() ->
             new PhotoAttachCommand(
                 null, null, PhotoStage.BEFORE, List.of("a", "b"), null, AT, true, ORIGINAL))
-        .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() ->
-            new PhotoAttachCommand(
-                null, null, PhotoStage.BEFORE, List.of("a"), null, AT, false, ORIGINAL))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   void 가린_사본에는_원본이_있어야_한다() {
     assertThatThrownBy(
-            () -> PhotoAttachCommand.redactedCopy(null, null, PhotoStage.BEFORE, "t", AT, null))
+            () ->
+                PhotoAttachCommand.redactedCopy(
+                    null, null, PhotoStage.BEFORE, "t", AT, true, null))
         .isInstanceOf(NullPointerException.class);
   }
 }
