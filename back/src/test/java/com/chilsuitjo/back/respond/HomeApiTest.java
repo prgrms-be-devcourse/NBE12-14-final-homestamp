@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.respond;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.payment.service.PaymentReader;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -45,6 +47,7 @@ class HomeApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private MutableClock clock;
+  @Autowired private PaymentReader payments;
 
   private UUID room;
   private UUID tenant;
@@ -155,6 +158,9 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(payment))
         .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
         .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
+    // 다른 호실 ID로는 그 지불의 수리 건을 찾지 않는다(호실 안의 지불만)
+    assertThat(payments.repairCaseOf(UUID.randomUUID(), UUID.fromString(payment))).isEmpty();
+    assertThat(payments.repairCaseOf(room, UUID.fromString(payment))).contains(caseId);
   }
 
   @Test
