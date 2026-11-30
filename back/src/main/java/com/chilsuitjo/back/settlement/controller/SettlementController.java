@@ -6,8 +6,11 @@ import com.chilsuitjo.back.global.common.dto.RespondRequest;
 import com.chilsuitjo.back.global.response.CreatedResponse;
 import com.chilsuitjo.back.global.security.LoginMember;
 import com.chilsuitjo.back.settlement.dto.DepositRequest;
+import com.chilsuitjo.back.settlement.dto.ExcludeRequest;
 import com.chilsuitjo.back.settlement.dto.FinishConfirmRequest;
 import com.chilsuitjo.back.settlement.dto.FinishResult;
+import com.chilsuitjo.back.settlement.dto.ItemProposalRequest;
+import com.chilsuitjo.back.settlement.dto.ItemRequest;
 import com.chilsuitjo.back.settlement.dto.SettlementCreated;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.dto.TransferRequest;
@@ -68,6 +71,41 @@ public class SettlementController {
       @RequestHeader("Idempotency-Key") String idempotencyKey,
       @RequestBody DepositRequest request) {
     return created(settlements.proposeDeposit(id, memberId, idempotencyKey, request));
+  }
+
+  /**
+   * 정산 항목 직접 입력(SET-2). 본문 {@code {direction, category, amount, reason}}. 처음 성공과 다시 온 요청 모두 201과 만든
+   * 항목 ID다. 상대의 답은 {@code POST /api/proposals/{id}/agree}·{@code dispute}다.
+   */
+  @PostMapping("/api/settlements/{id}/items")
+  public ResponseEntity<CreatedResponse> addItem(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @RequestBody ItemRequest request) {
+    return created(settlements.addItem(id, memberId, idempotencyKey, request));
+  }
+
+  /** 정산 항목 빼기 제안(SET-2b). 본문 {@code {reason, seenProposalId}}. 201과 만든 제안 ID다. */
+  @PostMapping("/api/settlement-items/{id}/exclude")
+  public ResponseEntity<CreatedResponse> proposeExclude(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @RequestBody ExcludeRequest request) {
+    return created(settlements.proposeExclude(id, memberId, idempotencyKey, request));
+  }
+
+  /**
+   * 정산 항목 [바꾸기](SET-2d·2e). 본문 {@code {direction, amount, reason, seenProposalId}}. 201과 만든 제안 ID다.
+   */
+  @PostMapping("/api/settlement-items/{id}/proposals")
+  public ResponseEntity<CreatedResponse> proposeItemChange(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @RequestBody ItemProposalRequest request) {
+    return created(settlements.proposeItemChange(id, memberId, idempotencyKey, request));
   }
 
   /** 송금 응답(SET-4). 그 기록을 남기지 않은 측만 답한다. 처음 성공과 다시 온 요청 모두 200과 {@code AnswerResult}다. */
