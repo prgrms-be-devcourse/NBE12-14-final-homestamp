@@ -2,6 +2,7 @@ package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.PipelineResult;
@@ -19,6 +20,7 @@ import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
 import com.chilsuitjo.back.proposal.entity.Proposal;
+import com.chilsuitjo.back.proposal.entity.ProposalLine;
 import com.chilsuitjo.back.proposal.repository.ProposalLineRepository;
 import com.chilsuitjo.back.proposal.repository.ProposalRepository;
 import com.chilsuitjo.back.proposal.repository.ProposalStateStore;
@@ -38,6 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -181,6 +184,27 @@ public class JpaProposalService implements ProposalService {
   /**
    * {@inheritDoc}
    *
+   * <p>모양은 {@link #propose}와 같이 pipeline 전에 본다(이 메서드를 부를 때).
+   */
+  @Override
+  public ActionStep<ProposalState> proposeStep(
+      AgendaKind kind, Supplier<UUID> targetId, ProposalCommand cmd) {
+    ProposalCommand checked = checkShape(new AgendaRef(kind, PLACEHOLDER), cmd);
+    return ActionStep.creating(
+        ActionType.PROPOSE,
+        stateStore.proposingAfter(() -> new AgendaRef(kind, targetId.get()), checked),
+        rules);
+  }
+
+  /**
+   * 모양 검사에 넘기는 자리표 대상. {@link #proposeStep}은 앞 단계가 항목을 만들기 전(pipeline 전)에 모양을 보는데 그때는 대상 ID가 없다.
+   * 검사는 안건 종류만 보므로 이 값은 어디에도 저장되지 않는다.
+   */
+  private static final UUID PLACEHOLDER = new UUID(0, 0);
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>pipeline을 지나지 않으므로 잠금·트랜잭션은 원인 행동의 것을 쓴다. 트랜잭션이 없으면 {@code MANDATORY}가 거절한다(잠금 없이 head를 옮기지
    * 않게). 읽기는 {@code ProposalStateStore.loadForRebase}, 판단은 {@code ProposalTransitions.rebase}, 쓰기는
    * {@code ProposalStateStore.saveRebased}다.
@@ -204,11 +228,31 @@ public class JpaProposalService implements ProposalService {
   /** {@inheritDoc} 비용 없음 안은 줄이 없어 합이 0이다. */
   @Override
   public Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId) {
-    return proposalRepository
-        .findByIdAndRoomRecordId(proposalId, roomRecordId)
-        .map(p ->
-            new ProposalBrief(
-                p.getId(), p.getProposedBySide(), lines.sumAmount(p.getId()), p.getCreatedAt()));
+    return proposalRepository.findByIdAndRoomRecordId(proposalId, roomRecordId).map(this::briefOf);
+  }
+
+  /** {@inheritDoc} 호실의 제안은 많지 않아 호실 단위로 읽고 안건으로 거른다. */
+  @Override
+  public List<ProposalBrief> briefs(UUID roomRecordId, AgendaRef agenda) {
+    return proposalRepository.findByRoomRecordId(roomRecordId).stream()
+        .filter(p -> p.agenda().equals(agenda))
+        .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
+        .map(this::briefOf)
+        .toList();
+  }
+
+  private ProposalBrief briefOf(Proposal p) {
+    List<ProposalLine> rows = lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId());
+    long total = rows.stream().mapToLong(ProposalLine::getAmount).sum();
+    LineKind kind = rows.size() == 1 ? rows.get(0).getLineKind() : null;
+    return new ProposalBrief(
+        p.getId(),
+        p.getProposedBySide(),
+        total,
+        p.getCreatedAt(),
+        kind,
+        p.isExclude(),
+        p.getReason());
   }
 
   /**
@@ -290,6 +334,9 @@ public class JpaProposalService implements ProposalService {
     if (agenda.kind() == AgendaKind.DEPOSIT) {
       return checkDepositShape(cmd);
     }
+    if (agenda.kind() == AgendaKind.SETTLEMENT_ITEM) {
+      return checkItemShape(cmd);
+    }
     if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
       throw new IllegalStateException("아직 이 안건의 제안은 받지 않아요: " + agenda.kind());
     }
@@ -352,6 +399,48 @@ public class JpaProposalService implements ProposalService {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
     return new ProposalCommand(List.of(line), false, false, null, cmd.seenProposalId());
+  }
+
+  /**
+   * 정산 항목 사유 길이. V1 {@code proposal.reason}은 {@code text}라 고친 내용 사유({@code
+   * CorrectionService.MAX_REASON})와 같은 한도를 둔다.
+   */
+  static final int MAX_ITEM_REASON = 2000;
+
+  /**
+   * 정산 항목 제안의 모양(03 I, 06 SET-2). 사유는 꼭 있고({@code REASON_REQUIRED}) 2000자 이하이며 주민등록번호 형태는 막는다. 빼기
+   * 안은 줄이 없고, 금액 안은 공제({@code DEDUCT})·추가({@code ADD}) 줄 하나에 금액 1 이상·설명 없음. 비용 없음은 없다.
+   */
+  private static ProposalCommand checkItemShape(ProposalCommand cmd) {
+    if (cmd == null || cmd.noCost()) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    String reason = blankToNull(cmd.reason());
+    if (reason == null) {
+      throw new BusinessException(ErrorCode.REASON_REQUIRED);
+    }
+    if (reason.codePointCount(0, reason.length()) > MAX_ITEM_REASON) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    ResidentIdGuard.check(reason);
+    List<MoneyLine> lines = cmd.lines() == null ? List.of() : cmd.lines();
+    if (cmd.exclude()) {
+      if (!lines.isEmpty()) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+      return new ProposalCommand(List.of(), false, true, reason, cmd.seenProposalId());
+    }
+    if (lines.size() != 1) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    MoneyLine line = lines.get(0);
+    if (line == null
+        || (line.kind() != LineKind.DEDUCT && line.kind() != LineKind.ADD)
+        || line.thirdPartyLabel() != null
+        || line.amount() < 1) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    return new ProposalCommand(List.of(line), false, false, reason, cmd.seenProposalId());
   }
 
   private static String blankToNull(String text) {
