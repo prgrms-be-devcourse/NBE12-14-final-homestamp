@@ -150,6 +150,33 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 호실 직접 소유 FK는 CASCADE지만 `joined_into_id`는 NO ACTION이다. 다른 호실이 합치기 대상으로 참조하면 삭제를 거절하며 참조 정리 정책을 먼저 적용해야 한다. 삭제 감사·아웃박스·계정·지역·템플릿은 호실과 함께 지워지지 않는다.
 
+## 사진 파일 삭제 (`S3_DELETE`, #618)
+
+개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C 확인 전).
+
+**배포 확인 조건**
+- 사진 지우기는 설정 없이 열려 있다. 사진 버킷이 있는 운영에서 `app.photo-erase.worker.enabled`가 `false`면 켜질 때 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`이 남는다
+- 켜는 것은 `application.yml` prod 구역을 고친 새 이미지로 한다(운영 문자 스위치와 같음). 켜기 전 확인: 앱 역할의 사진 버킷 `s3:DeleteObject`(`infra/terraform/iam_web.tf`), 사진 버킷 버전 관리 `Disabled`(`s3.tf`)
+- 켠 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`
+
+**추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
+```sql
+SELECT status, count(*), min(created_at), max(attempts)
+FROM state.outbox WHERE kind = 'S3_DELETE' GROUP BY status;
+
+SELECT id, status, attempts, created_at, next_attempt_at
+FROM state.outbox
+WHERE kind = 'S3_DELETE' AND status <> 'DONE' AND created_at < now() - interval '24 hours'
+ORDER BY created_at;
+```
+- `PENDING`이 오래 남음: 지우기가 계속 실패한다(권한·버킷 정책·S3 장애). 앱 로그 "사진 파일을 지우지 못해 다시 시도함"의 `error` 종류를 본다. 원인을 고치면 작업자가 다음 시도에서 지운다(포기하지 않음, 간격 1분 → 최대 1시간)
+- `SENDING`이 오래 남음: 가져간 작업자가 멈췄다. `app.outbox.recovery.stale-after`(10분) 뒤 다시 가져가 다시 지운다. 그보다 오래면 작업자가 꺼졌는지 본다
+- `FAILED`: 지울 키를 알 수 없는 줄이라 작업자가 지우지 않았다(지표 `homestamp.photo.erase.failed`). 사람이 `ERASE_PHOTO` 행동의 사진 ID로 사진 카드의 두 키를 찾아 payload와 비교한다. 다른 파일을 가리킬 수 있으니 payload를 고쳐 되살리지 않는다
+
+**복구** (운영 DB 쓰기라 두 사람 확인)
+- `FAILED` 줄: 사진 카드의 키로 S3 두 파일을 직접 지우고, 그 줄은 `FAILED` 그대로 둔 채 처리 기록을 이슈에 남긴다
+- `PENDING`·`SENDING`은 고치지 않는다(작업자가 처리)
+
 ## 배포 검증
 
 일회용 PostgreSQL 테스트에서는 일반 역할의 플래그 우회 거절, 기본 함수 실행 거절, 전용 역할의 함수 실행, 감사 기록 누락·불일치 거절, 지문 수정·TRUNCATE 거절, 호실 연쇄 삭제와 다른 호실 보존을 확인한다. 운영에서도 앱 역할이 소유자가 아닌지와 함수 EXECUTE 권한 분리를 읽기 전용 권한 조회로 확인한 뒤 삭제 작업자를 연결한다.
