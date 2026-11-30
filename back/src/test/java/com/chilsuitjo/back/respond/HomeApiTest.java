@@ -1,0 +1,332 @@
+package com.chilsuitjo.back.respond;
+
+import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.common.PartySide;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+/**
+ * 홈 1단계(06 4-2 {@code GET /api/me/home}, #369)를 실제 API·DB로 본다. 요청은 실제 수리 등록이 연다(기다림 서비스 jpa). 오래 멈춘
+ * 건은 서버 시계를 옮겨 만든다.
+ */
+@Import({TestcontainersConfiguration.class, HomeApiTest.TestClock.class})
+@SpringBootTest(properties = "test.notification.wait-service=jpa")
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class HomeApiTest {
+
+  @Autowired private MockMvc mvc;
+  @Autowired private JdbcTemplate jdbc;
+  @Autowired private MutableClock clock;
+
+  private UUID room;
+  private UUID tenant;
+  private UUID landlord;
+  private UUID part;
+
+  @BeforeEach
+  void setUp() {
+    clock.reset();
+    jdbc.update(
+        "INSERT INTO state.region (code, sido, dong) VALUES ('9999999999', '테스트', '테스트동')"
+            + " ON CONFLICT DO NOTHING");
+    tenant = member();
+    landlord = member();
+    room = room("LIVING", tenant, landlord);
+  }
+
+  @Test
+  void 로그인하지_않으면_401이다() throws Exception {
+    mvc.perform(get("/api/me/home")).andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void 세입자가_하자를_등록하면_집주인_홈의_내가_답할_것에_하자_확인이_오고_세입자에게는_없다() throws Exception {
+    UUID caseId = register();
+
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(room.toString()))
+        .andExpect(jsonPath("$.toAnswer[0].kind").value("DEFECT_CONFIRM"))
+        .andExpect(jsonPath("$.toAnswer[0].target.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$.toAnswer[0].target.id").value(caseId.toString()))
+        .andExpect(jsonPath("$.toAnswer[0].status").value("WAITING"))
+        .andExpect(jsonPath("$.toAnswer[0].openedAt").exists())
+        .andExpect(jsonPath("$.stale", hasSize(0)))
+        .andExpect(jsonPath("$.rooms.items[0].id").value(room.toString()))
+        // 2단계 칸은 내보내지 않는다(null도 빈 배열도 아님)
+        .andExpect(jsonPath("$.moneyLeft").doesNotExist());
+    home(tenant).andExpect(jsonPath("$.toAnswer", hasSize(0)));
+  }
+
+  @Test
+  void 여러_호실의_요청을_오래된_것부터_모으고_정산_완료_호실은_뺀다() throws Exception {
+    register();
+    clock.advance(Duration.ofMinutes(5));
+    UUID second = room("LIVING", tenant, landlord);
+    UUID secondCase = register(second);
+    UUID settled = room("LIVING", tenant, landlord);
+    register(settled);
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        settled);
+
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(2)))
+        .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(room.toString()))
+        .andExpect(jsonPath("$.toAnswer[1].roomRecordId").value(second.toString()))
+        .andExpect(jsonPath("$.toAnswer[1].target.id").value(secondCase.toString()));
+  }
+
+  @Test
+  void 공유_중단이_살아_있는_호실은_거주_종료_요청만_담는다() throws Exception {
+    register();
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(clock.instant()),
+        room);
+    // 공유 중단 뒤에 열린 거주 종료 요청: 그만둔 사람도 남은 사람도 다시 공유하지 않고 답한다(03 B 예외)
+    UUID endRequest = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.response_request
+          (id, room_record_id, kind, requested_by_side, status, created_at, version)
+        VALUES (?, ?, 'END_REQUEST', 'TENANT', 'WAITING', ?, 0)
+        """,
+        endRequest,
+        room,
+        Timestamp.from(clock.instant().plusSeconds(60)));
+
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].kind").value("END_REQUEST"))
+        .andExpect(jsonPath("$.toAnswer[0].target.kind").value("ROOM_RECORD"))
+        .andExpect(jsonPath("$.toAnswer[0].target.id").value(room.toString()));
+  }
+
+  @Test
+  void 거주_중인_호실의_처리_중인_건이_오래_멈추면_오래_멈춘_건에_나오고_거주_종료_호실은_보지_않는다() throws Exception {
+    UUID caseId = register();
+    act(caseId, tenant, "start").andExpect(status().isOk());
+    clock.advance(Duration.ofDays(14).plusMinutes(1));
+
+    home(tenant)
+        .andExpect(jsonPath("$.stale", hasSize(1)))
+        .andExpect(jsonPath("$.stale[0].roomRecordId").value(room.toString()))
+        .andExpect(jsonPath("$.stale[0].repairCaseId").value(caseId.toString()))
+        .andExpect(jsonPath("$.stale[0].reason").value("IN_PROGRESS"))
+        .andExpect(jsonPath("$.stale[0].title").value("천장 누수"))
+        .andExpect(jsonPath("$.stale[0].lastActionAt").exists());
+
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    home(tenant).andExpect(jsonPath("$.stale", hasSize(0)));
+  }
+
+  @Test
+  void 호실이_21개여도_첫_쪽_밖_호실의_요청까지_담고_rooms는_첫_쪽_20개다() throws Exception {
+    // 가장 먼저 만든 호실(목록은 새것부터라 21번째)에 요청을 연다
+    register();
+    for (int i = 0; i < 20; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      room("LIVING", tenant, landlord);
+    }
+
+    home(landlord)
+        .andExpect(jsonPath("$.rooms.items", hasSize(20)))
+        .andExpect(jsonPath("$.rooms.nextCursor").exists())
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(room.toString()));
+  }
+
+  @Test
+  void 거주_종료_호실의_요청과_미확인_기한은_그대로_담긴다() throws Exception {
+    UUID caseId = register();
+    Instant due = clock.instant().plus(Duration.ofHours(24));
+    jdbc.update(
+        "UPDATE state.response_request SET status = 'UNCONFIRMED', unconfirmed_due_at = ?,"
+            + " solo_reason = 'UNCONFIRMED' WHERE repair_case_id = ?",
+        Timestamp.from(due),
+        caseId);
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+
+    home(landlord)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].status").value("UNCONFIRMED"))
+        .andExpect(jsonPath("$.toAnswer[0].dueAt").exists());
+  }
+
+  @Test
+  void 당사자가_아닌_호실의_요청은_보이지_않는다() throws Exception {
+    register();
+    UUID stranger = member();
+
+    home(stranger)
+        .andExpect(jsonPath("$.toAnswer", hasSize(0)))
+        .andExpect(jsonPath("$.stale", hasSize(0)))
+        .andExpect(jsonPath("$.rooms.items", hasSize(0)));
+  }
+
+  // ---- 돕는 것 ----
+
+  private ResultActions home(UUID member) throws Exception {
+    return mvc.perform(get("/api/me/home").with(loginAs(member))).andExpect(status().isOk());
+  }
+
+  private UUID register() throws Exception {
+    return register(room);
+  }
+
+  private UUID register(UUID roomId) throws Exception {
+    UUID partId = part(roomId);
+    String body =
+        mvc.perform(
+                post("/api/rooms/{id}/repair-cases", roomId)
+                    .with(loginAs(tenant))
+                    .header("Idempotency-Key", "reg-" + UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"roomPartId\":\""
+                            + partId
+                            + "\",\"title\":\"천장 누수\",\"uploadTickets\":[\""
+                            + UUID.randomUUID()
+                            + "\"]}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+  }
+
+  private ResultActions act(UUID caseId, UUID who, String action) throws Exception {
+    return mvc.perform(
+        post("/api/repair-cases/{id}/" + action, caseId)
+            .with(loginAs(who))
+            .header("Idempotency-Key", action + "-" + UUID.randomUUID())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{}"));
+  }
+
+  private UUID room(String status, UUID tenantMember, UUID landlordMember) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_record
+          (id, region_code, alias, status, created_by_side, created_at, version)
+        VALUES (?, '9999999999', '홈 호실', ?, 'TENANT', ?, 0)
+        """,
+        id,
+        status,
+        Timestamp.from(clock.instant()));
+    seat(id, PartySide.TENANT, tenantMember);
+    seat(id, PartySide.LANDLORD, landlordMember);
+    return id;
+  }
+
+  private UUID part(UUID roomId) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        SELECT ?, ?, t.id, t.zone, t.name, t.sort_order, CURRENT_TIMESTAMP, 0
+        FROM state.part_template t WHERE t.zone = '방' AND t.name = '천장'
+        """,
+        id,
+        roomId);
+    return id;
+  }
+
+  private UUID member() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.member (id, status, sms_enabled, created_at, version)"
+            + " VALUES (?, 'ACTIVE', false, CURRENT_TIMESTAMP, 0)",
+        id);
+    return id;
+  }
+
+  private void seat(UUID roomId, PartySide side, UUID memberId) {
+    jdbc.update(
+        """
+        INSERT INTO state.party
+          (id, room_record_id, side, member_id, status, connected_at, created_at, version)
+        VALUES (?, ?, ?, ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        UUID.randomUUID(),
+        roomId,
+        side.name(),
+        memberId);
+  }
+
+  /** 서버 시각. 실제 시각에 옮긴 만큼을 더한 흐르는 시계다. 테스트마다 0으로 되돌린다. */
+  static class MutableClock extends Clock {
+
+    private final AtomicReference<Duration> offset = new AtomicReference<>(Duration.ZERO);
+
+    void reset() {
+      offset.set(Duration.ZERO);
+    }
+
+    void advance(Duration duration) {
+      offset.updateAndGet(current -> current.plus(duration));
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.UTC;
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public Instant instant() {
+      return Instant.now().plus(offset.get());
+    }
+  }
+
+  @TestConfiguration(proxyBeanMethods = false)
+  static class TestClock {
+
+    @Bean
+    @Primary
+    MutableClock testClock() {
+      return new MutableClock();
+    }
+  }
+}
