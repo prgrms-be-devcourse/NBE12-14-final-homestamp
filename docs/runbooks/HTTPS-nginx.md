@@ -142,9 +142,34 @@ nginx가 죽어도 앱 컨테이너는 그대로다. `docker compose --env-file 
 - 새 도메인의 A 레코드를 새 EIP로 → 1~4단계를 처음부터. **인증서와 키는 옮기지 않고 새로 받는다**
 - 교육 계정의 `/etc/letsencrypt`는 정리할 때 EC2와 함께 지운다
 
+## 10. 요청 제한 켜기 (IP별 `limit_req`, 시험 운전부터)
+
+IP별 요청 제한(04 3-2)은 네 경로만 정확히 같은 주소로 잡는다: `/api/auth/login`, `/api/auth/phone-verifications`(인증 문자 보내기), `/api/me/password`, `/api/public/links/view`. 수치(`nginx.conf`의 `rate`, 템플릿의 `burst`)는 **팀 합의 전 초기 후보**다. 바꾸면 이 런북과 04 3-2를 같이 고친다.
+
+**지금 운영의 `homestamp.env`에는 `LIMIT_REQ_DRY_RUN`이 없다.** 새 `render.sh`는 이 값이 없거나 `on`·`off`가 아니면 아무것도 쓰지 않고 2로 끝난다(모르게 바로 막기 시작하지 않게). 그래서 **값 추가 → 파일 교체 → render** 순서를 지킨다. 이전 `render.sh`는 모르는 키를 읽지 않으므로 값을 먼저 넣어도 지금 설정에는 영향이 없다.
+
+```sh
+cd /opt/homestamp/nginx
+sudo cp -a /opt/homestamp/nginx /opt/homestamp/nginx.bak-<날짜>     # 되돌릴 판(run/ 포함)
+echo 'LIMIT_REQ_DRY_RUN=on' | sudo tee -a homestamp.env              # 1. 값 먼저(on = 시험 운전)
+sudo cp -R <저장소>/infra/nginx/. /opt/homestamp/nginx/               # 2. 파일 교체(homestamp.env·run/은 저장소에 없어 그대로)
+sudo docker exec homestamp-nginx grep -c limit_req_zone /etc/nginx/nginx.conf   # 4가 나와야 한다(아래 "nginx.conf 먼저")
+sudo ./render.sh homestamp.env                                         # 3. ... limit_req_dry_run=on 이 나와야 한다
+sudo docker exec homestamp-nginx nginx -t && sudo docker exec homestamp-nginx nginx -s reload
+curl -s -o /dev/null -w '%{http_code}\n' https://homestamp.cloud/api/   # 배포 전환 뒤 확인과 같은 경로, 200
+```
+
+- **nginx.conf 먼저**: 컨테이너는 `nginx.conf`를 파일 하나로 묶고(`compose.yaml`) 나머지는 `run/`에서 읽는다. 새 `nginx.conf` + 이전 `run/`은 `nginx -t`가 통과하고(영역만 정의, 제한 없음), **이전 `nginx.conf` + 새 `run/`은 실패한다**(없는 영역을 부름). 그래서 파일을 먼저 바꾸고 render한다. `nginx.conf`는 `cp`로 덮어쓴다(`mv`로 바꾸면 파일 하나 묶기가 이전 파일을 계속 본다). 위 `grep -c`가 4가 아니면 render하지 않는다
+- **실패해도 서비스는 그대로**: `render.sh`가 실패하면(값 없음·형식 오류) `run/`은 바뀌지 않는다. `nginx -t`가 실패하면 reload하지 않으므로 돌고 있는 nginx는 이전 설정 그대로다. 둘 중 하나라도 실패하면 거기서 멈추고 원인을 고친다. 이때 컨테이너를 다시 띄우지 않는다(다시 띄우면 지금 파일로 뜬다)
+- **시험 운전(`on`) 동안**: 막지 않고 넘은 요청만 nginx 오류 로그에 남는다. `sudo docker logs homestamp-nginx 2>&1 | grep 'limiting requests, dry run'`으로 영역(`zone="homestamp_login"` 등)별로 세어 보고, 정상 사용자(같은 공유기·통신사 NAT 뒤 여러 사람)가 걸리는지 본다. 기간과 확인 결과는 대장에 적는다
+- **막기(`off`)**: 팀이 수치를 정한 뒤 `homestamp.env`의 값을 `off`로 → `render.sh` → `nginx -t` → reload. 넘은 요청은 앱에 닿지 않고 429 Problem Details(`code: RATE_LIMITED`)와 `Retry-After`(초, 60 ÷ 분당 수)를 받는다. `Retry-After`는 "그쯤 한 자리가 빈다"는 뜻이지 다음 요청의 성공을 보장하지 않는다. 앱이 직접 낸 429는 그대로 지나간다
+- **되돌리기**: 막는 것만 멈추려면 `on`으로 바꾸고 render·`nginx -t`·reload. 제한 자체를 빼려면 백업 폴더의 `run/`을 먼저 되돌리고(`render.sh`로 다시 만들지 않는다) 그다음 `nginx.conf`를 되돌린 뒤 `nginx -t`·reload(순서를 거꾸로 하면 위 실패 조합이 된다)
+- **세는 값의 수명**: reload·블루/그린 전환(`switch-upstream.sh`)에는 이어지고, nginx 컨테이너를 다시 띄우면 비워진다. 키는 실제 접속 주소(`$binary_remote_addr`)다. `X-Forwarded-For` 같은 헤더로 바꿀 수 없다
+- 인증서 갱신(`renew.sh`)은 `render.sh`를 부르지 않으므로 이 값과 상관없다. 배포 헬스 확인은 슬롯 포트의 `/actuator/health`, 전환 뒤 확인은 `GET /api/`라 제한 경로가 아니다
+
 ## 시험 (로컬, AWS 없음)
 
 ```sh
 mkdir -p /tmp/hs-nginx-work && infra/nginx/test/local-test.sh /tmp/hs-nginx-work   # 빈 폴더를 준다
 ```
-운영과 같은 nginx 이미지·설정·컨테이너 보안 옵션으로, 시험용 자체 CA 인증서를 써서 확인한다(63개): HTTP 전용 모드·ACME·모르는 Host 끊기, HTTPS 체인·이름·TLS 1.2/1.3·1.1 거절·모르는 SNI 거절, 화면·SPA·캐시·공용 `/assets/`(릴리스 안 assets 404)·`/version.json`(`no-store`, 없으면 404)·reload 없는 `current` 전환, Actuator·점 파일 막기, 보안 헤더·HSTS 기본 꺼짐·`/api/`에서 앱 헤더 중복 없음(가짜 앱이 Spring Security 기본 헤더를 낸다)·503에도 보안 헤더, API 경로·가짜 X-Forwarded-* 덮어쓰기·413, 블루/그린 전환·실패 시 유지, 앱 꺼짐 503. 실제 Let's Encrypt·DNS·EC2·systemd는 시험하지 않는다.
+운영과 같은 nginx 이미지·설정·컨테이너 보안 옵션으로, 시험용 자체 CA 인증서를 써서 확인한다(95개): HTTP 전용 모드·ACME·모르는 Host 끊기, HTTPS 체인·이름·TLS 1.2/1.3·1.1 거절·모르는 SNI 거절, 화면·SPA·캐시·공용 `/assets/`(릴리스 안 assets 404)·`/version.json`(`no-store`, 없으면 404)·reload 없는 `current` 전환, Actuator·점 파일 막기, 보안 헤더·HSTS 기본 꺼짐·`/api/`에서 앱 헤더 중복 없음(가짜 앱이 Spring Security 기본 헤더를 낸다)·503에도 보안 헤더, API 경로·가짜 X-Forwarded-* 덮어쓰기·413, 블루/그린 전환·실패 시 유지, 앱 꺼짐 503. 요청 제한(10장): 네 경로의 통과 수와 429 Problem Details·`Retry-After`·헤더, 제한된 요청이 앱에 닿지 않음, `//`·`%XX`·GET 변형도 같이 셈, 가짜 전달 헤더로 못 풂, 다른 IP는 따로, 제한 밖 API·앱이 낸 429는 그대로, reload·전환에 이어지고 재시작에 비워짐, 시험 운전은 막지 않고 로그만, 값이 없거나 틀리면 render 실패. 실제 Let's Encrypt·DNS·EC2·systemd는 시험하지 않는다.
