@@ -343,9 +343,7 @@ public class RepairQueryService {
             gate,
             sight.asOf(),
             sight::sees,
-            money.totals().stream()
-                .map(total -> new ProposalService.ConfirmedTotal(total.roomSeq(), total.total()))
-                .toList());
+            RepairProposalTotals.fromPayments(money.totals()));
 
     MoneyStatus status =
         RepairAgendaHeadStore.toMoneyStatus(burden.status()).forDisplay(gate.settled());

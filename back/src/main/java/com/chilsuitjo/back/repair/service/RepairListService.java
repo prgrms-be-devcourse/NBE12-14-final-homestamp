@@ -308,9 +308,8 @@ public class RepairListService {
       if (sight.asOf() != null) {
         UUID roomRecordId = row.getRoomRecordId();
         var totals =
-            paymentReader.confirmedTotalsAsSeen(roomRecordId, row.getId(), sight::sees).stream()
-                .map(point -> new ProposalService.ConfirmedTotal(point.roomSeq(), point.total()))
-                .toList();
+            RepairProposalTotals.fromPayments(
+                paymentReader.confirmedTotalsAsSeen(roomRecordId, row.getId(), sight::sees));
         var agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId());
         status =
             RepairAgendaHeadStore.toMoneyStatus(
