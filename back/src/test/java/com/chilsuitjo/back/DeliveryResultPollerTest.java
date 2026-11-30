@@ -15,11 +15,13 @@ import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.service.DeliveryPollBacklog;
 import com.chilsuitjo.back.notification.service.DeliveryPollClaimer;
 import com.chilsuitjo.back.notification.service.DeliveryPollScheduler;
 import com.chilsuitjo.back.notification.service.DeliveryResultPoller;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -1156,6 +1158,59 @@ class DeliveryResultPollerTest {
 
     assertThatThrownBy(() -> linkedNotice(otherRequest, "REQUEST"))
         .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  // #370 Q10: 결과 조회가 밀리거나 계속 실패하면 운영자가 알게 한다(기한에 한꺼번에 실패 → ⑤가 한꺼번에 열리기 전에)
+
+  @Test
+  void 업체_조회가_실패하면_실패_횟수를_세고_통지는_그대로다() {
+    UUID id = notice(FIRST_POLL);
+    fake.failQueries(true);
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+    new DeliveryResultPoller(
+            claimer(FIRST_POLL),
+            notices,
+            fake,
+            advancingClock(FIRST_POLL, FIRST_POLL),
+            transactionManager,
+            Duration.ofMinutes(2),
+            waitStart,
+            meters)
+        .runOnce(50);
+
+    assertThat(meters.counter("homestamp.delivery.poll.query_failed").count()).isEqualTo(1);
+    assertThat(column(id, "status")).isEqualTo("SENT");
+  }
+
+  @Test
+  void 다음_조회_시각이_기준보다_더_지난_보낸_통지만_밀림으로_센다() {
+    Instant now = Instant.parse("2020-01-01T02:00:00Z");
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    new DeliveryPollBacklog(
+        notices, meters, Clock.fixed(now, java.time.ZoneOffset.UTC), Duration.ofMinutes(10));
+    double before = meters.get("homestamp.delivery.poll.overdue").gauge().value();
+
+    UUID stale = notice(now.minus(Duration.ofMinutes(11)));
+    notice(now.minus(Duration.ofMinutes(9))); // 기준 안
+    UUID failed = notice(now.minus(Duration.ofHours(1)));
+    jdbc.update(
+        "UPDATE notice SET status = 'FAILED', failed_at = ?, next_poll_at = NULL WHERE id = ?",
+        Timestamp.from(now),
+        failed); // 끝난 통지는 세지 않음
+
+    assertThat(meters.get("homestamp.delivery.poll.overdue").gauge().value()).isEqualTo(before + 1);
+    // 작업자가 가져가 다음 시각을 옮기면 빠진다
+    jdbc.update("UPDATE notice SET next_poll_at = ? WHERE id = ?", Timestamp.from(now), stale);
+    assertThat(meters.get("homestamp.delivery.poll.overdue").gauge().value()).isEqualTo(before);
+  }
+
+  @Test
+  void 밀림_기준은_0보다_커야_한다() {
+    assertThatThrownBy(() ->
+            new DeliveryPollBacklog(
+                notices, new SimpleMeterRegistry(), Clock.systemUTC(), Duration.ZERO))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   private DeliveryResultPoller poller(Instant claimAt, Instant saveAt, SmsGateway gateway) {

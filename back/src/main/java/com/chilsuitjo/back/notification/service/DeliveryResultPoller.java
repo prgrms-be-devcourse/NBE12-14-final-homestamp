@@ -7,6 +7,9 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,6 +22,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -58,6 +62,7 @@ public class DeliveryResultPoller {
   private final TransactionTemplate transaction;
   private final Duration protectFor;
   private final NoticeWaitStart waitStart;
+  private final Counter queryFailed;
 
   public DeliveryResultPoller(
       DeliveryPollClaimer claimer,
@@ -65,8 +70,29 @@ public class DeliveryResultPoller {
       SmsGateway gateway,
       Clock clock,
       PlatformTransactionManager transactionManager,
-      @Value("${app.delivery.poller.protect-for:2m}") Duration protectFor,
+      Duration protectFor,
       NoticeWaitStart waitStart) {
+    this(
+        claimer,
+        notices,
+        gateway,
+        clock,
+        transactionManager,
+        protectFor,
+        waitStart,
+        new SimpleMeterRegistry());
+  }
+
+  @Autowired
+  public DeliveryResultPoller(
+      DeliveryPollClaimer claimer,
+      NoticeRepository notices,
+      SmsGateway gateway,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      @Value("${app.delivery.poller.protect-for:2m}") Duration protectFor,
+      NoticeWaitStart waitStart,
+      MeterRegistry meters) {
     if (protectFor == null
         || protectFor.isNegative()
         || protectFor.isZero()
@@ -84,6 +110,7 @@ public class DeliveryResultPoller {
     this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     this.protectFor = protectFor;
     this.waitStart = waitStart;
+    this.queryFailed = meters.counter(DeliveryPollBacklog.QUERY_FAILED);
   }
 
   /** 많아야 {@code limit}개를 가져가 묻고, 가져간 통지 수를 돌려준다. 한 통지에서 예외가 나도 나머지는 적는다. */
@@ -158,6 +185,8 @@ public class DeliveryResultPoller {
     try {
       results = gateway.queryResults(queries);
     } catch (RuntimeException e) {
+      // 조회가 계속 실패하면 가져간 통지의 다음 조회 시각은 옮겨지는데 결과가 없어, 기한(3일)에 한꺼번에 실패가 된다(문자가 가지 않음 근거, #370 Q10)
+      queryFailed.increment();
       log.warn("전달 결과 조회 실패: count={}, error={}", queries.size(), e.getClass().getName());
       return new QueriedResults(null, null);
     }
