@@ -11,6 +11,8 @@ export interface InAppNotificationBody {
   target: { kind: string; id: string } | null
   createdAt: string
   read: boolean
+  // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
+  count?: number | null
 }
 
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
@@ -48,6 +50,12 @@ export function noticeTitle(b: InAppNotificationBody): string {
   if (b.kind === "RESPONSE") {
     const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
     return `${name}에 확인할 일이 있어요`
+  }
+  // 상대가 개인정보 때문에 사진을 지웠어요(03 6-1 PHO-5, 06 NOTI-7b). 같은 날 같은 호실이면 한 줄에 개수만 늘어요
+  if (b.topic === "PHOTO_ERASED") {
+    return b.count && b.count > 1
+      ? `상대가 개인정보 때문에 사진 ${b.count}장을 지웠어요`
+      : "상대가 개인정보 때문에 사진을 지웠어요"
   }
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
   if (known) return known

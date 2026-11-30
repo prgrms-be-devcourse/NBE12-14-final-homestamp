@@ -68,6 +68,20 @@ describe("서버 알림 → 화면 알림", () => {
       "기록에 확인할 일이 있어요",
     ])
   })
+  test("사진 지우기 알림은 하루 묶음 개수를 보이고, 개수가 없으면 한 장 문구다", () => {
+    const erased = (count?: number | null) =>
+      body({ kind: "INFO", topic: "PHOTO_ERASED", target: null, count })
+    expect(
+      toNotices([erased(1), erased(3), erased(null), erased()]).map(
+        (n) => n.title,
+      ),
+    ).toEqual([
+      "상대가 개인정보 때문에 사진을 지웠어요",
+      "상대가 개인정보 때문에 사진 3장을 지웠어요",
+      "상대가 개인정보 때문에 사진을 지웠어요",
+      "상대가 개인정보 때문에 사진을 지웠어요",
+    ])
+  })
   test("배열이 아니면 빈 목록", () => {
     expect(toNotices(null)).toEqual([])
   })
