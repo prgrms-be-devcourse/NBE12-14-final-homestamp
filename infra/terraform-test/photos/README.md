@@ -88,7 +88,7 @@ java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enable
 |---|---|---|
 | 0 | 위 "시작 확인": 작업자 꺼짐·멈춤 로그 없음, 자격 증명이 시험 역할 | 둘 다 맞아야 1부터 |
 | 1 | 건너뛰던 실제 S3 시험 4개: `cd back && ./gradlew test --tests '*S3UploadPostSignerS3Test' --tests '*PhotoObjectRepositoryS3Test'` | 4개 통과(건너뜀 0) |
-| 2 | 스크립트로 올리기: 로컬 앱 API로 업로드 표를 받아 그 presigned POST 필드를 **바꾸지 않고** `curl --form-string`으로 보냄 → 사진 등록 API로 제출 | `photos/`에 원본·썸네일 두 키(`head-object` 200), presigned GET으로 받아짐, 격리 DB `state.photo`에 줄 |
+| 2 | 스크립트로 올리기: 로컬 앱 API로 업로드 표를 받아 그 presigned POST 필드를 **바꾸지 않고** `curl --form-string`으로 보냄 → 사진 등록 API로 제출 | `photos/`에 원본·썸네일 두 키(`head-object` 200), presigned GET으로 받아짐, 격리 DB `record.photo`에 줄 |
 | 2b | **앱 재시작 뒤 보존**: 앱을 멈췄다 같은 설정으로 다시 띄우고 같은 사진을 API로 조회 | 사진·메타데이터 그대로, 새 presigned GET으로 받아짐(가짜 서비스면 여기서 사라짐) |
 | 3 | 개인정보 사진 지우기 → 작업자 한 번(1일 만료 전, 2와 같은 날 끝냄) | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
 | 4 | 지우기 전에 받아 둔 **기존 주소**로 다시 받기, API로 다시 조회 | 403/404, 응답에 주소 없음·`erased` |
