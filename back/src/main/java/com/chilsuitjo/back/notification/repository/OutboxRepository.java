@@ -119,7 +119,8 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   @Query(
       value =
           """
-          SELECT * FROM state.outbox
+          SELECT id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version
+          FROM state.outbox
           WHERE kind = 'S3_DELETE'
             AND ((status = 'PENDING' AND next_attempt_at <= :now)
               OR (status = 'SENDING' AND next_attempt_at <= :staleBefore))
