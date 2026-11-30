@@ -32,6 +32,13 @@ public interface ProposalRepository extends JpaRepository<Proposal, UUID> {
   int maxRoundOfDeposit(
       @Param("roomRecordId") UUID roomRecordId, @Param("settlementId") UUID settlementId);
 
+  /** 이 정산 항목 안건의 마지막 회차. 제안이 없으면 0. 나머지는 {@link #maxRoundOfRepairCase}와 같다. */
+  @Query(
+      "select coalesce(max(p.round), 0) from Proposal p"
+          + " where p.settlementItemId = :settlementItemId and p.roomRecordId = :roomRecordId")
+  int maxRoundOfSettlementItem(
+      @Param("roomRecordId") UUID roomRecordId, @Param("settlementItemId") UUID settlementItemId);
+
   /** 그 호실의 제안 모두. 정산 완료 때 기다리는 안을 비울 안건을 찾는다. */
   List<Proposal> findByRoomRecordId(UUID roomRecordId);
 

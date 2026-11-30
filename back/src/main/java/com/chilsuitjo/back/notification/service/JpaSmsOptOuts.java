@@ -3,6 +3,7 @@ package com.chilsuitjo.back.notification.service;
 import com.chilsuitjo.back.notification.repository.SmsOptOutRepository;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 class JpaSmsOptOuts implements SmsOptOuts {
 
+  private static final Pattern PHONE_HMAC = Pattern.compile("[0-9a-f]{64}");
+
   private final PhoneHmacs phoneHmacs;
   private final SmsOptOutRepository optOuts;
 
@@ -33,6 +36,16 @@ class JpaSmsOptOuts implements SmsOptOuts {
   public boolean optOut(String phone, Instant at) {
     Objects.requireNonNull(at, "at");
     return optOuts.insertIfAbsent(phoneHmacs.phoneHmac(phone), at) == 1;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean optOutHmac(String phoneHmac, Instant at) {
+    Objects.requireNonNull(at, "at");
+    if (phoneHmac == null || !PHONE_HMAC.matcher(phoneHmac).matches()) {
+      throw new IllegalArgumentException("번호 HMAC 모양이 아니에요");
+    }
+    return optOuts.insertIfAbsent(phoneHmac, at) == 1;
   }
 
   @Override

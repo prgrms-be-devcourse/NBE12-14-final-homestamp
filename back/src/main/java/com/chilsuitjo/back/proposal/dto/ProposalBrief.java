@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.proposal.dto;
 
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.proposal.rule.LineKind;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -9,7 +10,18 @@ import java.util.UUID;
  *
  * @param id 제안 ID
  * @param proposedBy 제안한 측
- * @param total 줄 금액의 합. 비용 없음 안이면 0
+ * @param total 줄 금액의 합. 비용 없음·빼기 안이면 0
  * @param createdAt 제안한 시각
+ * @param lineKind 줄이 하나뿐인 안(보증금 {@code DEPOSIT}, 정산 항목 {@code DEDUCT}·{@code ADD})의 줄 종류. 줄이 없거나
+ *     여럿이면 null
+ * @param exclude 정산 항목 빼기 안인지
+ * @param reason 정산 항목 안의 사유. 그 밖에는 null
  */
-public record ProposalBrief(UUID id, PartySide proposedBy, long total, Instant createdAt) {}
+public record ProposalBrief(
+    UUID id,
+    PartySide proposedBy,
+    long total,
+    Instant createdAt,
+    LineKind lineKind,
+    boolean exclude,
+    String reason) {}

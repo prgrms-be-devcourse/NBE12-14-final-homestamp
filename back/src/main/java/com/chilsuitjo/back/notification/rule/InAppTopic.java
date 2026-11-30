@@ -31,10 +31,18 @@ public enum InAppTopic {
   REPAIR_TOTAL_CHANGED(InAppKind.INFO, true),
 
   /**
+   * 초대받은 사람이 링크에서 문자 그만 받기를 눌러 초대 번호가 비었다(06 NOTI-8a, 03 K "상대가 문자를 그만 받기로 했어요", #83). 그 링크를 발급한
+   * 회원에게 가는 호실 알림이고 대상 기록은 없다. 번호를 비운 그만 받기({@code CLEARED})와 같은 트랜잭션에 저장한다. 거절된 자리·초대한 측 탈퇴({@code
+   * CLEARED_QUIET})와 번호를 비우지 않은 경우에는 만들지 않는다(V24).
+   */
+  COUNTERPART_OPTED_OUT(InAppKind.INFO, true),
+
+  /**
    * 내가 보낸 확인 요청에 상대가 답하지 않아 미확인이 됐다(03 1-1 "미확인", K-11). 호실 알림이고 대상은 그 요청의 대상이다. 미확인 처리({@code
-   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V23).
+   * MARK_UNCONFIRMED})와 같은 트랜잭션에 저장한다(V26).
    */
   REQUEST_UNCONFIRMED(InAppKind.INFO, true);
+
 
   private final InAppKind kind;
   private final boolean roomScoped;

@@ -89,13 +89,18 @@ class SettlementFinishApiTest {
     assertThat(finishRequest().requestedBySide()).isEqualTo(PartySide.TENANT);
     detail(tenant)
         .andExpect(jsonPath("$.finishRequestedBy").value("TENANT"))
-        .andExpect(jsonPath("$.availableActions", contains("transfers", "deposit-proposals")));
+        .andExpect(
+            jsonPath("$.availableActions", contains("transfers", "deposit-proposals", "items")));
     detail(landlord)
         .andExpect(
             jsonPath(
                 "$.availableActions",
                 containsInAnyOrder(
-                    "transfers", "deposit-proposals", "finish-confirm", "finish-not-yet")));
+                    "transfers",
+                    "deposit-proposals",
+                    "items",
+                    "finish-confirm",
+                    "finish-not-yet")));
 
     confirm(landlord, "confirm", snapshotNo())
         .andExpect(status().isOk())
@@ -223,7 +228,8 @@ class SettlementFinishApiTest {
     detail(tenant)
         .andExpect(
             jsonPath(
-                "$.availableActions", contains("transfers", "deposit-proposals", "finish-alone")));
+                "$.availableActions",
+                contains("transfers", "deposit-proposals", "items", "finish-alone")));
     alone(tenant, "alone").andExpect(status().isOk()).andExpect(jsonPath("$.settled").value(true));
 
     assertThat(roomStatus()).isEqualTo("SETTLED");
@@ -288,7 +294,8 @@ class SettlementFinishApiTest {
     detail(landlord)
         .andExpect(
             jsonPath(
-                "$.availableActions", contains("transfers", "deposit-proposals", "finish-alone")));
+                "$.availableActions",
+                contains("transfers", "deposit-proposals", "items", "finish-alone")));
     alone(landlord, "alone")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.settled").value(true));
@@ -338,7 +345,8 @@ class SettlementFinishApiTest {
     finish(tenant, "propose").andExpect(jsonPath("$.code").value("SHARING_STOPPED"));
     alone(tenant, "alone").andExpect(jsonPath("$.code").value("SHARING_STOPPED"));
     detail(tenant)
-        .andExpect(jsonPath("$.availableActions", contains("transfers", "deposit-proposals")));
+        .andExpect(
+            jsonPath("$.availableActions", contains("transfers", "deposit-proposals", "items")));
   }
 
   // ---- SET-5f ----

@@ -534,6 +534,43 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 실패한_재통지를_다시_보낸_문자는_보낸_측이_누른_것이라_계정_한도에_센다() {
+    UUID request = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO response_request (id, room_record_id, kind, requested_by_side, status,"
+            + " created_at, version) VALUES (?, ?, 'END_REQUEST', 'TENANT', 'WAITING', now(), 0)",
+        request,
+        room);
+    UUID failed = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO notice (id, room_record_id, response_request_id, recipient_party_id, kind,"
+            + " channel, status, failed_at, created_at, version)"
+            + " VALUES (?, ?, ?, ?, 'RENOTIFY', 'SMS', 'FAILED', now(), now(), 0)",
+        failed,
+        room,
+        request,
+        party);
+    UUID resent =
+        transaction.execute(
+            status -> noticeOutbox.enqueueResend(noticeRepository.findById(failed).orElseThrow()));
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = ?, created_at = ? WHERE dedupe_key = ?",
+        Timestamp.from(kst(10, 0)),
+        Timestamp.from(kst(10, 0)),
+        "sms:" + resent);
+    jdbc.update(
+        "UPDATE notice SET scheduled_for = ?, created_at = ? WHERE id = ?",
+        Timestamp.from(kst(10, 0)),
+        Timestamp.from(kst(10, 0)),
+        resent);
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(resent);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(1);
+  }
+
+  @Test
   void 서버가_보내는_안내도_보낸_사람_계정_한도에_세지_않는다() {
     jdbc.update(
         "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",

@@ -147,4 +147,36 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       @Param("kinds") Collection<NoticeKind> kinds,
       @Param("channel") NoticeChannel channel,
       @Param("statuses") Collection<NoticeStatus> statuses);
+
+  /** 이 요청에서 이 자리가 서비스 안 알림 통지를 이미 열었나(NOTI-3c). 열었으면 보낸 측의 한 줄은 "열어 봤어요"다(NoticeLine). */
+  @Query(
+      """
+      SELECT COUNT(n) > 0 FROM Notice n
+      WHERE n.responseRequestId = :requestId AND n.recipientPartyId = :partyId
+        AND n.channel = com.chilsuitjo.back.notification.rule.NoticeChannel.IN_APP
+        AND n.status = com.chilsuitjo.back.notification.rule.NoticeStatus.VIEWED
+      """)
+  boolean existsViewedInApp(@Param("requestId") UUID requestId, @Param("partyId") UUID partyId);
+
+  /** 이 통지를 다시 보낸 통지(06 NOTI-6). 통지마다 하나다(V25 유니크). */
+  Optional<Notice> findByResendOfNoticeId(UUID resendOfNoticeId);
+
+  /**
+   * 이 요청에 이 통지보다 뒤에 만든 문자 통지가 있나(보내기 전 취소 제외). 있으면 보낸 측의 한 줄은 그 통지라(NoticeLine "마지막으로 만든 것") 앞 통지는
+   * 다시 보내지 않는다.
+   */
+  @Query(
+      """
+      SELECT COUNT(n) > 0 FROM Notice n
+      WHERE n.responseRequestId = :requestId AND n.channel = com.chilsuitjo.back.notification.rule.NoticeChannel.SMS
+        AND n.kind IN (com.chilsuitjo.back.notification.rule.NoticeKind.REQUEST,
+                       com.chilsuitjo.back.notification.rule.NoticeKind.RENOTIFY,
+                       com.chilsuitjo.back.notification.rule.NoticeKind.INVITE)
+        AND n.status <> com.chilsuitjo.back.notification.rule.NoticeStatus.CANCELLED
+        AND (n.createdAt > :createdAt OR (n.createdAt = :createdAt AND n.id > :id))
+      """)
+  boolean existsLaterSms(
+      @Param("requestId") UUID requestId,
+      @Param("createdAt") Instant createdAt,
+      @Param("id") UUID id);
 }
