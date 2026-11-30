@@ -7,10 +7,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.payment.dto.PaymentDetail;
+import com.chilsuitjo.back.payment.rule.ConfirmStrength;
 import com.chilsuitjo.back.payment.rule.PaymentAmountConfirmed;
+import com.chilsuitjo.back.payment.rule.PaymentResponse;
+import com.chilsuitjo.back.payment.service.PaymentReader;
 import com.chilsuitjo.back.payment.service.PaymentService;
+import com.chilsuitjo.back.photo.rule.PhotoStage;
+import com.chilsuitjo.back.repair.rule.RepairSight;
+import com.chilsuitjo.back.room.service.RoomAccessService;
 import com.jayway.jsonpath.JsonPath;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +62,10 @@ class PaymentScenarioTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PaymentService payments;
+  @Autowired private PaymentReader paymentReader;
+  @Autowired private RoomAccessService access;
+  @Autowired private RoomGateReader gates;
+  @Autowired private CounterpartReader parties;
   @Autowired private ApplicationEvents events;
   @Autowired private PlatformTransactionManager transactionManager;
 
@@ -67,8 +82,8 @@ class PaymentScenarioTest {
     room = insertRoom();
     tenant = member();
     landlord = member();
-    seat(PartySide.TENANT, tenant);
-    seat(PartySide.LANDLORD, landlord);
+    seat(room, PartySide.TENANT, tenant);
+    seat(room, PartySide.LANDLORD, landlord);
     repair = insertRepair();
   }
 
@@ -191,6 +206,104 @@ class PaymentScenarioTest {
     assertThat(payments.confirmedTotal(other, repair)).isZero();
   }
 
+  @Test
+  void 수리_건의_지불_상세는_기록_순서이고_다른_호실의_수리_건이면_비어_있다() throws Exception {
+    assertThat(details(room, tenant)).isEmpty();
+    UUID first = idOf(record(tenant, "first", "TENANT", "VENDOR", 8_000, PAID_ON, false));
+    UUID second = idOf(record(landlord, "second", "LANDLORD", "VENDOR", 5_000, PAID_ON, false));
+
+    assertThat(details(room, tenant)).extracting(PaymentDetail::id).containsExactly(first, second);
+    UUID other = insertRoom();
+    seat(other, PartySide.TENANT, tenant);
+    seat(other, PartySide.LANDLORD, landlord);
+    assertThat(details(other, tenant)).isEmpty();
+  }
+
+  @Test
+  void 지불_상세는_이견의_사유와_맞아요_가능_여부를_보여_준다() throws Exception {
+    UUID id = idOf(record(tenant, "record", "TENANT", "VENDOR", 82_000, PAID_ON, false));
+    respond(landlord, id, "dispute", "DISPUTE", "영수증을 보여 주세요").andExpect(status().isOk());
+
+    assertThat(details(room, landlord))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.versionNo()).isEqualTo(1);
+          assertThat(detail.response()).isEqualTo(PaymentResponse.DISPUTE);
+          assertThat(detail.responseReason()).isEqualTo("영수증을 보여 주세요");
+          assertThat(detail.respondedAt()).isNotNull();
+          assertThat(detail.availableActions()).containsExactly("respond");
+        });
+    assertThat(details(room, tenant).getFirst().availableActions()).isEmpty();
+
+    respond(landlord, id, "ack", "ACK", null).andExpect(status().isOk());
+    assertThat(details(room, landlord))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.response()).isEqualTo(PaymentResponse.ACK);
+          assertThat(detail.responseReason()).isNull();
+          assertThat(detail.confirmStrength()).isEqualTo(ConfirmStrength.BOTH);
+          assertThat(detail.availableActions()).isEmpty();
+        });
+  }
+
+  @Test
+  void 공유_중단_뒤_상대가_남긴_지불과_응답은_지불_상세에_보이지_않는다() throws Exception {
+    UUID before = idOf(record(tenant, "before", "TENANT", "VENDOR", 82_000, PAID_ON, false));
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = clock_timestamp()"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+    UUID after = idOf(record(landlord, "after", "LANDLORD", "VENDOR", 5_000, PAID_ON, false));
+    respond(landlord, before, "ack", "ACK", "확인했어요").andExpect(status().isOk());
+
+    assertThat(details(room, tenant))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.id()).isEqualTo(before);
+          assertThat(detail.response()).isEqualTo(PaymentResponse.PENDING);
+          assertThat(detail.responseReason()).isNull();
+          assertThat(detail.respondedAt()).isNull();
+          assertThat(detail.confirmStrength()).isEqualTo(ConfirmStrength.ONE_SIDE);
+        });
+    List<PaymentDetail> landlordDetails = details(room, landlord);
+    assertThat(landlordDetails).extracting(PaymentDetail::id).containsExactly(before, after);
+    assertThat(landlordDetails.getFirst().response()).isEqualTo(PaymentResponse.ACK);
+    assertThat(landlordDetails.getFirst().responseReason()).isEqualTo("확인했어요");
+  }
+
+  @Test
+  void 증빙이_있으면_사진_카드가_보이고_정산이_끝나면_응답_버튼만_사라진다() throws Exception {
+    idOf(
+        record(
+            tenant,
+            "evidence",
+            """
+            {"payer":{"kind":"TENANT"},"payee":{"kind":"VENDOR"},"amount":82000,
+             "paidOn":"2026-11-27","evidenceKind":"영수증","uploadTickets":["%s"]}
+            """
+                .formatted(UUID.randomUUID())));
+    assertThat(details(room, landlord))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.confirmStrength()).isEqualTo(ConfirmStrength.EVIDENCE);
+          assertThat(detail.photos())
+              .singleElement()
+              .satisfies(card -> assertThat(card.stage()).isEqualTo(PhotoStage.EVIDENCE));
+          assertThat(detail.availableActions()).containsExactly("respond");
+        });
+
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    assertThat(details(room, landlord))
+        .singleElement()
+        .satisfies(detail -> {
+          assertThat(detail.photos()).hasSize(1);
+          assertThat(detail.availableActions()).isEmpty();
+        });
+  }
+
   /**
    * 공유를 그만둔 동안 상대가 남기고 탈퇴했으면 그 지불은 나에게 보이지 않는다(03 6-4, 불변식 18). 탈퇴로 내 공유 중단 제한이 풀려 내가 다시 기록할 수
    * 있어도(06 CONS-3p) 그 지불은 중복 후보에 들지 않고, 답하려 하면 없는 기록과 같은 404다(ROOM-2a).
@@ -207,12 +320,25 @@ class PaymentScenarioTest {
             + " WHERE room_record_id = ? AND side = 'LANDLORD'",
         room);
 
+    assertThat(details(room, tenant)).isEmpty();
+
     record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false)
         .andExpect(status().isCreated());
     respond(tenant, hidden, "t2", "ACK", null)
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     assertThat(countPayments()).isEqualTo(2);
+  }
+
+  private List<PaymentDetail> details(UUID roomRecordId, UUID memberId) {
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+    transaction.setReadOnly(true);
+    return transaction.execute(status -> {
+      var viewer = access.require(roomRecordId, memberId);
+      var gate = gates.read(roomRecordId, Actor.member(memberId));
+      var sight = RepairSight.of(parties.read(roomRecordId, viewer.side()), viewer.side());
+      return paymentReader.forRepairCase(repair, viewer, gate, sight::sees);
+    });
   }
 
   /** 지불 기록 요청. 낸 사람이나 받는 사람이 제3자면 관계 설명 "윗집"을 넣는다. */
@@ -237,6 +363,10 @@ class PaymentScenarioTest {
             + "\",\"similarConfirmed\":"
             + similarConfirmed
             + "}";
+    return record(memberId, key, body);
+  }
+
+  private ResultActions record(UUID memberId, String key, String body) throws Exception {
     return mvc.perform(
         post("/api/repair-cases/{id}/payments", repair)
             .with(loginAs(memberId))
@@ -308,7 +438,7 @@ class PaymentScenarioTest {
     return id;
   }
 
-  private void seat(PartySide side, UUID memberId) {
+  private void seat(UUID roomRecordId, PartySide side, UUID memberId) {
     jdbc.update(
         """
         INSERT INTO state.party
@@ -316,7 +446,7 @@ class PaymentScenarioTest {
         VALUES (?, ?, ?, ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
         UUID.randomUUID(),
-        room,
+        roomRecordId,
         side.name(),
         memberId);
   }
