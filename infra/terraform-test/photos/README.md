@@ -67,12 +67,29 @@ aws s3api head-bucket --bucket homestamp-photos-test-<run_id>   # 404면 끝
 
 ## 확인할 것 (#618)
 
-로컬 앱(격리 PostgreSQL, 가짜 문자, `photo.s3.bucket`만 시험 버킷)으로 한다. 결과는 #618에 표로 남기고, 끝나기 전까지 실제 S3·작업자 경합은 **미검증**으로 둔다. **2~10은 같은 날 한 번에** 한다: 객체가 하루 뒤 만료되므로 날을 넘기면 3·5의 "키 없음"이 작업자 때문인지 만료 때문인지 가를 수 없다.
+### 시험 앱 설정 (실제 사진 서비스·작업자)
+
+기본값으로 띄우면 시험이 S3를 타지 않는다: `photo.service`가 없으면 `FakePhotoService`(메모리, `matchIfMissing`)이고, `app.photo-erase.worker.enabled`는 기본 `false`(prod 구역만 `true`). 그러면 3의 "두 키 404"가 작업자가 아니라 애초에 올라가지 않아서 나올 수 있다. 그래서 로컬 앱(격리 PostgreSQL, 가짜 문자)을 **운영 사진 설정과 같게** 명시해 띄운다.
+
+```sh
+# 시험 역할 세션(위 순서)과 PHOTO_S3_BUCKET·PHOTO_S3_REGION을 넣은 셸에서. 앱 jar는 1차 후보 SHA(#275·#622 포함)로 빌드
+java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enabled=false \
+  --spring.datasource.url=<격리 PostgreSQL> \
+  --photo.service=jpa --app.photo-erase.worker.enabled=true --app.photo-erase.worker.paused=false
+```
+
+- **시작 확인(1 앞)**: 시작 로그에 "사진 파일 삭제 작업자가 꺼져 있음"·"멈춰 있음"(`S3DeleteWorkerOffWarning`)이 **없고**, Flyway가 격리 DB에 V33까지 적용했는지 본다. `photo.service=jpa`가 아니면 아래 2의 DB 확인이 실패한다(가짜는 DB에 쓰지 않음)
+- **가짜로 통과하지 않게**: 결과는 앱 응답만 보지 않고 **DB 줄과 S3 객체**로 본다. 사진은 격리 DB `record.photo` 줄, 지우기는 `state.outbox`의 `S3_DELETE` 줄(`DONE`·시도 수), 파일은 시험 역할로 `aws s3api head-object`(있으면 200, 지워지면 404). 같은 셸의 자격 증명이 시험 역할인지는 `aws sts get-caller-identity`의 역할 이름으로 본다(계정 번호는 적지 않음)
+- 운영 버킷·운영 DB·운영 SSM은 쓰지 않는다. 버킷은 `PHOTO_S3_BUCKET`(이 시험 버킷)뿐이다
+
+결과는 #618에 표로 남기고, 끝나기 전까지 실제 S3·작업자 경합은 **미검증**으로 둔다. **2~10은 같은 날 한 번에** 한다: 객체가 하루 뒤 만료되므로 날을 넘기면 3·5의 "키 없음"이 작업자 때문인지 만료 때문인지 가를 수 없다.
 
 | # | 확인 | 기대 |
 |---|---|---|
+| 0 | 위 "시작 확인": 작업자 꺼짐·멈춤 로그 없음, 자격 증명이 시험 역할 | 둘 다 맞아야 1부터 |
 | 1 | 건너뛰던 실제 S3 시험 4개: `cd back && ./gradlew test --tests '*S3UploadPostSignerS3Test' --tests '*PhotoObjectRepositoryS3Test'` | 4개 통과(건너뜀 0) |
-| 2 | 스크립트로 올리기: 로컬 앱 API로 업로드 표를 받아 그 presigned POST 필드를 **바꾸지 않고** `curl --form-string`으로 보냄 → 사진 등록 API로 제출 | `photos/`에 원본·썸네일 두 키, presigned GET으로 받아짐 |
+| 2 | 스크립트로 올리기: 로컬 앱 API로 업로드 표를 받아 그 presigned POST 필드를 **바꾸지 않고** `curl --form-string`으로 보냄 → 사진 등록 API로 제출 | `photos/`에 원본·썸네일 두 키(`head-object` 200), presigned GET으로 받아짐, 격리 DB `state.photo`에 줄 |
+| 2b | **앱 재시작 뒤 보존**: 앱을 멈췄다 같은 설정으로 다시 띄우고 같은 사진을 API로 조회 | 사진·메타데이터 그대로, 새 presigned GET으로 받아짐(가짜 서비스면 여기서 사라짐) |
 | 3 | 개인정보 사진 지우기 → 작업자 한 번(1일 만료 전, 2와 같은 날 끝냄) | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
 | 4 | 지우기 전에 받아 둔 **기존 주소**로 다시 받기, API로 다시 조회 | 403/404, 응답에 주소 없음·`erased` |
 | 5 | 일부 실패·다시 시도: 사람이 **팀 IAM 키로** 버킷 정책에 썸네일 키 `DeleteObject` 거부 문장을 더함(아래 "시험 5의 자격 증명") | 원본만 지워지고 줄은 대기, 시도 수·다음 시각이 늘어남(1m → 2m…). 거부를 풀면 다음 실행에 둘 다 없음·`DONE`(없는 키 지우기는 성공) |
