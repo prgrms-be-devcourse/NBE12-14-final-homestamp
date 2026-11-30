@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import com.chilsuitjo.back.auth.rule.VerificationPurpose;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.service.SmsSendHold;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,7 +25,7 @@ class PhoneVerificationSendScopeTest {
   @Test
   void 범위_밖_번호는_인증번호를_만들지_않고_기존_SMS_SEND_FAILED로_거절한다(CapturedOutput output) {
     PhoneVerificationSendService service =
-        new PhoneVerificationSendService(verifications, sender, phone -> false);
+        new PhoneVerificationSendService(verifications, sender, SmsSendHold.NEVER, phone -> false);
 
     assertThatThrownBy(() -> service.send("010-1234-5678", VerificationPurpose.SIGNUP))
         .isInstanceOf(BusinessException.class)
