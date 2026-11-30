@@ -72,9 +72,10 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
 
   /**
    * 모을 수 있는 다른 대기 줄을 잠가 가져온다: 같은 호실·같은 받는 자리이고, {@link #isCollectable}과 같은 조건의 발송 요청됨 통지이며, 요청이 아직
-   * 기다림이고(닫힌 요청의 줄은 자기 차례에 보내기 전 취소로 끝남), 보낼 시각이 {@code dueBy} 이전인 줄(아직 때가 안 된 줄 포함). 줄과 통지를 함께 잠그되
-   * {@code SKIP LOCKED}라 기다리지 않는다(통지 → 줄 순서로 잠그는 취소와 서로 막히지 않음). 다른 작업자가 잡은 줄은 건너뛴다(그 줄은 그 작업자가 따로
-   * 보냄, 같은 통지를 두 번 보내지 않음). 트랜잭션 안에서만 부른다.
+   * 기다림이고(닫힌 요청의 줄은 자기 차례에 보내기 전 취소로 끝남), 보낼 시각이 {@code dueBy} 이전인 줄(아직 때가 안 된 줄 포함. 다만 업체 실패로 다시
+   * 시도를 기다리는 줄({@code attempts > 0})은 그 간격을 지키게 때가 된 것만). 줄과 통지를 함께 잠그되 {@code SKIP LOCKED}라 남이 잡은
+   * 줄을 기다리지 않는다(이끄는 통지를 먼저 잠근 뒤 부름. 이미 잡은 줄 잠금은 트랜잭션 끝까지 남아 그 줄을 잠그려는 취소는 기다릴 수 있으나 교착은 아님). 다른
+   * 작업자가 잡은 줄은 건너뛴다(그 줄은 그 작업자가 따로 보냄, 같은 통지를 두 번 보내지 않음). 트랜잭션 안에서만 부른다.
    */
   @Query(
       value =
@@ -85,6 +86,7 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
           JOIN state.notice n ON o.dedupe_key = 'sms:' || n.id::text
           JOIN state.response_request r ON r.id = n.response_request_id
           WHERE o.status = 'PENDING' AND o.kind = 'SMS' AND o.next_attempt_at <= :dueBy
+            AND (o.attempts = 0 OR o.next_attempt_at <= :now)
             AND n.room_record_id = :roomRecordId AND n.recipient_party_id = :recipientPartyId
             AND n.id <> :leadNoticeId AND n.status = 'REQUESTED' AND n.channel = 'SMS'
             AND n.link_id IS NULL AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.kind <> 'SETTLE_FINISH'
@@ -99,6 +101,7 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       @Param("recipientPartyId") UUID recipientPartyId,
       @Param("leadNoticeId") UUID leadNoticeId,
       @Param("dueBy") Instant dueBy,
+      @Param("now") Instant now,
       @Param("limit") int limit);
 
   /**

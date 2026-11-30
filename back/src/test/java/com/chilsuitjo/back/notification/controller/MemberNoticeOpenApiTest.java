@@ -61,6 +61,58 @@ class MemberNoticeOpenApiTest {
     landlordParty = seat("LANDLORD", landlord);
   }
 
+  /** NOTI-1: 모은 문자의 링크(이끈 통지)를 열면 그 문자에 담긴 같은 받는 자리의 보낸 통지가 모두 열람이다. 답은 요청마다 따로다. */
+  @Test
+  void 모은_문자의_링크를_열면_그_문자에_담긴_통지가_모두_열람이고_요청마다_기다림이_시작된다() throws Exception {
+    UUID leadRequest = request("WAITING", "CORRECTION_CONFIRM");
+    UUID lead = smsNotice(leadRequest, landlordParty, "SENT", null);
+    UUID otherRequest = request("WAITING", "CLOSE_CONFIRM");
+    UUID other = smsNotice(otherRequest, landlordParty, "DELIVERED", null);
+    UUID answeredRequest = request("WAITING", "AMOUNT_CONFIRM");
+    UUID answered = smsNotice(answeredRequest, landlordParty, "SENT", null);
+    jdbc.update(
+        "UPDATE state.response_request SET status = 'ANSWERED' WHERE id = ?", answeredRequest);
+    UUID separate = smsNotice(request("WAITING", "END_REQUEST"), landlordParty, "SENT", null);
+    // 같은 묶음 ID여도 다른 받는 자리의 통지는 이 회원의 열람이 아니다(만들어지지 않지만 막아 둔다)
+    UUID tenantParty =
+        jdbc.queryForObject(
+            "SELECT id FROM state.party WHERE room_record_id = ? AND side = 'TENANT'",
+            UUID.class,
+            room);
+    UUID otherSeat = smsNotice(request("WAITING", "PROPOSAL"), tenantParty, "SENT", null);
+    jdbc.update(
+        "UPDATE state.notice SET batch_lead_id = ? WHERE id IN (?, ?, ?)",
+        lead,
+        other,
+        answered,
+        otherSeat);
+
+    open(lead, landlord)
+        .andExpect(status().isOk())
+        // 응답은 지금처럼 이끈 통지의 요청 대상(06 4-1 모양 변경은 A 확인 뒤)
+        .andExpect(jsonPath("$.target.kind").value("ROOM_RECORD"));
+
+    assertThat(notice(lead).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(other).get("status")).isEqualTo("VIEWED");
+    assertThat(waitStartedAt(otherRequest)).isNotNull();
+    // 닫힌 요청의 통지는 열람으로 바꾸지 않는다(기다림이 이미 끝남). 다른 문자의 통지는 그대로
+    assertThat(notice(answered).get("status")).isEqualTo("SENT");
+    assertThat(notice(separate).get("status")).isEqualTo("SENT");
+    assertThat(notice(otherSeat).get("status")).isEqualTo("SENT");
+  }
+
+  @Test
+  void 모은_문자의_다른_통지_ID로_열면_그_통지만_열람이다() throws Exception {
+    UUID lead = smsNotice(request("WAITING", "CORRECTION_CONFIRM"), landlordParty, "SENT", null);
+    UUID other = smsNotice(request("WAITING", "CLOSE_CONFIRM"), landlordParty, "SENT", null);
+    jdbc.update("UPDATE state.notice SET batch_lead_id = ? WHERE id = ?", lead, other);
+
+    open(other, landlord).andExpect(status().isOk());
+
+    assertThat(notice(other).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(lead).get("status")).isEqualTo("SENT");
+  }
+
   @Test
   void 받는_회원이_처음_열면_열어_봤어요가_되고_기다림이_시작되며_다시_열어도_같다() throws Exception {
     UUID request = request("WAITING");
@@ -204,15 +256,21 @@ class MemberNoticeOpenApiTest {
   }
 
   private UUID request(String status) {
+    return request(status, "CORRECTION_CONFIRM");
+  }
+
+  /** 대상 없는 종류의 요청. 같은 종류의 기다림은 호실마다 하나다(ux_response_request_waiting). */
+  private UUID request(String status, String kind) {
     UUID id = UUID.randomUUID();
     jdbc.update(
         """
         INSERT INTO state.response_request (id, room_record_id, kind, requested_by_side, status,
           created_at, version)
-        VALUES (?, ?, 'CORRECTION_CONFIRM', 'TENANT', ?, ?, 0)
+        VALUES (?, ?, ?, 'TENANT', ?, ?, 0)
         """,
         id,
         room,
+        kind,
         status,
         Timestamp.from(sentAt.minusSeconds(60)));
     return id;

@@ -62,6 +62,23 @@ public class OutboxWorker {
   /** 이끄는 줄과 함께 잠가 가져온 줄. */
   private record Collected(UUID outboxId, UUID noticeId) {}
 
+  /** 가져간 줄과 가져가기 전 보낼 시각(가져가면 {@code next_attempt_at}이 가져간 시각으로 바뀐다). */
+  private record Claimed(UUID outboxId, Instant dueAt) {}
+
+  /**
+   * 문자 모으기 구간(06 0-1 {@code notice.collect}). 이끄는 줄의 보낼 시각 + 이 구간까지 보낼 시각이 되는 대기 줄을 함께 묶는다(첫 줄 기준,
+   * 연장 없음, #677 3번). 운영은 설정에서 받고, 생성자로 만든 테스트 작업자는 문서 값 2분이다.
+   */
+  private Duration collectWindow = NoticeOutbox.DEFAULT_COLLECT;
+
+  @Autowired
+  void collectWindow(@Value("${notice.collect:2m}") Duration collectWindow) {
+    if (collectWindow == null || collectWindow.isNegative()) {
+      throw new IllegalArgumentException("notice.collect는 0 이상이어야 해요");
+    }
+    this.collectWindow = collectWindow;
+  }
+
   private final OutboxRepository outbox;
   private final NoticeRepository notices;
   private final InviteLinks inviteLinks;
@@ -257,13 +274,14 @@ public class OutboxWorker {
     int processed = 0;
     heldThisRun = false;
     while (processed < batchSize && !heldThisRun && !sendHold.isHeld()) {
-      UUID outboxId = claim();
-      if (outboxId == null) {
+      Claimed claimed = claim();
+      if (claimed == null) {
         break;
       }
+      UUID outboxId = claimed.outboxId();
       processed++;
       try {
-        process(outboxId);
+        process(outboxId, claimed.dueAt());
       } catch (RuntimeException e) {
         log.error("아웃박스 줄 처리 실패: outbox={}, error={}", outboxId, e.getClass().getName());
       }
@@ -271,7 +289,7 @@ public class OutboxWorker {
     return processed;
   }
 
-  private UUID claim() {
+  private Claimed claim() {
     return transaction.execute(status -> {
       Instant now = clock.instant();
       List<Outbox> rows = outbox.lockDueSms(now, 1);
@@ -279,8 +297,9 @@ public class OutboxWorker {
         return null;
       }
       Outbox row = rows.getFirst();
+      Instant dueAt = row.getNextAttemptAt();
       row.markSending(now);
-      return row.getId();
+      return new Claimed(row.getId(), dueAt);
     });
   }
 
@@ -288,7 +307,7 @@ public class OutboxWorker {
    * 업체를 부르기 전 단계(통지·번호 읽기)에서 예외가 나면 업체에 닿지 않은 게 확실하므로 다시 시도하게 둔다. 부른 뒤 결과를 적다가 실패하면 줄이 {@code
    * SENDING}으로 남고 전달 결과 조회로 맞춘다(다시 보내지 않음).
    */
-  private void process(UUID outboxId) {
+  private void process(UUID outboxId, Instant dueAt) {
     Optional<Notice> notice;
     Optional<String> phone;
     boolean optedOut;
@@ -421,7 +440,7 @@ public class OutboxWorker {
     }
     // 연결된 회원의 요청 문자면 같은 받는 사람·같은 호실의 보낼 시각이 된 줄을 모은다. 받는 사람·수신 거부·범위·밤·한도는 받는 사람마다 같아 다시 보지
     // 않고, 한도는 위에서 한 통으로 셌다
-    List<Collected> collected = memberLink ? collect(notice.get(), now) : List.of();
+    List<Collected> collected = memberLink ? collect(notice.get(), dueAt, now) : List.of();
     SmsSendResult result = send(notice.get(), phone.get(), address, memberLink, collected.size());
     UUID leadId = notice.get().getId();
     if (result.outcome() == SmsSendResult.Outcome.SUPPRESSED) {
@@ -452,19 +471,24 @@ public class OutboxWorker {
    * 이끄는 통지와 한 통으로 보낼 다른 대기 줄을 잠가 {@code SENDING}으로 커밋한다(가져가기와 같은 모양). 모으기 대상이 아니거나 잠그기·읽기가 실패하면 이끄는
    * 줄만 보낸다: 남은 줄은 대기 그대로라 다음 차례에 나간다.
    */
-  private List<Collected> collect(Notice lead, Instant now) {
+  private List<Collected> collect(Notice lead, Instant dueAt, Instant now) {
+    // 구간은 이끄는 줄의 보낼 시각에서 센다(작업자가 늦게 돌아도 넓어지지 않음). 미룬 줄은 미룬 시각이 기준이다
+    Instant dueBy = (dueAt == null ? now : dueAt).plus(collectWindow);
     try {
       List<Collected> collected =
           transaction.execute(status -> {
             if (!outbox.isCollectable(lead.getId())) {
               return List.<Collected>of();
             }
+            // 이끄는 통지를 먼저 잠근다: 통지 → 줄 순서(취소·복구와 같음)를 고정하고, 아래 묶음 적기가 기다리지 않게 한다
+            notices.findForUpdate(lead.getId());
             List<Collected> rows = new ArrayList<>();
             for (Outbox row :
                 outbox.lockCollectable(
                     lead.getRoomRecordId(),
                     lead.getRecipientPartyId(),
                     lead.getId(),
+                    dueBy,
                     now,
                     COLLECT_LIMIT - 1)) {
               Optional<UUID> noticeId = row.noticeId();
@@ -473,6 +497,13 @@ public class OutboxWorker {
               }
               row.markSending(now);
               rows.add(new Collected(row.getId(), noticeId.get()));
+            }
+            if (!rows.isEmpty()) {
+              // 업체를 부르기 전에 묶음을 DB에 남긴다. 결과를 적기 전에 앱이 멈춰도 어떤 통지가 같은 문자였는지 복구가 안다(묶음 통지는 질의가 이미 잠갔다)
+              List<UUID> members = new ArrayList<>();
+              members.add(lead.getId());
+              rows.forEach(c -> members.add(c.noticeId()));
+              notices.assignBatch(members, lead.getId());
             }
             return rows;
           });
@@ -759,6 +790,7 @@ public class OutboxWorker {
             notice != null ? notice : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
         if (target != null) {
           target.deferTo(now);
+          target.leaveBatch();
         }
         row.retryAt(now.plus(retryDelays.getLast()));
       }
@@ -782,6 +814,9 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         } else {
+          if (notice != null) {
+            notice.leaveBatch();
+          }
           row.retryAt(next);
         }
       }

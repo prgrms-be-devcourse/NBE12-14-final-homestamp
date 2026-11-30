@@ -26,6 +26,7 @@ import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -67,6 +68,7 @@ class OutboxCollectTest {
   }
 
   @Autowired private NoticeOutbox noticeOutbox;
+  @Autowired private com.chilsuitjo.back.notification.service.SendingRecovery recovery;
   @Autowired private InMemoryRecipientDirectory recipients;
   @Autowired private OutboxRepository outboxRepository;
   @Autowired private NoticeRepository noticeRepository;
@@ -207,8 +209,30 @@ class OutboxCollectTest {
     for (UUID id : List.of(first, second)) {
       assertThat(outboxStatus(id)).isEqualTo("PENDING");
       assertThat(notice(id).get("status")).isEqualTo("REQUESTED");
+      // 보내기 전에 남긴 묶음은 지운다(다음 시도는 다른 묶음일 수 있음)
+      assertThat(notice(id).get("batch_lead_id")).isNull();
     }
     assertThat(counted("sms-total")).isEqualTo(totalBefore);
+  }
+
+  @Test
+  void 다시_시도를_기다리는_줄은_구간_안이어도_그_간격이_지나기_전에는_모으지_않는다() {
+    Instant t = clock.instant();
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID backoff = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    UUID fresh = enqueue(room, member, NoticeKind.REQUEST, request(room, "AMOUNT_CONFIRM"));
+    due(first, t);
+    due(backoff, t.plusSeconds(60));
+    due(fresh, t.plusSeconds(60));
+    jdbc.update("UPDATE outbox SET attempts = 1 WHERE dedupe_key = ?", "sms:" + backoff);
+
+    worker().runOnce();
+
+    ArgumentCaptor<SmsMessage> sent = ArgumentCaptor.forClass(SmsMessage.class);
+    verify(gateway, times(1)).send(sent.capture());
+    assertThat(sent.getValue().text()).startsWith("[홈스탬프] 확인할 일 2건이 있어요.");
+    assertThat(outboxStatus(backoff)).isEqualTo("PENDING");
+    assertThat(notice(fresh).get("batch_lead_id")).isEqualTo(first);
   }
 
   @Test
@@ -266,10 +290,8 @@ class OutboxCollectTest {
   void 한_통에는_스무_건까지만_모으고_남은_줄은_따로_나간다() {
     List<UUID> ids = new java.util.ArrayList<>();
     for (int i = 0; i < 20 + 1; i++) {
-      // 같은 종류의 기다림은 대상마다 하나라(ux_response_request_waiting) 답한 요청으로 둔다. 작업자는 지금 요청 상태를 보지 않는다
-      UUID requestId = request(room, "END_REQUEST");
-      jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", requestId);
-      ids.add(enqueue(room, member, NoticeKind.RENOTIFY, requestId));
+      // 대상 없는 제안은 기다림 유니크(ux_proposal_waiting, 대상 NULL끼리 겹치지 않음)에 걸리지 않아 여러 건 연다
+      ids.add(enqueue(room, member, NoticeKind.RENOTIFY, request(room, "PROPOSAL")));
     }
 
     worker().runOnce();
@@ -319,6 +341,183 @@ class OutboxCollectTest {
     assertThat(sent.getValue().text()).doesNotContain("건이 있어요");
     assertThat(outboxStatus(taken)).isEqualTo("PENDING");
     assertThat(notice(taken).get("status")).isEqualTo("REQUESTED");
+  }
+
+  @Test
+  void 영초_삼십초_육십초에_생긴_요청은_첫_줄이_보낼_때_한_통이다() {
+    Instant t = clock.instant();
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID second = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    UUID third = enqueue(room, member, NoticeKind.RENOTIFY, request(room, "AMOUNT_CONFIRM"));
+    // 넣은 시각 + 2분(06 0-1 notice.collect)
+    due(first, t);
+    due(second, t.plusSeconds(30));
+    due(third, t.plusSeconds(60));
+
+    worker().runOnce();
+
+    ArgumentCaptor<SmsMessage> sent = ArgumentCaptor.forClass(SmsMessage.class);
+    verify(gateway, times(1)).send(sent.capture());
+    assertThat(sent.getValue().text()).startsWith("[홈스탬프] 확인할 일 3건이 있어요.");
+    assertThat(List.of(first, second, third))
+        .allSatisfy(id -> assertThat(notice(id).get("batch_lead_id")).isEqualTo(first));
+  }
+
+  @Test
+  void 첫_줄의_보낼_시각에서_정확히_2분까지만_모으고_넘으면_다음_묶음이다() {
+    Instant t = clock.instant();
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID edge = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    UUID over = enqueue(room, member, NoticeKind.REQUEST, request(room, "AMOUNT_CONFIRM"));
+    due(first, t);
+    due(edge, t.plusSeconds(120));
+    due(over, t.plus(Duration.ofSeconds(120, 1_000)));
+
+    worker().runOnce();
+
+    verify(gateway, times(1)).send(any());
+    assertThat(notice(edge).get("status")).isEqualTo("SENT");
+    assertThat(notice(over).get("status")).isEqualTo("REQUESTED");
+    assertThat(outboxStatus(over)).isEqualTo("PENDING");
+  }
+
+  @Test
+  void 작업자가_늦게_돌아도_구간은_첫_줄의_보낼_시각에서_센다() {
+    Instant t = clock.instant();
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID inside = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    UUID later = enqueue(room, member, NoticeKind.REQUEST, request(room, "AMOUNT_CONFIRM"));
+    due(first, t.minus(Duration.ofMinutes(10)));
+    due(inside, t.minus(Duration.ofMinutes(9)));
+    // 작업자 시각(t)에는 때가 됐지만 첫 줄 + 2분 밖: 지금 + 2분으로 넓히지 않는다
+    due(later, t.minus(Duration.ofMinutes(7)));
+
+    worker().runOnce();
+
+    ArgumentCaptor<SmsMessage> sent = ArgumentCaptor.forClass(SmsMessage.class);
+    verify(gateway, times(2)).send(sent.capture());
+    assertThat(sent.getAllValues().get(0).text()).startsWith("[홈스탬프] 확인할 일 2건이 있어요.");
+    assertThat(sent.getAllValues().get(1).batchLeadId()).isEqualTo(later);
+    assertThat(notice(inside).get("batch_lead_id")).isEqualTo(first);
+  }
+
+  @Test
+  void 밤이나_전체_보류로_같은_시각에_밀린_줄은_늦게_풀려도_한_통이다() {
+    Instant morning = clock.instant().minus(Duration.ofHours(5));
+    List<UUID> ids = new java.util.ArrayList<>();
+    for (String kind : new String[] {"END_REQUEST", "CLOSE_CONFIRM", "AMOUNT_CONFIRM"}) {
+      UUID id = enqueue(room, member, NoticeKind.REQUEST, request(room, kind));
+      due(id, morning);
+      ids.add(id);
+    }
+
+    worker().runOnce();
+
+    verify(gateway, times(1)).send(any());
+    assertThat(ids).allSatisfy(id -> assertThat(notice(id).get("status")).isEqualTo("SENT"));
+  }
+
+  @Test
+  void 그_사이_닫힌_요청의_줄은_빼고_남은_줄만_한_통이며_닫힌_줄은_자기_차례에_취소된다() {
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID closedRequest = request(room, "CLOSE_CONFIRM");
+    UUID closed = enqueue(room, member, NoticeKind.REQUEST, closedRequest);
+    UUID open = enqueue(room, member, NoticeKind.REQUEST, request(room, "AMOUNT_CONFIRM"));
+    jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", closedRequest);
+    due(first, clock.instant().minusSeconds(2));
+    due(closed, clock.instant().minusSeconds(1));
+    due(open, clock.instant());
+
+    worker().runOnce();
+
+    ArgumentCaptor<SmsMessage> sent = ArgumentCaptor.forClass(SmsMessage.class);
+    verify(gateway, times(1)).send(sent.capture());
+    assertThat(sent.getValue().text()).startsWith("[홈스탬프] 확인할 일 2건이 있어요.");
+    assertThat(notice(closed).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(closed).get("batch_lead_id")).isNull();
+  }
+
+  @Test
+  void 모두_닫혔으면_업체를_부르지_않고_한도도_쓰지_않는다() {
+    UUID requestId = request(room, "END_REQUEST");
+    UUID only = enqueue(room, member, NoticeKind.REQUEST, requestId);
+    jdbc.update("UPDATE response_request SET status = 'WITHDRAWN' WHERE id = ?", requestId);
+    long totalBefore = counted("sms-total");
+
+    worker().runOnce();
+
+    verify(gateway, times(0)).send(any());
+    assertThat(notice(only).get("status")).isEqualTo("CANCELLED");
+    assertThat(counted("sms-total")).isEqualTo(totalBefore);
+  }
+
+  @Test
+  void 업체를_부르기_전에_묶음을_DB에_남긴다() {
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID second = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    List<Object> atSend = new java.util.ArrayList<>();
+    doAnswer(
+            call -> {
+              // 업체 호출 시점(결과를 적기 전)에 이미 두 통지 모두 같은 묶음이다: 여기서 앱이 멈춰도 복구가 묶음을 안다
+              atSend.add(notice(first).get("batch_lead_id"));
+              atSend.add(notice(second).get("batch_lead_id"));
+              atSend.add(notice(second).get("status"));
+              return SmsSendResult.unknown();
+            })
+        .when(gateway)
+        .send(any());
+
+    worker().runOnce();
+
+    assertThat(atSend).containsExactly(first, first, "REQUESTED");
+  }
+
+  @Test
+  void 모으기_대상만_2분_뒤로_넣고_초대와_정산_끝내기와_요청_없는_문자는_바로_넣는다() {
+    NoticeOutbox delayed =
+        new NoticeOutbox(noticeRepository, outboxRepository, clock, Duration.ofMinutes(2));
+    Instant t = clock.instant();
+    UUID collectable =
+        transaction.execute(status ->
+            delayed.enqueueSms(
+                new SmsNoticeCommand(
+                    room, member, NoticeKind.RENOTIFY, request(room, "END_REQUEST"), null)));
+    UUID settleFinish =
+        transaction.execute(status ->
+            delayed.enqueueSms(
+                new SmsNoticeCommand(
+                    room, member, NoticeKind.REQUEST, request(room, "SETTLE_FINISH"), null)));
+    UUID invite =
+        transaction.execute(status ->
+            delayed.enqueueSms(
+                new SmsNoticeCommand(
+                    room, member, NoticeKind.INVITE, request(room, "CLOSE_CONFIRM"), null)));
+    UUID noRequest =
+        transaction.execute(status ->
+            delayed.enqueueSms(new SmsNoticeCommand(room, member, NoticeKind.INFO, null, null)));
+
+    assertThat(dueAt(collectable)).isEqualTo(t.plus(Duration.ofMinutes(2)));
+    assertThat(List.of(settleFinish, invite, noRequest))
+        .allSatisfy(id -> assertThat(dueAt(id)).isEqualTo(t));
+  }
+
+  @Test
+  void 결과를_적기_전에_멈춘_묶음은_복구가_묶음_ID를_그대로_둔다() {
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID second = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    jdbc.update("UPDATE notice SET batch_lead_id = ? WHERE id IN (?, ?)", first, first, second);
+    jdbc.update(
+        "UPDATE outbox SET status = 'SENDING', next_attempt_at = now() - interval '1 hour'"
+            + " WHERE dedupe_key IN (?, ?)",
+        "sms:" + first,
+        "sms:" + second);
+
+    recovery.runOnce(50);
+
+    for (UUID id : List.of(first, second)) {
+      assertThat(notice(id).get("status")).isEqualTo("SENT");
+      assertThat(notice(id).get("batch_lead_id")).isEqualTo(first);
+    }
   }
 
   private OutboxWorker worker() {
@@ -396,6 +595,21 @@ class OutboxCollectTest {
             Long.class,
             key);
     return sum == null ? 0 : sum;
+  }
+
+  private Instant dueAt(UUID noticeId) {
+    return jdbc.queryForObject(
+            "SELECT next_attempt_at FROM outbox WHERE dedupe_key = ?",
+            java.sql.Timestamp.class,
+            "sms:" + noticeId)
+        .toInstant();
+  }
+
+  private void due(UUID noticeId, Instant at) {
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = ? WHERE dedupe_key = ?",
+        java.sql.Timestamp.from(at),
+        "sms:" + noticeId);
   }
 
   private Map<String, Object> notice(UUID id) {
