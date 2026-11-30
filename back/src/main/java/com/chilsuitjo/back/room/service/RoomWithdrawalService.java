@@ -2,6 +2,7 @@ package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
@@ -9,6 +10,7 @@ import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
+import com.chilsuitjo.back.room.rule.PartyStatus;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -16,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -51,6 +54,7 @@ public class RoomWithdrawalService {
   private final WaitService waits;
   private final InviteLinks inviteLinks;
   private final SmsCancellation smsCancellation;
+  private final List<ShownOnWithdrawal> shownOnWithdrawal;
 
   /**
    * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다. 범위는 탈퇴 전 안내와 같은 {@link
@@ -70,6 +74,9 @@ public class RoomWithdrawalService {
   /**
    * 잠근 호실의 이 회원 자리를 모두 탈퇴함으로 바꾸고, 그 호실마다 같은 탈퇴 시각으로 차례로 한다(#424 합의, #435 계약). 공유를 그만둔 시각은 지우지
    * 않는다({@link Party#withdraw}). 회원 행을 잠근 뒤 부른다.
+   *
+   * <p>자리를 바꾸기 전에, 상대가 지금 공유를 그만둔 호실이면 모든 {@link ShownOnWithdrawal}로 그동안 탈퇴자가 만든 기록의 공개 시각을
+   * 채운다(#580, 탈퇴 삭제 ①보다 먼저). 아래 임시 막음이 있는 동안은 그 호실이 먼저 거절되어 닿지 않는다.
    *
    * <ol>
    *   <li>열린 확인 요청을 양방향·모든 종류 닫는다({@code COUNTERPART_WITHDRAWN})
@@ -108,6 +115,11 @@ public class RoomWithdrawalService {
       }
       seats.put(roomId, ofRoom);
     }
+    // 자리를 바꾸기 전에, 탈퇴 삭제 ①보다 먼저 공개 시각을 채운다(#580). 지금은 위 임시 막음 때문에 닿지 않는다
+    seats.forEach((roomId, ofRoom) ->
+        revealSide(ofRoom, memberId)
+            .ifPresent(side ->
+                shownOnWithdrawal.forEach(each -> each.markShownOnWithdrawal(roomId, side, at))));
     seats.values().stream()
         .flatMap(List::stream)
         .filter(party -> memberId.equals(party.getMemberId()))
@@ -122,5 +134,24 @@ public class RoomWithdrawalService {
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
     }
     return true;
+  }
+
+  /**
+   * 이 호실에서 공개 시각을 채울 측({@link ShownOnWithdrawal}): 상대 자리가 지금 공유를 그만둔 채면 탈퇴하는 측, 아니면 없음. 상대가 그만두지
+   * 않았으면 탈퇴자의 보인 적 없는 머리는 초안이고(05 2-10 ①), 상대가 그만뒀다가 다시 공유했으면 그때 이미 채워졌다(05 2-10 "`first_shown_at`은
+   * 실제로 보이게 된 시각에 채운다").
+   */
+  static Optional<PartySide> revealSide(List<Party> ofRoom, UUID memberId) {
+    Optional<Party> mine =
+        ofRoom.stream()
+            .filter(party -> memberId.equals(party.getMemberId()))
+            .filter(Party::isOccupied)
+            .findFirst();
+    return mine.filter(withdrawer ->
+            ofRoom.stream()
+                .anyMatch(party ->
+                    party.getSide() != withdrawer.getSide()
+                        && party.getStatus() == PartyStatus.SHARING_STOPPED))
+        .map(Party::getSide);
   }
 }
