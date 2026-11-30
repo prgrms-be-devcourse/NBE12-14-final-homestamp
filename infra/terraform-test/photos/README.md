@@ -1,16 +1,16 @@
 # 사진 파일 삭제 시험 환경 (#618 · #622)
 
-운영 배포 전에 사진 파일 삭제(`S3_DELETE` 작업자, #622)를 **실제 S3에서** 확인하려고 잠깐 만들고 같은 날 지우는 버킷 하나와 역할 하나다. 운영 Terraform(`infra/terraform`)과 **state·자원·권한을 나눈** 따로 만든 루트 모듈이다.
+**첫 운영 배포(v0.2 `disabled` 판) 전에** 사진 파일 삭제(`S3_DELETE` 작업자, #622)를 **실제 S3에서** 확인하려고 잠깐 만들고 같은 날 지우는 버킷 하나와 역할 하나다. 운영 Terraform(`infra/terraform`)과 **state·자원·권한을 나눈** 따로 만든 루트 모듈이다.
 
 - **만드는 것(apply)은 사용자 승인 뒤**에만 한다. 이 폴더를 머지해도 아무것도 생기지 않는다
 - 운영 사진 버킷·운영 앱 역할(`iam_web.tf`)·SSM·운영 DB·운영 비밀값을 쓰지 않는다
 - 실제 사람 사진을 넣지 않는다. 만든 이미지(단색 PNG·JPEG 몇 KB)와 가짜 회원·호실만
 
-## 만드는 것 (plan: 9개 추가, 바꾸거나 지우는 것 없음)
+## 만드는 것 (plan: 10개 추가, 바꾸거나 지우는 것 없음)
 
 | 자원 | 이름 | 설정 |
 |---|---|---|
-| S3 버킷 | `homestamp-photos-test-<run_id>` | 운영 사진 버킷과 같은 보호: 공개 차단 4개 모두, 객체 소유권 `BucketOwnerEnforced`(ACL 끔), 기본 암호화 SSE-S3, **버전 관리 꺼짐**(지운 파일이 정말 사라지는지 시험), TLS 아닌 요청 거부 정책. 수명 주기 **모든 객체 1일 만료**·덜 끝난 업로드 1일 정리. `force_destroy`(시험용만, destroy가 남은 객체까지 지움) |
+| S3 버킷 | `homestamp-photos-test-<run_id>` | 운영 사진 버킷과 같은 보호: 공개 차단 4개 모두, 객체 소유권 `BucketOwnerEnforced`(ACL 끔), 기본 암호화 SSE-S3, **버전 관리 꺼짐**(지운 파일이 정말 사라지는지 시험), TLS 아닌 요청 거부 정책. 수명 주기 **모든 객체 1일 만료**·덜 끝난 업로드 1일 정리. CORS는 `http://localhost:5173`만(로컬 화면에서 바로 올리기, 운영 버킷 CORS와 따로). `force_destroy`(시험용만, destroy가 남은 객체까지 지움) |
 | IAM 역할 | `homestamp-photos-test-runner-<run_id>` | 맡는 쪽은 팀 IAM 사용자, 세션 이름이 **한 사람의 GitHub 아이디**(`runner_session_name`)일 때만(운영 역할 `iam_ops.tf`와 같은 방식. 공용 키라 남의 이름을 적는 것은 막지 못함, 04 8장). 세션 최대 1시간 |
 | 역할 정책 | `homestamp-photos-test-runner` | 운영 앱 역할의 사진 권한과 같은 모양을 **이 버킷에만**: `pending/*`·`photos/*`에 `PutObject`·`GetObject`·`DeleteObject`, `ListBucket`은 `pending/`만. 버킷 정책을 바꾸는 권한은 주지 않는다(시험 5는 사람이 한다) |
 
@@ -30,8 +30,8 @@
 
 | 단계 | 하는 일 | 승인 |
 |---|---|---|
-| 1. 실제 plan | 팀 키로 `terraform plan`(읽기만). 9 추가·0 변경·0 삭제와 이름을 #618에 남김(계정 번호·ARN 가림) | 사용자 승인 1 |
-| 2. apply | 버킷·역할 9개 만들기 | plan을 본 뒤 사용자 승인 2 |
+| 1. 실제 plan | 팀 키로 `terraform plan`(읽기만). 10 추가·0 변경·0 삭제와 이름을 #618에 남김(계정 번호·ARN 가림) | 사용자 승인 1 |
+| 2. apply | 버킷·역할 10개 만들기 | plan을 본 뒤 사용자 승인 2 |
 | 3. 시험 | 역할 세션(1시간)으로 로컬 앱 시험, 가짜 이미지만 | 2에 포함 |
 | 4. destroy·확인 | 같은 날 지우고 버킷·역할 없음 확인 | 2에 포함(꼭 함) |
 
@@ -46,7 +46,7 @@ run_id               = "<YYYYMMDD>"
 expires_on           = "<YYYY-MM-DD, 다음 날>"
 EOF
 terraform init
-terraform plan -out=test.tfplan       # 읽기만(자원을 만들지 않음, 로컬 state). 9개 추가·0 변경·0 삭제인지 본다 → 자원 목록·요약만 #618에 남기고 승인을 받는다(계정 번호·ARN은 가림)
+terraform plan -out=test.tfplan       # 읽기만(자원을 만들지 않음, 로컬 state). 10개 추가·0 변경·0 삭제인지 본다 → 자원 목록·요약만 #618에 남기고 승인을 받는다(계정 번호·ARN은 가림)
 terraform apply test.tfplan           # 승인 뒤에만
 ```
 
@@ -67,13 +67,13 @@ aws s3api head-bucket --bucket homestamp-photos-test-<run_id>   # 404면 끝
 
 ## 확인할 것 (#618)
 
-로컬 앱(격리 PostgreSQL, 가짜 문자, `photo.s3.bucket`만 시험 버킷)으로 한다. 결과는 #618에 표로 남기고, 끝나기 전까지 실제 S3·작업자 경합은 **미검증**으로 둔다.
+로컬 앱(격리 PostgreSQL, 가짜 문자, `photo.s3.bucket`만 시험 버킷)으로 한다. 결과는 #618에 표로 남기고, 끝나기 전까지 실제 S3·작업자 경합은 **미검증**으로 둔다. **2~10은 같은 날 한 번에** 한다: 객체가 하루 뒤 만료되므로 날을 넘기면 3·5의 "키 없음"이 작업자 때문인지 만료 때문인지 가를 수 없다.
 
 | # | 확인 | 기대 |
 |---|---|---|
 | 1 | 건너뛰던 실제 S3 시험 4개: `cd back && ./gradlew test --tests '*S3UploadPostSignerS3Test' --tests '*PhotoObjectRepositoryS3Test'` | 4개 통과(건너뜀 0) |
-| 2 | 업로드 표로 사진 올리기 → 제출 | `photos/`에 원본·썸네일 두 키, presigned GET으로 받아짐 |
-| 3 | 개인정보 사진 지우기 → 작업자 한 번 | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
+| 2 | 로컬 화면(`http://localhost:5173`)의 업로드 표로 사진 올리기 → 제출 | `photos/`에 원본·썸네일 두 키, presigned GET으로 받아짐 |
+| 3 | 개인정보 사진 지우기 → 작업자 한 번(2와 같은 날) | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
 | 4 | 지우기 전에 받아 둔 **기존 주소**로 다시 받기, API로 다시 조회 | 403/404, 응답에 주소 없음·`erased` |
 | 5 | 일부 실패·다시 시도: 사람이 버킷 정책으로 썸네일 키의 `DeleteObject`를 잠시 거부 | 원본만 지워지고 줄은 대기, 시도 수·다음 시각이 늘어남(1m → 2m…). 거부를 풀면 다음 실행에 둘 다 없음·`DONE`(없는 키 지우기는 성공) |
 | 6 | 잘못된 키: payload가 `photos/` 밖인 줄 | 지우지 않고 `FAILED`, `homestamp.photo.erase.failed` 1 |
