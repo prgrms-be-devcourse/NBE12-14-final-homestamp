@@ -37,8 +37,11 @@
 
 ## 순서
 
+- **계정 막기가 실제로 막으려면**: `allowed_account_ids`는 tfvars의 번호와 지금 자격 증명의 계정을 비교할 뿐이다. 번호를 지금 셸의 `sts get-caller-identity`로 채우면 다른 계정이어도 그대로 통과한다(2026-11-30 실제 plan 때 노트북 기본 프로필이 개인 계정이라 한 번 그렇게 됐고, 운영 자원이 없고 403이 나서 알아챔. plan만이라 만든 것은 없음). 번호는 과정 계정 번호를 따로 알고 있는 곳에서 옮기고, 셸에는 과정 팀 키 프로필을 명시한다(`export AWS_PROFILE=homestamp`, 프로필 이름은 각자 설정). plan 전에 `aws iam get-user --user-name devcos-team07`이 답하는지로 과정 계정인지 한 번 더 본다
+
 ```sh
 cd infra/terraform-test/photos
+export AWS_PROFILE=homestamp   # 과정 팀 키 프로필. 기본 프로필을 믿지 않는다
 cat > terraform.tfvars <<'EOF'      # gitignore. 계정 번호·ARN은 저장소·이슈에 적지 않는다
 aws_account_id       = "<12자리>"
 runner_session_name  = "<시험하는 사람의 GitHub 아이디>"
