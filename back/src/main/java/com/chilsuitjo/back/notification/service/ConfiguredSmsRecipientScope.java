@@ -29,7 +29,8 @@ class ConfiguredSmsRecipientScope implements SmsRecipientScope {
     boolean solapi = SmsMode.parse(mode).filter(m -> m == SmsMode.SOLAPI).isPresent();
     // solapi에서 범위 값은 SmsModeGuard가 team-only·all만 통과시킨다. 그래도 all이 아니면 좁은 쪽(team-only)으로 본다
     this.teamOnly = solapi && !SmsModeGuard.RECIPIENTS_ALL.equals(recipients);
-    this.allowlist = SmsModeGuard.allowlist(allowlist);
+    // fake·disabled는 목록을 읽지 않는다(남아 있는 틀린 값으로 시작이 막히지 않게)
+    this.allowlist = solapi ? SmsModeGuard.allowlist(allowlist) : Set.of();
     this.hmacs = hmacs;
     this.blocked = Counter.builder("homestamp.sms.recipient.blocked").register(meters);
   }

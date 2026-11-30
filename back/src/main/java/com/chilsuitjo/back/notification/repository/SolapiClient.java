@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.notification.repository;
 
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
@@ -14,6 +15,7 @@ import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -94,13 +96,28 @@ public class SolapiClient {
   private final HttpClient http;
   private final SolapiAuth auth;
   private final Clock clock;
+  private final SmsRecipientScope scope;
   private final JsonMapper json = JsonMapper.builder().build();
 
+  /** 운영 문자 범위 없이(모두 보냄) 만든다. 가짜 솔라피 서버로 보는 테스트가 쓴다. 앱은 {@link SolapiConfig}가 범위를 넘긴다. */
   public SolapiClient(SolapiSettings settings, Clock clock) {
-    this(settings, clock, new SolapiAuth());
+    this(settings, clock, phone -> true);
+  }
+
+  /**
+   * @param scope 운영 문자 범위(#588). 부르는 쪽(아웃박스 작업자·인증 문자)이 먼저 거르지만, 이 접점을 새로 부르는 코드가 생겨도 범위 밖 번호로 나가지
+   *     않게 보내기 직전에 한 번 더 본다
+   */
+  public SolapiClient(SolapiSettings settings, Clock clock, SmsRecipientScope scope) {
+    this(settings, clock, new SolapiAuth(), scope);
   }
 
   SolapiClient(SolapiSettings settings, Clock clock, SolapiAuth auth) {
+    this(settings, clock, auth, phone -> true);
+  }
+
+  SolapiClient(SolapiSettings settings, Clock clock, SolapiAuth auth, SmsRecipientScope scope) {
+    this.scope = Objects.requireNonNull(scope, "scope");
     this.settings = settings;
     this.clock = clock;
     this.auth = auth;
@@ -141,6 +158,18 @@ public class SolapiClient {
 
   /** 문자 한 통을 보낸다. 예외를 던지지 않는다. */
   public SendOutcome send(String to, String text, Map<String, String> customFields) {
+    boolean inScope;
+    try {
+      inScope = scope.allows(to);
+    } catch (RuntimeException e) {
+      log.error("운영 문자 범위를 확인하지 못해 보내지 않음: error={}", e.getClass().getSimpleName());
+      return new NotSent();
+    }
+    if (!inScope) {
+      // 부르는 쪽이 먼저 걸러야 한다. 여기까지 왔으면 부르는 쪽 빈틈이라 error로 남긴다(번호 없음)
+      log.error("운영 문자 범위 밖 번호라 업체를 부르지 않음(부르는 쪽 확인 필요)");
+      return new NotSent();
+    }
     ObjectNode message = json.createObjectNode();
     message.put("to", to);
     message.put("from", settings.sender());

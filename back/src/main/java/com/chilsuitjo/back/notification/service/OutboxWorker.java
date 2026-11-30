@@ -361,12 +361,14 @@ public class OutboxWorker {
     transaction.executeWithoutResult(status -> {
       Notice notice = notices.findForUpdate(noticeId).orElse(null);
       Outbox row = outbox.findById(outboxId).orElse(null);
-      if (notice != null
-          && row != null
-          && row.getStatus() == OutboxStatus.SENDING
-          && notice.markCancelled(clock.instant())) {
-        row.markCancelledBeforeSend();
+      if (row == null || row.getStatus() != OutboxStatus.SENDING) {
+        return;
       }
+      if (notice != null) {
+        notice.markCancelled(clock.instant());
+      }
+      // 통지가 그 사이 다른 일로 끝났어도(예: 번호 고치기 취소) 이 줄은 업체를 부르지 않았으니 SENDING("보냈을 수 있음")에 남기지 않는다
+      row.markCancelledBeforeSend();
     });
     log.info("운영 문자 범위 밖이라 보내기 전 취소로 끝냄: notice={}", noticeId);
   }
