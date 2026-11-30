@@ -87,6 +87,23 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
+  void 계정_보안_문자도_같은_결과로_나누고_로그에_번호를_남기지_않는다(CapturedOutput output) {
+    solapi.reply(
+        SEND, 200, "{\"groupInfo\":{\"groupId\":\"G1\"},\"messageList\":[{\"messageId\":\"M1\"}]}");
+    SolapiVerificationSmsSender sender = sender(Duration.ofSeconds(2));
+
+    assertThat(sender.sendAccountSecurity(PHONE)).isEqualTo(VerificationSendResult.SENT);
+    assertThat(solapi.received().getFirst().body()).contains(PHONE).contains("비밀번호가 바뀌었어요");
+
+    // 설정 오류는 나가지 않음(sms-total을 되돌림), 서명 재사용은 결과 모름(#261 합의)
+    solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
+    assertThat(sender.sendAccountSecurity(PHONE)).isEqualTo(VerificationSendResult.NOT_SENT);
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+    assertThat(sender.sendAccountSecurity(PHONE)).isEqualTo(VerificationSendResult.UNKNOWN);
+    assertThat(output).doesNotContain(PHONE);
+  }
+
+  @Test
   void 운영_문자_범위_밖_번호는_솔라피_접점에서도_보내지_않는다() {
     // 부르는 쪽이 먼저 거르지만, 새로 부르는 코드가 생겨도 업체로 나가지 않게 접점에서 한 번 더 본다(#588)
     SolapiVerificationSmsSender scoped =
