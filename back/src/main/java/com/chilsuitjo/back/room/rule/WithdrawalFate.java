@@ -2,8 +2,8 @@ package com.chilsuitjo.back.room.rule;
 
 /**
  * 회원이 탈퇴하면 그 회원의 호실 기록 하나가 어떻게 되는지(03 6-4, 06 KEEP-4a·4b). 탈퇴 전 안내({@code GET
- * /api/me/withdraw-preview}, KEEP-4e)가 호실을 세는 기준이다(#461). 탈퇴 처리(#432)도 이 기준으로 호실을 나누게 맞춘다. 한 호실은 셋
- * 중 하나에만 든다.
+ * /api/me/withdraw-preview}, KEEP-4e)와 탈퇴 처리가 같은 범위의 호실을 이 기준으로 나눈다(room {@code WithdrawalRooms},
+ * #461). 한 호실은 셋 중 하나에만 든다.
  */
 public enum WithdrawalFate {
   /**

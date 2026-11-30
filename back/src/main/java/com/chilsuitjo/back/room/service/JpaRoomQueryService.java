@@ -10,8 +10,6 @@ import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
-import com.chilsuitjo.back.room.rule.PartyStatus;
-import com.chilsuitjo.back.room.rule.WithdrawalFate;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
@@ -43,12 +41,17 @@ public class JpaRoomQueryService implements RoomQueryService {
   private final PartViews partViews;
   private final RoomRecordRepository rooms;
   private final PartyRepository parties;
+  private final WithdrawalRooms withdrawalRooms;
 
   public JpaRoomQueryService(
-      PartViews partViews, RoomRecordRepository rooms, PartyRepository parties) {
+      PartViews partViews,
+      RoomRecordRepository rooms,
+      PartyRepository parties,
+      WithdrawalRooms withdrawalRooms) {
     this.partViews = partViews;
     this.rooms = rooms;
     this.parties = parties;
+    this.withdrawalRooms = withdrawalRooms;
   }
 
   /**
@@ -72,46 +75,29 @@ public class JpaRoomQueryService implements RoomQueryService {
   }
 
   /**
-   * {@link #roomsOf}와 같은 두 쿼리로 읽는다. 합류 전 기록은 {@link RoomRecord#isJoinedAway}, 상대가 연결된 적 있는지는 {@code
-   * counterpart_first_connected_at}으로 보고, 나누기는 {@link WithdrawalFate#of} 한 곳에서 한다. 상대 수는 공동 기록 호실의
-   * 상대 자리 회원을 겹치지 않게 센다.
+   * 탈퇴 처리({@link RoomWithdrawalService})와 같은 범위·판단({@link WithdrawalRooms#fatesOf})으로 호실마다 한 칸에 센다.
+   * 상대 수는 공동 기록 호실의 상대 자리 회원을 겹치지 않게 센다.
    */
   @Override
   @Transactional(readOnly = true)
   public WithdrawalImpact withdrawalImpact(UUID memberId) {
-    List<RoomRecord> mine = rooms.findMine(memberId, Limit.unlimited());
-    if (mine.isEmpty()) {
-      return new WithdrawalImpact(List.of(), List.of(), 0, 0, 0);
-    }
-    Map<UUID, List<Party>> seatsByRoom =
-        parties.findByRoomRecordIdIn(mine.stream().map(RoomRecord::getId).toList()).stream()
-            .collect(Collectors.groupingBy(Party::getRoomRecordId));
     List<UUID> shared = new ArrayList<>();
     List<UUID> unsettledShared = new ArrayList<>();
     Set<UUID> counterparts = new HashSet<>();
     int solo = 0;
     int bothWithdrawn = 0;
-    for (RoomRecord room : mine) {
-      RoomSeats seats = new RoomSeats(room, seatsByRoom.get(room.getId()));
-      Party me = seats.seatOf(memberId);
-      if (me.getStatus() != PartyStatus.CONNECTED
-          && me.getStatus() != PartyStatus.SHARING_STOPPED) {
-        continue;
-      }
-      Party counterpart = seats.counterpartOf(me);
-      switch (WithdrawalFate.of(
-          room.isJoinedAway(),
-          room.getCounterpartFirstConnectedAt() != null,
-          counterpart.getStatus())) {
+    for (WithdrawalRooms.Fated fated : withdrawalRooms.fatesOf(memberId)) {
+      switch (fated.fate()) {
         case SOLO -> solo++;
         case BOTH_WITHDRAWN -> bothWithdrawn++;
         case SHARED -> {
+          RoomRecord room = fated.room();
           shared.add(room.getId());
           if (!room.isSettled()) {
             unsettledShared.add(room.getId());
           }
-          if (counterpart.getMemberId() != null) {
-            counterparts.add(counterpart.getMemberId());
+          if (fated.counterpart().getMemberId() != null) {
+            counterparts.add(fated.counterpart().getMemberId());
           }
         }
       }

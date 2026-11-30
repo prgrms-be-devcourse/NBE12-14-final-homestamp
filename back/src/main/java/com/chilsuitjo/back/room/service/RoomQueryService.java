@@ -41,8 +41,9 @@ public interface RoomQueryService {
   List<MemberRoom> roomsOf(UUID memberId);
 
   /**
-   * 이 회원이 탈퇴하면 영향받는 호실(탈퇴 전 안내, 06 KEEP-4e, #461). 내 자리가 연결됨·공유 중단인 호실만 보고, 호실마다 {@code
-   * WithdrawalFate.of}로 한 칸에만 센다. 읽기만 하고 잠그지 않는다. 회원이 활동 중인지는 부르는 쪽이 본다. 당사자인 호실이 없으면 모두 0이다.
+   * 이 회원이 탈퇴하면 영향받는 호실(탈퇴 전 안내, 06 KEEP-4e, #461). 탈퇴({@code RoomWithdrawalService})가 자리를 바꾸는 호실(내
+   * 자리가 연결됨·공유 중단)과 같은 범위를 보고, 호실마다 {@code WithdrawalFate.of}로 한 칸에만 센다. 읽기만 하고 잠그지 않는다. 회원이 활동
+   * 중인지는 부르는 쪽이 본다. 당사자인 호실이 없으면 모두 0이다.
    */
   WithdrawalImpact withdrawalImpact(UUID memberId);
 }
