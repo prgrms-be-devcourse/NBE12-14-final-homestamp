@@ -80,10 +80,13 @@ public class SolapiSmsGateway implements SmsGateway {
       case SolapiClient.Accepted accepted -> SmsSendResult.sent(accepted.messageId());
       case SolapiClient.Unknown unknown -> SmsSendResult.unknown();
       case SolapiClient.NotSent notSent -> SmsSendResult.notSent();
+      case SolapiClient.OutOfScope outOfScope -> SmsSendResult.suppressed();
       case SolapiClient.Refused refused ->
-          refused.kind() == SolapiClient.RefusalKind.MESSAGE
-              ? SmsSendResult.rejected()
-              : SmsSendResult.retry();
+          switch (refused.kind()) {
+            case MESSAGE -> SmsSendResult.rejected();
+            case CONFIG -> SmsSendResult.held();
+            case ACCOUNT, RATE_LIMITED -> SmsSendResult.retry();
+          };
     };
   }
 

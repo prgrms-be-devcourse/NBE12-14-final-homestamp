@@ -35,7 +35,7 @@ check() { # <이름> <명령...>
 }
 
 cleanup() {
-  docker rm -f "$EDGE" "$P-blue" "$P-green" >/dev/null 2>&1 || true
+  docker rm -f "$EDGE" "$P-blue" "$P-green" "$P-client-a" "$P-client-b" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -59,14 +59,26 @@ PHOTOS_BUCKET=homestamp-photos
 APP_UPSTREAM=$P-blue:8080
 HSTS_MAX_AGE=
 CERT_ROOT=$work/le
+LIMIT_REQ_DRY_RUN=off
 EOF
 
 docker network create "$NET" >/dev/null
+# 요청 제한 시험용 클라이언트 두 개(6절). 다른 시험의 일회용 curl보다 먼저 만들어 주소를 고정한다
+# (일회용 컨테이너가 이 주소를 먼저 쓰고 버리면 그 요청이 이 주소의 횟수에 섞인다)
+for c in a b; do
+  docker run -d --name "$P-client-$c" --network "$NET" -v "$work/ca:/ca:ro" --entrypoint sleep "$CURL_IMAGE" 3600 >/dev/null
+done
 for color in blue green; do
   mkdir -p "$work/$color"
   cat > "$work/$color/default.conf" <<EOF
 server {
   listen 8080;
+  # 앱이 스스로 낸 429(앱의 RATE_LIMITED·Retry-After)를 nginx가 바꾸지 않는지 본다
+  location = /api/app-429 {
+    default_type application/problem+json;
+    add_header Retry-After 99 always;
+    return 429 '{"code":"FROM_APP"}';
+  }
   location / {
     default_type text/plain;
     # Spring Security 기본 헤더 흉내(nginx가 지우고 자기 값만 붙이는지 본다)
@@ -228,6 +240,93 @@ check "HSTS 켜면 max-age=300" bash -c "curl ${C[*]} -D - -o /dev/null https://
 check "HSTS 켜면 API도 nginx 값 하나만" test "$(curl "${C[@]}" -D - -o /dev/null "https://$DOMAIN:$S/api/x" | grep -ci '^strict-transport-security: max-age=300')" = "1"
 printf 'DOMAIN=a;b.test\nPHOTOS_BUCKET=homestamp-photos\n' > "$work/bad.env"
 check "render: 잘못된 DOMAIN 거절" bash -c "! '$work/nginx/render.sh' '$work/bad.env' >/dev/null 2>&1"
+
+# ---------- 6. IP별 요청 제한(04 3-2) ----------
+# 클라이언트 a·b는 처음에 만든 고정 주소다. 한 curl 프로세스로 여러 번 보내 사이에 자리가 다시 생기지 않게 한다
+# (가장 빠른 자리 회복이 3초라 한 프로세스의 몇 ms 안에는 늘지 않는다). 지금 트래픽은 green
+ca() { docker exec -i "$P-client-a" curl "$@"; }
+cb() { docker exec -i "$P-client-b" curl "$@"; }
+L=(--resolve "$DOMAIN:$S:$IP" -s --cacert /ca/ca.pem)
+codes() { # <a|b> <횟수> <메서드> <경로>: 상태 코드를 공백으로 이어 붙인다
+  local who="$1" n="$2" m="$3" path="$4" args=() i
+  for ((i = 0; i < n; i++)); do args+=(-o /dev/null "https://$DOMAIN:$S$path"); done
+  "c$who" "${L[@]}" -X "$m" -w '%{http_code} ' "${args[@]}" | sed 's/ $//'
+}
+expect() { # <통과 수> <429 수>
+  local out=() i
+  for ((i = 0; i < $1; i++)); do out+=(200); done
+  for ((i = 0; i < $2; i++)); do out+=(429); done
+  echo "${out[*]}"
+}
+code_of() { # <a|b> <메서드> <경로> [curl 옵션...]
+  local who="$1" m="$2" path="$3"; shift 3
+  "c$who" "${L[@]}" -X "$m" -o /dev/null -w '%{http_code}' "$@" "https://$DOMAIN:$S$path"
+}
+
+# 6-1. 분당 수 + burst만큼 바로 통과하고 그다음부터 429(nodelay)
+check "제한: 로그인 10r/m burst 5 → 6번 통과 뒤 429" test "$(codes a 9 POST '/api/auth/login?probe=login')" = "$(expect 6 3)"
+check "제한: 인증 문자 5r/m burst 2 → 3번 통과 뒤 429" test "$(codes a 5 POST /api/auth/phone-verifications)" = "$(expect 3 2)"
+check "제한: 비밀번호 변경 5r/m burst 2 → 3번 통과 뒤 429" test "$(codes a 5 POST /api/me/password)" = "$(expect 3 2)"
+check "제한: 공개 링크 조회 20r/m burst 5 → 6번 통과 뒤 429" test "$(codes a 8 POST /api/public/links/view)" = "$(expect 6 2)"
+check "제한: 문자 그만 받기는 링크 조회와 따로(조회로 다 쓴 뒤에도 그만 받기 5r/m burst 2 → 3번 통과 뒤 429)" test "$(codes a 5 POST /api/public/links/stop)" = "$(expect 3 2)"
+check "제한: 비밀번호 재설정 5r/m burst 2 → 3번 통과 뒤 429(바로 위에서 비밀번호 변경 영역을 다 썼어도 따로 셈)" test "$(codes a 5 POST /api/auth/reset-password)" = "$(expect 3 2)"
+check "제한 밖: 탈퇴(/api/me/withdraw)는 nginx가 세지 않음(#608 회원별 한도)" test "$(codes a 6 POST /api/me/withdraw)" = "$(expect 6 0)"
+check "제한: 그만 받기를 다 써도 링크 조회는 따로(b: 그만 받기 3번 뒤 조회 6번 통과)" test "$(codes b 3 POST /api/public/links/stop) $(codes b 7 POST /api/public/links/view)" = "$(expect 9 1)"
+check "제한: 막힌 요청은 앱에 닿지 않음(통과한 6번만 green에 기록)" test "$(docker logs "$P-green" 2>&1 | grep -c 'probe=login')" = "6"
+
+# 6-2. 429 응답: 앱 RATE_LIMITED와 같은 Problem Details, Retry-After, 기존 보안 헤더·no-store
+rl="$(ca "${L[@]}" -X POST -D - "https://$DOMAIN:$S/api/auth/login")"
+check "429: problem+json + code RATE_LIMITED + status 429" has_all "$rl" '^HTTP/[0-9.]+ 429' '^content-type: application/problem\+json' '"code":"RATE_LIMITED"' '"status":429' '"detail":"잠시 뒤에 다시 해 주세요"'
+check "429: 보안 헤더·no-store 한 번·Referrer-Policy" bash -c "test \"\$(grep -ci '^cache-control: no-store' <<<\"\$1\")-\$(grep -ci '^cache-control:' <<<\"\$1\")-\$(grep -ci '^x-content-type-options: nosniff' <<<\"\$1\")\" = 1-1-1 && grep -qi '^referrer-policy: strict-origin' <<<\"\$1\" && grep -qi '^content-security-policy' <<<\"\$1\"" _ "$rl"
+check "429: 밖의 요청에는 X-Homestamp-Upstream 없음" bash -c "! grep -qi '^x-homestamp-upstream:' <<<\"\$1\"" _ "$rl"
+for pair in /api/auth/login:6 /api/auth/phone-verifications:12 /api/me/password:12 /api/auth/reset-password:12 /api/public/links/view:3 /api/public/links/stop:12; do
+  rh="$(ca "${L[@]}" -X POST -D - -o /dev/null "https://$DOMAIN:$S${pair%%:*}")"
+  check "429: ${pair%%:*} Retry-After ${pair##*:}" grep -qiE "^retry-after: ${pair##*:}"$'\r'"?$" <<<"$rh"
+done
+
+# 6-3. 같은 경로의 변형도 같은 제한(nginx가 %XX를 풀고 //를 합친 뒤 location을 고른다). 메서드와 상관없이 센다
+check "제한: /api//auth/login도 429" test "$(code_of a POST /api//auth/login --path-as-is)" = "429"
+check "제한: /api/auth/%6Cogin도 429" test "$(code_of a POST /api/auth/%6Cogin)" = "429"
+check "제한: GET도 같은 제한" test "$(code_of a GET /api/auth/login)" = "429"
+
+# 6-4. 키는 실제 연결 주소: 전달 헤더를 바꿔도 풀리지 않고, 다른 주소는 영향 없음
+check "제한: 가짜 X-Forwarded-For·X-Real-IP·Forwarded로 못 풂" test "$(code_of a POST /api/auth/login -H 'X-Forwarded-For: 7.7.7.7' -H 'X-Real-IP: 7.7.7.7' -H 'Forwarded: for=7.7.7.7')" = "429"
+check "제한: 다른 주소(b)는 따로 셈" test "$(code_of b POST /api/auth/login)" = "200"
+
+# 6-5. 제한 밖 경로는 그대로(배포 뒤 확인 GET /api/, 인증번호 확인, 그 밖의 API). 앱의 429는 바꾸지 않음
+check "제한 밖: 막힌 주소도 GET /api/(전환 뒤 확인 경로) 200" test "$(code_of a GET /api/)" = "200"
+check "제한 밖: 인증번호 확인(/{id}/verify)은 문자 제한과 따로" test "$(code_of a POST /api/auth/phone-verifications/abc/verify)" = "200"
+check "제한 밖: 그 밖의 API 200" test "$(code_of a POST /api/rooms)" = "200"
+ok_h="$(ca "${L[@]}" -D - -o /dev/null "https://$DOMAIN:$S/api/x")"
+check "제한 밖: 200에는 Retry-After 없음" bash -c "! grep -qi '^retry-after:' <<<\"\$1\"" _ "$ok_h"
+app429="$(ca "${L[@]}" -D - "https://$DOMAIN:$S/api/app-429")"
+check "앱이 보낸 429는 그대로(본문·Retry-After 99)" has_all "$app429" '^HTTP/[0-9.]+ 429' '^retry-after: 99' 'FROM_APP'
+
+# 6-6. 상태의 수명: reload·블루/그린 전환에는 이어지고, 컨테이너를 다시 시작하면 비워진다
+docker exec "$EDGE" nginx -s reload; sleep 1
+check "수명: reload 뒤에도 429 이어짐" test "$(code_of a POST /api/auth/login)" = "429"
+"$work/nginx/switch-upstream.sh" "$P-blue:8080" >/dev/null
+check "수명: 블루/그린 전환 뒤에도 429 이어짐" test "$(code_of a POST /api/auth/login)" = "429"
+check "수명: 전환 뒤 제한 밖 요청은 blue로" grep -q '^blue ' <<<"$(ca "${L[@]}" "https://$DOMAIN:$S/api/x")"
+"$work/nginx/switch-upstream.sh" "$P-green:8080" >/dev/null
+docker restart "$EDGE" >/dev/null
+IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$EDGE")"
+L=(--resolve "$DOMAIN:$S:$IP" -s --cacert /ca/ca.pem)
+for _ in $(seq 1 20); do [[ "$(code_of b GET /api/x)" == 200 ]] && break; sleep 0.5; done
+check "수명: nginx 컨테이너를 다시 시작하면 비워짐(다시 통과)" test "$(code_of a POST /api/auth/login)" = "200"
+
+# 6-7. 시험 운전(dry run): 넘어도 막지 않고 오류 로그에 남김. 값이 없거나 틀리면 render가 멈춤
+check "render: 요청 제한 off면 limit_req_dry_run off" grep -q '^limit_req_dry_run off;$' "$work/nginx/run/snippets/limit-req-mode.inc"
+sed -i.bak 's/^LIMIT_REQ_DRY_RUN=.*/LIMIT_REQ_DRY_RUN=on/' "$work/nginx/homestamp.env"
+"$work/nginx/render.sh" "$work/nginx/homestamp.env" >/dev/null
+docker exec "$EDGE" nginx -t -q && docker exec "$EDGE" nginx -s reload; sleep 1
+check "시험 운전: 넘어도 모두 통과" test "$(codes b 9 POST /api/auth/login)" = "$(expect 9 0)"
+check "시험 운전: 오류 로그에 dry run 기록" bash -c "docker logs '$EDGE' 2>&1 | grep -q 'limiting requests, dry run.*zone \"homestamp_login\"'"
+grep -v '^LIMIT_REQ_DRY_RUN=' "$work/nginx/homestamp.env" > "$work/no-limit.env"
+check "render: LIMIT_REQ_DRY_RUN 없으면 멈춤(바로 막기 시작하지 않게)" bash -c "! '$work/nginx/render.sh' '$work/no-limit.env' >/dev/null 2>&1"
+sed 's/^LIMIT_REQ_DRY_RUN=.*/LIMIT_REQ_DRY_RUN=yes/' "$work/nginx/homestamp.env" > "$work/bad-limit.env"
+check "render: LIMIT_REQ_DRY_RUN 틀린 값 거절" bash -c "! '$work/nginx/render.sh' '$work/bad-limit.env' >/dev/null 2>&1"
+check "render 실패는 실행 설정을 바꾸지 않음(시험 운전 그대로)" grep -q '^limit_req_dry_run on;$' "$work/nginx/run/snippets/limit-req-mode.inc"
 
 echo "----"
 echo "passed=$pass failed=$fail"

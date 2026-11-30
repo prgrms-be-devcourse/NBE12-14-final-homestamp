@@ -16,10 +16,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -63,7 +65,45 @@ public class OutboxWorker {
   private final boolean sendingDisabled;
   private final DeliveryPollSchedule deliveryPollSchedule;
   private final SmsSendGate gate;
+  private final SmsRecipientScope scope;
 
+  /** 운영 문자 범위 없이(모두 보냄) 만든다. 범위를 보지 않는 테스트가 쓴다. 앱은 범위를 받는 생성자로 만든다. */
+  public OutboxWorker(
+      OutboxRepository outbox,
+      NoticeRepository notices,
+      InviteLinks inviteLinks,
+      LinkAddresses linkAddresses,
+      RecipientDirectory recipients,
+      SmsOptOuts smsOptOuts,
+      SmsGateway gateway,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      int batchSize,
+      List<Duration> retryDelays,
+      Duration giveUpAfter,
+      DeliveryPollSchedule deliveryPollSchedule,
+      SmsSendGate gate,
+      String smsMode) {
+    this(
+        outbox,
+        notices,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        batchSize,
+        retryDelays,
+        giveUpAfter,
+        deliveryPollSchedule,
+        gate,
+        smsMode,
+        phone -> true);
+  }
+
+  @Autowired
   public OutboxWorker(
       OutboxRepository outbox,
       NoticeRepository notices,
@@ -79,7 +119,8 @@ public class OutboxWorker {
       @Value("${app.delivery.unknown-after:3d}") Duration giveUpAfter,
       DeliveryPollSchedule deliveryPollSchedule,
       SmsSendGate gate,
-      @Value("${" + SmsMode.PROPERTY + ":}") String smsMode) {
+      @Value("${" + SmsMode.PROPERTY + ":}") String smsMode,
+      SmsRecipientScope scope) {
     if (retryDelays.isEmpty()) {
       throw new IllegalArgumentException("app.notice.send.retry가 비어 있어요");
     }
@@ -104,6 +145,7 @@ public class OutboxWorker {
     this.giveUpAfter = giveUpAfter;
     this.deliveryPollSchedule = deliveryPollSchedule;
     this.gate = gate;
+    this.scope = Objects.requireNonNull(scope, "scope");
     // 값 검사·조합 거절은 SmsModeGuard가 기동 전에 한다. 여기서는 모르는 값을 조용히 다른 방식으로 읽지 않게만 막는다
     this.sendingDisabled =
         SmsMode.parse(smsMode)
@@ -111,10 +153,17 @@ public class OutboxWorker {
             == SmsMode.DISABLED;
   }
 
-  /** 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. */
+  /** 이번 판에 업체가 우리 설정 때문에 요청을 받지 않았나({@code HELD}). 그러면 남은 줄은 다음 판으로 미룬다. */
+  private volatile boolean heldThisRun;
+
+  /**
+   * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 업체가 설정 오류({@code HELD})로 답하면 같은 오류로 업체를 거듭 부르지
+   * 않게 이번 판을 멈춘다(남은 줄은 가져가지 않아 {@code PENDING} 그대로). 다음 판에 한 줄로 다시 확인한다.
+   */
   public int runOnce() {
     int processed = 0;
-    while (processed < batchSize) {
+    heldThisRun = false;
+    while (processed < batchSize && !heldThisRun) {
       UUID outboxId = claim();
       if (outboxId == null) {
         break;
@@ -223,6 +272,19 @@ public class OutboxWorker {
       skipUnsendableLink(outboxId, notice.get());
       return;
     }
+    // 운영 문자 범위(#588) 밖이면 업체를 부르지 않고 한도도 쓰지 않는다. 판정이 실패하면 업체에 닿지 않았으니 다시 시도로 둔다
+    boolean inScope;
+    try {
+      inScope = scope.allows(phone.get());
+    } catch (RuntimeException e) {
+      log.warn("운영 문자 범위 확인 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
+      finish(outboxId, null, SmsSendResult.retry());
+      return;
+    }
+    if (!inScope) {
+      cancelOutsideScope(outboxId, notice.get().getId());
+      return;
+    }
     // 밤 보류·하루 한도는 수신 거부·번호·링크 확인 뒤, 업체를 부르기 직전에 본다: 보내지 않을 문자로 한도를 쓰지 않게. 밤이면 아무것도 세지 않는다
     Instant now = clock.instant();
     Optional<Instant> holdUntil;
@@ -259,7 +321,15 @@ public class OutboxWorker {
       return;
     }
     SmsSendResult result = send(notice.get(), phone.get(), address, memberLink);
-    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT) {
+    if (result.outcome() == SmsSendResult.Outcome.SUPPRESSED) {
+      // 앞 범위 검사를 지났는데 업체 접점에서 막혔다(빈틈). 앞 검사와 같이 보내기 전 취소로 끝낸다: 다시 시도하면 포기 때 최종 실패가 된다
+      giveBack(outboxId, taken);
+      cancelOutsideScope(outboxId, notice.get().getId());
+      return;
+    }
+    // HELD도 업체가 인증·권한 단계에서 받지 않아 접수되지 않았다: 다시 시도마다 세면 설정을 고칠 때까지 번호·계정·전체 한도가 바닥난다(#623 A 답)
+    if (result.outcome() == SmsSendResult.Outcome.NOT_SENT
+        || result.outcome() == SmsSendResult.Outcome.HELD) {
       giveBack(outboxId, taken);
     }
     finish(outboxId, notice.get().getId(), result);
@@ -280,6 +350,9 @@ public class OutboxWorker {
    *
    * <p>통지의 보낼 예정 시각(포기 기준, {@link #giveUpBase})은 <b>업체에 아직 한 번도 시도하지 않은 줄</b>일 때만 옮긴다(#370 Q1). 업체에
    * 닿지 못해 다시 시도하던 줄이 밤에 걸릴 때마다 옮기면 기준이 매일 아침 새로 잡혀 최종 실패("문자가 가지 않았어요"·[다시 보내기])가 끝내 오지 않는다.
+   *
+   * <p>예외: 설정 오류({@code HELD}, #623)는 업체가 요청을 접수하지 않은 것이라 다시 시도할 때마다 기준을 그 시각으로 옮긴다({@code finish}의
+   * {@code HELD}). 설정이 틀렸던 기간은 업체 장애가 아니어서 포기 기한을 쓰지 않는다.
    */
   private boolean hold(UUID outboxId, UUID noticeId, Instant until) {
     return Boolean.TRUE.equals(
@@ -295,6 +368,27 @@ public class OutboxWorker {
           }
           return true;
         }));
+  }
+
+  /**
+   * 운영 문자 범위(#588) 밖이다. 업체를 부르지 않고 통지와 줄을 함께 보내기 전 취소로 끝낸다(운영 정책으로 끝냄). 취소한 줄은 다시 꺼내지 않으므로 범위를 넓혀도
+   * 이 문자는 나가지 않는다. 확인 요청·서비스 안 알림은 건드리지 않고, 최종 실패가 아니라 문자가 가지 않음·다시 보내기·혼자 진행을 열지 않는다. 기다림은 전달·열람
+   * 증거가 있어야 시작하므로 이 취소로 시작하지도 않는다. 로그에는 범위 밖이라는 것만 남긴다(번호·허용 목록 없음).
+   */
+  private void cancelOutsideScope(UUID outboxId, UUID noticeId) {
+    transaction.executeWithoutResult(status -> {
+      Notice notice = notices.findForUpdate(noticeId).orElse(null);
+      Outbox row = outbox.findById(outboxId).orElse(null);
+      if (row == null || row.getStatus() != OutboxStatus.SENDING) {
+        return;
+      }
+      if (notice != null) {
+        notice.markCancelled(clock.instant());
+      }
+      // 통지가 그 사이 다른 일로 끝났어도(예: 번호 고치기 취소) 이 줄은 업체를 부르지 않았으니 SENDING("보냈을 수 있음")에 남기지 않는다
+      row.markCancelledBeforeSend();
+    });
+    log.info("운영 문자 범위 밖이라 보내기 전 취소로 끝냄: notice={}", noticeId);
   }
 
   /**
@@ -444,6 +538,18 @@ public class OutboxWorker {
             notice.markFailed(now);
           }
         }
+        case HELD -> {
+          // 운영 설정 오류(#623 (가)): 포기하지 않고 마지막 간격으로 계속 다시 시도한다. 설정을 고치면 알아서 나가고, 요청이 닫히면 기존 취소 규칙이
+          // 끝낸다. 포기 기준을 이번 시각으로 옮겨(deferTo) 설정이 틀렸던 기간이 업체 장애 기한을 쓰지 않게 한다. 통지는 발송 요청됨 그대로("곧
+          // 보낼게요")
+          heldThisRun = true;
+          Notice target =
+              notice != null ? notice : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
+          if (target != null) {
+            target.deferTo(now);
+          }
+          row.retryAt(now.plus(retryDelays.getLast()));
+        }
         case RETRY, NOT_SENT -> {
           Instant next = now.plus(retryDelay(row.getAttempts()));
           if (next.isAfter(giveUpBase(row, notice).plus(giveUpAfter))) {
@@ -459,8 +565,7 @@ public class OutboxWorker {
             }
             row.markFailed();
             // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
-            // 다시 보내기·문자가
-            // 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
+            // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
             if (notice != null && !sendingDisabled) {
               notice.markFailed(now);
             }

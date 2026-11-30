@@ -27,6 +27,13 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/repair-cases\/[^/]+\/(ask-progress|progress-notes)$/,
   },
   { method: "POST", path: /^\/api\/progress-notes\/[^/]+\/respond$/ },
+  // 지불 기록·부담 제안·금액 응답(06 4-6, MONEY-1~3, #543). 버튼은 수리 건 상세 money의 availableActions로만 그려요.
+  // 지불 보충(supplement)은 서버에 아직 없어요
+  {
+    method: "POST",
+    path: /^\/api\/repair-cases\/[^/]+\/(payments|proposals)$/,
+  },
+  { method: "POST", path: /^\/api\/payments\/[^/]+\/respond$/ },
   // 수리 건 고친 내용: 고치기·응답·다시 요청·거두기·모두 확인(06 4-6, REP-7, #345).
   // 점검·지불 고친 내용은 그 상세가 서버 availableActions에 corrections를 주지 않아 버튼이 없어요
   { method: "POST", path: /^\/api\/corrections$/ },
@@ -95,8 +102,8 @@ export const CONNECTED_APIS: readonly {
     method: "POST",
     path: /^\/api\/settlement-items\/[^/]+\/(exclude|proposals)$/,
   },
-  // 돈 안건의 동의·이견·거두기(06 4-6, 보증금·정산 항목·부담 공통). 화면이 서버 안 ID를 아는 정산 쪽만 보내요.
-  // 수리 건 부담의 자리표 안 ID는 http-records가 막아요(#545 뒤 연결)
+  // 돈 안건의 동의·이견·거두기(06 4-6, 보증금·정산 항목·부담 공통). 안 ID는 서버 상세의 ID로 보내요.
+  // 서버 ID를 모를 때 화면이 만든 자리표 안 ID는 http-records가 막아요
   {
     method: "POST",
     path: /^\/api\/proposals\/[^/]+\/(agree|dispute|withdraw)$/,

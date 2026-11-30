@@ -1,4 +1,5 @@
-import { post, type RecordRequest } from "@/api/records"
+import { post, postWithPhotos, type RecordRequest } from "@/api/records"
+import { paymentParties } from "@/api/repair-money-bodies"
 import { endpoints } from "@/api/endpoints"
 import { useEffect, useState } from "react"
 import { ArrowRight, Plus, Wallet } from "lucide-react"
@@ -108,12 +109,17 @@ export function RepairPayments({
   // 같은 돈(상대가 남긴 확인 전 기록)이 있으면 새로 만들지 않고 그 기록을 보여 줘요(S-13 '같은 돈 같아요').
   const [dupId, setDupId] = useState("")
   const [error, setError] = useState("")
+  // HTTP: 서버가 준 수리비 칸(06 4-6 money). 있으면 [지불 기록]은 서버 availableActions(payments)로만 그려요. 목업에는 없어요
+  const server = r.moneyServer
+  const canAdd =
+    !readOnly && (server ? server.actions.includes("payments") : true)
   const run = (
     request: RecordRequest,
     text: string,
     update: (x: Repair) => void,
   ) => {
-    const e = tryOn(r, update)
+    // 서버 값이면 규칙은 서버가 검사해요(화면 규칙으로 막지 않아요)
+    const e = server ? "" : tryOn(r, update)
     if (e) {
       setError(e)
       return e
@@ -154,7 +160,7 @@ export function RepairPayments({
   // 홈의 '돌려줬다면 기록하기'에서 넘어오면 같은 지불 기록 창을 미리 채워 엽니다.
   // 새 미리 채움 값이 오면 그리는 중에 창을 열고(effect 안 setState 대신), 다 쓴 뒤 부모에게 알려요.
   const [usedPrefill, setUsedPrefill] = useState<typeof prefill>()
-  if (prefill && !readOnly && prefill !== usedPrefill) {
+  if (prefill && canAdd && prefill !== usedPrefill) {
     setUsedPrefill(prefill)
     openAdd(prefill.from, prefill.to, String(prefill.amount))
   }
@@ -197,26 +203,34 @@ export function RepairPayments({
           ? String(f.get("payerLabel") || "").trim() || undefined
           : undefined,
       payeeLabel:
-        payee === "제3자" || payee === "업체"
+        payee === "제3자" || (payee === "업체" && !server)
           ? String(f.get("payeeLabel") || "").trim() || undefined
           : undefined,
     }
+    const parties = paymentParties(
+      payer,
+      payee,
+      record.payerLabel,
+      record.payeeLabel,
+    )
+    if (typeof parties === "string") return parties
     const probe = structuredClone(r)
     probe.payments = [...(probe.payments || []), record]
     const changed = recheckAgreement(probe)
+    // 06 4-6 payments 본문. 증빙 사진은 업로드 표로 올려 uploadTickets로 보내요(http-records)
     return run(
-      post(endpoints.payments(r.id), {
-        payer,
-        payee,
-        payerLabel: record.payerLabel,
-        payeeLabel: record.payeeLabel,
-        amount,
-        paidOn,
-        evidence: record.evidence,
-        photos: record.photos,
-        // 06 MONEY-1a·1c: 비슷한 기록이 있다고 물은 뒤 한 번 더 눌러 남기면 similarConfirmed
-        similarConfirmed: recent ? true : undefined,
-      }),
+      postWithPhotos(
+        endpoints.payments(r.id),
+        {
+          ...parties,
+          amount,
+          paidOn,
+          ...(record.evidence ? { evidenceKind: record.evidence } : {}),
+          // 06 MONEY-1a·1c: 비슷한 기록이 있다고 물은 뒤 한 번 더 눌러 남기면 similarConfirmed
+          ...(recent ? { similarConfirmed: true } : {}),
+        },
+        record.photos ?? [],
+      ),
       `지불 기록 · ${who(payer, record.payerLabel)} → ${who(payee, record.payeeLabel)} ${won(amount)} · ${strength(record)}${changed ? " · 지불 합계가 바뀌어 부담 합의가 합의 대기로" : ""}`,
       (x) => {
         x.payments = [...(x.payments || []), record]
@@ -232,7 +246,7 @@ export function RepairPayments({
         <MoneyLeftNotice
           r={r}
           role={role}
-          readOnly={readOnly}
+          readOnly={!canAdd}
           onRecord={(from, to, amount) => openAdd(from, to, String(amount))}
         />
       </div>
@@ -247,7 +261,7 @@ export function RepairPayments({
           <p className="text-[15px] font-semibold text-ink">
             누가 얼마를 냈는지 남겨 두면 정산이 쉬워져요
           </p>
-          {!readOnly && (
+          {canAdd && (
             <Button onClick={() => openAdd()}>
               <Plus />
               지불 기록
@@ -327,10 +341,11 @@ export function RepairPayments({
                       {sideText(d.by)} ·{" "}
                       {d.kind === "보류"
                         ? "보충 요청됨 · 더 필요한 게 있어요"
-                        : "이견 · 금액이 달라요"}{" "}
-                      · {d.at}
+                        : "이견 · 금액이 달라요"}
+                      {/* 서버 지불은 응답 사유·시각을 아직 주지 않아 종류만 보여요 */}
+                      {d.at ? ` · ${d.at}` : ""}
                       {d.closed ? " · 보충하고 다시 요청함" : ""}
-                      <p>{d.reason}</p>
+                      {d.reason && <p>{d.reason}</p>}
                     </div>
                   ))}
                   {p.corrections?.map((c) => (
@@ -474,7 +489,7 @@ export function RepairPayments({
               {won(workTotal(r))}
             </strong>
           </p>
-          {!readOnly && (
+          {canAdd && (
             <Button variant="outline" onClick={() => openAdd()}>
               <Plus />
               지불 기록
@@ -533,7 +548,8 @@ export function RepairPayments({
             <small className="muted">연락처는 적지 않아요.</small>
           </div>
         )}
-        {(payee === "제3자" || payee === "업체") && (
+        {/* 서버는 업체 이름을 받지 않아요(관계 설명은 제3자만, 06 MONEY-1b) */}
+        {(payee === "제3자" || (payee === "업체" && !server)) && (
           <div className="field">
             <label htmlFor="payee-label">
               {payee === "업체" ? "업체 이름 · 선택" : "누구인가요 · 관계만"}
