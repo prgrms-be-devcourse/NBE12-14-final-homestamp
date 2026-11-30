@@ -85,7 +85,8 @@ public class S3DeleteOutbox {
   /**
    * 시각이 된 대기 줄과 오래된 지우는 중 줄을 {@code limit}개까지 잠가 꺼낸다({@code SKIP LOCKED}라 작업자 둘이 같은 줄을 꺼내지 않음). 같은
    * 트랜잭션에서 {@link #claim}을 부르고 커밋한 뒤 파일을 지운다. 지울 키를 알 수 없는 줄은 꺼내지 않고 {@code FAILED}로 둔다(모르는 키를 지우지
-   * 않고, 남겨 두면 매번 {@code limit}을 먹음).
+   * 않고, 남겨 두면 매번 {@code limit}을 먹음). 그 줄 하나 때문에 이번 판이 끝나지 않게 {@code limit}개를 채우거나 꺼낼 줄이 없을 때까지 다음
+   * 줄을 더 잠근다(실패로 둔 줄은 상태가 바뀌어 다시 잡히지 않음).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<DueDelete> lockDue(Instant now, int limit) {
@@ -94,14 +95,22 @@ public class S3DeleteOutbox {
       throw new IllegalArgumentException("limit은 1 이상이어야 해요");
     }
     List<DueDelete> due = new ArrayList<>();
-    for (Outbox row : outbox.lockDueS3Deletes(now, now.minus(staleAfter), limit)) {
-      Optional<DueDelete> keys = keys(row);
-      if (keys.isEmpty()) {
-        row.markFailed();
-        log.error("사진 파일 삭제 줄의 지울 키를 알 수 없어 실패로 둠(손으로 확인): outbox={}", row.getId());
-        continue;
+    while (due.size() < limit) {
+      List<Outbox> rows = outbox.lockDueS3Deletes(now, now.minus(staleAfter), limit - due.size());
+      if (rows.isEmpty()) {
+        break;
       }
-      due.add(keys.get());
+      for (Outbox row : rows) {
+        Optional<DueDelete> keys = keys(row);
+        if (keys.isEmpty()) {
+          row.markFailed();
+          // 다음 잠금 쿼리 전에 실패를 적어 같은 줄을 다시 잡지 않게 한다
+          outbox.flush();
+          log.error("사진 파일 삭제 줄의 지울 키를 알 수 없어 실패로 둠(손으로 확인): outbox={}", row.getId());
+          continue;
+        }
+        due.add(keys.get());
+      }
     }
     return due;
   }

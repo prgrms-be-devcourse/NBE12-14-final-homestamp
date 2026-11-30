@@ -83,6 +83,10 @@ public class S3DeleteWorker {
   /**
    * 한 줄씩 꺼내 지운다. 줄마다 시각을 새로 읽고 꺼냄·끝냄을 따로 커밋해서, 한 줄이 지우는 중으로 머무는 시간은 그 줄의 S3 호출 두 번뿐이다(배치 전체가 {@code
    * stale-after}를 넘겨 다른 작업자가 같은 줄을 다시 가져가지 않게).
+   *
+   * <p>S3 삭제가 실패하면 그 줄을 다시 시도로 돌리고 이번 판을 멈춘다. 저장소 장애(응답 없음·권한 회수)면 줄마다 제한 시간을 기다려 같은 스케줄러를 쓰는
+   * 문자·재통지·미확인 타이머를 오래 막기 때문이다(#622 C·B 리뷰). 한 사진만의 오류였다면 남은 줄은 다음 판에 이어 간다. 지울 키를 몰라 {@code
+   * FAILED}로 둔 줄은 그 줄만의 일이라 이어 간다({@link S3DeleteOutbox#lockDue}).
    */
   Result runOnce(ErasedPhotoFiles store, Supplier<Instant> now) {
     int deleted = 0;
@@ -104,6 +108,7 @@ public class S3DeleteWorker {
           deleted++;
         } else {
           retried++;
+          break;
         }
       } catch (RuntimeException e) {
         // 끝냄·다시 시도를 적지 못했다(DB). 줄은 지우는 중으로 남아 stale-after 뒤 다시 지운다. 다음 줄은 이어 간다

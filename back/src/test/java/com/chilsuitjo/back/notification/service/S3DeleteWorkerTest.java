@@ -178,6 +178,51 @@ class S3DeleteWorkerTest {
   }
 
   @Test
+  void 키를_몰라_실패로_둔_줄_뒤에도_이번_판에서_다음_줄을_지운다() {
+    String otherOriginal = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+    String otherThumb = otherOriginal.replace("original.jpg", "thumb.jpg");
+    schedule(NOW.minusSeconds(1));
+    jdbc.update(
+        "UPDATE state.outbox SET payload = jsonb_build_object('originalKey', 'pending/x', 'thumbKey', ?)"
+            + " WHERE dedupe_key = ?",
+        thumb,
+        key());
+    transaction.executeWithoutResult(s -> deletes.schedule(otherOriginal, otherThumb, NOW));
+
+    assertThat(worker.runOnce(this::remove, () -> NOW)).isEqualTo(new S3DeleteWorker.Result(1, 0));
+
+    assertThat(row()).containsEntry("status", "FAILED");
+    assertThat(removed).containsExactly(otherOriginal, otherThumb);
+  }
+
+  @Test
+  void S3_삭제가_실패하면_이번_판을_멈추고_남은_줄은_꺼내지_않는다() {
+    String otherOriginal = "photos/" + UUID.randomUUID() + "/a/original.jpg";
+    schedule(NOW.minusSeconds(1));
+    transaction.executeWithoutResult(s ->
+        deletes.schedule(otherOriginal, otherOriginal.replace("original.jpg", "thumb.jpg"), NOW));
+    List<String> tried = new ArrayList<>();
+
+    S3DeleteWorker.Result result =
+        worker.runOnce(
+            (o, t) -> {
+              tried.add(o);
+              throw new IllegalStateException("S3 down");
+            },
+            () -> NOW);
+
+    // 저장소 장애면 줄마다 제한 시간을 기다려 같은 스케줄러의 문자 작업을 막으므로 한 줄에서 멈춘다
+    assertThat(result).isEqualTo(new S3DeleteWorker.Result(0, 1));
+    assertThat(tried).containsExactly(original);
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, attempts FROM state.outbox WHERE dedupe_key = ?",
+                "s3-delete:" + otherOriginal))
+        .containsEntry("status", "PENDING")
+        .containsEntry("attempts", 0);
+  }
+
+  @Test
   void 끝나지_않은_줄을_생긴_시각으로_세고_끝난_줄은_세지_않는다() {
     schedule(NOW);
     Instant dayLater = NOW.plus(Duration.ofHours(24)).plusSeconds(1);
