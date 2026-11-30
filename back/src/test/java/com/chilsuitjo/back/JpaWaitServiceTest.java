@@ -425,6 +425,11 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     RequestHandle closeUnconfirmed =
         open(room, RequestKind.CLOSE_CONFIRM, repairCase(room), PartySide.LANDLORD);
     setStatus(closeUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle situation =
+        open(room, RequestKind.SITUATION_CHECK, progressNote(room), PartySide.LANDLORD);
+    RequestHandle situationUnconfirmed =
+        open(room, RequestKind.SITUATION_CHECK, progressNote(room), PartySide.TENANT);
+    setStatus(situationUnconfirmed.requestId(), "UNCONFIRMED");
     RequestHandle endRequest =
         open(room, RequestKind.END_REQUEST, RequestTarget.roomRecord(room), PartySide.TENANT);
     RequestHandle answered =
@@ -435,13 +440,17 @@ class JpaWaitServiceTest extends SchemaTestSupport {
 
     int closed = closeAll(room, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
 
-    assertThat(closed).isEqualTo(5);
+    assertThat(closed).isEqualTo(6);
     for (RequestHandle h :
-        java.util.List.of(defect, defectOther, progressUnconfirmed, progress, correction)) {
+        java.util.List.of(
+            defect, defectOther, progressUnconfirmed, progress, correction, situation)) {
       assertThat(row(h.requestId()))
           .containsEntry("status", "CLOSED")
           .containsEntry("closed_reason", "SHARING_STOPPED");
+      assertThat(((java.sql.Timestamp) row(h.requestId()).get("closed_at")).toInstant())
+          .isEqualTo(LATER);
     }
+    assertThat(status(situationUnconfirmed)).isEqualTo("UNCONFIRMED");
     // 미확인은 늦은 답으로 남고, 유효한 거주 종료 요청은 계속 답할 수 있다(03 B 예외)
     assertThat(status(defectUnconfirmed)).isEqualTo("UNCONFIRMED");
     assertThat(status(closeUnconfirmed)).isEqualTo("UNCONFIRMED");
