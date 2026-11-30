@@ -68,7 +68,7 @@ public interface PhotoService {
    *
    * @param roomRecordId 링크가 가리키는 호실 기록
    * @param targets 읽을 대상. 이 호실 기록 안의 대상이어야 한다
-   * @return 넘긴 대상마다 키가 있다. 사진이 없으면 빈 목록이고, 목록은 {@code sortOrder} 오름차순이다
+   * @return 넘긴 대상마다 키가 있다. 사진이 없으면 빈 목록이다. 잘못 올린 사진을 뒤로 보내고 각 그룹에서는 {@code sortOrder} 순서다
    */
   Map<PhotoTarget, List<LinkPhoto>> linkPhotos(UUID roomRecordId, Collection<PhotoTarget> targets);
 }

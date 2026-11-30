@@ -48,7 +48,8 @@ class LinkRecordResponseTest {
                 true,
                 NOW,
                 PartySide.TENANT,
-                EraseReason.THIRD_PARTY))
+                EraseReason.THIRD_PARTY,
+                null))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -56,7 +57,7 @@ class LinkRecordResponseTest {
   void 지우지_않은_사진은_흔적_칸이_없다() {
     LinkRecordResponse.Photo shown =
         LinkRecordResponse.Photo.shown(
-            UUID.randomUUID(), "thumb", "original", NOW.plusSeconds(300));
+            UUID.randomUUID(), "thumb", "original", NOW.plusSeconds(300), null);
 
     assertThat(shown.erasedAt()).isNull();
     assertThat(shown.erasedSide()).isNull();
@@ -68,14 +69,14 @@ class LinkRecordResponseTest {
     UUID id = UUID.randomUUID();
 
     assertThatThrownBy(
-            () -> new LinkRecordResponse.Photo(id, null, null, null, true, null, null, null))
+            () -> new LinkRecordResponse.Photo(id, null, null, null, true, null, null, null, null))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(
-            () -> new LinkRecordResponse.Photo(id, null, null, null, true, NOW, null, null))
+            () -> new LinkRecordResponse.Photo(id, null, null, null, true, NOW, null, null, null))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() ->
             new LinkRecordResponse.Photo(
-                id, "thumb", "original", NOW, false, null, PartySide.TENANT, null))
+                id, "thumb", "original", NOW, false, null, PartySide.TENANT, null, null))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -90,7 +91,8 @@ class LinkRecordResponseTest {
                 true,
                 NOW,
                 PartySide.TENANT,
-                EraseReason.PRIVACY))
+                EraseReason.PRIVACY,
+                null))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

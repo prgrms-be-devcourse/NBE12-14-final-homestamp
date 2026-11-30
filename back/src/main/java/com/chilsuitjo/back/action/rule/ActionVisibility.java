@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.action.rule;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.PhotoDigest;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import java.time.Instant;
@@ -154,10 +155,30 @@ public final class ActionVisibility {
         authors.putIfAbsent(inspection, entry.actorSide());
       }
     }
-    return passed.stream()
-        .filter(e -> !hiddenDraft(e, viewer, requested, authors))
-        .sorted(ORDER)
-        .toList();
+    List<ActionEntry> shown =
+        passed.stream().filter(e -> !hiddenDraft(e, viewer, requested, authors)).toList();
+    if (shown.stream().anyMatch(entry -> counterpartPhotoChange(entry, viewer))) {
+      Set<UUID> visiblePhotos =
+          shown.stream()
+              .flatMap(entry -> ActionPhotos.attached(entry).stream())
+              .map(PhotoDigest::photoId)
+              .collect(Collectors.toSet());
+      shown =
+          shown.stream()
+              .filter(entry ->
+                  !counterpartPhotoChange(entry, viewer)
+                      || visiblePhotos.contains(entry.target().id()))
+              .toList();
+    }
+    return shown.stream().sorted(ORDER).toList();
+  }
+
+  /** 상대에게 아직 보이지 않는 사진은 공개·표시를 바꾼 행동에서도 드러내지 않는다. */
+  private static boolean counterpartPhotoChange(ActionEntry entry, PartySide viewer) {
+    return entry.actorSide() != viewer
+        && entry.target() != null
+        && entry.target().kind() == TargetKind.PHOTO
+        && ActionPhotos.changesPresentation(entry.type());
   }
 
   /**

@@ -12,7 +12,10 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.MoneyLine;
@@ -37,7 +40,8 @@ import org.springframework.stereotype.Component;
  * ProposalTransitions}에만). head는 안건 주인의 {@link AgendaHeadStore}로만 읽고 쓴다(decisions 2026-11-24).
  *
  * <p><b>기다리는 안</b>은 head의 {@code currentProposalId}만으로 정한다. 그래서 기다림이 끝나는 행동(동의·이견·거둠, 금액이 바뀌어 풀림)은
- * 늘 그 칸을 비운다. 05 2-4의 "응답 요청이 WAITING·UNCONFIRMED"는 이 약속으로 함께 지켜진다.
+ * 늘 그 칸을 비운다. 응답 요청은 상대에게 물을 수 있을 때만 함께 열리므로({@link #canAsk}), 연결 전이나 공유 중단 중에 낸 안은 요청 없이 기다린다(03
+ * 1-4 "연결 전 상대" ②, 03 B). 그 안의 요청은 상대가 연결하거나 다시 공유한 뒤 연다(#471).
  *
  * <p>이 빈은 동의({@code AGREE})·이견({@code DISPUTE_PROPOSAL})·철회({@code WITHDRAW})에 쓴다. 제안({@code
  * PROPOSE}, [바꾸기] 포함)처럼 금액 줄을 들고 가야 하는 행동은 그 요청만 쓰는 저장 방법({@link #proposing})을 만든다({@code
@@ -51,6 +55,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
   private final ProposalLineRepository lines;
   private final Map<AgendaKind, AgendaHeadStore> heads;
   private final WaitService waits;
+  private final CounterpartReader parties;
   private final ActionRequestContext requestContext;
 
   public ProposalStateStore(
@@ -58,11 +63,13 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       ProposalLineRepository lines,
       List<AgendaHeadStore> heads,
       WaitService waits,
+      CounterpartReader parties,
       ActionRequestContext requestContext) {
     this.proposals = proposals;
     this.lines = lines;
     this.heads = byKind(heads);
     this.waits = waits;
+    this.parties = parties;
     this.requestContext = requestContext;
   }
 
@@ -176,12 +183,16 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     }
 
     /**
-     * 제안 행과 줄을 쓰고, head가 새 안을 가리키게 하고, 상대에게 응답 요청을 연다(03 E "응답 필요"). 시각은 행동 기록과 같은 {@code at()}이다.
+     * 제안 행과 줄을 쓰고, head가 새 안을 가리키게 하고, 상대에게 물을 수 있으면({@link ProposalStateStore#canAsk}) 응답 요청을
+     * 연다(03 E "응답 필요"). 시각은 행동 기록과 같은 {@code at()}이다.
      *
      * <p>새 제안이면 회차는 그 안건의 마지막 회차 + 1이고(호실을 잠근 뒤라 겹치지 않음) 응답 요청을 새로 연다. {@code apply}가 [바꾸기]로
      * 정했으면({@link ProposalState.Draft#replacesId()}) {@code replaces_id}를 채우고 회차는 바꾼 안 그대로이며(주고받은
      * 횟수를 셈, decisions 2026-11-29) 응답 요청은 {@code restart}로 같은 요청에 묶는다(미확인이었으면 기다림으로, 기한은 바꾼 시각부터,
      * 06 MONEY-3f).
+     *
+     * <p>물을 수 없으면 {@code open}·{@code restart} 둘 다 부르지 않는다. 제안 행·줄·head는 그대로 써서 혼자 낸 안으로 기다린다(연결
+     * 전에도 혼자 제안할 수 있고 요청·문자만 없다, 03 1-4 "연결 전 상대" ②).
      *
      * <p>{@code apply}는 새 안의 ID를 모르므로 head의 기다리는 안은 여기서 채운다. 상태·합의는 {@code apply}가 정한 그대로다.
      */
@@ -208,6 +219,9 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                   proposalId,
                   decided.agreedProposalId(),
                   decided.requiredTotal()));
+      if (!canAsk(roomRecordId, side)) {
+        return SavedState.created(ActionTarget.of(TargetKind.PROPOSAL, proposalId));
+      }
       OpenRequestCommand request =
           new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, requestTarget(agenda), side);
       if (replacesId != null) {
@@ -271,6 +285,24 @@ public class ProposalStateStore implements StateStore<ProposalState> {
               head.agreedProposalId(),
               head.requiredTotal()));
     }
+  }
+
+  /**
+   * 제안한 측이 상대에게 {@code PROPOSAL} 요청을 열 수 있나. 상대가 <b>연결된 회원</b>이고 양쪽 공유 중단 제한이 없고 호실 단계가 열 수 있을
+   * 때만이다. 초대만 했거나(연결 전) 자리가 비었으면 돈은 요청 없이 혼자 남기고(03 1-4 "연결 전 상대" ②, 불변식 20, #478), 상대가 공유를 그만둔
+   * 동안에는 그 사람에게 새 확인 요청을 만들지 않는다(03 B, #314).
+   *
+   * <p>조건은 지불의 금액 확인 요청({@code PaymentStateStore.openAmountConfirm})과 같게 둔다. 내 공유 중단과 호실 단계({@code
+   * canOpen} 둘)는 pipeline({@code RoomGate})이 {@code SHARING_STOPPED}·{@code SETTLED}로 먼저 거절해 여기 오지
+   * 않지만, 두 곳이 같은 판단을 쓰도록 함께 본다. D의 공통 함수("지금 물을 수 있나", #314)가 생기면 두 곳 모두 그것으로 바꾼다.
+   */
+  private boolean canAsk(UUID roomRecordId, PartySide side) {
+    RoomParties room = parties.read(roomRecordId, side);
+    return room.counterpart().presence() == PartyPresence.CONNECTED
+        && !room.mySharingStoppedApplies()
+        && !room.counterpartSharingStoppedApplies()
+        && room.canOpen(RequestKind.PROPOSAL)
+        && waits.canOpen(roomRecordId, RequestKind.PROPOSAL);
   }
 
   /**
