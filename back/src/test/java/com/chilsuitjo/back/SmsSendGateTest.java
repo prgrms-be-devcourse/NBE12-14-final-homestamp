@@ -604,30 +604,30 @@ class SmsSendGateTest {
   void 받는_번호_한도와_함께_차도_계정_알림과_전체_지표를_각각_낸다() {
     double before = totalReached();
     jdbc.update(
-        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 5), (?, ?, 20)",
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 5), ('sms-total', ?, 30)",
         "sms:" + phoneHmacs.phoneHmac(phone),
         day,
-        "sms-member:" + sender,
         day);
     UUID first = enqueueDueAt(kst(10, 0));
 
     worker(kst(10, 0)).runOnce();
 
-    // 받는 번호 한도에 먼저 닿아도 계정 한도를 마저 본다. 알림은 계정 한도 하나만(받는 번호 한도는 알리지 않음)
+    // 받는 번호 한도에 먼저 닿아도 전체 한도를 마저 본다. 계정 한도는 남아 알림이 없다(받는 번호 한도는 알리지 않음)
     assertThat(gateway.sentBatchIds()).doesNotContain(first);
     assertThat(time(outbox(first), "next_attempt_at")).isEqualTo(kstNext(8, 0));
-    assertThat(limitNotices()).isEqualTo(1);
-    assertThat(totalReached()).isEqualTo(before);
+    assertThat(totalReached()).isEqualTo(before + 1);
+    assertThat(limitNotices()).isZero();
 
     jdbc.update(
-        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 30)",
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
         day);
     enqueueDueAt(kst(10, 30));
     worker(kst(10, 30)).runOnce();
 
-    // 세 한도가 모두 차면 전체 지표도 오른다. 계정 알림은 그날 한 번 그대로
-    assertThat(totalReached()).isEqualTo(before + 1);
+    // 세 한도가 모두 차면 계정 알림과 전체 지표를 둘 다 낸다
     assertThat(limitNotices()).isEqualTo(1);
+    assertThat(totalReached()).isEqualTo(before + 2);
     // 닿은 것을 보느라 센 것은 모두 되돌렸다
     assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(5);
     assertThat(count("sms-member:" + sender, day)).isEqualTo(20);
@@ -710,6 +710,8 @@ class SmsSendGateTest {
     assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
     assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
     assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+    // 알림을 실제로 부른 뒤 실패했다
+    org.mockito.Mockito.verify(failing).notify(org.mockito.ArgumentMatchers.any(InfoCommand.class));
     // 알림과 하루 한 번 세기는 같이 되돌려져 다음 미루기 때 다시 남긴다
     assertThat(count("sms-member-notice:" + sender, day)).isZero();
   }
