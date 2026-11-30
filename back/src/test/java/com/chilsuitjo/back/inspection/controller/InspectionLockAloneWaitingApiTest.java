@@ -216,7 +216,8 @@ class InspectionLockAloneWaitingApiTest {
     lockAlone(inspection, "solo").andExpect(status().isOk());
 
     reinvite(newPhone());
-    // 다시 초대가 잇는 것은 확인 요청 중인 점검뿐이다(JpaInspectionsAwaitingConfirm, 잠김 점검은 주지 않음). 새 번호로 간 초대
+    // 다시 초대가 잇는 것은 확인 요청 중인 점검과 상대 없음으로 혼자 잠근 점검뿐이다(JpaInspectionsAwaitingConfirm, #459). 수신
+    // 거부로 잠근 점검은 주지 않는다. 새 번호로 간 초대
     // 문자는 호실 초대라 이 요청에 걸리지 않고, 이 요청의 통지는 모두 옛 번호 링크(REINVITED)다
     UUID invite = newestLiveSms(room);
     assertThat(
@@ -236,8 +237,8 @@ class InspectionLockAloneWaitingApiTest {
 
   @Test
   void 혼자_잠근_점검의_기다리는_요청이_미확인이_되어도_LOCK을_다시_남기지_않고_잠금_그대로다() throws Exception {
-    // 위 테스트대로 지금은 이 요청의 기다림이 시작될 길이 없다. 잠긴 점검을 다시 초대에 잇게 되면(#459) 생길 수 있어,
-    // 기다림이 시작되고 미확인 기한이 지난 상태를 직접 두고 미확인 작업자가 실패 없이 지나가는지 본다(#629 리뷰)
+    // 위 테스트대로 수신 거부로 잠근 점검은 이 요청의 기다림이 시작될 길이 없다(#459도 상대 없음으로 잠근 점검만 다시 잇는다).
+    // 그 길이 생겨도 깨지지 않게, 기다림이 시작되고 미확인 기한이 지난 상태를 직접 두고 미확인 작업자가 실패 없이 지나가는지 본다(#629 리뷰)
     String phone = newPhone();
     UUID landlordSeat = invited(phone);
     UUID inspection = requestedWith(1);
@@ -261,6 +262,44 @@ class InspectionLockAloneWaitingApiTest {
     assertThat(inspectionValue(inspection, "lock_reason")).isEqualTo("SOLO");
     assertThat(lockPayload(inspection)).contains("\"OPTED_OUT\"");
     // 같은 기회는 다시 하지 않는다(다음 주기에 같은 실패가 되풀이되지 않음)
+    unconfirmedWorker.runOnce(50);
+    assertThat(actionCount(inspection, "MARK_UNCONFIRMED")).isEqualTo(1);
+  }
+
+  @Test
+  void 상대_없이_혼자_잠근_점검을_초대해_열린_요청이_전달되고_미확인이_되어도_LOCK을_다시_남기지_않는다() throws Exception {
+    // #459가 여는 길: 상대 없음으로 혼자 잠근 점검은 초대하면 확인 요청이 새로 열리고(잠금 그대로), 그 문자가 닿으면 기다림이 시작된다
+    seat("LANDLORD", null, "EMPTY");
+    UUID inspection = requestedWith(1);
+    lockAlone(inspection, "solo").andExpect(status().isOk());
+    assertThat(lockPayload(inspection)).contains("\"NO_COUNTERPART\"");
+
+    invite(newPhone());
+    UUID request = myRequest(inspection);
+    assertThat(requestValue(request, "status")).isEqualTo("WAITING");
+    UUID notice =
+        jdbc.queryForObject(
+            """
+            SELECT n.id FROM state.notice n JOIN state.link l ON l.id = n.link_id
+            WHERE n.response_request_id = ? AND n.channel = 'SMS' AND l.invalidated_at IS NULL
+            """,
+            UUID.class,
+            request);
+    assertThat(reach(notice, Instant.now())).isTrue();
+    assertThat(requestValue(request, "first_notified_at")).isNotNull();
+    // 재통지·미확인 기한이 지난 것으로 둔다(시간 경과 흉내, InspectionUnconfirmedWorkerTest와 같음)
+    jdbc.update(
+        "UPDATE state.response_request SET unconfirmed_due_at = now() - interval '1 minute'"
+            + " WHERE id = ?",
+        request);
+
+    unconfirmedWorker.runOnce(50);
+
+    assertThat(requestValue(request, "status")).isEqualTo("UNCONFIRMED");
+    assertThat(actionCount(inspection, "MARK_UNCONFIRMED")).isEqualTo(1);
+    assertThat(actionCount(inspection, "LOCK")).isEqualTo(1);
+    assertThat(inspectionValue(inspection, "status")).isEqualTo("LOCKED");
+    assertThat(inspectionValue(inspection, "lock_reason")).isEqualTo("SOLO");
     unconfirmedWorker.runOnce(50);
     assertThat(actionCount(inspection, "MARK_UNCONFIRMED")).isEqualTo(1);
   }
@@ -362,6 +401,12 @@ class InspectionLockAloneWaitingApiTest {
   /** 집주인 자리를 실제 초대 API로 초대됨으로 만든다. */
   private UUID invited(String phone) throws Exception {
     UUID seat = seat("LANDLORD", null, "EMPTY");
+    invite(phone);
+    return seat;
+  }
+
+  /** 이미 있는 빈 집주인 자리를 실제 초대 API로 초대한다(호실 초대). */
+  private void invite(String phone) throws Exception {
     mvc.perform(
             post("/api/rooms/{id}/invite", room)
                 .with(loginAs(tenant))
@@ -369,7 +414,6 @@ class InspectionLockAloneWaitingApiTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"" + phone + "\",\"consentVersion\":\"v1\",\"record\":null}"))
         .andExpect(status().isOk());
-    return seat;
   }
 
   /** 그 자리로 보낸 링크에서 문자를 그만 받는다({@code links/stop}). 발급된 토큰 원문은 저장되지 않아 같은 자리·번호의 링크를 하나 더 넣어 누른다. */
