@@ -20,6 +20,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -85,6 +86,8 @@ class PhotoS3LatencyS3Test {
       String thumb = "pending/" + run + "/" + i + "-thumb.jpg";
       photos.add(
           new Uploaded(original, thumb, put(original, ORIGINAL_BYTES), put(thumb, THUMB_BYTES)));
+      keys.add(copyTarget(i, "original"));
+      keys.add(copyTarget(i, "thumb"));
     }
     report.add("# 사진 붙이기 S3 지연(개인 버킷, #275)");
     report.add("잰 때 %s, 리전 %s".formatted(java.time.OffsetDateTime.now(), region));
@@ -172,26 +175,35 @@ class PhotoS3LatencyS3Test {
 
   /**
    * {@code count}장 한 번 붙이기의 S3 몫: 사진마다 검사 4번(원본·썸네일 Head+앞 64KB)과 복사 2번. 지금 코드처럼 차례로 한 값과 사진마다 가상
-   * 스레드로 동시에 한 값을 같은 판 안에서 번갈아 재서, 그 사이 망 상태 변화가 한쪽에만 몰리지 않게 한다.
+   * 스레드로 동시에 한 값을 같은 판 안에서 번갈아 잰다. 두 경우 모두 구현과 같이 모든 검사를 끝낸 다음에 복사를 시작한다.
    */
   private void batch(int count, String note) throws Exception {
     long[] sequential = new long[BATCH_ROUNDS];
     long[] parallel = new long[BATCH_ROUNDS];
     for (int round = -1; round < BATCH_ROUNDS; round++) {
       long started = System.nanoTime();
-      for (int i = 0; i < count; i++) {
-        checkAndCopy(i);
+      var checked = IntStream.range(0, count).mapToObj(this::inspect).toList();
+      for (Checked photo : checked) {
+        copy(photo);
       }
       long sequentialMs = elapsedMs(started);
 
       started = System.nanoTime();
       try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-        List<Future<Void>> done = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-          int index = i;
-          done.add(pool.submit(() -> checkAndCopy(index)));
+        var inspections =
+            pool.invokeAll(
+                IntStream.range(0, count)
+                    .<Callable<Checked>>mapToObj(i -> () -> inspect(i))
+                    .toList());
+        List<Callable<Void>> copies = new ArrayList<>();
+        for (Future<Checked> inspection : inspections) {
+          Checked photo = inspection.get();
+          copies.add(() -> {
+            copy(photo);
+            return null;
+          });
         }
-        for (Future<Void> future : done) {
+        for (Future<Void> future : pool.invokeAll(copies)) {
           future.get();
         }
       }
@@ -203,7 +215,7 @@ class PhotoS3LatencyS3Test {
     }
     report.add("");
     report.add("## %d장 검사+복사(ms, %d판)%s".formatted(count, BATCH_ROUNDS, note));
-    report.add(line("차례로(지금 코드)", sequential));
+    report.add(line("검사·복사 각 단계에서 순차 호출", sequential));
     report.add(line("가상 스레드 동시", parallel));
     report.add(
         "1초 넘은 판: 차례로 %d/%d, 동시 %d/%d"
@@ -215,23 +227,27 @@ class PhotoS3LatencyS3Test {
     return Arrays.stream(ms).filter(value -> value > limit).count();
   }
 
-  private Void checkAndCopy(int index) {
+  private record Checked(int index, Uploaded photo, String originalETag, String thumbETag) {}
+
+  private Checked inspect(int index) {
     Uploaded photo = photos.get(index);
     var original = store.head(photo.original()).orElseThrow();
     store.readStart(photo.original(), original.eTag(), PhotoContentRules.CHECK_BYTES);
     var thumb = store.head(photo.thumb()).orElseThrow();
     store.readStart(photo.thumb(), thumb.eTag(), PhotoContentRules.CHECK_BYTES);
-    store.copy(photo.original(), copyTarget(index, "original"), original.eTag());
-    store.copy(photo.thumb(), copyTarget(index, "thumb"), thumb.eTag());
-    return null;
+    return new Checked(index, photo, original.eTag(), thumb.eTag());
+  }
+
+  private void copy(Checked checked) {
+    store.copy(
+        checked.photo().original(),
+        copyTarget(checked.index(), "original"),
+        checked.originalETag());
+    store.copy(checked.photo().thumb(), copyTarget(checked.index(), "thumb"), checked.thumbETag());
   }
 
   private String copyTarget(int index, String kind) {
-    String key = "photos/" + run + "/" + index + "-" + kind + ".jpg";
-    if (!keys.contains(key)) {
-      keys.add(key);
-    }
-    return key;
+    return "photos/" + run + "/" + index + "-" + kind + ".jpg";
   }
 
   private String put(String key, int size) throws Exception {
