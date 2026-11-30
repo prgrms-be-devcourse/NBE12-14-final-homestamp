@@ -156,7 +156,7 @@ sudo cp -R <저장소>/infra/nginx/. /opt/homestamp/nginx/               # 2. �
 sudo docker exec homestamp-nginx grep -c limit_req_zone /etc/nginx/nginx.conf   # 4가 나와야 한다(아래 "nginx.conf 먼저")
 sudo ./render.sh homestamp.env                                         # 3. ... limit_req_dry_run=on 이 나와야 한다
 sudo docker exec homestamp-nginx nginx -t && sudo docker exec homestamp-nginx nginx -s reload
-curl -s -o /dev/null -w '%{http_code}\n' https://homestamp.cloud/api/   # 배포 전환 뒤 확인과 같은 경로, 200
+curl -s -o /dev/null -w '%{http_code}\n' https://homestamp.cloud/api/   # 배포 전환 뒤 확인과 같은 경로, 앱이 답하는 401(nginx의 404·503·429가 아님)
 ```
 
 - **nginx.conf 먼저**: 컨테이너는 `nginx.conf`를 파일 하나로 묶고(`compose.yaml`) 나머지는 `run/`에서 읽는다. 새 `nginx.conf` + 이전 `run/`은 `nginx -t`가 통과하고(영역만 정의, 제한 없음), **이전 `nginx.conf` + 새 `run/`은 실패한다**(없는 영역을 부름). 그래서 파일을 먼저 바꾸고 render한다. `nginx.conf`는 `cp`로 덮어쓴다(`mv`로 바꾸면 파일 하나 묶기가 이전 파일을 계속 본다). 위 `grep -c`가 4가 아니면 render하지 않는다
