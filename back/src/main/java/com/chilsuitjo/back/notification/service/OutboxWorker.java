@@ -296,7 +296,7 @@ public class OutboxWorker {
       if (notice != null
           && row != null
           && row.getStatus() == OutboxStatus.SENDING
-          && notice.markCancelled()) {
+          && notice.markCancelled(clock.instant())) {
         row.markCancelledBeforeSend();
       }
     });

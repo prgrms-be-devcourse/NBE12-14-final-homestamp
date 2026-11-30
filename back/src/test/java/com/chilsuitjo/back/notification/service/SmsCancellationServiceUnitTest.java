@@ -23,7 +23,8 @@ class SmsCancellationServiceUnitTest {
   private final RoomGateReader roomGateReader = mock(RoomGateReader.class);
   private final ActionRequestContext requestContext = new ActionRequestContext();
   private final SmsCancellationService service =
-      new SmsCancellationService(notices, outbox, roomGateReader, requestContext);
+      new SmsCancellationService(
+          notices, outbox, roomGateReader, requestContext, java.time.Clock.systemUTC());
 
   @Test
   void save_밖이면_아무것도_읽지_않고_거절한다() {

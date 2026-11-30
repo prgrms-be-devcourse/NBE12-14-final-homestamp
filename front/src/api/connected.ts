@@ -110,8 +110,10 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
   { method: "GET", path: /^\/api\/me\/home$/ },
-  // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303). 문자 그만 받기(`links/stop`)는 서버에 아직 없어요
+  // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303)
   { method: "POST", path: /^\/api\/public\/links\/view$/ },
+  // 문자 그만 받기(06 4-4 `POST /api/public/links/stop`, NOTI-8a, #531)
+  { method: "POST", path: /^\/api\/public\/links\/stop$/ },
 ]
 
 export const NOT_CONNECTED_MESSAGE = "아직 서버에 연결되지 않은 기능이에요."
