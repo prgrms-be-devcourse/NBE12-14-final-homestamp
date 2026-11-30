@@ -107,6 +107,9 @@ class SmsSendHoldTest {
     assertThat(SmsSendHoldRelease.parse(" ")).isNull();
     assertThat(SmsSendHoldRelease.parse("2026-12-01T09:00:00Z"))
         .isEqualTo(Instant.parse("2026-12-01T09:00:00Z"));
+    Clock now = Clock.fixed(Instant.parse("2026-12-01T09:00:00Z"), ZoneOffset.UTC);
+    assertThatThrownBy(() -> new SmsSendHoldRelease(hold, now, "2026-12-01T09:00:01Z"))
+        .hasMessageContaining("지금보다 뒤일 수 없어요");
   }
 
   private void start(Instant at) {

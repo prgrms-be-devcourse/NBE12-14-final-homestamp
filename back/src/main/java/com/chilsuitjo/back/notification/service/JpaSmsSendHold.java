@@ -41,6 +41,7 @@ public class JpaSmsSendHold implements SmsSendHold {
     Gauge.builder("homestamp.sms.send.hold", this, h -> h.isHeld() ? 1 : 0).register(meters);
   }
 
+  /** 트랜잭션 밖에서 부른다(지금 부르는 곳은 모두 밖). 안에서 DB 오류를 삼키면 그 트랜잭션은 중단 상태로 남는다. */
   @Override
   public boolean isHeld() {
     try {

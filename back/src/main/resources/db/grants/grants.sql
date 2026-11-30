@@ -393,7 +393,8 @@ BEGIN
         app_role);
     EXECUTE format('GRANT DELETE ON TABLE state.sms_opt_out TO %I', app_role);
     -- Global SMS send hold (V33): the app starts and releases a hold but never deletes one (history of stops stays).
-    EXECUTE format('GRANT UPDATE ON TABLE state.sms_send_hold TO %I', app_role);
+    -- Only released_at changes; reason/started_at stay as written.
+    EXECUTE format('GRANT UPDATE (released_at) ON TABLE state.sms_send_hold TO %I', app_role);
     EXECUTE format('GRANT UPDATE ON TABLE state.room_record TO %I', app_role);
     -- Chain head (05 2-3, V9): the app advances last_seq/last_hash but never deletes it, so a deleted last action
     -- cannot make the next action reuse its room_seq. It goes away only with the whole room (CASCADE from purge).

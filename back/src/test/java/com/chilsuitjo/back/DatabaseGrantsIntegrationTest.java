@@ -493,6 +493,7 @@ class DatabaseGrantsIntegrationTest {
       statement.execute(
           "UPDATE state.sms_send_hold SET released_at = now() WHERE released_at IS NULL");
       assertPermissionDenied(statement, "DELETE FROM state.sms_send_hold");
+      assertPermissionDenied(statement, "UPDATE state.sms_send_hold SET started_at = started_at");
       assertPermissionDenied(statement, "UPDATE record.action SET created_at = created_at");
       assertPermissionDenied(statement, "UPDATE record.supplement SET description = 'changed'");
       assertPermissionDenied(statement, "DELETE FROM record.supplement");
@@ -561,7 +562,10 @@ class DatabaseGrantsIntegrationTest {
           table.equals("state.room_record")
               || table.equals("state.action_chain_head")
               || table.equals("state.sms_send_hold");
-      assertRolePrivileges(APP, table, true, !lookup, !lookup && !optOut, !lookup && !noDelete);
+      // 전체 문자 보류는 released_at 칸만 고친다(칸 단위 UPDATE라 표 단위 UPDATE는 없음)
+      boolean hold = table.equals("state.sms_send_hold");
+      assertRolePrivileges(
+          APP, table, true, !lookup, !lookup && !optOut && !hold, !lookup && !noDelete);
       assertRolePrivileges(PURGE, table, true, table.equals("state.outbox"), false, false);
       assertRolePrivileges(
           HUMAN, table, !HUMAN_COLUMN_ONLY.containsKey(table), false, false, false);

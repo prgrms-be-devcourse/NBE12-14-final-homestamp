@@ -153,15 +153,13 @@ public class OutboxWorker {
   }
 
   /**
-   * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 전체 신규 문자 보류 중이면({@link SmsSendHold}) 줄을 꺼내지 않고
-   * 0을 돌려준다: 줄은 대기 그대로 남고 시도 수도 늘지 않는다. 이미 업체에 넘긴 줄의 전달 결과 조회는 이 작업자가 아니라 계속 돈다.
+   * 한 번 돌고 처리한 줄 수를 돌려준다. 한 줄에서 예외가 나도 나머지 줄은 처리한다. 전체 신규 문자 보류 중이면({@link SmsSendHold}) 줄마다 꺼내기 전에
+   * 보고 멈춘다: 줄은 대기 그대로 남고 시도 수도 늘지 않는다. 이미 업체에 넘긴 줄의 전달 결과 조회는 이 작업자가 아니라 계속 돈다.
    */
   public int runOnce() {
-    if (sendHold.isHeld()) {
-      return 0;
-    }
     int processed = 0;
-    while (processed < batchSize) {
+    // 줄마다 꺼내기 전에 본다: 이번 판 안에서 보류가 시작되면 남은 줄을 업체에 넘기지 않는다
+    while (processed < batchSize && !sendHold.isHeld()) {
       UUID outboxId = claim();
       if (outboxId == null) {
         break;

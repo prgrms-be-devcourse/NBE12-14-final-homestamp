@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.notification.service;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,9 +24,14 @@ class SmsSendHoldRelease {
   private final JpaSmsSendHold hold;
   private final Instant before;
 
-  SmsSendHoldRelease(JpaSmsSendHold hold, @Value("${" + PROPERTY + ":}") String before) {
+  SmsSendHoldRelease(
+      JpaSmsSendHold hold, Clock clock, @Value("${" + PROPERTY + ":}") String before) {
     this.hold = hold;
     this.before = parse(before);
+    // 미래 시각이면 재시작마다 그 사이 새로 시작한 보류까지 풀린다
+    if (this.before != null && this.before.isAfter(clock.instant())) {
+      throw new IllegalStateException(PROPERTY + "는 지금보다 뒤일 수 없어요(원인을 고친 시각을 넣음)");
+    }
   }
 
   @EventListener(ApplicationReadyEvent.class)

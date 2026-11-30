@@ -33,6 +33,7 @@ import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
+import com.chilsuitjo.back.notification.service.SmsSendHold;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -220,6 +221,40 @@ class OutboxWorkerTest {
 
       assertThat(notice(noticeId).get("status")).isEqualTo("SENT");
       assertThat(gateway.sentBatchIds()).containsExactly(noticeId);
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+  }
+
+  @Test
+  void 이번_판_안에서_보류가_시작되면_남은_줄은_꺼내지_않는다() {
+    UUID first = enqueue();
+    UUID second = enqueue();
+    int[] calls = {0};
+    SmsSendHold startsAfterFirst = () -> calls[0]++ >= 1;
+    OutboxWorker held =
+        new OutboxWorker(
+            outboxRepository,
+            noticeRepository,
+            inviteLinks,
+            linkAddresses,
+            recipients,
+            smsOptOuts,
+            gateway,
+            clock,
+            transactionManager,
+            50,
+            List.of(Duration.ofMinutes(1)),
+            Duration.ofDays(3),
+            deliveryPollSchedule,
+            sendGate,
+            "fake",
+            startsAfterFirst);
+    try {
+      assertThat(held.runOnce()).isEqualTo(1);
+      assertThat(gateway.sentBatchIds()).hasSize(1);
+      assertThat(List.of(outboxStatus(first), outboxStatus(second)))
+          .containsExactlyInAnyOrder("DONE", "PENDING");
     } finally {
       jdbc.update("DELETE FROM sms_send_hold");
     }
