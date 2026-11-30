@@ -115,6 +115,8 @@ export interface InspectionPageProps {
   ) => void
   itemMasks: (i: Inspection, wrong?: boolean) => ReturnType<typeof maskOf>[]
   photoContent: (p: PartPhoto) => ReactNode
+  // 입주 점검 항목에서 같은 부위·제목으로 하자 등록 창을 열어요(입주 때 있던 하자를 고칠 때)
+  onRepairFrom?: (i: Inspection) => void
 }
 
 // S-14 점검(입주·퇴거, 나란히 보기). 퇴거 화면에는 거주 종료와 정산(S-15)이 함께 있어요.
@@ -147,6 +149,7 @@ export function InspectionPage({
   inspectionAct,
   itemMasks,
   photoContent,
+  onRepairFrom,
 }: InspectionPageProps) {
   const [missingOpen, setMissingOpen] = useState(false)
   const [settlePhone, setSettlePhone] = useState("")
@@ -222,6 +225,21 @@ export function InspectionPage({
           {i.afterEnd ? " · 거주 종료 뒤 추가" : ""}
         </small>
         <RecordDescription text={i.description} />
+        {/* 입주 때 있던 하자도 고치려면 같은 부위로 새 수리 건을 남겨요. 점검 항목은 그날 기록으로 그대로예요 */}
+        {onRepairFrom &&
+          i.kind === "in" &&
+          i.publication !== "draft" &&
+          room.status === "거주 중" &&
+          !readOnly && (
+            <Button
+              variant="link"
+              size="sm"
+              className="min-h-0 p-0"
+              onClick={() => onRepairFrom(i)}
+            >
+              이 하자 수리 남기기
+            </Button>
+          )}
         <WrongPhotos
           photos={splitWrong(i.photos, i.wrongPhotos).wrong}
           masks={itemMasks(i, true)}

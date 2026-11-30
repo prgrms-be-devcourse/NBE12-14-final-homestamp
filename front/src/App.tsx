@@ -25,7 +25,10 @@ import {
   type PartPhoto,
   type RecordTarget,
   type Notice as InAppNotice,
+  other,
 } from "@/data/demo"
+import { API_MODE } from "@/config"
+import { isConnected } from "@/api/connected"
 import { useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
 import {
@@ -118,7 +121,13 @@ import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
-import { sideText } from "@/lib/words"
+import { sideName, sideText } from "@/lib/words"
+
+// 상대 초대를 보낼 수 있나. HTTP 모드에서는 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
+const CAN_INVITE =
+  API_MODE !== "http" || isConnected("POST", "/api/rooms/_/invite")
+// "집주인이"·"세입자가"처럼 받침에 맞는 조사
+const subjectOf = (who: string) => `${who}${who.endsWith("자") ? "가" : "이"}`
 import { Notice } from "@/components/common/notice"
 import { Welcome } from "@/features/room/welcome"
 import { RoomPartsCard } from "@/features/room/room-parts-card"
@@ -484,6 +493,8 @@ function HomeStampApp({
   >()
   // 재발 등록: 양측 확인으로 끝난 수리 건을 참조하는 새 수리 건(상태와 규칙 D 재발)
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
+  // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
+  const [shareAskId, setShareAskId] = useState("")
   const [moneyPrefill, setMoneyPrefill] = useState<{
     from: Role
     to: Role
@@ -931,6 +942,17 @@ function HomeStampApp({
       zone: prev.zone,
     })
   }
+  // 입주 점검 항목의 [이 하자 수리 남기기]: 입주 때 있던 하자도 같은 부위로 새 수리 건을 남겨요.
+  // 점검 항목은 그날 기록으로 그대로 두고, 둘은 부위로 이어져 퇴거 점검에서 나란히 보여요(06 INSP-3b)
+  function repairFromInspection(item: Inspection) {
+    open("repair")
+    setRepairPrefill({
+      roomPartId: item.roomPartId,
+      zone: item.zone,
+      title: item.title,
+      fromInspectionTitle: item.title,
+    })
+  }
   function patchRepair(
     request: RecordRequest,
     text: string,
@@ -1022,9 +1044,23 @@ function HomeStampApp({
           room={room}
           accountId={accountId}
           prefill={repairPrefill}
+          moveInItems={visibleInspections.filter(
+            (i) => i.roomId === room.id && i.kind === "in",
+          )}
+          onManageParts={() => {
+            closeModal()
+            go("home")
+            window.setTimeout(
+              () =>
+                document
+                  .getElementById("room-parts")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              50,
+            )
+          }}
           onCancel={closeModal}
-          onCreated={(id, share) => {
-            toast("기록했어요.")
+          onCreated={(id, causeError) => {
+            toast(causeError ?? "기록했어요.")
             setModal(null)
             setRepairPrefill(undefined)
             setRepairId(id)
@@ -1034,13 +1070,43 @@ function HomeStampApp({
               api.records
                 .loadRoom({ accountId }, room.id)
                 .catch((e) => toast(errorMessage(e)))
-            if (share === "now") {
-              setInviteTarget({ kind: "repair", id })
-              open("invite")
-            }
+            // 상대가 연결 전이면 등록한 뒤 알릴지 물어요(06 S-10). 초대가 아직 서버에 연결되지 않았으면 막다른 길이라 묻지 않아요
+            if (room.connection === "연결 전" && CAN_INVITE) setShareAskId(id)
           }}
         />
       )}
+      <Dialog
+        open={!!shareAskId}
+        onOpenChange={(o) => {
+          if (!o) setShareAskId("")
+        }}
+      >
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{`${sideName(other(role))}에게도 알릴까요?`}</DialogTitle>
+            <DialogDescription>
+              {`알리면 ${subjectOf(sideName(other(role)))} 이 기록을 보고 답할 수 있어요.`}
+              {room.phone ? ` ${room.phone}로 문자가 가요.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setInviteTarget({ kind: "repair", id: shareAskId })
+                setShareAskId("")
+                open("invite")
+              }}
+            >
+              알리기
+            </Button>
+            <Button variant="outline" onClick={() => setShareAskId("")}>
+              나중에
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {modal === "account" && account && (
         <AccountPanel
           account={account}
@@ -1454,12 +1520,14 @@ function HomeStampApp({
                   )}
                   {page === "home" && hasRoomAccess && (
                     // 부위 관리(ROOM-3, #456). 바꾸는 버튼은 서버가 준 availableActions의 parts로만 그려요
-                    <RoomPartsCard
-                      key={room.id}
-                      roomId={room.id}
-                      canEdit={roomHas("parts")}
-                      lockedReason={partsLockedReason(room)}
-                    />
+                    <div id="room-parts" className="scroll-mt-4">
+                      <RoomPartsCard
+                        key={room.id}
+                        roomId={room.id}
+                        canEdit={roomHas("parts")}
+                        lockedReason={partsLockedReason(room)}
+                      />
+                    </div>
                   )}
                   {page === "rooms" && (
                     <RoomsPage
@@ -1522,6 +1590,7 @@ function HomeStampApp({
                       inspectionAct={inspectionAct}
                       itemMasks={itemMasks}
                       photoContent={photoContent}
+                      onRepairFrom={repairFromInspection}
                     />
                   )}
                   {page === "connection" && (

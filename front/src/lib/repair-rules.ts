@@ -1262,3 +1262,11 @@ export function respondProgressNote(
     at: new Date().toISOString(),
   }
 }
+
+// 원인 설명의 근거 종류(REP-8, 06 4-6 basis). 원인 설명 칸과 하자 등록 창이 같이 써요
+export const CAUSE_BASES = [
+  "내 추측",
+  "직접 봤어요",
+  "업체·전문가 소견",
+  "다른 사람에게 들었어요",
+]
