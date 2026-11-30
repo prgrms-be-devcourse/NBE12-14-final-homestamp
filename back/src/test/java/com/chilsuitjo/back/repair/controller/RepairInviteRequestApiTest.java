@@ -32,7 +32,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class RepairInviteRequestApiTest {
 
-  private static final String REGION = "9799999902";
+  /**
+   * 다른 초대 테스트({@code RoomInviteApiTest} 등)와 같은 법정동. 앞 두 자리가 같으면 시·도 이름도 같아야 한다({@code
+   * RegionApiTest}).
+   */
+  private static final String REGION = "9799999901";
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -45,7 +49,7 @@ class RepairInviteRequestApiTest {
   @BeforeEach
   void setUp() {
     jdbc.update(
-        "INSERT INTO state.region (code, sido, sigungu, dong) VALUES (?, '수리시', '수리구', '수리동')"
+        "INSERT INTO state.region (code, sido, sigungu, dong) VALUES (?, '초대시', '초대구', '초대동')"
             + " ON CONFLICT DO NOTHING",
         REGION);
     me = member();
