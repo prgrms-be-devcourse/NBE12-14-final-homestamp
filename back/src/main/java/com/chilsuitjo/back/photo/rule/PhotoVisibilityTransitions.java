@@ -19,7 +19,7 @@ public class PhotoVisibilityTransitions implements Transitions<PhotoVisibilityTr
   public record State(
       PartySide uploadedBy,
       Instant releasedAt,
-      Instant sharingStoppedAt,
+      Instant counterpartCutoff,
       boolean erased,
       PhotoPresentation presentation) {}
 
@@ -34,7 +34,7 @@ public class PhotoVisibilityTransitions implements Transitions<PhotoVisibilityTr
     PartySide side = action.actorSide();
     if (now.uploadedBy() == null
         || !PhotoSight.visibleTo(
-            now.uploadedBy(), now.releasedAt(), side, now.sharingStoppedAt())) {
+            now.uploadedBy(), now.releasedAt(), side, now.counterpartCutoff())) {
       throw new BusinessException(ErrorCode.NOT_FOUND);
     }
     if (side != now.uploadedBy()) {
@@ -49,12 +49,12 @@ public class PhotoVisibilityTransitions implements Transitions<PhotoVisibilityTr
     if (type == ActionType.ERASE_PHOTO) {
       // 지우기는 표시를 바꾸지 않는다. 숨김·잘못 올림 표시는 지운 때 모습으로 남는다
       return new State(
-          now.uploadedBy(), now.releasedAt(), now.sharingStoppedAt(), true, now.presentation());
+          now.uploadedBy(), now.releasedAt(), now.counterpartCutoff(), true, now.presentation());
     }
     return new State(
         now.uploadedBy(),
         now.releasedAt(),
-        now.sharingStoppedAt(),
+        now.counterpartCutoff(),
         now.erased(),
         now.presentation().apply(action));
   }
