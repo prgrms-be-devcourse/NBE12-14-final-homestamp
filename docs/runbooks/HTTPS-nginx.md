@@ -147,4 +147,4 @@ nginx가 죽어도 앱 컨테이너는 그대로다. `docker compose --env-file 
 ```sh
 mkdir -p /tmp/hs-nginx-work && infra/nginx/test/local-test.sh /tmp/hs-nginx-work   # 빈 폴더를 준다
 ```
-운영과 같은 nginx 이미지·설정·컨테이너 보안 옵션으로, 시험용 자체 CA 인증서를 써서 확인한다(63개): HTTP 전용 모드·ACME·모르는 Host 끊기, HTTPS 체인·이름·TLS 1.2/1.3·1.1 거절·모르는 SNI 거절, 화면·SPA·캐시·공용 `/assets/`(릴리스 안 assets 404)·`/version.json`(`no-store`, 없으면 404)·reload 없는 `current` 전환, Actuator·점 파일 막기, 보안 헤더·HSTS 기본 꺼짐·`/api/`에서 앱 헤더 중복 없음(가짜 앱이 Spring Security 기본 헤더를 낸다)·503에도 보안 헤더, API 경로·가짜 X-Forwarded-* 덮어쓰기·413, 블루/그린 전환·실패 시 유지, 앱 꺼짐 503. 실제 Let's Encrypt·DNS·EC2·systemd는 시험하지 않는다.
+운영과 같은 nginx 이미지·설정·컨테이너 보안 옵션으로, 시험용 자체 CA 인증서를 써서 확인한다(69개, API 점검 6개 포함: 앱이 없는 주소로 바꾸면 `/api/` 전체가 503 problem+json(502 아님)·화면 200·127.0.0.1 요청에만 점검 주소 헤더): HTTP 전용 모드·ACME·모르는 Host 끊기, HTTPS 체인·이름·TLS 1.2/1.3·1.1 거절·모르는 SNI 거절, 화면·SPA·캐시·공용 `/assets/`(릴리스 안 assets 404)·`/version.json`(`no-store`, 없으면 404)·reload 없는 `current` 전환, Actuator·점 파일 막기, 보안 헤더·HSTS 기본 꺼짐·`/api/`에서 앱 헤더 중복 없음(가짜 앱이 Spring Security 기본 헤더를 낸다)·503에도 보안 헤더, API 경로·가짜 X-Forwarded-* 덮어쓰기·413, 블루/그린 전환·실패 시 유지, 앱 꺼짐 503. 실제 Let's Encrypt·DNS·EC2·systemd는 시험하지 않는다.
