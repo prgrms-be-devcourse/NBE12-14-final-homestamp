@@ -28,6 +28,14 @@ springdoc:
 app:
   # 한국 시간으로 정해진 규칙(문자 보류 21~08시, 하루 한도의 "하루")만 이 위치로 계산한다
   zone: Asia/Seoul
+  # 앱 연결 풀의 PostgreSQL 제한(#570, DbTimeouts). 걸리면 503 TRY_AGAIN(Retry-After). 마이그레이션 연결(MigrationMode)에는 걸지 않는다.
+  # spring.datasource.hikari.*로 두면 prod SsmProdSettingsGuard가 기동을 막아 app.db로 둔다. 잠금 대기는 문장 실행보다 길 수 없다
+  db:
+    # 호실 잠금(SELECT … FOR UPDATE)을 기다리는 상한. 사람 요청의 트랜잭션은 1초 안쪽이라 3초를 넘게 기다리면 앞 요청이 멈춘 것으로 본다.
+    # 다만 사진 붙이기는 잠금을 쥔 채 S3(검사·복사)를 불러 더 길 수 있어(#275), 그동안 같은 호실의 다른 요청은 TRY_AGAIN을 받을 수 있다(다시 하면 됨)
+    lock-timeout: 3s
+    # 문장 하나의 상한. 작업자 한 묶음(page-size 100)의 문장도 이 안에 끝난다. 문자 업체·S3 호출은 각자 시간 제한이 따로 있다(NOTI-11)
+    statement-timeout: 15s
   link:
     # 같은 링크 열람을 한 줄로 남기는 구간(06 0-1 link.view.dedupe)
     view-dedupe: 10m
@@ -159,6 +167,13 @@ verify:
     ttl: 15m
   resend:
     interval: 60s
+
+# 현재 비밀번호 확인 횟수(06 0-1 password.check.daily.member, #269). 비밀번호 변경·탈퇴를 합쳐 회원마다 하루(app.zone)에 센다.
+# 맞았든 틀렸든 확인 시도를 모두 센다. 1 이상
+password:
+  check:
+    daily:
+      member: 10
 
 # 지금 유효한 문구 판(06 0-1 terms.version.*, CONS-4). 정식 약관 전문이 준비되기 전까지는 v1, 실제 문구가 바뀌면 새 판(YYYY-MM-DD)으로 바꾼다.
 # 판을 바꾸면 그 판으로 확인하지 않은 회원은 다시 확인하기 전까지 보기만 한다(03 6-2). 화면의 정적 페이지와 같은 배포에서 바꾼다

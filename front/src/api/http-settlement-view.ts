@@ -1,13 +1,71 @@
-import type { Role, SettlementServerState, Transfer } from "@/data/demo"
-import type { SettlementAction, TransferAction } from "./actions"
+import type {
+  AmountOffer,
+  Money,
+  Role,
+  Settlement,
+  SettlementServerState,
+  Transfer,
+} from "@/data/demo"
+import type {
+  SettlementAction,
+  SettlementItemAction,
+  TransferAction,
+} from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { receiverOf } from "@/lib/settlement-rules"
 
 // 정산 상세(GET /api/settlements/{id}, GET /api/rooms/{id}/settlement, 06 4-8)의 서버 모양. 칸 이름은 백엔드 응답과 같아요.
-// 지금 서버가 주는 칸은 정산 머리와 송금이에요(#442). 보증금 금액·항목은 그 기능을 연결할 때 칸을 더해요.
+// 정산 머리·보증금(#516)·정산 항목(#523)·송금을 받아요. 세 칸 계산·수리 건 후보는 아직 주지 않아요(#487)
 type ServerSide = "TENANT" | "LANDLORD"
 type TransferDirection = "REFUND" | "EXTRA"
+// 정산 항목 방향(05 proposal_line.kind 중 정산에 쓰는 둘): 보증금에서 빼는 것(DEDUCT) / 더하는 것(ADD)
+export type ItemDirection = "DEDUCT" | "ADD"
+export const itemDirectionOf = (d: Settlement["direction"]): ItemDirection =>
+  d === "차감" ? "DEDUCT" : "ADD"
+
+export interface SettlementItemTermsBody {
+  direction: ItemDirection | string
+  amount: number
+  reason: string | null
+}
+// 정산 항목 하나(SET-2). agreed: 지금 합의, waiting: 답을 기다리는 안(빼기 안이면 exclude), last: 둘 다 없을 때 마지막 안
+export interface SettlementItemBody {
+  id: string
+  source: "REPAIR" | "MANUAL"
+  repairCaseId: string | null
+  category: string | null
+  status: "PENDING" | "AGREED" | "DISPUTE" | "EXCLUDED"
+  createdAt: string
+  agreed: SettlementItemTermsBody | null
+  waiting: {
+    proposalId: string
+    exclude: boolean
+    terms: SettlementItemTermsBody
+    proposedBySide: ServerSide
+    proposedAt: string
+    availableActions: string[]
+  } | null
+  last: {
+    proposalId: string
+    exclude: boolean
+    terms: SettlementItemTermsBody
+    proposedBySide: ServerSide
+    proposedAt: string
+  } | null
+  availableActions: string[]
+}
+// 보증금(SET-1): 둘 다 확인한 금액과 답을 기다리는 금액
+export interface SettlementDepositBody {
+  agreedAmount: number | null
+  waiting: {
+    proposalId: string
+    amount: number
+    proposedBySide: ServerSide
+    proposedAt: string
+    availableActions: string[]
+  } | null
+}
 
 // 송금 하나(SET-4). 고친 내용(corrections)은 수리 건 상세와 같은 모양이고, 고치기 화면을 연결할 때 써요
 export interface SettlementTransferBody {
@@ -31,6 +89,9 @@ export interface SettlementDetailBody {
   roomRecordId: string
   mySide: ServerSide
   depositStatus: SettlementServerState["depositStatus"]
+  // 옛 응답(#516·#523 전)에는 없어요
+  deposit?: SettlementDepositBody | null
+  items?: SettlementItemBody[]
   // 정산 모습 번호(05 settlement.snapshot_no). 끝내기 확인 때 seenVersionNo로 돌려보내요(SET-5e)
   snapshotNo: number
   createdAt: string
@@ -46,8 +107,10 @@ export interface SettlementDetailBody {
 }
 
 // 서버가 주는 행동 이름은 API 끝 단어와 같아요(06 4-0). 화면에 버튼이 있고 주소를 연결한 것만 남겨요.
-// 보증금·항목은 요청 본문이 아직 서버와 맞지 않아 빼요. 송금 고치기(corrections)는 고치기 API를 연결할 때 더해요
+// 송금 고치기(corrections)는 고치기 API를 연결할 때 더해요
 const SETTLEMENT_ACTIONS: readonly SettlementAction[] = [
+  "deposit-proposals",
+  "items",
   "transfers",
   "finish",
   "finish-confirm",
@@ -59,6 +122,103 @@ const only = <A extends string>(list: readonly A[], names: readonly string[]) =>
   names.filter((n): n is A => (list as readonly string[]).includes(n))
 
 const toRole = (s: ServerSide): Role => (s === "TENANT" ? "임차인" : "임대인")
+
+// 보증금의 답 기다리는 금액 → 화면의 보증금 안. 서버 보증금 안에는 사유가 없어요(06 4-8 deposit-proposals 본문 {amount, seenProposalId})
+const depositOfferOf = (b: SettlementDetailBody): AmountOffer | null => {
+  const w = b.deposit?.waiting
+  if (!w) return null
+  return {
+    id: w.proposalId,
+    by: toRole(w.proposedBySide),
+    amount: w.amount,
+    reason: "",
+    round: 1,
+    status: b.depositStatus === "DISPUTE" ? "이견" : "합의 대기",
+    at: w.proposedAt,
+  }
+}
+// 보증금의 기다리는 금액에 할 수 있는 답(agree·dispute) → 정산 행동 이름(deposit-agree·deposit-dispute)
+const depositAnswers = (b: SettlementDetailBody): SettlementAction[] => {
+  const names = b.deposit?.waiting?.availableActions ?? []
+  const out: SettlementAction[] = []
+  if (names.includes("agree")) out.push("deposit-agree")
+  if (names.includes("dispute")) out.push("deposit-dispute")
+  return out
+}
+
+const ITEM_STATUS: Record<SettlementItemBody["status"], Money> = {
+  PENDING: "합의 대기",
+  AGREED: "합의됨",
+  DISPUTE: "이견",
+  EXCLUDED: "합의됨",
+}
+const directionOf = (d: string): Settlement["direction"] =>
+  d === "ADD" ? "가산" : "차감"
+const signedText = (t: SettlementItemTermsBody) =>
+  `${t.direction === "ADD" ? "+" : "−"}${t.amount.toLocaleString("ko-KR")}원`
+
+// 항목의 행동: 항목 자체(빼기·바꾸기) + 기다리는 안의 답(동의·이견·거두기). 빼기 안이면 빼기 쪽 이름으로 바꿔요
+const itemActionsOf = (b: SettlementItemBody): string[] => {
+  const own = only<SettlementItemAction>(
+    ["exclude", "proposals"],
+    b.availableActions,
+  )
+  const answers = only<SettlementItemAction>(
+    ["agree", "dispute", "withdraw"],
+    b.waiting?.availableActions ?? [],
+  )
+  return [
+    ...own,
+    ...(b.waiting?.exclude
+      ? answers.map((a) => `exclude-${a}` as SettlementItemAction)
+      : answers),
+  ]
+}
+
+// 정산 항목 → 화면의 정산 항목. 금액·방향·사유는 지금 합의가 있으면 그 값을, 없으면 기다리는 안(빼기 안이 아닌)·마지막 안의 값을 보여요.
+// 합의 뒤 바꾸자는 안이 기다리면 합의 금액은 그대로 두고 그 안을 proposalReason에 따로 적어요(합의 칸이 바뀐 금액처럼 보이지 않게)
+export const settlementItemFromBody = (
+  roomId: string,
+  b: SettlementItemBody,
+  mySide: ServerSide,
+): Settlement => {
+  const proposing = b.waiting && !b.waiting.exclude ? b.waiting : null
+  const terms = b.agreed ??
+    proposing?.terms ??
+    b.last?.terms ?? { direction: "DEDUCT", amount: 0, reason: "" }
+  const by = b.waiting?.proposedBySide ?? b.last?.proposedBySide ?? mySide
+  const change = b.agreed && proposing ? proposing : null
+  return {
+    id: b.id,
+    roomId,
+    title:
+      b.category ||
+      (b.source === "REPAIR" ? "수리 건에서 온 항목" : "정산 항목"),
+    amount: terms.amount,
+    direction: directionOf(terms.direction),
+    status: ITEM_STATUS[b.status] ?? "합의 대기",
+    by: toRole(by),
+    reason: terms.reason ?? "",
+    ...(change
+      ? {
+          proposalReason: `바꾸자는 안 ${signedText(change.terms)} · ${change.terms.reason ?? ""}`,
+        }
+      : {}),
+    ...(b.repairCaseId ? { repairId: b.repairCaseId } : {}),
+    ...(b.waiting?.exclude
+      ? {
+          excludeProposal: {
+            by: toRole(b.waiting.proposedBySide),
+            reason: b.waiting.terms.reason ?? "",
+            at: b.waiting.proposedAt,
+          },
+        }
+      : {}),
+    ...(b.status === "EXCLUDED" ? { excluded: true } : {}),
+    availableActions: itemActionsOf(b),
+    server: b.waiting ? { proposalId: b.waiting.proposalId } : {},
+  }
+}
 
 const transferFromBody = (t: SettlementTransferBody): Transfer => {
   const direction = t.direction === "REFUND" ? "반환" : "추가 송금"
@@ -81,17 +241,25 @@ const transferFromBody = (t: SettlementTransferBody): Transfer => {
   }
 }
 
-// 서버 정산 → 화면 모델(호실의 정산 머리와 송금)
+// 서버 정산 → 화면 모델(호실의 정산 머리·보증금·항목·송금)
 export const settlementFromDetail = (
   b: SettlementDetailBody,
 ): SettlementServerState => ({
   id: b.id,
   depositStatus: b.depositStatus,
+  depositAgreed: b.deposit?.agreedAmount ?? null,
+  depositWaiting: depositOfferOf(b),
+  items: (b.items ?? []).map((i) =>
+    settlementItemFromBody(b.roomRecordId, i, b.mySide),
+  ),
   snapshotNo: b.snapshotNo,
   createdAt: b.createdAt,
   unansweredForMe: b.unansweredForMe,
   finishRequestedBy: b.finishRequestedBy ? toRole(b.finishRequestedBy) : null,
-  availableActions: only(SETTLEMENT_ACTIONS, b.availableActions),
+  availableActions: [
+    ...only(SETTLEMENT_ACTIONS, b.availableActions),
+    ...depositAnswers(b),
+  ],
   transfers: (b.transfers ?? []).map(transferFromBody),
   confirmedRefund: b.confirmedRefund ?? 0,
   confirmedExtra: b.confirmedExtra ?? 0,
@@ -105,7 +273,8 @@ export const isSettlementBody = (b: unknown): b is SettlementDetailBody => {
     typeof v.snapshotNo === "number" &&
     typeof v.unansweredForMe === "number" &&
     Array.isArray(v.availableActions) &&
-    (v.transfers === undefined || Array.isArray(v.transfers))
+    (v.transfers === undefined || Array.isArray(v.transfers)) &&
+    (v.items === undefined || Array.isArray(v.items))
   )
 }
 

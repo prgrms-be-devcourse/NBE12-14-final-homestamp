@@ -257,7 +257,7 @@ class FirstRequestNoticeTest {
   }
 
   @Test
-  void 공유를_그만둔_집주인에게는_요청이_열려도_통지하지_않는다() throws Exception {
+  void 공유를_그만둔_집주인에게는_종료_확인_요청도_통지도_만들지_않는다() throws Exception {
     UUID caseId = idOf(register("reg-4").andReturn().getResponse().getContentAsString());
     act(caseId, tenant, "start").andExpect(status().isOk());
     jdbc.update(
@@ -266,10 +266,16 @@ class FirstRequestNoticeTest {
         landlordParty);
     int before = roomNotices().size();
 
-    // 종료 요청은 상대 공유 중단을 보지 않고 연다(#314 D 답 7244148719). 통지만이라도 그만둔 사람에게 가지 않는다
+    // 상대가 공유를 그만둔 동안 종료 요청은 종료 확인 대기로 남고 확인 요청은 열지 않는다(#314 (iii), #569). 그래서 통지도 없다
     act(caseId, tenant, "request-close").andExpect(status().isOk());
 
-    assertThat(request(caseId, "CLOSE_CONFIRM")).containsEntry("status", "WAITING");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.response_request WHERE repair_case_id = ?"
+                    + " AND kind = 'CLOSE_CONFIRM'",
+                Integer.class,
+                caseId))
+        .isZero();
     assertThat(roomNotices()).hasSize(before);
     assertThat(inbox(landlord)).hasSize(1); // 공유를 그만두기 전에 연 하자 확인 알림뿐
   }
