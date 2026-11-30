@@ -114,16 +114,19 @@ class ProposalWithdrawApiTest {
 
   @Test
   void 비용_없음으로_합의한_뒤_바꾸자는_안을_거두면_비용_없음_그대로다() throws Exception {
-    UUID agreed = f.proposed(f.landlord, "p1", MoneyAgendaFixture.noCost());
-    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
-    UUID change = f.proposed(f.tenant, "p2", split(82_000, 0));
+    // 비용 없음은 확인된 합이 0일 때만 낼 수 있어(#508) setUp에서 82,000이 확인된 호실 대신 새 호실을 쓴다. 확인된 지불이 없으면 바꾸자는 안도
+    // 비용 없음뿐이다(02 1-C)
+    MoneyAgendaFixture early = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
+    UUID agreed = early.proposed(early.landlord, "p1", MoneyAgendaFixture.noCost());
+    early.agree(agreed, early.tenant, "a1").andExpect(status().isOk());
+    UUID change = early.proposed(early.tenant, "p2", MoneyAgendaFixture.noCost());
 
-    f.withdraw(change, f.tenant, "w1").andExpect(status().isOk());
+    early.withdraw(change, early.tenant, "w1").andExpect(status().isOk());
 
-    assertThat(f.caseRow())
+    assertThat(early.caseRow())
         .containsEntry("money_status", "NO_COST")
         .containsEntry("agreed_proposal_id", agreed);
-    assertThat(f.caseRow().get("current_proposal_id")).isNull();
+    assertThat(early.caseRow().get("current_proposal_id")).isNull();
   }
 
   @Test
