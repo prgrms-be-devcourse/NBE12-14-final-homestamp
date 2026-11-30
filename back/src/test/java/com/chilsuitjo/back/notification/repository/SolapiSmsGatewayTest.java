@@ -144,6 +144,55 @@ class SolapiSmsGatewayTest {
   }
 
   @Test
+  void 공식_문서의_403_인증_오류_코드는_우리_설정_탓이라_HELD다(CapturedOutput output) {
+    for (String code : List.of("InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed")) {
+      solapi.reply(
+          SEND, 403, "{\"errorCode\":\"" + code + "\",\"errorMessage\":\"" + PHONE + "\"}");
+      assertThat(gateway().send(message(UUID.randomUUID())).outcome())
+          .as(code)
+          .isEqualTo(Outcome.HELD);
+    }
+    assertThat(output).contains("설정 때문에 요청 전체를 받지 않음").doesNotContain(PHONE);
+  }
+
+  @Test
+  void 서명_재사용_403은_앞_요청이_접수됐을_수_있어_UNKNOWN이고_다시_보내지_않는다() {
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+
+    assertThat(gateway().send(message(UUID.randomUUID())).outcome()).isEqualTo(Outcome.UNKNOWN);
+    assertThat(solapi.received()).hasSize(1);
+  }
+
+  @Test
+  void 코드_없이_권한_없음이나_허용_IP_밖_문구로_답한_403도_HELD다() {
+    for (String message :
+        List.of(
+            "이 API Key 에는 `message:send-sms` 권한이 없습니다.", "발송은 API Key 에 직접 지정한 IP 에서만 할 수 있습니다.")) {
+      for (String field : List.of("errorMessage", "message")) {
+        solapi.reply(SEND, 403, "{\"" + field + "\":\"" + message + "\"}");
+        assertThat(gateway().send(message(UUID.randomUUID())).outcome())
+            .as(field + " " + message)
+            .isEqualTo(Outcome.HELD);
+      }
+    }
+  }
+
+  @Test
+  void 공식_문서에_없는_403이나_401_400은_모두_설정_오류로_단정하지_않고_UNKNOWN이다() {
+    for (Object[] reply :
+        List.of(
+            new Object[] {403, "{\"errorCode\":\"Forbidden\",\"errorMessage\":\"거절\"}"},
+            new Object[] {403, "읽을 수 없는 본문"},
+            new Object[] {401, "{\"errorCode\":\"SignatureDoesNotMatch\"}"},
+            new Object[] {400, "{\"errorCode\":\"InvalidAPIKey\"}"})) {
+      solapi.reply(SEND, (int) reply[0], (String) reply[1]);
+      assertThat(gateway().send(message(UUID.randomUUID())).outcome())
+          .as(reply[0] + " " + reply[1])
+          .isEqualTo(Outcome.UNKNOWN);
+    }
+  }
+
+  @Test
   void 인증_실패처럼_요청_전체가_4xx면_접수_여부를_몰라_UNKNOWN이고_다시_보내지_않는다(CapturedOutput output) {
     solapi.reply(
         SEND, 401, "{\"errorCode\":\"InvalidAPIKey\",\"errorMessage\":\"" + PHONE + " 키 오류\"}");
