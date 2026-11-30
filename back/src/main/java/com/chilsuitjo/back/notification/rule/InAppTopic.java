@@ -43,7 +43,6 @@ public enum InAppTopic {
    */
   SMS_DAILY_LIMIT_REACHED(InAppKind.SERVICE, false);
 
-
   private final InAppKind kind;
   private final boolean roomScoped;
 
