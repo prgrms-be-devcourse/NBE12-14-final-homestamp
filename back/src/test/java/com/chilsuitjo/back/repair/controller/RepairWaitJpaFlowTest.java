@@ -281,7 +281,7 @@ class RepairWaitJpaFlowTest {
         side.name());
   }
 
-  /** 공유 중단 {@code closeAll}이 할 닫기를 직접 넣는다(아직 구현 전, #370 A-6). */
+  /** 공유 중단 {@code closeAll}이 할 닫기를 직접 넣는다(범위는 #370 Q4로 들어갔고 부르는 쪽은 A의 CONS-3 PR). */
   private void closeCloseRequest(UUID caseId, Timestamp at) {
     int updated =
         jdbc.update(
