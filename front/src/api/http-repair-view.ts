@@ -1,13 +1,14 @@
 import type {
   Ack,
   CauseClaim,
+  PhotoServerState,
   ProgressNote,
   Repair,
   RepairStatus,
   RepairWait,
   Role,
 } from "@/data/demo"
-import type { RepairAction } from "./actions"
+import type { PhotoAction, RepairAction } from "./actions"
 import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
@@ -80,7 +81,13 @@ export interface ServerPhotoCard {
   uploadedBy: ServerSide | null
   sortOrder: number
   createdAt: string
+  // 링크 열람 화면에서 숨겼는지(회원 화면에는 그대로 보여요)
+  hiddenOnLink: boolean
+  // 잘못 올린 사진으로 표시한 시각. 표시하지 않았으면 null
+  markedWrongAt: string | null
   erased: { side: ServerSide | null; at: string; reason: string } | null
+  // 지금 이 사람이 이 사진에 할 수 있는 행동(올린 사람에게만 와요, PHO-3·9)
+  availableActions: string[]
 }
 // 사진 ID → 썸네일 주소. 지운 사진·주소를 받지 못한 사진은 정해진 표시로 그려요(불변식 16, 대체 그림 파일 없음)
 export type PhotoUrls = ReadonlyMap<string, string>
@@ -89,13 +96,46 @@ export const photoSrc = (card: ServerPhotoCard, urls: PhotoUrls) =>
 // 카드 사진을 단계별로 나눠요. 수리 전 사진 칸에는 등록 사진과 보충 사진(EVIDENCE)을, 수리 후 칸에는 AFTER를 둬요
 const bySort = (a: ServerPhotoCard, b: ServerPhotoCard) =>
   a.sortOrder - b.sortOrder
-function photosOf(cards: readonly ServerPhotoCard[], urls: PhotoUrls) {
+function photosOf(cards: readonly ServerPhotoCard[]) {
   const of = (...stages: string[]) =>
-    cards
-      .filter((c) => stages.includes(c.stage))
-      .sort(bySort)
-      .map((c) => photoSrc(c, urls))
+    cards.filter((c) => stages.includes(c.stage)).sort(bySort)
   return { before: of("BEFORE", "EVIDENCE"), after: of("AFTER") }
+}
+const PHOTO_ACTIONS: readonly PhotoAction[] = [
+  "hide-on-link",
+  "show-on-link",
+  "mark-wrong",
+  "unmark-wrong",
+]
+// 수리 전 사진의 서버 값을 화면 키(b:<순번>)에 붙여요. 사진 행동은 서버 사진 ID로 보내고, 버튼은 카드의 availableActions로만
+// 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시도 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 행동이 없어 빼요.
+// 수리 후 사진(AFTER)은 화면에서 아직 사진 추가를 서버로 보내지 않아(photos 행동 연결 전) 여기서 다루지 않아요
+function beforePhotoStateOf(
+  before: readonly ServerPhotoCard[],
+  mySide: ServerSide,
+): Pick<Repair, "serverPhotos" | "hiddenPhotos" | "wrongPhotos"> {
+  const live = before
+    .map((c, n) => ({ c, n, key: `b:${n}` }))
+    .filter((x) => !x.c.erased)
+  const serverPhotos: Record<string, PhotoServerState> = Object.fromEntries(
+    live.map(({ c, key }) => [
+      key,
+      {
+        id: c.id,
+        mine: c.uploadedBy === mySide,
+        availableActions: c.availableActions.filter((a): a is PhotoAction =>
+          (PHOTO_ACTIONS as string[]).includes(a),
+        ),
+      },
+    ]),
+  )
+  const hidden = live.filter((x) => x.c.hiddenOnLink).map((x) => x.key)
+  const wrong = live.filter((x) => x.c.markedWrongAt).map((x) => x.n)
+  return {
+    serverPhotos,
+    ...(hidden.length ? { hiddenPhotos: hidden } : {}),
+    ...(wrong.length ? { wrongPhotos: wrong } : {}),
+  }
 }
 // 상세 응답에서 주소를 받을 사진 ID(지운 사진은 주소를 받지 않아요). 같은 사진이 여러 곳에 보여도 한 번만 보내요(view-urls는 같은 ID를 거절, #371 리뷰)
 export const photoIdsOf = (b: RepairCaseDetailBody) => [
@@ -380,7 +420,11 @@ export function repairFromDetail(
   urls: PhotoUrls = new Map(),
   parts?: readonly RoomPart[],
 ): RepairCaseView {
-  const photos = photosOf(b.photos, urls)
+  const cards = photosOf(b.photos)
+  const photos = {
+    before: cards.before.map((c) => photoSrc(c, urls)),
+    after: cards.after.map((c) => photoSrc(c, urls)),
+  }
   const repair: Repair = {
     ...repairBase(b, b.roomRecordId),
     roomPartId: b.content.roomPartId,
@@ -389,6 +433,7 @@ export function repairFromDetail(
     causes: causesOf(b.causeNotes, urls),
     progressNotes: progressNotesOf(b.progressNotes, urls),
     photos: photos.before,
+    ...beforePhotoStateOf(cards.before, b.mySide),
     ...(photos.after.length ? { afterPhotos: photos.after } : {}),
     // 종료 확인 대기에서 상대가 기한 안에 답하지 않았으면 "확인 없음(날짜부터) · 이유"(03 4장)
     ...(b.status === "CLOSE_WAIT" && b.closeRequest?.status === "UNCONFIRMED"

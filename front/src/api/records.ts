@@ -1,4 +1,4 @@
-import type { DemoState, RecordTarget, Role, Room } from "@/data/demo"
+import type { DemoState, RecordTarget, Repair, Role, Room } from "@/data/demo"
 import type { Session } from "./types"
 
 // 호실 기록 API: 화면이 읽는 기록과, 기록을 바꾸는 요청이 모두 이곳을 지나요.
@@ -91,6 +91,9 @@ export const settlementIdIn = (room: Room) =>
   room.settlement?.id ?? settlementIdOf(room.id)
 // 사진도 화면 모델에서는 기록 안의 자리(b:0, a:기록:0)로만 알아서, 서버의 사진 ID가 생기기 전까지 이것으로 대신해요.
 export const photoIdOf = (recordId: string, key: string) => `${recordId}:${key}`
+// 사진 주소에 쓸 ID. 서버에서 받은 수리 건 사진이면 서버 사진 ID(06 4-5, #543), 목업이면 자리표예요.
+export const photoIdIn = (r: Repair, key: string) =>
+  r.serverPhotos?.[key]?.id ?? photoIdOf(r.id, key)
 // 부담 제안(돈 안건)도 지금 화면 모델에 ID가 없어 '그 기록의 지금 안'으로 대신해요.
 // which: 지금 안(current), 합의 뒤 바꾸자는 안(change), 정산 항목 빼기 제안(exclude)
 export const proposalIdOf = (
