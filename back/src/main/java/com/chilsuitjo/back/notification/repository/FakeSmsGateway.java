@@ -39,7 +39,9 @@ public class FakeSmsGateway implements SmsGateway {
   @Override
   public SmsSendResult send(SmsMessage message) {
     SmsSendResult.Outcome outcome = next.get();
-    if (outcome != SmsSendResult.Outcome.RETRY && outcome != SmsSendResult.Outcome.NOT_SENT) {
+    if (outcome != SmsSendResult.Outcome.RETRY
+        && outcome != SmsSendResult.Outcome.NOT_SENT
+        && outcome != SmsSendResult.Outcome.HELD) {
       sentBatchIds.add(message.batchLeadId());
     }
     return switch (outcome) {
@@ -48,6 +50,7 @@ public class FakeSmsGateway implements SmsGateway {
       case RETRY -> SmsSendResult.retry();
       case NOT_SENT -> SmsSendResult.notSent();
       case UNKNOWN -> SmsSendResult.unknown();
+      case HELD -> SmsSendResult.held();
     };
   }
 
