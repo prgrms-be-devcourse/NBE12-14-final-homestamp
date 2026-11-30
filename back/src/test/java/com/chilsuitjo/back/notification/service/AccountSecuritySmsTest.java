@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 계정 보안 문자의 순서와 결과 처리(#261 합의 7272346989): 보류 → 범위 → {@code sms-total} → 보내기. 비밀번호 변경과 엮인 "커밋 뒤에만"은
@@ -130,6 +131,19 @@ class AccountSecuritySmsTest {
 
     verify(sender).sendAccountSecurity(PHONE);
     verify(quota, never()).giveBack(anyString(), any());
+  }
+
+  @Test
+  void 트랜잭션_안에서_부르면_커밋_전이라_보내지_않는다() {
+    open();
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+    try {
+      sms.passwordChanged(PHONE);
+    } finally {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+
+    verifyNoInteractions(hold, scope, quota, sender);
   }
 
   @Test

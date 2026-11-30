@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -68,13 +69,18 @@ public class AccountSecuritySms {
   }
 
   /**
-   * 비밀번호가 바뀌었다고 그 계정의 인증된 번호로 알린다. 트랜잭션 밖(커밋 뒤)에서 부른다.
+   * 비밀번호가 바뀌었다고 그 계정의 인증된 번호로 알린다. 트랜잭션 밖(커밋 뒤)에서 부른다. 트랜잭션 안에서 부르면 보내지 않는다(롤백될 변경을 알리지 않게).
    *
    * @param phone 그 계정의 인증된 번호(정규화된 값). 없으면 {@code null}
    */
   public void passwordChanged(String phone) {
     if (phone == null) {
       log.info("계정 보안 문자를 보내지 않음(인증된 번호 없음)");
+      return;
+    }
+    // 트랜잭션 안에서 부르면 변경이 아직 커밋되지 않아 되돌려질 수 있다. 롤백된 변경을 알리지 않게 보내지 않는다(부르는 쪽 버그)
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      log.error("계정 보안 문자를 트랜잭션 안에서 불러 보내지 않음(커밋 뒤에 불러야 함)");
       return;
     }
     try {
