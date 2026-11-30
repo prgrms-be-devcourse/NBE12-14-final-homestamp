@@ -1,11 +1,13 @@
 package com.chilsuitjo.back.proposal.service;
 
 import com.chilsuitjo.back.action.dto.ActionStep;
+import com.chilsuitjo.back.action.dto.RoomGate;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.rule.AgendaState;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
@@ -174,6 +176,14 @@ public interface ProposalService {
   AgendaAsSeen agendaAsSeen(
       UUID roomRecordId,
       AgendaRef agenda,
+      BiPredicate<PartySide, Instant> sees,
+      List<ConfirmedTotal> confirmedTotals);
+
+  /** 수리 건의 부담안 카드와 버튼. 권한을 확인한 호출자의 트랜잭션에서 읽는다. */
+  RepairBurdenDetail repairBurdenDetail(
+      UUID repairCaseId,
+      RoomGate gate,
+      Instant asOf,
       BiPredicate<PartySide, Instant> sees,
       List<ConfirmedTotal> confirmedTotals);
 

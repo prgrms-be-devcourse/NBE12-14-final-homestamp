@@ -7,17 +7,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.RequestContextTestSupport;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.payment.service.PaymentReader;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail;
 import com.chilsuitjo.back.proposal.rule.AgendaStatus;
+import com.chilsuitjo.back.proposal.rule.LineKind;
 import com.chilsuitjo.back.proposal.service.ProposalService.AgendaAsSeen;
 import com.chilsuitjo.back.proposal.service.ProposalService.ConfirmedTotal;
+import com.chilsuitjo.back.repair.rule.RepairSight;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.BiPredicate;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +60,8 @@ class ProposalStatusAsSeenTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PaymentFixtures payments;
   @Autowired private PaymentReader paymentReader;
+  @Autowired private RoomGateReader gates;
+  @Autowired private CounterpartReader parties;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private ProposalService proposals;
   @Autowired private ActionRequestContext requestContext;
@@ -205,17 +215,111 @@ class ProposalStatusAsSeenTest {
     assertThat(shown.previousAgreedId()).isNull();
   }
 
+  @Test
+  void 합의와_바꾸자는_안이_함께_보이고_당사자마다_행동이_다르다() throws Exception {
+    UUID agreed = f.proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    UUID waiting = f.proposed(f.tenant, "p2", split(41_000, 41_000));
+
+    RepairBurdenDetail tenant = detail(f.tenant);
+    assertThat(tenant.agreed().id()).isEqualTo(agreed);
+    assertThat(tenant.waiting().id()).isEqualTo(waiting);
+    assertThat(tenant.waiting().lines())
+        .containsExactly(
+            new MoneyLine(LineKind.LANDLORD, null, 41_000),
+            new MoneyLine(LineKind.TENANT, null, 41_000));
+    assertThat(tenant.availableActions()).containsExactly("proposals", "withdraw");
+    assertThat(detail(f.landlord).availableActions()).containsExactly("agree", "dispute");
+  }
+
+  @Test
+  void 풀린_합의의_이전_줄과_현재_이견의_대상과_사유가_보인다() throws Exception {
+    UUID agreed = f.proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "a1").andExpect(status().isOk());
+    confirmTotal(92_000);
+    UUID disputed = f.proposed(f.tenant, "p2", split(46_000, 46_000));
+    f.dispute(disputed, f.landlord, "d1", "이 금액에는 동의하기 어려워요").andExpect(status().isOk());
+
+    RepairBurdenDetail detail = detail(f.tenant);
+    assertThat(detail.status()).isEqualTo(AgendaStatus.DISPUTE);
+    assertThat(detail.agreed()).isNull();
+    assertThat(detail.previousAgreed().id()).isEqualTo(agreed);
+    assertThat(detail.previousAgreed().lines())
+        .containsExactly(new MoneyLine(LineKind.LANDLORD, null, 82_000));
+    assertThat(detail.dispute().proposal().id()).isEqualTo(disputed);
+    assertThat(detail.dispute().reason()).isEqualTo("이 금액에는 동의하기 어려워요");
+    assertThat(detail.dispute().at()).isNotNull();
+  }
+
+  @Test
+  void 중단_뒤_상대의_이견과_새_안이_가려져도_중단_전_제안은_남는다() throws Exception {
+    UUID before = f.proposed(f.tenant, "p1", split(82_000, 0));
+    f.setParty(PartySide.TENANT, "SHARING_STOPPED", f.tenant, true);
+    f.dispute(before, f.landlord, "d1", "중단 뒤 이견").andExpect(status().isOk());
+
+    assertThat(detail(f.tenant).dispute()).isNull();
+    assertThat(detail(f.landlord).dispute().reason()).isEqualTo("중단 뒤 이견");
+
+    UUID after = f.proposed(f.landlord, "p2", split(41_000, 41_000));
+    RepairBurdenDetail tenant = detail(f.tenant);
+    assertThat(tenant.status()).isEqualTo(AgendaStatus.PENDING);
+    assertThat(tenant.waiting().id()).isEqualTo(before);
+    assertThat(tenant.availableActions()).isEmpty();
+    assertThat(detail(f.landlord).waiting().id()).isEqualTo(after);
+  }
+
+  @Test
+  void 중단_뒤_상대의_동의가_가려지면_그_안은_합의로_보이지_않는다() throws Exception {
+    UUID before = f.proposed(f.tenant, "p1", split(82_000, 0));
+    f.setParty(PartySide.TENANT, "SHARING_STOPPED", f.tenant, true);
+    f.agree(before, f.landlord, "a1").andExpect(status().isOk());
+
+    RepairBurdenDetail tenant = detail(f.tenant);
+    assertThat(tenant.agreed()).isNull();
+    assertThat(tenant.waiting().id()).isEqualTo(before);
+    assertThat(tenant.availableActions()).isEmpty();
+    assertThat(detail(f.landlord).agreed().id()).isEqualTo(before);
+  }
+
+  @Test
+  void 정산이_끝난_호실의_부담안에는_기다리는_안과_버튼이_없다() throws Exception {
+    f.proposed(f.tenant, "p1", split(82_000, 0));
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        f.room);
+
+    RepairBurdenDetail detail = detail(f.tenant);
+    assertThat(detail.waiting()).isNull();
+    assertThat(detail.availableActions()).isEmpty();
+  }
+
+  private RepairBurdenDetail detail(UUID memberId) {
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    tx.setReadOnly(true);
+    return tx.execute(status -> {
+      var gate = gates.read(f.room, Actor.member(memberId));
+      var sight = RepairSight.of(parties.read(f.room, gate.side()), gate.side());
+      List<ConfirmedTotal> totals =
+          sight.asOf() == null ? List.of() : confirmedTotals(f, sight::sees);
+      return proposals.repairBurdenDetail(f.repair, gate, sight.asOf(), sight::sees, totals);
+    });
+  }
+
   private AgendaAsSeen agendaAsSeen(
       MoneyAgendaFixture fixture, BiPredicate<PartySide, Instant> sees) {
     TransactionTemplate tx = new TransactionTemplate(transactionManager);
     tx.setReadOnly(true);
-    return tx.execute(status -> {
-      var totals =
-          paymentReader.confirmedTotalsAsSeen(fixture.room, fixture.repair, sees).stream()
-              .map(point -> new ConfirmedTotal(point.roomSeq(), point.total()))
-              .toList();
-      return proposals.agendaAsSeen(fixture.room, fixture.agenda(), sees, totals);
-    });
+    return tx.execute(status ->
+        proposals.agendaAsSeen(
+            fixture.room, fixture.agenda(), sees, confirmedTotals(fixture, sees)));
+  }
+
+  private List<ConfirmedTotal> confirmedTotals(
+      MoneyAgendaFixture fixture, BiPredicate<PartySide, Instant> sees) {
+    return paymentReader.confirmedTotalsAsSeen(fixture.room, fixture.repair, sees).stream()
+        .map(point -> new ConfirmedTotal(point.roomSeq(), point.total()))
+        .toList();
   }
 
   /** 확인된 합을 바꾸고 원인 행동의 트랜잭션·행동 시각 안에서 rebase를 부른다(리스너가 하는 일, #468 뒤). */

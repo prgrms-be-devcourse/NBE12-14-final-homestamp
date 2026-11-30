@@ -118,7 +118,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
         proposals
             .findByIdAndRoomRecordId(command.target().id(), roomRecordId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-    AgendaRef agenda = target.agenda();
+    return readCurrent(roomRecordId, target.agenda());
+  }
+
+  /** 안건이 가리키는 지금 head와 기다리는 안. 행동의 잠금과 조회의 트랜잭션은 부르는 쪽이 맡는다. */
+  public ProposalState readCurrent(UUID roomRecordId, AgendaRef agenda) {
     AgendaState head = headOf(agenda.kind()).load(roomRecordId, agenda.targetId());
     return new ProposalState(head, waiting(head));
   }

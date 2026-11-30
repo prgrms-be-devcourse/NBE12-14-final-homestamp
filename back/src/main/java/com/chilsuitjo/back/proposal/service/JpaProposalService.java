@@ -6,6 +6,7 @@ import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.PipelineResult;
+import com.chilsuitjo.back.action.dto.RoomGate;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.action.service.ActionReader;
@@ -19,6 +20,9 @@ import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalResult;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail.Dispute;
+import com.chilsuitjo.back.proposal.dto.RepairBurdenDetail.ProposalCard;
 import com.chilsuitjo.back.proposal.entity.Proposal;
 import com.chilsuitjo.back.proposal.entity.ProposalLine;
 import com.chilsuitjo.back.proposal.repository.ProposalLineRepository;
@@ -36,6 +40,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -77,6 +82,17 @@ public class JpaProposalService implements ProposalService {
       Set.of(
           ActionType.PROPOSE, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL, ActionType.WITHDRAW);
 
+  private static final Map<ActionType, String> REPAIR_BURDEN_ACTION_NAMES =
+      Map.of(
+          ActionType.PROPOSE,
+          "proposals",
+          ActionType.AGREE,
+          "agree",
+          ActionType.DISPUTE_PROPOSAL,
+          "dispute",
+          ActionType.WITHDRAW,
+          "withdraw");
+
   /**
    * {@inheritDoc}
    *
@@ -101,22 +117,123 @@ public class JpaProposalService implements ProposalService {
     if (agenda.kind() != AgendaKind.REPAIR_BURDEN) {
       throw new IllegalStateException("아직 이 안건은 다시 계산하지 않아요: " + agenda.kind());
     }
+    VisibleAgenda visible = visibleAgenda(roomRecordId, agenda, sees);
+    return replayAgenda(roomRecordId, agenda, visible.byId(), visible.actions(), confirmedTotals);
+  }
+
+  @Override
+  @Transactional(readOnly = true, propagation = Propagation.MANDATORY)
+  public RepairBurdenDetail repairBurdenDetail(
+      UUID repairCaseId,
+      RoomGate gate,
+      Instant asOf,
+      BiPredicate<PartySide, Instant> sees,
+      List<ConfirmedTotal> confirmedTotals) {
+    UUID roomRecordId = gate.roomRecordId();
+    AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, repairCaseId);
+    ProposalState current = stateStore.readCurrent(roomRecordId, agenda);
+    VisibleAgenda visible = visibleAgenda(roomRecordId, agenda, sees);
+
+    AgendaAsSeen shown =
+        asOf == null
+            ? new AgendaAsSeen(current.head(), null)
+            : replayAgenda(
+                roomRecordId, agenda, visible.byId(), visible.actions(), confirmedTotals);
+
+    AgendaState head = shown.head();
+    ProposalCard waiting =
+        gate.settled() ? null : card(visible.byId().get(head.currentProposalId()));
+    UUID agreedId = head.agreedProposalId();
+    ProposalCard agreed =
+        hasVisibleAgreement(visible.actions(), agreedId)
+            ? card(visible.byId().get(agreedId))
+            : null;
+    ProposalCard previousAgreed = agreedId == null ? previousAgreement(shown, visible, asOf) : null;
+    Dispute dispute = shownDispute(head, visible);
+
+    UUID shownWaitingId = waiting == null ? null : waiting.id();
+    List<String> availableActions =
+        Objects.equals(shownWaitingId, current.head().currentProposalId())
+            ? rules.available(current, gate.side()).stream()
+                .filter(type -> gate.rejection(type).isEmpty())
+                .map(REPAIR_BURDEN_ACTION_NAMES::get)
+                .toList()
+            : List.of();
+
+    return new RepairBurdenDetail(
+        head.status(), waiting, agreed, previousAgreed, dispute, availableActions);
+  }
+
+  private record VisibleAgenda(Map<UUID, Proposal> byId, List<ActionEntry> actions) {}
+
+  private VisibleAgenda visibleAgenda(
+      UUID roomRecordId, AgendaRef agenda, BiPredicate<PartySide, Instant> sees) {
     Map<UUID, Proposal> byId = new HashMap<>();
-    List<ActionEntry> history = new ArrayList<>();
+    List<ActionTarget> targets = new ArrayList<>();
     for (Proposal proposal :
         proposalRepository.findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
             roomRecordId, agenda.targetId())) {
-      byId.put(proposal.getId(), proposal);
-      for (ActionEntry entry :
-          actionReader.findByTarget(ActionTarget.of(TargetKind.PROPOSAL, proposal.getId()))) {
-        if (AGENDA_ACTIONS.contains(entry.type())
-            && sees.test(entry.actorSide(), entry.createdAt())) {
-          history.add(entry);
-        }
+      if (sees.test(proposal.getProposedBySide(), proposal.getCreatedAt())) {
+        byId.put(proposal.getId(), proposal);
+        targets.add(ActionTarget.of(TargetKind.PROPOSAL, proposal.getId()));
       }
     }
-    history.sort(Comparator.comparingLong(ActionEntry::roomSeq));
-    return replayAgenda(roomRecordId, agenda, byId, history, confirmedTotals);
+    List<ActionEntry> history =
+        actionReader.findByTargets(roomRecordId, targets).stream()
+            .filter(entry -> AGENDA_ACTIONS.contains(entry.type()))
+            .filter(entry -> sees.test(entry.actorSide(), entry.createdAt()))
+            .toList();
+    return new VisibleAgenda(byId, history);
+  }
+
+  private static boolean hasVisibleAgreement(List<ActionEntry> history, UUID agreedId) {
+    return agreedId != null
+        && history.stream()
+            .anyMatch(
+                entry -> entry.type() == ActionType.AGREE && agreedId.equals(entry.target().id()));
+  }
+
+  private ProposalCard previousAgreement(AgendaAsSeen shown, VisibleAgenda visible, Instant asOf) {
+    if (asOf != null) {
+      return card(visible.byId().get(shown.previousAgreedId()));
+    }
+    return visible.actions().reversed().stream()
+        .filter(entry -> entry.type() == ActionType.AGREE)
+        .findFirst()
+        .map(entry -> card(visible.byId().get(entry.target().id())))
+        .orElse(null);
+  }
+
+  private Dispute shownDispute(AgendaState head, VisibleAgenda visible) {
+    if (head.currentProposalId() != null
+        || visible.actions().isEmpty()
+        || (head.status() != AgendaStatus.DISPUTE && head.agreedProposalId() == null)) {
+      return null;
+    }
+    ActionEntry last = visible.actions().getLast();
+    if (last.type() != ActionType.DISPUTE_PROPOSAL) {
+      return null;
+    }
+    return new Dispute(
+        card(visible.byId().get(last.target().id())), last.reason(), last.createdAt());
+  }
+
+  private ProposalCard card(Proposal proposal) {
+    if (proposal == null) {
+      return null;
+    }
+    List<MoneyLine> moneyLines =
+        lines.findByProposalIdOrderByCreatedAtAscIdAsc(proposal.getId()).stream()
+            .map(line ->
+                new MoneyLine(line.getLineKind(), line.getThirdPartyLabel(), line.getAmount()))
+            .toList();
+    return new ProposalCard(
+        proposal.getId(),
+        proposal.getProposedBySide(),
+        moneyLines,
+        proposal.isNoCost(),
+        proposal.getRound(),
+        proposal.getCreatedAt());
   }
 
   private AgendaAsSeen replayAgenda(
