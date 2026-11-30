@@ -3,6 +3,7 @@ package com.chilsuitjo.back.auth.dto;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,7 +16,7 @@ class IssuedCodeTest {
   @Test
   void 원문_인증번호는_JSON과_로그에_나가지_않는다() {
     UUID id = UUID.randomUUID();
-    IssuedCode issued = new IssuedCode(id, "01012345678", "482915");
+    IssuedCode issued = new IssuedCode(id, "01012345678", "482915", LocalDate.of(2026, 11, 19));
 
     assertThat(json.writeValueAsString(issued)).doesNotContain("482915").contains(id.toString());
     assertThat(issued.toString()).doesNotContain("482915").doesNotContain("01012345678");

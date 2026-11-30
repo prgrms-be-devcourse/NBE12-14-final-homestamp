@@ -6,6 +6,7 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.rule.PartyStatus;
+import com.chilsuitjo.back.room.rule.WithdrawalFate;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -75,5 +76,21 @@ record RoomSeats(RoomRecord room, List<Party> parties) {
   boolean sharingStoppedFor(Party mine) {
     return mine.getStatus() == PartyStatus.SHARING_STOPPED
         && counterpartOf(mine).getStatus() != PartyStatus.WITHDRAWN;
+  }
+
+  /**
+   * 이 자리의 회원이 탈퇴하면 이 호실 기록이 어떻게 되는지(03 6-4, 06 KEEP-4a·4b, #461). 합류 전 기록은 {@link
+   * RoomRecord#isJoinedAway}, 상대가 연결된 적 있는지는 {@code counterpart_first_connected_at}으로 보고 나누기는
+   * {@link WithdrawalFate#of}가 한다. 탈퇴할 수 있는 자리(연결됨·공유 중단)가 아니면 부르는 쪽 버그라 {@code
+   * IllegalStateException}이다.
+   */
+  WithdrawalFate withdrawalFateOf(Party mine) {
+    if (!mine.isOccupied()) {
+      throw new IllegalStateException("탈퇴할 수 없는 자리예요: " + mine.getId());
+    }
+    return WithdrawalFate.of(
+        room.isJoinedAway(),
+        room.getCounterpartFirstConnectedAt() != null,
+        counterpartOf(mine).getStatus());
   }
 }

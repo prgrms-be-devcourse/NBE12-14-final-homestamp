@@ -30,6 +30,11 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
   Optional<UUID> findRoomRecordIdById(@Param("id") UUID id);
 
   /**
+   * 그 호실의 수리 건 모두, 등록한 순서(시각, 같으면 ID). 초대 때 확인 요청을 열 건을 고를 때 쓴다({@code JpaRepairsAwaitingConfirm}).
+   */
+  List<RepairCase> findByRoomRecordIdOrderByCreatedAtAscIdAsc(UUID roomRecordId);
+
+  /**
    * 호실의 수리 건 목록 첫 쪽(06 4-6), 새것부터(등록 시각, 같으면 ID). 보는 사람 측이 등록한 건은 모두, 상대 측이 등록한 건은 {@code
    * hiddenAfter} 이전 것만이다(그 뒤 것은 보는 사람이 볼 수 없는 기록, 03 불변식 18).
    *

@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.InvitePhoneClearResult;
+import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InvitePhoneOptOuts;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.room.repository.PartyRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
@@ -42,6 +45,8 @@ class JpaInvitePhoneOptOutsTest {
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PlatformTransactionManager transactions;
+  @Autowired private CounterpartReader reader;
+  @Autowired private PartyRepository parties;
 
   private UUID room;
 
@@ -72,6 +77,22 @@ class JpaInvitePhoneOptOutsTest {
         .containsEntry("status", "INVITED")
         .containsEntry("invite_phone", null)
         .containsEntry("invite_id", inviteId);
+  }
+
+  @Test
+  void CLEARED로_비운_자리는_문자_그만_받음으로_읽히고_다시_초대하면_풀린다() {
+    String phone = newPhone();
+    seat(room, "TENANT", member(), "CONNECTED", null);
+    UUID party = seat(room, "LANDLORD", null, "INVITED", phone);
+    assertThat(counterpartOptedOut()).isFalse();
+
+    assertThat(clear(room, party, hmac(phone))).isEqualTo(InvitePhoneClearResult.CLEARED);
+    assertThat(counterpartOptedOut()).isTrue();
+
+    // 번호 고치기(03 B): 새 번호가 채워지면 과거 회차의 그만 받기는 보지 않는다(#83 7258751441)
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(status -> parties.findById(party).orElseThrow().reinvite(newPhone()));
+    assertThat(counterpartOptedOut()).isFalse();
   }
 
   @Test
@@ -215,6 +236,10 @@ class JpaInvitePhoneOptOutsTest {
   private InvitePhoneClearResult clear(UUID roomRecordId, UUID partyId, String phoneHmac) {
     return new TransactionTemplate(transactions)
         .execute(status -> optOuts.clearInvitePhoneForOptOut(roomRecordId, partyId, phoneHmac));
+  }
+
+  private boolean counterpartOptedOut() {
+    return reader.read(room, PartySide.TENANT).counterpart().optedOut();
   }
 
   private String hmac(String phone) {
