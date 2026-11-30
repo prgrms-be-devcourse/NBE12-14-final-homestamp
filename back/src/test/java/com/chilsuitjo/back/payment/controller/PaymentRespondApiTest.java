@@ -2,6 +2,7 @@ package com.chilsuitjo.back.payment.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -25,8 +26,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
@@ -122,7 +126,7 @@ class PaymentRespondApiTest {
     assertThat(row)
         .containsEntry("response", "DISPUTE")
         .containsEntry("confirm_strength", "ONE_SIDE");
-    assertThat(row.get("confirmed_version_id")).isNull();
+    assertThat(row.get("confirmed_version_id")).isEqualTo(row.get("current_version_id"));
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM record.payment_version WHERE payment_id = ?",
@@ -139,6 +143,92 @@ class PaymentRespondApiTest {
         .contains(RequestStatus.ANSWERED);
     assertThat(events.stream(PaymentAmountConfirmed.class)).isEmpty();
     assertThat(payments.confirmedTotal(room, repair)).isZero();
+  }
+
+  @Test
+  void 보류된_지불을_보충하면_본_판을_유지하고_다시_금액을_확인한다() throws Exception {
+    String evidence =
+        "{\"description\":\"영수증 내용을 덧붙였어요\",\"uploadTickets\":[\"" + UUID.randomUUID() + "\"]}";
+    supplement(tenant, "s-before", evidence)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    holdAmount();
+    Object seenVersion = paymentRow().get("confirmed_version_id");
+    supplement(landlord, "s-other", evidence)
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("NOT_COUNTERPART_SIDE"));
+    supplement(tenant, "s-empty", "{}")
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.code").value("EVIDENCE_REQUIRED"));
+    supplement(tenant, "s1", evidence)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.state").value("PENDING"));
+    supplement(tenant, "s1", evidence)
+        .andExpect(status().isOk())
+        .andExpect(header().string(PaymentController.REPLAYED, "true"));
+    assertThat(paymentRow())
+        .containsEntry("confirmed_version_id", seenVersion)
+        .containsEntry("response", "PENDING");
+    assertThat(waits.statusOf(amountRequest(), RequestKind.AMOUNT_CONFIRM))
+        .contains(RequestStatus.WAITING);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM record.action WHERE payment_id = ? AND type = 'SUPPLEMENT_PAYMENT'",
+                Long.class,
+                payment))
+        .isEqualTo(1);
+    detail(tenant)
+        .andExpect(jsonPath("$.money.pendingTotal").value(82000))
+        .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+        .andExpect(jsonPath("$.money.payments[0].photos[0].stage").value("EVIDENCE"));
+    respond(landlord, "r2", "{\"answer\":\"ACK\",\"seenVersionNo\":1}").andExpect(status().isOk());
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(82_000);
+  }
+
+  @Test
+  void 마이그레이션은_기존_보류가_본_판을_채우고_확인_합계에_넣지_않는다() throws Exception {
+    holdAmount();
+    jdbc.update("UPDATE state.payment SET confirmed_version_id = NULL WHERE id = ?", payment);
+
+    jdbc.execute(
+        (ConnectionCallback<Void>)
+            connection -> {
+              ScriptUtils.executeSqlScript(
+                  connection,
+                  new ClassPathResource("db/migration/V33__stamp_observed_payment_versions.sql"));
+              return null;
+            });
+
+    Map<String, Object> row = paymentRow();
+    assertThat(row).containsEntry("confirmed_version_id", row.get("current_version_id"));
+    assertThat(payments.confirmedTotal(room, repair)).isZero();
+  }
+
+  private void holdAmount() throws Exception {
+    respond(
+            landlord,
+            "r1",
+            "{\"answer\":\"NEED_MORE\",\"reason\":\"영수증이 필요해요\",\"seenVersionNo\":1}")
+        .andExpect(status().isOk());
+  }
+
+  private ResultActions supplement(UUID member, String key, String body) throws Exception {
+    return postJson(member, key, "/api/payments/" + payment + "/supplement", body);
+  }
+
+  private ResultActions postJson(UUID member, String key, String path, String body)
+      throws Exception {
+    return mvc.perform(
+        post(path)
+            .with(loginAs(member))
+            .header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body));
+  }
+
+  private ResultActions detail(UUID member) throws Exception {
+    return mvc.perform(get("/api/repair-cases/{id}", repair).with(loginAs(member)))
+        .andExpect(status().isOk());
   }
 
   @Test

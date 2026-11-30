@@ -224,7 +224,9 @@ public class PaymentDetailReader {
     List<ActionTarget> targets =
         visible.stream().map(row -> ActionTarget.payment(row.getId())).toList();
     return actions.findByTargets(roomRecordId, targets).stream()
-        .filter(entry -> entry.type() == ActionType.RESPOND_AMOUNT)
+        .filter(entry ->
+            entry.type() == ActionType.RESPOND_AMOUNT
+                || entry.type() == ActionType.SUPPLEMENT_PAYMENT)
         .filter(entry -> sees.test(entry.actorSide(), entry.createdAt()))
         .sorted(Comparator.comparingLong(ActionEntry::roomSeq))
         .toList();
@@ -248,6 +250,9 @@ public class PaymentDetailReader {
   }
 
   private static PaymentResponse responseOf(ActionEntry answer) {
+    if (answer.type() == ActionType.SUPPLEMENT_PAYMENT) {
+      return PaymentResponse.PENDING;
+    }
     return PaymentResponse.valueOf(answer.payloadAs(AnswerPayload.class).answer().name());
   }
 }
