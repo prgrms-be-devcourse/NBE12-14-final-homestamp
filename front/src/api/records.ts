@@ -45,7 +45,8 @@ export interface RecordChange {
   options: ActionOptions
 }
 
-// 호실 받기 한 번이 반영한 것(#678). room: 호실 상세가 있음(404면 false), timeline·inspections: 그 목록을 이번에 받음
+// 호실 받기 한 번이 반영한 것(#678). room: 호실 상세가 있음(404면 false), timeline: 이번 경과로 바꿈(모양이 틀려 앞선 것을 두면 false),
+// inspections: 이번에 그 호실의 점검을 하나 이상 받음
 export interface RoomLoad {
   room: boolean
   timeline: boolean
@@ -63,11 +64,11 @@ export interface RecordsApi {
   // "그 화면이 실제로 그렸는지"를 보는 데 써요(#678)
   loadRoom(s: Session, roomId: string): Promise<RoomLoad | void>
   // 호실 하나의 정산만 받아요(퇴거·정산 화면에 들어갈 때, #509). 홈·호실 받기는 정산을 받지 않아요. 목업은 할 일이 없어요.
-  // 이번에 받아 반영했으면 "loaded"(열지 않은 정산 404 포함), 받지 못했으면 "failed", 밀려 버렸거나 목업이면 undefined
+  // 이번에 정산을 받아 반영했으면 "loaded", 아직 열지 않은 정산(404)이면 "none", 받지 못했으면 "failed", 밀려 버렸거나 목업이면 undefined
   loadSettlement(
     s: Session,
     roomId: string,
-  ): Promise<"loaded" | "failed" | void>
+  ): Promise<"loaded" | "none" | "failed" | void>
   // 기록을 바꿔요. 목업은 바로 바꾸고, HTTP는 요청을 보낸 뒤 다시 받아요.
   // 만들기 요청이면 서버가 만든 ID를 돌려줘요(06 4-0: 201 + 만든 ID). 목업은 화면이 정한 ID를 그대로 써요.
   send(s: Session, change: RecordChange): Promise<{ id?: string }>
