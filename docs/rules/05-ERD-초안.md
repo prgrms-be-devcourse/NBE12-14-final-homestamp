@@ -180,7 +180,7 @@ erDiagram
 
 | 영역 | 행동 종류 |
 |---|---|
-| 호실·참여 | `CREATE_ROOM`, `EDIT_ROOM_INFO`(내 쪽·주소·별칭, 처음 알리기·초대 전만), `ADD_PART`, `HIDE_PART`, `SHOW_PART`(숨긴 부위 다시 보이기, V5), `TOGGLE_PART`, `INVITE`, `CHANGE_INVITE_PHONE`, `REJECT_INVITE`, `CONNECT`, `JOIN`, `SHARE_CONSENT`, `STOP_SHARING`, `RESUME_SHARING`, `MOVE_OUT`, `REQUEST_END`, `CONFIRM_END`, `REJECT_END`("아직 살고 있어요", 사유, 06 4-3 `/move-out/reject`), `CONFIRM_LIVING` |
+| 호실·참여 | `CREATE_ROOM`, `EDIT_ROOM_INFO`(쓰지 않음: 호실 정보 고치기는 이번 프로젝트에서 만들지 않는다(06 ROOM-1 Won't, #752). enum과 V1 `ck_action_type`에는 그대로 두고 지우지 않는다), `ADD_PART`, `HIDE_PART`, `SHOW_PART`(숨긴 부위 다시 보이기, V5), `TOGGLE_PART`, `INVITE`, `CHANGE_INVITE_PHONE`, `REJECT_INVITE`, `CONNECT`, `JOIN`, `SHARE_CONSENT`, `STOP_SHARING`, `RESUME_SHARING`, `MOVE_OUT`, `REQUEST_END`, `CONFIRM_END`, `REJECT_END`("아직 살고 있어요", 사유, 06 4-3 `/move-out/reject`), `CONFIRM_LIVING` |
 | 링크·통지 | `LINK_VIEW`(`link:<ID>`), `OPT_OUT`, `RESEND_NOTICE`, `RENOTIFY`(서버), `MARK_UNCONFIRMED`(서버), `MARK_UNDELIVERED`(서버) |
 | 수리 | `REGISTER`, `SUPPLEMENT`, `RESPOND_DEFECT`, `START_REPAIR`, `REQUEST_CLOSE`, `CONFIRM_CLOSE`, `NOT_YET`, `CLOSE_ALONE`, `REOPEN`(CHECK에는 남기고 받지 않음, decisions 2026-11-25), `ADD_PHOTO`, `ASK_PROGRESS`, `NOTE_PROGRESS`, `RESPOND_SITUATION`, `NOTE_CAUSE`, `RESPOND_CAUSE` |
 | 고치기 | `CORRECT`, `RESPOND_CORRECTION`, `ACCEPT_ALL_CORRECTIONS`(쓰지 않음: [모두 확인]은 고친 내용마다 `RESPOND_CORRECTION`을 한 요청에 남기고 payload `acceptAll`로 표시, #278), `RESUBMIT_CORRECTION`, `WITHDRAW_CORRECTION` |
