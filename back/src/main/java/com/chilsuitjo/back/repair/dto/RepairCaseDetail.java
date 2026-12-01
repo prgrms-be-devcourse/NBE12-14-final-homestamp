@@ -274,6 +274,10 @@ public record RepairCaseDetail(
    * @param responseReason 보류·이견 사유(03 F). 응답 전이거나 사유가 없으면 null
    * @param respondedAt 응답을 남긴 시각. 응답 전이면 null
    * @param createdAt 기록한 시각
+   * @param stamped 상대가 한 번이라도 금액에 답했는지. true면 [고치기]가 바로 바뀌지 않고 확인 요청이 된다(사유 필요, 03 G). 보충으로 응답이
+   *     {@code PENDING}이 돼도 true로 남는다
+   * @param nextRerequestAt 다음에 [보충하고 다시 확인 요청]·[사진 더해서 다시 요청]을 할 수 있는 시각("○월 ○일부터 다시 요청할 수 있어요"). 둘
+   *     다 한 적이 없으면 null
    * @param photos 증빙 사진(단계 {@code EVIDENCE}). 보이는 범위는 사진 창구가 거른다
    * @param corrections 이 지불의 고친 내용
    * @param availableActions {@code respond}·{@code supplement}·{@code corrections}·{@code
@@ -294,6 +298,8 @@ public record RepairCaseDetail(
       String responseReason,
       Instant respondedAt,
       Instant createdAt,
+      boolean stamped,
+      Instant nextRerequestAt,
       List<PhotoCard> photos,
       List<Correction> corrections,
       List<String> availableActions) {}
