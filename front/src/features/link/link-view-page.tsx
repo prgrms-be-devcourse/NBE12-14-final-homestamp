@@ -13,6 +13,7 @@ import {
   type LinkSide,
   type LinkView,
 } from "@/api/link-view"
+import { erasedPhotoText } from "@/lib/photos"
 import { withSubject } from "@/lib/words"
 import { StopSms } from "./stop-sms"
 
@@ -367,20 +368,14 @@ function RecordView({
   )
 }
 
-// 지운 사진의 흔적(03 불변식 16, 08 사진 지우기). 다른 사람의 요청으로 지웠으면 측을 보이지 않아요
+// 지운 사진의 흔적(03 불변식 16, 08 사진 지우기). 회원 화면·내려받기와 같은 말(lib/photos erasedPhotoText)이에요.
+// 다른 사람의 요청으로 지웠으면 측을 보이지 않아요. 사유가 없으면 예전처럼 개인정보 때문에 지운 사진으로 봐요
 function erasedLine(photo: LinkPhoto) {
-  const at = photo.erasedAt ? formatted(day, photo.erasedAt) : null
-  const parts =
-    photo.erasedReason === "THIRD_PARTY"
-      ? ["다른 사람의 요청으로 지운 사진", at]
-      : [
-          photo.erasedReason === "WITHDRAWAL"
-            ? "탈퇴로 지운 사진"
-            : "개인정보 때문에 지운 사진",
-          photo.erasedSide ? sideWord(photo.erasedSide) : null,
-          at,
-        ]
-  return parts.filter(Boolean).join(" · ")
+  const at = photo.erasedAt ? formatted(day, photo.erasedAt) : ""
+  return erasedPhotoText(
+    { side: photo.erasedSide, reason: photo.erasedReason ?? "PRIVACY" },
+    at,
+  )
 }
 
 // 주소 만료(expiresAt)가 지났는지. 만료가 없으면 지난 것으로 보지 않아요
