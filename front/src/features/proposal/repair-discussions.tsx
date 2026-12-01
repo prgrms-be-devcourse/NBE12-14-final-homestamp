@@ -307,7 +307,7 @@ export function CostAgreement({
               )}
               {changeDispute && (
                 <Button size="sm" variant="outline" onClick={openDisagreement}>
-                  이견
+                  {canCounter ? "아니에요 · 다른 안" : "아니에요"}
                 </Button>
               )}
               {changeWithdraw && (
@@ -327,7 +327,7 @@ export function CostAgreement({
                     )
                   }
                 >
-                  거두기
+                  제안 거두기
                 </Button>
               )}
             </div>
@@ -414,7 +414,7 @@ export function CostAgreement({
               }}
             >
               {!p
-                ? "수리비 나누기 제안"
+                ? "수리비 제안"
                 : server &&
                     (showWithdraw || (r.changeProposal && changeWithdraw))
                   ? "바꾸기"

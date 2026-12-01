@@ -25,9 +25,10 @@ async function login() {
   await screen.findAllByText(/이 호실에서 세입자 쪽/)
 }
 
-test("하자 등록 창: 홈에서 열고, 사진 없이 보내면 안내하고, 취소하면 닫힌다", async () => {
+test("하자 등록 창: 호실 상세에서 열고, 사진 없이 보내면 안내하고, 취소하면 닫힌다", async () => {
   await login()
-  fireEvent.click(screen.getByRole("button", { name: /하자 등록/ }))
+  fireEvent.click(screen.getByRole("button", { name: /호실 상태 보기/ }))
+  fireEvent.click(await screen.findByRole("button", { name: /하자 등록/ }))
   const dialog = await screen.findByRole("dialog")
   expect(within(dialog).getByText("새 하자 기록")).toBeTruthy()
   // 부위 목록을 받으면 기본 부위(욕실 · 천장)를 골라 둬요

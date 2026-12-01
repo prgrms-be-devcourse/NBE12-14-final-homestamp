@@ -65,6 +65,13 @@ vi.mock("../src/api/auth", async (importOriginal) => {
 const base: Route = { page: "home", roomId: "302", repairId: "leak" }
 
 test("주소와 화면 상태를 서로 바꿀 수 있다", () => {
+  expect(parsePath("/", base).page).toBe("rooms")
+  expect(parsePath("/rooms", base).page).toBe("rooms")
+  expect(parsePath("/rooms/302", base)).toMatchObject({
+    page: "home",
+    roomId: "302",
+    notFound: false,
+  })
   expect(parsePath("/rooms/302/repairs/leak", base)).toMatchObject({
     page: "detail",
     roomId: "302",
@@ -74,6 +81,7 @@ test("주소와 화면 상태를 서로 바꿀 수 있다", () => {
   expect(parsePath("/rooms/302/checkout", base).page).toBe("checkout")
   expect(parsePath("/notifications", base).page).toBe("notifications")
   expect(parsePath("/없는/주소", base).notFound).toBe(true)
+  expect(toPath({ ...base, page: "rooms" })).toBe("/rooms")
   expect(toPath({ ...base, page: "detail" })).toBe("/rooms/302/repairs/leak")
   expect(toPath({ ...base, page: "money" })).toBe("/rooms/302/money")
   expect(toPath({ ...base, roomId: "" })).toBe("/")
@@ -135,7 +143,7 @@ test("휴대폰 인증 → 계정 → 확인 항목으로 가입하고, 호실�
   expect(await screen.findByText("정서윤님, 환영해요")).toBeTruthy()
   expect(screen.queryByText(/전환/)).toBeNull()
 
-  fireEvent.click(screen.getByRole("button", { name: /호실 기록 만들기/ }))
+  fireEvent.click(screen.getByRole("button", { name: /새 호실 만들기/ }))
   fireEvent.click(
     await screen.findByRole("radio", { name: /이 집을 빌려줬어요/ }),
   )
@@ -150,29 +158,38 @@ test("휴대폰 인증 → 계정 → 확인 항목으로 가입하고, 호실�
     target: { value: "302호" },
   })
   fireEvent.submit(screen.getByRole("dialog").querySelector("form")!)
-  expect(await screen.findByText("정서윤님, 안녕하세요")).toBeTruthy()
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "302호" }),
+  ).toBeTruthy()
   expect(screen.getAllByText(/이 호실에서 집주인 쪽/).length).toBeGreaterThan(0)
   info.mockRestore()
   ctl.fresh = false
 })
 
-test("주 메뉴는 4개 핵심 탭으로 통합되고 세부 화면은 서브탭으로 전환된다", async () => {
+test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·정산)으로 구성되고, 상대 연결·활동 이력은 호실 상세 서브탭에서 전환된다", async () => {
   expect(nav.map((n) => n.id)).toEqual([
+    "rooms",
     "home",
     "repairs",
     "inspection",
-    "rooms",
   ])
+  expect(activeTabOf("rooms")).toBe("rooms")
+  expect(activeTabOf("home")).toBe("home")
+  expect(activeTabOf("connection")).toBe("home")
+  expect(activeTabOf("timeline")).toBe("home")
   expect(activeTabOf("money")).toBe("repairs")
   expect(activeTabOf("detail")).toBe("repairs")
   expect(activeTabOf("checkout")).toBe("inspection")
-  expect(activeTabOf("connection")).toBe("rooms")
-  expect(activeTabOf("timeline")).toBe("rooms")
-  // 수리 건 상세에서 호실을 바꾸면 그 건 ID로 남지 않고 새 호실의 수리 목록으로 가요
+  // 수리 건 상세에서 호실을 바꾸면 그 건 ID로 남지 않고 새 호실의 수리 목록으로,
+  // 홈·알림에서 호실을 고르면 그 호실 상세로 바로 들어가요
   expect(pageAfterRoomChange("detail")).toBe("repairs")
+  expect(pageAfterRoomChange("rooms")).toBe("home")
+  expect(pageAfterRoomChange("notifications")).toBe("home")
+  expect(pageAfterRoomChange("connection")).toBe("connection")
   expect(pageAfterRoomChange("money")).toBe("money")
   expect(pageAfterRoomChange("home")).toBe("home")
 
+  window.history.replaceState(null, "", "/")
   render(<App />)
   fireEvent.change(await screen.findByLabelText("이메일"), {
     target: { value: "test@gmail.com" },
@@ -183,10 +200,64 @@ test("주 메뉴는 4개 핵심 탭으로 통합되고 세부 화면은 서브�
   fireEvent.click(screen.getByRole("button", { name: "로그인", exact: true }))
   await screen.findAllByText(/이 호실에서 세입자 쪽/)
 
+  // 로그인 직후 홈(/rooms)에서 인사말·확인할 일·내 호실 목록이 보여요
+  expect(window.location.pathname).toBe("/rooms")
+  expect(
+    screen.getByRole("heading", { level: 1, name: /안녕하세요/ }),
+  ).toBeTruthy()
+  expect(screen.queryByRole("navigation", { name: "세부 메뉴" })).toBeNull()
+
   const desktopNav = screen.getByRole("navigation", { name: "주 메뉴" })
   const mobileNav = screen.getByRole("navigation", { name: "모바일 주 메뉴" })
   expect(within(desktopNav).getAllByRole("button")).toHaveLength(4)
   expect(within(mobileNav).getAllByRole("button")).toHaveLength(4)
+  expect(
+    within(desktopNav)
+      .getByRole("button", { name: /^홈/ })
+      .getAttribute("aria-current"),
+  ).toBe("page")
+
+  // 홈에서 호실 카드를 눌러 호실 상세(/rooms/:id)로 들어가면 요약·상대 연결·활동 이력 서브탭이 보여요
+  fireEvent.click(screen.getByRole("button", { name: /호실 상태 보기/ }))
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "연남하우스 302호" }),
+  ).toBeTruthy()
+  const roomDetailSubtabs = await screen.findByRole("navigation", {
+    name: "세부 메뉴",
+  })
+  expect(
+    within(roomDetailSubtabs)
+      .getByRole("button", { name: /^요약$/ })
+      .getAttribute("aria-current"),
+  ).toBe("page")
+
+  fireEvent.click(
+    within(roomDetailSubtabs).getByRole("button", { name: /^상대 연결$/ }),
+  )
+  expect(
+    within(roomDetailSubtabs)
+      .getByRole("button", { name: /^상대 연결$/ })
+      .getAttribute("aria-current"),
+  ).toBe("page")
+  expect(
+    await screen.findByText(/휴대폰 번호 인증으로 연결했다는 사실만 남아요/),
+  ).toBeTruthy()
+  expect(screen.getByRole("button", { name: "부위 목록" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "기록 내려받기" })).toBeTruthy()
+
+  fireEvent.click(
+    within(roomDetailSubtabs).getByRole("button", { name: /^활동 이력$/ }),
+  )
+  expect(
+    within(roomDetailSubtabs)
+      .getByRole("button", { name: /^활동 이력$/ })
+      .getAttribute("aria-current"),
+  ).toBe("page")
+  expect(
+    within(roomDetailSubtabs)
+      .getByRole("button", { name: /^요약$/ })
+      .getAttribute("aria-current"),
+  ).toBeNull()
 
   fireEvent.click(
     within(desktopNav).getByRole("button", { name: /하자 · 수리/ }),
@@ -201,36 +272,8 @@ test("주 메뉴는 4개 핵심 탭으로 통합되고 세부 화면은 서브�
       .getByRole("button", { name: /하자·수리/ })
       .getAttribute("aria-current"),
   ).toBe("page")
-  const repairSubtabs = await screen.findByRole("navigation", {
-    name: "세부 메뉴",
-  })
-  expect(
-    within(repairSubtabs)
-      .getByRole("button", { name: /수리 진행/ })
-      .getAttribute("aria-current"),
-  ).toBe("page")
-  fireEvent.click(
-    within(repairSubtabs).getByRole("button", { name: /수리비 · 부담/ }),
-  )
-  expect(await screen.findByText("수리 건별 비용 부담 현황")).toBeTruthy()
-
-  fireEvent.click(
-    within(desktopNav).getByRole("button", { name: /호실 · 연결/ }),
-  )
-  const roomSubtabs = await screen.findByRole("navigation", {
-    name: "세부 메뉴",
-  })
-  fireEvent.click(
-    within(roomSubtabs).getByRole("button", { name: /활동 이력/ }),
-  )
-  expect(
-    within(roomSubtabs)
-      .getByRole("button", { name: /활동 이력/ })
-      .getAttribute("aria-current"),
-  ).toBe("page")
-  expect(
-    within(roomSubtabs)
-      .getByRole("button", { name: /내 호실/ })
-      .getAttribute("aria-current"),
-  ).toBeNull()
+  // 하자 · 수리는 수리 진행과 수리비 부담을 합쳐 보조 탭 없이 통합 화면으로 보여요
+  expect(screen.queryByRole("navigation", { name: "세부 메뉴" })).toBeNull()
+  expect(await screen.findByText(/하자 · 수리 전체/)).toBeTruthy()
+  expect(screen.getByRole("tab", { name: /수리비 남음/ })).toBeTruthy()
 })

@@ -28,7 +28,7 @@ export function ConnectionPage({
   // 서버 호실은 상대 번호를 가린 모양으로만 줘요(06 4-3 counterpartMaskedPhone, 내가 만든 측일 때만)
   const masked = room.server?.counterpartMaskedPhone ?? undefined
   return (
-    <Panel title="호실의 두 사람">
+    <Panel title="상대 연결">
       <div className="connection-flow">
         <div className="person-card">
           <span className="avatar">나</span>
@@ -73,15 +73,15 @@ export function ConnectionPage({
                 <Button onClick={() => open("invite")}>
                   <Link2 />
                   {room.connection === "거절됨"
-                    ? "번호 변경 후 다시 초대"
+                    ? "번호 바꿔 다시 초대"
                     : room.connection === "초대됨"
-                      ? "번호 확인 · 다시 초대"
+                      ? "다시 초대하기"
                       : "상대 초대하기"}
                 </Button>
               )}
               {roomHas("counterpart-phone") && (
                 <Button variant="outline" onClick={() => open("phone")}>
-                  상대 번호 수정 · 초대 전
+                  상대 번호 변경
                 </Button>
               )}
             </div>

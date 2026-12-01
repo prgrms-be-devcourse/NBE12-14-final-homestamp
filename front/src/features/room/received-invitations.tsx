@@ -11,14 +11,16 @@ export function ReceivedInvitations({
   rooms,
   accountPhone,
   onOpen,
+  className = "mb-5",
 }: {
   rooms: Room[]
   accountPhone: string
   onOpen: (room: Room) => void
+  className?: string
 }) {
   if (!rooms.length) return null
   return (
-    <Panel className="mb-5" title="받은 초대 · 연결 요청">
+    <Panel className={className} title="받은 초대 · 연결 요청">
       <p className="muted">
         가입할 때 인증한 번호({maskPhone(accountPhone)})로 받은 초대예요. 연결을
         수락해야 호실 전체 기록을 함께 볼 수 있어요.
@@ -32,7 +34,7 @@ export function ReceivedInvitations({
               <p className="muted">금액과 항목은 연결한 뒤에 볼 수 있어요.</p>
             </div>
             <Button variant="outline" onClick={() => onOpen(room)}>
-              확인하기
+              초대 확인하기
             </Button>
           </div>
         ) : (
@@ -62,7 +64,7 @@ export function ReceivedInvitations({
               )}
             </div>
             <Button variant="outline" onClick={() => onOpen(room)}>
-              받은 초대 확인
+              초대 확인하기
             </Button>
           </div>
         ),

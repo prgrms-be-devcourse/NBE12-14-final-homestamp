@@ -109,11 +109,11 @@ describe("서버 알림 → 화면 알림", () => {
 })
 
 describe("HTTP 알림 API", () => {
-  test("목록과 읽음 주소는 연결됐고, 안 읽은 수는 아직 부르지 않는다", () => {
+  test("알림 목록과 읽음 처리, 안 읽은 수 조회를 서버로 보낸다", () => {
     expect(isConnected("GET", "/api/me/notifications")).toBe(true)
     expect(isConnected("POST", "/api/me/notifications/n1/read")).toBe(true)
     expect(isConnected("POST", "/api/me/notifications/a/b/read")).toBe(false)
-    expect(isConnected("GET", "/api/me/notifications/unread-count")).toBe(false)
+    expect(isConnected("GET", "/api/me/notifications/unread-count")).toBe(true)
   })
   test("목록을 받는 것은 읽음을 보내지 않고, 연 알림 한 건만 읽음을 보낸다", async () => {
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {

@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel } from "@/components/common/blocks"
@@ -106,9 +107,9 @@ export function ProgressNotes({
     setError("")
     setMode("write")
   }
-  // 밖에서 연 신호(writeToken)가 아직 닫히지 않았으면 창을 열어 둬요. 닫으면 그 신호를 본 것으로 해요
-  const [seenToken, setSeenToken] = useState(writeToken)
-  const tokenOpen = canNote && writeToken !== seenToken
+  // 밖에서 연 신호(writeToken > 0)가 아직 닫히지 않았으면 창을 열어 둬요. 닫으면 그 신호를 본 것으로 해요
+  const [seenToken, setSeenToken] = useState(0)
+  const tokenOpen = canNote && writeToken > 0 && writeToken !== seenToken
   const closeWrite = () => {
     setMode(null)
     setSeenToken(writeToken)
@@ -177,7 +178,8 @@ export function ProgressNotes({
         <div className="actions mt-3">
           {canNote && (
             <Button variant="outline" onClick={openWrite}>
-              + 진행 상황 남기기
+              <Plus />
+              진행 상황 남기기
             </Button>
           )}
           {canAsk && (

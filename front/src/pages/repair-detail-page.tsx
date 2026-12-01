@@ -2,7 +2,7 @@ import type { RecordRequest } from "@/api/records"
 import { useShownOnDisplay } from "@/features/link/use-shown-on-display"
 import { isAlone } from "@/lib/repair-rules"
 import { useRef, useState, type ReactNode } from "react"
-import { ClipboardCheck, MessageSquareText, ShieldCheck } from "lucide-react"
+import { ClipboardCheck, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -34,7 +34,7 @@ import {
   NotFoundState,
 } from "@/components/common/states"
 import { CorrectionHistory } from "@/components/common/correction-box"
-import { RepairDetail } from "@/features/repair/repair-detail"
+import { RepairDetail, type DetailTab } from "@/features/repair/repair-detail"
 import { SentRequestsProvider } from "@/components/common/sent-line"
 import {
   useRepairCase,
@@ -42,6 +42,7 @@ import {
 } from "@/features/repair/use-repair-case"
 import {
   beforePhotos,
+  splitWrong,
   visibleAfter,
   visibleBefore,
 } from "@/features/repair/record-photos"
@@ -133,9 +134,19 @@ export function RepairDetailPage({
   serverOnly = false,
 }: RepairDetailPageProps) {
   const correctionsRef = useRef<RepairCorrectionsHandle>(null)
+  // 상세 탭(지불 기록 미리 채움으로 들어오면 바로 수리비·지불 탭으로)
+  const [tab, setTab] = useState<DetailTab>(moneyPrefill ? "money" : "record")
   // 진행 상황 남기기 창 열기 신호와 수리 시작 뒤 이어서 묻기(테스트 피드백 12)
   const [noteToken, setNoteToken] = useState(0)
   const [askNote, setAskNote] = useState(false)
+  const openProgressNote = () => {
+    setTab("progress")
+    setNoteToken((t) => t + 1)
+  }
+  const handleTabChange = (next: DetailTab) => {
+    setTab(next)
+    if (next !== "progress") setNoteToken(0)
+  }
   // 수리 건은 API(GET /api/repair-cases/{id})로 읽고, 버튼은 응답의 availableActions로만 그려요.
   // 목업 동안은 다른 도메인(지불·고치기 등)이 기록을 바꾸면 db가 바뀌어 다시 불러와요.
   const { view, run, error } = useRepairCase(
@@ -187,6 +198,18 @@ export function RepairDetailPage({
         !/부담|금액|지불|비용|정산|원/.test(e.text.replace(r.title, ""))),
   )
   const canAct = !isGuest && !readOnly
+  const canErasePhoto = Object.values(r.serverPhotos ?? {}).some(
+    (photo) => photo.mine && photo.availableActions.includes("erase"),
+  )
+  const serverAfterPhotos =
+    r.serverPhotos && r.afterPhotos
+      ? splitWrong(
+          r.afterPhotos,
+          r.afterPhotos.flatMap((_, n) =>
+            r.serverPhotos?.[`a:${n}`]?.wrong ? [n] : [],
+          ),
+        )
+      : undefined
   const sameZoneItems = inspections.filter(
     (i) => i.roomId === room.id && i.kind === "in" && i.zone === r.zone,
   )
@@ -212,6 +235,9 @@ export function RepairDetailPage({
         role={role}
         events={evs}
         isGuest={isGuest}
+        activeTab={tab}
+        onTabChange={handleTabChange}
+        progressCount={(r.progressNotes?.length ?? 0) + (r.causes?.length ?? 0)}
         backLabel={`${room.name} 수리 기록`}
         onBack={onBack}
         notices={
@@ -262,7 +288,17 @@ export function RepairDetailPage({
                 <h3 className="mt-[22px] mb-2.5 text-lg font-bold">
                   수리 후 사진
                 </h3>
-                {r.afterRecords?.length
+                {serverAfterPhotos && (
+                  <>
+                    <PhotoGallery
+                      title={`${r.title} · 수리 후`}
+                      photos={serverAfterPhotos.main}
+                      layout="strip"
+                    />
+                    <WrongPhotos photos={serverAfterPhotos.wrong} />
+                  </>
+                )}
+                {!serverAfterPhotos && r.afterRecords?.length
                   ? r.afterRecords.map((record) => (
                       <div key={record.id} className="after-record">
                         <h4>{record.title}</h4>
@@ -292,30 +328,31 @@ export function RepairDetailPage({
                       </div>
                     ))
                   : null}
-                {Boolean(
-                  r.afterPhotos?.some(
-                    (photo) =>
-                      !r.afterRecords?.some((record) =>
-                        record.photos.includes(photo),
-                      ),
-                  ),
-                ) && (
-                  <>
-                    <p className="muted">
-                      기존 수리 후 기록 · 등록일·등록자 정보 없음
-                    </p>
-                    <PhotoGallery
-                      title={`${r.title} · 수리 후`}
-                      photos={r.afterPhotos!.filter(
-                        (photo) =>
-                          !r.afterRecords?.some((record) =>
-                            record.photos.includes(photo),
-                          ),
-                      )}
-                      layout="strip"
-                    />
-                  </>
-                )}
+                {!serverAfterPhotos &&
+                  Boolean(
+                    r.afterPhotos?.some(
+                      (photo) =>
+                        !r.afterRecords?.some((record) =>
+                          record.photos.includes(photo),
+                        ),
+                    ),
+                  ) && (
+                    <>
+                      <p className="muted">
+                        기존 수리 후 기록 · 등록일·등록자 정보 없음
+                      </p>
+                      <PhotoGallery
+                        title={`${r.title} · 수리 후`}
+                        photos={r.afterPhotos!.filter(
+                          (photo) =>
+                            !r.afterRecords?.some((record) =>
+                              record.photos.includes(photo),
+                            ),
+                        )}
+                        layout="strip"
+                      />
+                    </>
+                  )}
               </section>
             )}
             <RepairMaskedNotes
@@ -349,7 +386,7 @@ export function RepairDetailPage({
               onCommand={command}
               onOpen={onOpenModal}
               onRecur={onRecur}
-              onProgress={() => setNoteToken((t) => t + 1)}
+              onProgress={openProgressNote}
               onStarted={() => setAskNote(true)}
             />
           ) : undefined
@@ -435,36 +472,29 @@ export function RepairDetailPage({
         }
         causes={
           !isGuest ? (
-            <Fold
-              title="원인 설명"
-              count={r.causes?.length ?? 0}
-              icon={<MessageSquareText size={16} />}
-              className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
-            >
-              <CauseNotes
-                repair={r}
-                role={role}
-                readOnly={!has("cause-notes")}
-                onCommand={command}
-              />
-            </Fold>
+            <CauseNotes
+              repair={r}
+              role={role}
+              readOnly={!has("cause-notes")}
+              onCommand={command}
+            />
           ) : undefined
         }
         progress={
-          // 고치는 중이거나 남긴 게 있으면 접지 않고 지금 할 일 바로 아래에 보여요(테스트 피드백 12)
           !isGuest &&
-          (r.status === "처리 중" || (r.progressNotes?.length ?? 0) > 0) ? (
-            <div>
-              <ProgressNotes
-                repair={r}
-                role={role}
-                canNote={has("progress-notes")}
-                canAsk={has("ask-progress")}
-                onCommand={command}
-                writeToken={noteToken}
-                alone={isAlone(room)}
-              />
-            </div>
+          (r.status === "처리 중" ||
+            has("progress-notes") ||
+            has("ask-progress") ||
+            (r.progressNotes?.length ?? 0) > 0) ? (
+            <ProgressNotes
+              repair={r}
+              role={role}
+              canNote={has("progress-notes")}
+              canAsk={has("ask-progress")}
+              onCommand={command}
+              writeToken={noteToken}
+              alone={isAlone(room)}
+            />
           ) : undefined
         }
         sameZone={
@@ -537,8 +567,14 @@ export function RepairDetailPage({
           ) : undefined
         }
         photoSettings={
-          canAct ? (
-            <PhotoVisibility r={r} role={role} onAction={onAction} />
+          !isGuest && (canAct || canErasePhoto) ? (
+            <PhotoVisibility
+              r={r}
+              role={role}
+              onAction={onAction}
+              readOnly={readOnly}
+              open
+            />
           ) : undefined
         }
         onEdit={
@@ -573,7 +609,7 @@ export function RepairDetailPage({
             <Button
               onClick={() => {
                 setAskNote(false)
-                setNoteToken((t) => t + 1)
+                openProgressNote()
               }}
             >
               진행 상황 남기기

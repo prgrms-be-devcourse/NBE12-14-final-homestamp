@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
 } from "react"
 import { clearTakenAt } from "@/lib/photos"
-import { Plus, ShieldCheck } from "lucide-react"
+import { Download, Plus, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -29,7 +29,7 @@ import {
 } from "@/data/demo"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
-import { useRouter, type Page } from "@/lib/router"
+import { parsePath, useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
 import {
   ErrorState,
@@ -58,13 +58,15 @@ import {
   dropShown,
   leaveShown,
   memberNoticeIdOf,
+  pathOfOpened,
 } from "@/api/member-sms-link"
 import { markHeldShown } from "@/features/link/use-shown-on-display"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
-import type { HomeStaleRepair } from "@/api/answers"
+import type { AnswerCard, HomeStaleRepair } from "@/api/answers"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
+import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
 import { recordRoute } from "@/lib/answer-cards"
@@ -124,7 +126,6 @@ import {
   sideOf,
   inviteeSide,
 } from "@/lib/workflows"
-import { moneyLabel } from "@/lib/activity"
 import { nextForMe } from "@/lib/repair-stage"
 import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
@@ -137,7 +138,6 @@ import { connectionText } from "@/lib/workflows"
 // 상대 초대를 보낼 수 있나. 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
 const CAN_INVITE = READY.invite()
 // "집주인이"·"세입자가"처럼 받침에 맞는 조사
-const subjectOf = (who: string) => `${who}${who.endsWith("자") ? "가" : "이"}`
 import { Notice } from "@/components/common/notice"
 import { Welcome } from "@/features/room/welcome"
 import { RoomPartsCard } from "@/features/room/room-parts-card"
@@ -173,6 +173,8 @@ type Modal =
   | "after"
   | "connect"
   | "phone"
+  | "parts"
+  | "download"
   | null
 
 // 호실이 하나도 없을 때 화면 계산에 쓰는 빈 호실(화면에는 나타나지 않아요)
@@ -435,9 +437,9 @@ function HomeStampApp({
   // 공용 입력 창이 수리 건을 바꾸면 상세 화면이 다시 불러오게 올리는 번호
   const [repairTick, setRepairTick] = useState(0)
   const [staleRepairs, setStaleRepairs] = useState<HomeStaleRepair[]>()
-  // 화면·호실·수리 건은 주소(/rooms/:roomId/...)에 둡니다. 뒤로 가기·새로고침·주소 공유가 그대로 동작해요.
+  // 화면·호실·수리 건은 주소(/rooms, /rooms/:roomId/...)에 둡니다. 뒤로 가기·새로고침·주소 공유가 그대로 동작해요.
   const [route, navigate] = useRouter({
-    page: "home",
+    page: "rooms",
     roomId: "",
     repairId: query.get("share") || "",
   })
@@ -458,7 +460,7 @@ function HomeStampApp({
   // 호실에 들어가면 그 호실 상세(입주일·availableActions)와 수리 건 목록을 새로 받아요(GET /api/rooms/{id}, /repair-cases).
   // 같은 호실 안에서는 수리 건 목록·홈에 들어갈 때만 다시 받아, 상세에서 행동한 뒤 돌아오면 바뀐 상태가 보여요.
   // 수리 상세·돈·점검 화면은 자기 데이터를 따로 받거나 아직 목록을 쓰지 않아 다시 받지 않아요(#293 리뷰). 목업은 할 일이 없어요
-  const listing = page === "repairs" || page === "home"
+  const listing = page === "repairs" || page === "money" || page === "home"
   const inRoom = page !== "rooms" && page !== "notifications"
   const loadedRoom = useRef("")
   useEffect(() => {
@@ -544,8 +546,6 @@ function HomeStampApp({
     return Boolean(s && canAccessRoom(r, s))
   })
   const roomId = route.roomId || myRooms[0]?.id || ""
-  const setRoomId = (id: string) =>
-    navigate((r) => ({ ...r, roomId: id }), false)
   const setRepairId = (id: string) =>
     navigate((r) => ({ ...r, repairId: id }), false)
   const [guest, setGuest] = useState(isShareLink())
@@ -575,8 +575,15 @@ function HomeStampApp({
   }>()
   // 지금 열린 입력 창(입력 상태는 창 부품마다 따로 가져요)
   const [modal, setModal] = useState<Modal>(null)
+  const [connectedRoomId, setConnectedRoomId] = useState<string>()
+  const closeConnectedRequests = useCallback(
+    () => setConnectedRoomId(undefined),
+    [],
+  )
   const [message, setMessage] = useState("")
-  const [filter, setFilter] = useState("전체")
+  const [filter, setFilter] = useState(() =>
+    page === "money" ? "수리비 남음" : "전체",
+  )
   const [search, setSearch] = useState("")
   // 점검 창이 입주(in)·퇴거(out) 중 어느 쪽인지. 화면 이동과 점검 창이 같이 써요
   const [kind, setKind] = useState<"in" | "out">("in")
@@ -699,7 +706,7 @@ function HomeStampApp({
     return Boolean(r && s && (!n.to || s === n.to) && canAccessRoom(r, s))
   }
   const notices = db.notices.filter(canSeeNotice)
-  const unread = notices.filter((n) => !n.read).length
+  const unread = db.unreadNoticeCount ?? notices.filter((n) => !n.read).length
   const settlements = hasRoomAccess
     ? db.settlements.filter((s) => s.roomId === roomId)
     : []
@@ -749,20 +756,20 @@ function HomeStampApp({
     const text = nextStep(r)
     if (text.startsWith("상대를 초대"))
       return CAN_INVITE
-        ? { label: "상대 연결", onClick: () => go("connection") }
+        ? { label: "상대 연결 보기", onClick: () => go("connection") }
         : undefined
     if (text.startsWith("입주 점검"))
       return {
-        label: "입주 점검",
+        label: "입주 점검 시작",
         onClick: () => {
           setKind("in")
           go("inspection")
         },
       }
     if (text.startsWith("퇴거 정산"))
-      return { label: "정산으로", onClick: () => go("checkout") }
+      return { label: "퇴거 · 정산 보기", onClick: () => go("checkout") }
     if (text.startsWith("진행 중인 수리"))
-      return { label: "수리 보기", onClick: () => go("repairs") }
+      return { label: "하자 · 수리 보기", onClick: () => go("repairs") }
     return undefined
   }
   const nextStep = (r: Room) => {
@@ -791,36 +798,85 @@ function HomeStampApp({
               ? `진행 중인 수리 ${openRepairs}건`
               : "새로 답할 일이 없어요"
   }
-  // 하자·수리 / 수리비 목록의 탭별 건수
+  // 하자·수리 통합 목록의 필터별 건수
   const tabCount = (v: string) =>
     v === "전체"
       ? repairs.length
       : v === "내 차례"
         ? repairs.filter((r) => nextForMe(r, role)).length
-        : page === "money"
-          ? v === "돈이 남은 건"
-            ? moneyLeft.length
-            : repairs.filter((r) => moneyLabel(r) === v).length
+        : v === "수리비 남음"
+          ? moneyLeft.length
           : v === "진행 중"
             ? repairs.filter((r) => r.status !== "처리 완료").length
-            : repairs.filter((r) => r.status === v).length
+            : repairs.filter((r) => r.status === "처리 완료").length
   function go(p: Page) {
     if (p === "inspection") setKind("in")
     else if (p === "checkout") setKind("out")
-    navigate((r) => ({ ...r, page: p, roomId: r.roomId || roomId }))
+    const targetPage: Page = p === "money" ? "repairs" : p
+    navigate((r) => ({ ...r, page: targetPage, roomId: r.roomId || roomId }))
+    setSearch("")
+    setFilter(p === "money" ? "수리비 남음" : "전체")
+    window.scrollTo({ top: 0 })
+  }
+  function openRoom(id: string) {
+    navigate((r) => ({ ...r, roomId: id, page: "home" }))
     setSearch("")
     setFilter("전체")
     window.scrollTo({ top: 0 })
   }
-  // 알림에서 그 기록으로 가요. 계정 알림은 내 계정, 수리 건이면 상세, 그 밖은 호실 경과에서 찾아요
+  // 확인 카드의 [기록 화면에서 고르기]: 그 요청에 답하는 기존 화면으로(lib/answer-cards recordRoute, #510)
+  function openAnswerRecord(c: AnswerCard) {
+    const to = recordRoute(c)
+    if (to.page === "detail") {
+      navigate((r) => ({
+        ...r,
+        roomId: c.roomId,
+        repairId: to.repairId,
+        page: "detail",
+      }))
+    } else {
+      if (to.page === "inspection") setKind("in")
+      else if (to.page === "checkout") setKind("out")
+      navigate((r) => ({ ...r, roomId: c.roomId, page: to.page }))
+    }
+    setSearch("")
+    setFilter("전체")
+    window.scrollTo({ top: 0 })
+  }
+  // 대상이 있는 알림은 회원 문자 링크와 같은 기준으로 해당 기록을 열어요.
   function openNotice(n: InAppNotice) {
-    if (!n.roomId) {
+    const roomId = n.roomId
+    if (!roomId) {
       open("account")
       return
     }
-    setRoomId(n.roomId)
-    if (n.repairId) detail(n.repairId)
-    else go("timeline")
+    const target =
+      n.target ??
+      (n.repairId ? { kind: "REPAIR_CASE", id: n.repairId } : undefined)
+    const moveOut =
+      target?.kind === "INSPECTION"
+        ? db.rooms.find((r) => r.id === roomId)?.moveOut?.server?.id ===
+          target.id
+        : target?.kind === "INSPECTION_ITEM" &&
+          db.inspections.some(
+            (i) =>
+              i.roomId === roomId && i.id === target.id && i.kind === "out",
+          )
+    if (moveOut) {
+      setKind("out")
+      navigate((r) => ({ ...r, roomId, page: "checkout" }))
+    } else if (target) {
+      if (target.kind === "INSPECTION" || target.kind === "INSPECTION_ITEM")
+        setKind("in")
+      navigate((r) =>
+        parsePath(pathOfOpened({ roomRecordId: roomId, target }), r),
+      )
+    } else {
+      navigate((r) => ({ ...r, roomId, page: "timeline" }))
+    }
+    setSearch("")
+    setFilter("전체")
+    window.scrollTo({ top: 0 })
   }
   // 입력 창 열기. 창마다 칸 상태를 따로 가져서, 열 때마다 처음 값으로 시작해요.
   function open(m: Modal) {
@@ -979,8 +1035,8 @@ function HomeStampApp({
       if (!ok) return
       setGuest(false)
       setModal(null)
-      replaceUrl(null, "", "/")
-      navigate((r) => ({ ...r, page: "home", roomId: "" }))
+      replaceUrl(null, "", "/rooms")
+      navigate((r) => ({ ...r, page: "rooms", roomId: "" }))
       toast("초대를 거절했어요. 그 호실 기록에는 접근할 수 없어요.")
     })
   }
@@ -1123,6 +1179,7 @@ function HomeStampApp({
             navigate((x) => ({ ...x, page: "home", roomId: r.id }))
             window.scrollTo({ top: 0 })
             toast(`${r.name}에 ${sideText(role)}으로 연결했어요.`)
+            if (r.id) setConnectedRoomId(r.id)
           }}
           onRejectToOwn={(own) => {
             setGuest(false)
@@ -1150,17 +1207,7 @@ function HomeStampApp({
           moveInItems={visibleInspections.filter(
             (i) => i.roomId === room.id && i.kind === "in",
           )}
-          onManageParts={() => {
-            closeModal()
-            go("home")
-            window.setTimeout(
-              () =>
-                document
-                  .getElementById("room-parts")
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-              50,
-            )
-          }}
+          onManageParts={() => open("parts")}
           onCancel={closeModal}
           onCreated={(id, causeError) => {
             toast(causeError ?? "기록했어요.")
@@ -1174,7 +1221,7 @@ function HomeStampApp({
                 .loadRoom({ accountId }, room.id)
                 .catch((e) => toast(errorMessage(e)))
             // 상대가 연결 전이면 등록한 뒤 알릴지 물어요(06 S-10). 초대가 아직 서버에 연결되지 않았으면 막다른 길이라 묻지 않아요
-            if (room.connection === "연결 전" && CAN_INVITE) setShareAskId(id)
+            if (CAN_INVITE && roomHas("invite")) setShareAskId(id)
           }}
         />
       )}
@@ -1186,10 +1233,9 @@ function HomeStampApp({
       >
         <DialogContent className="app-dialog max-w-[420px]">
           <DialogHeader>
-            <DialogTitle>{`${sideName(other(role))}에게도 알릴까요?`}</DialogTitle>
+            <DialogTitle>{`${sideName(other(role))}을 호실에 초대할까요?`}</DialogTitle>
             <DialogDescription>
-              {`알리면 ${subjectOf(sideName(other(role)))} 이 기록을 보고 답할 수 있어요.`}
-              {room.phone ? ` ${room.phone}로 문자가 가요.` : ""}
+              초대를 수락하면 상대가 이 호실 기록을 함께 볼 수 있어요.
             </DialogDescription>
           </DialogHeader>
           {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
@@ -1197,12 +1243,12 @@ function HomeStampApp({
             <Button
               variant="outline"
               onClick={() => {
-                setInviteTarget({ kind: "repair", id: shareAskId })
+                setInviteTarget(undefined)
                 setShareAskId("")
                 open("invite")
               }}
             >
-              알리기
+              상대 초대하기
             </Button>
             <Button variant="outline" onClick={() => setShareAskId("")}>
               나중에
@@ -1297,9 +1343,62 @@ function HomeStampApp({
           }}
         />
       )}
+      {modal === "parts" && hasRoomAccess && (
+        <>
+          <DialogHeader>
+            <DialogTitle>우리 집 부위 목록</DialogTitle>
+            <DialogDescription>
+              {room.name}의 입주 점검과 하자 등록에 쓰이는 부위 목록을 관리해요.
+            </DialogDescription>
+          </DialogHeader>
+          <RoomPartsCard
+            key={room.id}
+            roomId={room.id}
+            canEdit={roomHas("parts")}
+            lockedReason={partsLockedReason(room)}
+            bare
+          />
+          <div className="modal-footer">
+            <Button type="button" variant="outline" onClick={closeModal}>
+              닫기
+            </Button>
+          </div>
+        </>
+      )}
+      {modal === "download" && hasRoomAccess && (
+        <>
+          <DialogHeader>
+            <DialogTitle>기록 내려받기</DialogTitle>
+            <DialogDescription>
+              {room.name}의 기록과 원본 사진을 ZIP 파일로 저장해요.
+            </DialogDescription>
+          </DialogHeader>
+          <RoomDownload
+            key={room.id}
+            roomId={room.id}
+            roomName={room.name}
+            bare
+          />
+          <div className="modal-footer">
+            <Button type="button" variant="outline" onClick={closeModal}>
+              닫기
+            </Button>
+          </div>
+        </>
+      )}
     </>
   )
 
+  const counterpartBadge = inRoom ? (
+    <CounterpartNotice
+      room={room}
+      role={role}
+      moneyPage={page === "repairs" || page === "money" || page === "checkout"}
+      onInvite={
+        CAN_INVITE && roomHas("invite") ? () => open("invite") : undefined
+      }
+    />
+  ) : undefined
   // 수리 건 상세(S-12)는 pages/repair-detail-page. 링크 열람자(isGuest)에게는 돈 관련 경과와 행동 버튼을 보이지 않아요.
   const detailView = (r: Repair, isGuest = false) => (
     <RepairDetailPage
@@ -1319,14 +1418,14 @@ function HomeStampApp({
       onOpenRepair={detail}
       onCopyShareLink={copyShareLink}
       onInvite={
-        // 처음 알리기: 아직 초대 전인 호실에서 이 기록을 보여 주며 초대해요
+        // 수리 건 상세에서 일반 호실 초대를 열어요
         !isGuest &&
         CAN_INVITE &&
         roomHas("invite") &&
         room.status === "거주 중" &&
         room.connection === "연결 전"
           ? () => {
-              setInviteTarget({ kind: "repair", id: r.id })
+              setInviteTarget(undefined)
               open("invite")
             }
           : undefined
@@ -1346,8 +1445,13 @@ function HomeStampApp({
   const selectRoom = (id: string) => {
     const found = db.rooms.find((r) => r.id === id)
     if (!found) return
-    setRoomId(found.id)
-    go(pageAfterRoomChange(page))
+    const nextPage = pageAfterRoomChange(page)
+    if (nextPage === "inspection") setKind("in")
+    else if (nextPage === "checkout") setKind("out")
+    navigate((r) => ({ ...r, roomId: found.id, page: nextPage }))
+    setSearch("")
+    setFilter("전체")
+    window.scrollTo({ top: 0 })
   }
   const showFirstSteps =
     (roomHas("repair-cases") || roomHas("inspections")) &&
@@ -1364,12 +1468,16 @@ function HomeStampApp({
       page={page}
       openCount={openCount}
       invitations={receivedInvitations.length}
+      unread={unread}
       room={hasRoomAccess ? room : undefined}
       roomOptions={roomChoices}
       account={account}
       roleText={sideText(role)}
       onRoom={selectRoom}
       onGo={(p) => go(p)}
+      onParts={() => open("parts")}
+      onDownload={() => open("download")}
+      onNotifications={() => go("notifications")}
       onAccount={() => open("account")}
     />
   )
@@ -1390,8 +1498,8 @@ function HomeStampApp({
           onAct={inspectionAct}
           onHome={() => {
             setGuest(false)
-            replaceUrl(null, "", "/")
-            navigate((r) => ({ ...r, page: "home", roomId: "" }))
+            replaceUrl(null, "", "/rooms")
+            navigate((r) => ({ ...r, page: "rooms", roomId: "" }))
           }}
           onConnect={() => open("connect")}
           onRequireAuth={onRequireAuth}
@@ -1408,12 +1516,12 @@ function HomeStampApp({
               unread={unread}
               accountInitial={account?.name.slice(0, 1) || "나"}
               onRoom={selectRoom}
-              onInvitations={() => go("connection")}
+              onInvitations={() => go("rooms")}
               onNotifications={() => go("notifications")}
               onAccount={() => open("account")}
             />
             <main>
-              {(page === "connection" || !hasRoomAccess) && (
+              {!hasRoomAccess && (
                 <ReceivedInvitations
                   rooms={receivedInvitations}
                   accountPhone={sessionPhone}
@@ -1427,25 +1535,39 @@ function HomeStampApp({
                     navigate((r) => ({
                       ...r,
                       roomId: accessibleRooms[0]?.id ?? "",
-                      page: "home",
+                      page: "rooms",
                     }))
                   }
                 />
               ) : hasRoomAccess ? (
                 <>
+                  {/* 상단 고정 상태 슬롯: '혼자 기록하고 있어요' 유무와 상관없이 모든 화면 제목 시작 높이를 똑같이 유지해요 */}
+                  <div className="mb-2 flex min-h-[30px] items-center">
+                    {counterpartBadge}
+                  </div>
                   {page !== "detail" && (
                     <PageHeading
                       title={
-                        page === "home"
+                        page === "rooms"
                           ? `${account?.name ?? ""}님, 안녕하세요`
-                          : pageTitleOf(page)
+                          : page === "home" ||
+                              page === "connection" ||
+                              page === "timeline"
+                            ? room.name
+                            : pageTitleOf(page)
                       }
-                      greeting={page === "home"}
+                      greeting={page === "rooms"}
+                      keepIntroOnMobile={
+                        page === "home" ||
+                        page === "connection" ||
+                        page === "timeline"
+                      }
                       intro={
-                        page === "home"
-                          ? // 지금 보는 호실은 머리말 한 줄로(테스트 피드백 9): 이름 · 사는 상태 · 상대 연결
+                        page === "home" ||
+                        page === "connection" ||
+                        page === "timeline"
+                          ? // 호실 상세 머리말: 사는 상태 · 상대 연결 · 주소
                             [
-                              room.name,
                               statusText(room.status),
                               statusText(connectionText(room)),
                               room.address,
@@ -1455,13 +1577,23 @@ function HomeStampApp({
                           : pageIntro[page]
                       }
                       action={
-                        roomHas("repair-cases") &&
-                        (page === "repairs" ||
-                          (page === "home" && !showFirstSteps)) && (
-                          <Button onClick={() => open("repair")}>
-                            <Plus />
-                            하자 등록
+                        page === "rooms" ? (
+                          <Button onClick={() => open("room")}>
+                            <Plus />새 호실 만들기
                           </Button>
+                        ) : (
+                          roomHas("repair-cases") &&
+                          (page === "repairs" ||
+                            page === "money" ||
+                            ((page === "home" ||
+                              page === "connection" ||
+                              page === "timeline") &&
+                              !showFirstSteps)) && (
+                            <Button onClick={() => open("repair")}>
+                              <Plus />
+                              하자 등록
+                            </Button>
+                          )
                         )
                       }
                     />
@@ -1470,40 +1602,22 @@ function HomeStampApp({
                     <SubTabs
                       items={subTabs}
                       value={page}
-                      badges={{
-                        money: moneyLeft.length,
-                        connection: receivedInvitations.length,
-                      }}
                       onChange={(next) => go(next)}
                     />
                   )}
-                  {room.status === "정산 완료" && (
+                  {inRoom && room.status === "정산 완료" && (
                     <Notice className="mb-5" icon={<ShieldCheck aria-hidden />}>
                       정산 완료 · 읽기 전용으로 보관 중이에요. 정산 완료 뒤
                       1년이 지나면 삭제돼요.
                     </Notice>
                   )}
-                  {isPreJoin(room) && (
+                  {inRoom && isPreJoin(room) && (
                     <Notice className="mb-5">
                       합류 전 기록이에요. 같은 집의 상대 기록
                       {joinedName ? `(${joinedName})` : ""}에 합류해서 이 기록은
                       읽기만 할 수 있어요.
                     </Notice>
                   )}
-                  {page !== "rooms" &&
-                    page !== "notifications" &&
-                    page !== "connection" && (
-                      <CounterpartNotice
-                        room={room}
-                        role={role}
-                        moneyPage={page === "money" || page === "checkout"}
-                        onInvite={
-                          CAN_INVITE && roomHas("invite")
-                            ? () => open("invite")
-                            : undefined
-                        }
-                      />
-                    )}
                   {page === "home" && (
                     <RoomEndCard
                       view={roomEndView(room, role)}
@@ -1573,7 +1687,11 @@ function HomeStampApp({
                       answerSlot={
                         accountId && (
                           <HomeConfirmCard
+                            key={room.id}
                             accountId={accountId}
+                            roomId={room.id}
+                            hideWhenEmpty
+                            title="이 호실에서 확인할 일"
                             onStale={setStaleRepairs}
                             suspended={
                               termsOpen || Boolean(modal || connectedRoomId)
@@ -1583,13 +1701,7 @@ function HomeStampApp({
                               (n) => n.kind === "RESPONSE",
                             )}
                             onOpenNotice={openNotice}
-                            onOpenRecord={(c) => {
-                              setRoomId(c.roomId)
-                              // 그 요청에 답하는 기존 화면으로(lib/answer-cards recordRoute, #510)
-                              const to = recordRoute(c)
-                              if (to.page === "detail") detail(to.repairId)
-                              else go(to.page)
-                            }}
+                            onOpenRecord={openAnswerRecord}
                           />
                         )
                       }
@@ -1600,10 +1712,7 @@ function HomeStampApp({
                       nextAction={nextAction}
                       sideFor={(r) => sideOf(r, accountId)}
                       onOpenRepair={detail}
-                      onOpenRoom={(id) => {
-                        setRoomId(id)
-                        go("home")
-                      }}
+                      onOpenRoom={openRoom}
                       onGo={(p) => {
                         if (p === "inspection") setKind("in")
                         go(p)
@@ -1635,31 +1744,69 @@ function HomeStampApp({
                     />
                   )}
                   {page === "home" && hasRoomAccess && (
-                    // 부위 관리(ROOM-3, #456). 바꾸는 버튼은 서버가 준 availableActions의 parts로만 그려요
-                    <div id="room-parts" className="scroll-mt-4">
-                      <RoomPartsCard
-                        key={room.id}
-                        roomId={room.id}
-                        canEdit={roomHas("parts")}
-                        lockedReason={partsLockedReason(room)}
-                      />
+                    <div className="mt-5 flex gap-2 md:hidden">
+                      <Button
+                        variant="outline"
+                        className="flex-1 bg-white"
+                        onClick={() => open("parts")}
+                      >
+                        <SlidersHorizontal />
+                        부위 목록 관리
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="flex-1 bg-white"
+                        onClick={() => open("download")}
+                      >
+                        <Download />
+                        기록 내려받기
+                      </Button>
                     </div>
                   )}
                   {page === "rooms" && (
-                    <RoomsPage
-                      db={db}
-                      roomId={roomId}
-                      accountId={accountId}
-                      accessibleRooms={accessibleRooms}
-                      nextStep={nextStep}
-                      setRoomId={setRoomId}
-                      go={go}
-                      open={open}
-                    />
+                    <div className="space-y-6">
+                      {(accountId || receivedInvitations.length > 0) && (
+                        <div
+                          className={
+                            accountId && receivedInvitations.length > 0
+                              ? "grid grid-cols-1 items-start gap-4 lg:grid-cols-2"
+                              : "space-y-4"
+                          }
+                        >
+                          {accountId && (
+                            <HomeConfirmCard
+                              accountId={accountId}
+                              onStale={setStaleRepairs}
+                              suspended={
+                                termsOpen || Boolean(modal || connectedRoomId)
+                              }
+                              responseNotices={notices.filter(
+                                (n) => n.kind === "RESPONSE",
+                              )}
+                              onOpenNotice={openNotice}
+                              onOpenRecord={openAnswerRecord}
+                            />
+                          )}
+                          <ReceivedInvitations
+                            className=""
+                            rooms={receivedInvitations}
+                            accountPhone={sessionPhone}
+                            onOpen={openReceivedInvite}
+                          />
+                        </div>
+                      )}
+                      <RoomsPage
+                        db={db}
+                        roomId={roomId}
+                        accountId={accountId}
+                        accessibleRooms={accessibleRooms}
+                        nextStep={nextStep}
+                        onOpenRoom={openRoom}
+                      />
+                    </div>
                   )}
                   {(page === "repairs" || page === "money") && (
                     <RepairsPage
-                      page={page}
                       role={role}
                       alone={isAlone(room)}
                       repairs={repairs}
@@ -1700,7 +1847,6 @@ function HomeStampApp({
                         inspectionItems={inspectionItems}
                         repairs={repairs}
                         settlements={settlements}
-                        sessionPhone={sessionPhone}
                         commit={commit}
                         toast={toast}
                         open={open}
@@ -1721,23 +1867,14 @@ function HomeStampApp({
                     </SentRequestsProvider>
                   )}
                   {page === "connection" && (
-                    <>
-                      <ConnectionPage
-                        room={room}
-                        role={role}
-                        readOnly={readOnly}
-                        sessionPhone={sessionPhone}
-                        roomHas={roomHas}
-                        open={open}
-                      />
-                      {/* 내려받기(S-19)는 읽기만 하는 호실도 돼요.
-                          호실을 바꾸면 앞 호실의 준비 상태(받은 목록)가 남지 않게 새로 그려요(#323 리뷰) */}
-                      <RoomDownload
-                        key={room.id}
-                        roomId={room.id}
-                        roomName={room.name}
-                      />
-                    </>
+                    <ConnectionPage
+                      room={room}
+                      role={role}
+                      readOnly={readOnly}
+                      sessionPhone={sessionPhone}
+                      roomHas={roomHas}
+                      open={open}
+                    />
                   )}
                   {page === "timeline" && (
                     <TimelinePage
@@ -1835,11 +1972,11 @@ function HomeStampApp({
                           }))
                         }
                       >
-                        연결된 내 호실 목록
+                        내 호실 목록 보기
                       </Button>
                     )}
                     <Button variant="outline" onClick={() => open("room")}>
-                      새 호실 기록 만들기
+                      새 호실 만들기
                     </Button>
                   </div>
                 </Panel>
@@ -1862,10 +1999,20 @@ function HomeStampApp({
           if (!v) setModal(null)
         }}
       >
-        <DialogContent className="app-dialog sm:max-w-lg">
+        <DialogContent
+          className={`app-dialog sm:max-w-lg ${modal === "parts" ? "max-h-[85dvh] overflow-y-auto" : ""}`}
+        >
           {forms}
         </DialogContent>
       </Dialog>
+      {accountId && connectedRoomId && (
+        <RequestsShownDialog
+          accountId={accountId}
+          roomId={termsOpen ? undefined : connectedRoomId}
+          description="이 호실에서 내가 확인할 것이에요."
+          onClose={closeConnectedRequests}
+        />
+      )}
       {account && (
         <TermsReconfirmDialog
           open={termsOpen}

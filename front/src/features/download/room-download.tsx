@@ -36,9 +36,11 @@ function saveFile(bytes: Uint8Array, fileName: string) {
 export function RoomDownload({
   roomId,
   roomName,
+  bare = false,
 }: {
   roomId: string
   roomName: string
+  bare?: boolean
 }) {
   const api = useApi()
   const [step, setStep] = useState<Step>({ kind: "idle" })
@@ -75,7 +77,11 @@ export function RoomDownload({
     }
   }
   return (
-    <Panel className="mt-5" title="기록 내려받기">
+    <Panel
+      className={bare ? undefined : "mt-5"}
+      title={bare ? undefined : "기록 내려받기"}
+      bare={bare}
+    >
       <p className="muted">
         내 기록과 원본 사진을 ZIP 하나로 받아요. 안의 읽어보기.html은 인터넷
         없이 열려요.
@@ -97,7 +103,7 @@ export function RoomDownload({
             ) : (
               <Download />
             )}
-            내려받기 준비
+            기록 내려받기 준비
           </Button>
         )}
         {step.kind === "ready" && (
@@ -107,7 +113,7 @@ export function RoomDownload({
             </p>
             <Button onClick={() => run(step.download)}>
               <Download />
-              ZIP으로 받기
+              ZIP 파일 저장
             </Button>
           </>
         )}
@@ -146,7 +152,7 @@ export function RoomDownload({
               variant="outline"
               onClick={() => setStep({ kind: "idle" })}
             >
-              다시 받기
+              다시 내려받기
             </Button>
           </div>
         )}

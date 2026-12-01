@@ -28,7 +28,7 @@ export function Welcome({
           <ol className="welcome-steps">
             {[
               [
-                "호실 기록 만들기",
+                "새 호실 만들기",
                 "이 집에 살아요(임차인) 또는 빌려줬어요(임대인)를 골라요.",
               ],
               [
@@ -55,8 +55,7 @@ export function Welcome({
           </ol>
           <div className="welcome-cta">
             <Button size="lg" className="w-full sm:w-auto" onClick={onCreate}>
-              <Plus />
-              호실 기록 만들기
+              <Plus />새 호실 만들기
             </Button>
           </div>
           {invitations > 0 && (

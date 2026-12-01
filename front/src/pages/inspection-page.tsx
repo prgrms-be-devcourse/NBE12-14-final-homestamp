@@ -4,7 +4,6 @@ import {
   notInSpec,
   post,
   postWithPhotos,
-  settlementIdOf,
   type RecordRequest,
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
@@ -69,7 +68,6 @@ import {
   sessionOf,
   startInspection,
 } from "@/lib/inspection-rules"
-import { activeSettlementLink, sendSettlementLink } from "@/lib/workflows"
 import type { maskOf } from "@/lib/photo-privacy"
 import { ackText, sideName, sideText } from "@/lib/words"
 import { reaskWaitDays } from "@/lib/reask"
@@ -77,11 +75,6 @@ import { hasAction, type InspectionAction } from "@/api/actions"
 import { useApi } from "@/api/hooks"
 import { RespondButtons } from "@/components/common/respond-buttons"
 import { SupplementRequest } from "@/components/common/supplement-request"
-import {
-  isMobilePhone,
-  MOBILE_PHONE_MESSAGE,
-  normalizePhone,
-} from "@/lib/phone"
 
 type Commit = (
   request: RecordRequest,
@@ -110,7 +103,6 @@ export interface InspectionPageProps {
   inspectionItems: Inspection[]
   repairs: Repair[]
   settlements: Settlement[]
-  sessionPhone: string
   commit: Commit
   toast: (text: string) => void
   open: (m: "repair" | "inspection" | "settlement") => void
@@ -151,7 +143,6 @@ export function InspectionPage({
   inspectionItems,
   repairs,
   settlements,
-  sessionPhone,
   commit,
   toast,
   open,
@@ -167,7 +158,6 @@ export function InspectionPage({
   onRetrySettlement,
 }: InspectionPageProps) {
   const [missingOpen, setMissingOpen] = useState(false)
-  const [settlePhone, setSettlePhone] = useState("")
   const [finishing, setFinishing] = useState(false)
   // 버튼은 서버가 준 availableActions로만 그려요(08 0장 원칙 6). 값은 api.actions가 줘요(GET /api/inspections/{id}).
   const { actions: available } = useApi()
@@ -238,7 +228,7 @@ export function InspectionPage({
               className="min-h-0 p-0"
               onClick={() => onRepairFrom(i)}
             >
-              이 하자 수리 남기기
+              이 하자 수리 등록
             </Button>
           )}
         <WrongPhotos
@@ -307,7 +297,11 @@ export function InspectionPage({
             }}
           />
         )}
-        {!readOnly && <InspectionPhotoActions item={i} onAct={inspectionAct} />}
+        <InspectionPhotoActions
+          item={i}
+          readOnly={readOnly}
+          onAct={inspectionAct}
+        />
         <InspectionItemCorrections
           i={i}
           db={db}
@@ -501,7 +495,7 @@ export function InspectionPage({
                   />
                 )}
                 <Button type="submit" size="lg" className="h-11 sm:px-6">
-                  {askMoveInDate ? "다음" : "점검 시작"}
+                  {startingMoveOut ? "퇴거 점검 시작" : "입주 점검 시작"}
                 </Button>
               </div>
               <small className="text-[13px] text-sub">
@@ -549,8 +543,8 @@ export function InspectionPage({
                   >
                     <Plus />
                     {page === "inspection"
-                      ? "입주 당시 기록 남기기"
-                      : "점검 기록 추가"}
+                      ? "입주 점검 기록 추가"
+                      : "퇴거 점검 기록 추가"}
                   </Button>
                 )
         }
@@ -572,7 +566,7 @@ export function InspectionPage({
                   )
                 }
               >
-                혼자 마치기
+                혼자 점검 완료
               </Button>
             )}
             {/* 상대 사정으로 혼자 진행할 수 있을 때만 서버가 줘요(06 4-7 lock-alone). 버튼과 안내 한 줄(08 8장 "혼자 진행 가능") */}
@@ -598,7 +592,7 @@ export function InspectionPage({
                     )
                   }
                 >
-                  혼자 잠그기
+                  혼자 점검 잠그기
                 </Button>
               </>
             )}
@@ -872,18 +866,18 @@ export function InspectionPage({
                 ? "점검을 마치면 거주 종료가 돼요."
                 : "점검을 마치면 세입자에게 거주 종료 확인을 요청해요."}
             </small>
-            <Button onClick={() => setFinishing(true)}>점검 마침</Button>
+            <Button onClick={() => setFinishing(true)}>퇴거 점검 완료</Button>
           </div>
         )}
         <ActionDialog
           open={finishing}
-          title="퇴거 점검 마침"
+          title="퇴거 점검 완료"
           description={
             moveOutEndsNow(room, role)
               ? "거주 종료가 되고 되돌릴 수 없어요. 이제 정산을 마무리해요."
               : "세입자에게 거주 종료 확인을 요청해요."
           }
-          submitLabel="점검 마침"
+          submitLabel="퇴거 점검 완료"
           onClose={() => setFinishing(false)}
           onSubmit={async () => {
             const direct = moveOutEndsNow(room, role)
@@ -914,79 +908,6 @@ export function InspectionPage({
           </p>
         </ActionDialog>
       </Panel>
-      {page === "checkout" &&
-        room.status === "거주 종료" &&
-        room.connection !== "연결됨" &&
-        room.creator === role && (
-          <Panel className="mb-5" title="정산 초대 링크">
-            <p className="muted mb-3">
-              연결 전 상대에게 정산 확인을 요청해요. 링크에는 금액이 보이지
-              않아요.
-            </p>
-            {activeSettlementLink(room) && (
-              <p className="muted mb-2">
-                보낸 정산 초대 링크 ·{" "}
-                {new Date(activeSettlementLink(room)!.issuedAt).toLocaleString(
-                  "ko-KR",
-                  {
-                    timeZone: "Asia/Seoul",
-                  },
-                )}{" "}
-                · 받는 번호 {room.phone}
-                {(room.settlementLinks?.length ?? 0) > 1
-                  ? ` · 이전 링크 ${room.settlementLinks!.length - 1}건 무효`
-                  : ""}
-              </p>
-            )}
-            {!readOnly && (
-              <div className="actions">
-                <Input
-                  className="max-w-56"
-                  type="tel"
-                  aria-label="정산 초대 받을 번호"
-                  value={settlePhone || room.phone || ""}
-                  onChange={(e) => setSettlePhone(e.target.value)}
-                  placeholder="상대 휴대폰 번호"
-                />
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    const phone = normalizePhone(settlePhone || room.phone)
-                    if (!isMobilePhone(phone)) {
-                      toast(MOBILE_PHONE_MESSAGE)
-                      return
-                    }
-                    if (sessionPhone && phone === sessionPhone) {
-                      toast("내 번호는 상대로 넣을 수 없어요.")
-                      return
-                    }
-                    commit(
-                      post(
-                        endpoints.settlementAction(
-                          settlementIdOf(roomId),
-                          "invite",
-                        ),
-                        { phone },
-                      ),
-                      "정산 초대 링크 발송 요청 · 퇴거 정산 확인 요청",
-                      (d) =>
-                        sendSettlementLink(
-                          d.rooms.find((x) => x.id === roomId)!,
-                          role,
-                          phone,
-                        ),
-                    )
-                    setSettlePhone("")
-                  }}
-                >
-                  {activeSettlementLink(room)
-                    ? "번호 확인 · 다시 보내기"
-                    : "정산 확인 요청 보내기"}
-                </Button>
-              </div>
-            )}
-          </Panel>
-        )}
       {page === "checkout" && room.endUnconfirmed && (
         <Notice className="mb-5">
           거주 종료 · 세입자 답이 없어 집주인이 혼자 남겼어요.

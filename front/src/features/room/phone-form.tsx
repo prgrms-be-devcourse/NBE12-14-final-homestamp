@@ -30,7 +30,7 @@ export function PhoneForm({
   const [error, setError] = useState("")
   return (
     <FormDialog
-      title="상대 번호 수정 · 초대 전"
+      title="상대 번호 변경"
       error={error}
       onError={setError}
       onCancel={onCancel}

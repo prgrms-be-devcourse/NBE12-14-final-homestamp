@@ -1,11 +1,4 @@
-import {
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentType,
-} from "react"
-import { DetailMoreContext } from "@/features/repair/detail-more"
+import { useState, type ComponentType } from "react"
 import { Camera, Clock, RotateCcw, StickyNote, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -201,8 +194,8 @@ export function RepairActions({
     r.waits?.close === "미확인" ? "상대 미확인" : undefined,
   ].filter(Boolean)
   const has = (a: RepairAction) => hasAction(actions, a)
-  // 버튼은 서버가 준 availableActions에 있는 것만 그려요(08 0장 원칙 6). 순서는 그대로이고,
-  // 수리 상세에서는 앞의 두 개만 크게, 나머지는 '더 보기' 메뉴로 보내요.
+  // 버튼은 서버가 준 availableActions에 있는 것만 그려요(08 0장 원칙 6).
+  // 상태 행동은 헤더 메뉴로 빼지 않고 모두 '지금 할 일' 한 자리에 고정해, 단계가 바뀌면 같은 자리에서 이름만 바뀌게 해요.
   // 하자 응답은 공통 부품(RespondButtons)으로 따로 그려요. 여기에는 그 밖의 행동만 모아요.
   // 본 모습 번호를 함께 보내요(REP-7d·7j). 그사이 바뀌었으면 서버가 VERSION_CONFLICT로 거절해요.
   const respond = (answer: RespondAnswer, reason: string) =>
@@ -223,20 +216,21 @@ export function RepairActions({
   if (has("close-alone") && !r.closeBy && solo)
     acts.push({
       key: "solo-close",
-      // 상대가 없으면 맨 위 "혼자 기록 중"으로 이미 알려서 "혼자"를 붙이지 않아요
-      label: solo === "상대 없음" ? "끝내기" : "혼자 끝내기",
+      // 상대가 없으면 맨 위 "혼자 기록하고 있어요"로 이미 알려서 "혼자"를 붙이지 않아요
+      label: solo === "상대 없음" ? "수리 완료" : "혼자 수리 완료",
       onClick: () => exec((api, s) => api.closeAlone(s, r.id)),
     })
   if (has("request-close"))
     acts.push({
       key: "request-close",
-      label: "다 고쳤어요",
+      label: "수리 완료 요청",
+      outline: acts.some((a) => !a.outline),
       onClick: () => exec((api, s) => api.requestClose(s, r.id)),
     })
   if (has("confirm-close") && r.closeBy)
     acts.push({
       key: "confirm-close",
-      label: "끝난 것 확인",
+      label: "수리 완료 확인",
       onClick: () => {
         if (r.author !== role && ackPending) {
           setCloseAck(CLOSE_WITH_ACK)
@@ -254,14 +248,14 @@ export function RepairActions({
   if (has("close-alone") && r.closeBy === role)
     acts.push({
       key: "unconfirmed-close",
-      label: "혼자 끝내기",
+      label: "혼자 수리 완료",
       onClick: () => exec((api, s) => api.closeAlone(s, r.id)),
     })
-  // 혼자 종료된 건을 늦게 확인(08 8장: "처리 완료(○○ 확인)"에 [종료 확인])
+  // 혼자 종료된 건을 늦게 확인(08 8장)
   if (has("confirm-close") && r.soloClosed)
     acts.push({
       key: "confirm-solo",
-      label: "종료 확인",
+      label: "수리 완료 확인",
       onClick: () => exec((api, s) => api.confirmClose(s, r.id)),
     })
   if (has("reopen"))
@@ -275,47 +269,26 @@ export function RepairActions({
   if (has("recur"))
     acts.push({
       key: "recur",
-      label: "같은 곳 재발 · 새 수리 건 등록",
+      label: "재발 하자 등록",
       outline: true,
       onClick: () => onRecur(r),
     })
   if (has("photos") && r.status === "처리 중")
     acts.push({
       key: "after",
-      label: "수리 후 사진 남기기",
+      label: "수리 후 사진 추가",
       icon: Camera,
       outline: true,
       onClick: () => onOpen("after"),
     })
-  // 고치는 중에는 [진행 상황 남기기]를 두 번째 큰 버튼으로(첫째는 끝내기·다 고쳤어요)
   if (has("progress-notes") && onProgress && r.status === "처리 중")
-    acts.splice(Math.min(1, acts.length), 0, {
+    acts.push({
       key: "note",
       label: "진행 상황 남기기",
       icon: StickyNote,
       outline: true,
       onClick: onProgress,
     })
-  const register = useContext(DetailMoreContext)
-  const big = register ? acts.slice(0, 2) : acts
-  const rest = register ? acts.slice(2) : []
-  // 메뉴에서 누를 때는 그때의 최신 행동을 불러요(오래된 화면 값으로 실행되지 않게)
-  const latest = useRef(acts)
-  const restKey = rest.map((a) => `${a.key}:${a.label}`).join("|")
-  useEffect(() => {
-    latest.current = acts
-  })
-  useEffect(() => {
-    register?.(
-      rest.map((a) => ({
-        key: a.key,
-        label: a.label,
-        icon: a.icon,
-        onSelect: () => latest.current.find((x) => x.key === a.key)?.onClick(),
-      })),
-    )
-  }, [register, restKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => register?.([]), [register])
   return (
     <div className="repair-actions space-y-3 mt-5">
       {reasons.length > 0 && (
@@ -355,9 +328,9 @@ export function RepairActions({
           }
         />
       )}
-      {big.length > 0 && (
+      {acts.length > 0 && (
         <div className="actions">
-          {big.map((a) => (
+          {acts.map((a) => (
             <Button
               key={a.key}
               variant={a.outline ? "outline" : "default"}
@@ -372,8 +345,8 @@ export function RepairActions({
       {r.status === "처리 중" && !r.closeBy && !hasAfterPhoto(r) && (
         <p className="muted">
           <Camera size={14} className="inline mr-1" />
-          종료하려면 수리 후 사진이 1장 이상 필요해요. [수리 후 사진 남기기]로
-          먼저 올려 주세요.
+          수리를 완료하려면 수리 후 사진이 1장 이상 필요해요. [수리 후 사진
+          추가]로 먼저 올려 주세요.
         </p>
       )}
       {r.closeBy === role && (
@@ -422,9 +395,9 @@ export function RepairActions({
       </ActionDialog>
       <ActionDialog
         open={mode === "close-ack"}
-        title="수리 종료 확인"
-        description="끝난 뒤에는 수리 건이 잠기므로, 아직 비어 있는 하자 인정도 함께 물어요."
-        submitLabel="종료 확인"
+        title="수리 완료 확인"
+        description="완료된 뒤에는 수리 건이 잠기므로, 아직 비어 있는 하자 인정도 함께 물어요."
+        submitLabel="수리 완료 확인"
         onClose={() => setMode(null)}
         onSubmit={() =>
           // 하자 "맞아요"만 종료 확인과 함께 보내요(06 REP-3a). 보류·이견은 하자 응답으로 따로

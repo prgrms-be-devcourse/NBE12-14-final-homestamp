@@ -8,6 +8,7 @@ import {
 import { endpoints } from "@/api/endpoints"
 import { itemDirectionOf } from "@/api/http-settlement-view"
 import { useState, type FormEvent, type ReactNode } from "react"
+import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -858,7 +859,8 @@ export function RoomFinancials({
         action={
           has("items") && (
             <Button variant="outline" onClick={onAdd}>
-              + 항목 추가
+              <Plus />
+              정산 항목 추가
             </Button>
           )
         }
@@ -1294,7 +1296,7 @@ export function RoomFinancials({
                       )
                     }
                   >
-                    정산 끝내기 확인
+                    정산 완료 확인
                   </Button>
                 )}
                 {has("finish-not-yet") && (
@@ -1315,7 +1317,7 @@ export function RoomFinancials({
                       )
                     }
                   >
-                    혼자 끝내기
+                    혼자 정산 완료
                   </Button>
                 )}
                 {has("finish") &&
@@ -1334,8 +1336,8 @@ export function RoomFinancials({
                       }
                     >
                       {finish.kind === "changed"
-                        ? "다시 요청"
-                        : "정산 끝내기 제안"}
+                        ? "정산 완료 다시 요청"
+                        : "정산 완료 요청"}
                     </Button>
                   ))}
               </div>

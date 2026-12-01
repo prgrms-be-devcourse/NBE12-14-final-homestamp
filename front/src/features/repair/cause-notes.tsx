@@ -191,7 +191,7 @@ export function CauseNotes({
             setMode("write")
           }}
         >
-          {mine ? "내 설명 고치기" : "원인 설명 남기기"}
+          {mine ? "원인 설명 고치기" : "원인 설명 남기기"}
         </Button>
       )}
       {error && (
@@ -201,7 +201,7 @@ export function CauseNotes({
       )}
       <ActionDialog
         open={mode === "write"}
-        title={mine ? "내 원인 설명 고치기" : "원인 설명 남기기"}
+        title={mine ? "원인 설명 고치기" : "원인 설명 남기기"}
         description={
           mine
             ? "고친 설명은 새 설명으로 남고, 상대에게 다시 확인받아요."

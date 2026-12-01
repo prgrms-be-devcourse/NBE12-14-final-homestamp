@@ -308,7 +308,7 @@ export function RepairPayments({
           {canAdd && (
             <Button onClick={() => openAdd()}>
               <Plus />
-              지불 기록
+              지불 기록 추가
             </Button>
           )}
         </div>
@@ -551,7 +551,7 @@ export function RepairPayments({
           {canAdd && (
             <Button variant="outline" onClick={() => openAdd()}>
               <Plus />
-              지불 기록
+              지불 기록 추가
             </Button>
           )}
         </>
@@ -564,7 +564,7 @@ export function RepairPayments({
 
       <ActionDialog
         open={mode === "add"}
-        title="지불 기록"
+        title="지불 기록 추가"
         description="누가 누구에게 얼마를 냈는지 남겨요. 실제 송금은 하지 않아요."
         onClose={() => {
           setDupId("")

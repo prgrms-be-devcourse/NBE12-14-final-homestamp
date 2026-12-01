@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
-import { ChevronRight, Plus } from "lucide-react"
+import { Camera, ChevronRight, EyeOff, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Art } from "@/components/common/blocks"
 import { EmptyState } from "@/components/common/states"
 import { HousePlan, type PlanSpot } from "@/components/common/house-plan"
 import { Stamp } from "@/components/common/stamp"
@@ -9,7 +10,11 @@ import type { Event, Notice, Repair, Role, Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
 import { theirWaits } from "@/lib/turn"
 import { isAlone } from "@/lib/repair-rules"
+import { hasUnsettledMoney } from "@/lib/service-rules"
 import { moneySettled, nextForMe, repairStage } from "@/lib/repair-stage"
+import { beforePhotos } from "@/features/repair/record-photos"
+import { beforeMasks } from "@/lib/photo-privacy"
+import { showUnavailable } from "@/lib/photos"
 import { cn } from "cn"
 import {
   dropCheck,
@@ -46,11 +51,7 @@ export function StatusTag({
   const toneOf = tone ?? statusTone(children)
   return (
     <span
-      className={cn(
-        "status px-1.5 py-0.5 text-[13px] leading-[1.5] whitespace-nowrap",
-        toneOf,
-        className,
-      )}
+      className={cn("status status-tag whitespace-nowrap", toneOf, className)}
     >
       {dropCheck(raw ? children : statusText(children), toneOf)}
     </span>
@@ -245,6 +246,169 @@ export function RepairListItem({
       </button>
       {action && <div className="flex-none">{action}</div>}
     </div>
+  )
+}
+
+// 유튜브·인스타형 네모 카드(하자·수리 목록 & 호실 요약 최근 수리):
+// 상단 4:3 대표 사진 + 사진 수·확인 표시, 하단 부위·제목 + 수리 상태 / 수리비 상태 태그를 나눠서 한눈에 보여줘요.
+export function RepairGridCard({
+  r,
+  onOpen,
+  extra,
+  role,
+  stale,
+  alone,
+  ago,
+}: {
+  r: Repair
+  onOpen: () => void
+  extra?: ReactNode
+  role?: Role
+  stale?: string
+  alone?: boolean
+  ago?: string
+}) {
+  const turn = role ? nextForMe(r, role) : undefined
+  const waits = role ? theirWaits(r, role) : []
+  const stage = repairStage(r, alone)
+  const done = r.status === "처리 완료"
+  const repairTag: { tone: StatusTone; text: string } = stale
+    ? { tone: "stale", text: stale }
+    : done
+      ? { tone: "done", text: "수리 끝" }
+      : stage
+  const money = moneyLabel(r)
+  const moneyUnsettledAfterAgree =
+    done && money === "합의됨" && hasUnsettledMoney(r)
+  const moneyTag: { tone: StatusTone; text: string } = moneyUnsettledAfterAgree
+    ? { tone: "wait", text: "합의 · 정산 남음" }
+    : money === "합의됨" || money === "비용 없음"
+      ? { tone: "done", text: statusText(money) }
+      : money === "이견"
+        ? { tone: "progress", text: statusText(money) }
+        : { tone: "wait", text: statusText(money) }
+  const payCount = r.payments?.length ?? 0
+  const label = [
+    turn && `내 차례 · ${statusText(turn)}`,
+    r.title,
+    r.zone,
+    `수리 ${repairTag.text}`,
+    `수리비 ${moneyTag.text}`,
+    waits[0],
+    ago && `마지막 기록 ${ago}`,
+  ]
+    .filter(Boolean)
+    .join(". ")
+
+  // 대표 사진 선택: 잘못 올린 사진·가린 사진은 뒤로 밀어 정상 사진이 먼저 보이게(PhotoGallery와 같은 기준)
+  const photos = beforePhotos(r, false).main
+  const masks = beforeMasks(r, false)
+  const coverIndex = photos.findIndex((_, i) => !masks[i])
+  const idx = coverIndex >= 0 ? coverIndex : 0
+  const coverSrc = photos[idx]
+  const coverMask = photos.length > 0 ? masks[idx] : undefined
+  const totalPhotos = r.photos.length
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={label}
+      className={cn(
+        "group flex h-full w-full flex-col overflow-hidden rounded-[14px] bg-white text-left transition-all hover:-translate-y-0.5 hover:shadow-[0_6px_18px_#1f2a3312] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+        turn
+          ? "border-[1.5px] border-turn-line"
+          : "border border-line hover:border-line-strong",
+      )}
+    >
+      <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-line/60 bg-soft">
+        {coverSrc ? (
+          coverMask ? (
+            <span className="photo-masked size-full">
+              <img
+                src={coverSrc}
+                alt=""
+                aria-hidden
+                className="size-full object-cover"
+                onError={showUnavailable}
+              />
+              <span className="photo-masked-label">
+                <EyeOff size={14} aria-hidden />
+                개인정보 이유로 가림
+              </span>
+            </span>
+          ) : (
+            <img
+              src={coverSrc}
+              alt=""
+              aria-hidden
+              className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+              onError={showUnavailable}
+            />
+          )
+        ) : r.art ? (
+          <div className="size-full [&_.photo-art]:size-full! [&_.photo-art]:rounded-none!">
+            <Art art={r.art} large />
+          </div>
+        ) : (
+          <div className="flex size-full flex-col items-center justify-center gap-1.5 text-xs text-sub">
+            <Camera size={22} aria-hidden />
+            <span>사진 없음</span>
+          </div>
+        )}
+        {totalPhotos > 1 && (
+          <span className="absolute bottom-2 left-2 rounded-full bg-[#1f2a33]/75 px-2.5 py-0.5 text-[11px] font-bold text-white backdrop-blur-xs">
+            사진 {totalPhotos}장
+          </span>
+        )}
+        {r.ack === "확인됨" && (
+          <Stamp
+            seed={r.id}
+            size={36}
+            className="absolute right-2 bottom-2 bg-white/90 shadow-xs"
+          />
+        )}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-3.5">
+        {turn && <TurnBadge>내 차례 · {statusText(turn)}</TurnBadge>}
+        <div className="flex items-baseline justify-between gap-2">
+          <small className="truncate text-[12px] font-medium text-sub">
+            {r.zone.replace(" · ", " › ")}
+          </small>
+          {ago && (
+            <small className="flex-none text-[11px] text-faint">{ago}</small>
+          )}
+        </div>
+        <strong className="line-clamp-2 text-[15px] leading-snug font-bold text-ink [overflow-wrap:anywhere]">
+          {r.title}
+        </strong>
+        <div className="mt-auto grid grid-cols-[38px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 border-t border-line/70 pt-2.5">
+          <span className="text-[11px] font-bold text-sub">수리</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusTag raw tone={repairTag.tone} className="font-bold">
+              {repairTag.text}
+            </StatusTag>
+          </div>
+          <span className="text-[11px] font-bold text-sub">수리비</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusTag raw tone={moneyTag.tone} className="font-bold">
+              {moneyTag.text}
+            </StatusTag>
+            {payCount > 0 && (
+              <small className="text-[11px] font-medium text-hint">
+                지불 {payCount}건
+              </small>
+            )}
+          </div>
+          {waits[0] && (
+            <small className="col-span-2 text-[11px] text-hint">
+              {waits[0]}
+            </small>
+          )}
+        </div>
+        {extra && <div className="mt-1 flex flex-wrap gap-1">{extra}</div>}
+      </div>
+    </button>
   )
 }
 
@@ -495,14 +659,13 @@ export function HomeDashboard(p: HomeDashboardProps) {
           >
             {repairs.length ? (
               recent.length ? (
-                <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {recent.map((r) => (
-                    <RepairListItem
+                    <RepairGridCard
                       alone={isAlone(room)}
                       key={r.id}
                       r={r}
                       role={role}
-                      thumb={p.thumb?.(r)}
                       onOpen={() => p.onOpenRepair(r.id)}
                     />
                   ))}
@@ -588,8 +751,7 @@ function RoomSection({
           title="첫 호실 기록을 만들어 보세요"
           action={
             <Button onClick={p.onNewRoom}>
-              <Plus />
-              호실 기록 만들기
+              <Plus />새 호실 만들기
             </Button>
           }
         />
@@ -631,7 +793,7 @@ function RoomSection({
               className="h-11 flex-1"
               onClick={() => p.onGo("connection")}
             >
-              함께 보는 사람
+              상대 연결
             </Button>
           </div>
         </>

@@ -39,7 +39,7 @@ export function RoomForm({
   const [error, setError] = useState("")
   return (
     <FormDialog
-      title="호실 기록 만들기"
+      title="새 호실 만들기"
       description="한 거주 기간의 입주 점검, 수리, 정산이 이 기록 하나에 모여요."
       error={error}
       onError={setError}

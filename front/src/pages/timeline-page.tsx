@@ -18,7 +18,7 @@ export function TimelinePage({
     <Panel
       title={
         <>
-          행동 기록 <CountChip>{events.length}</CountChip>
+          활동 이력 <CountChip>{events.length}</CountChip>
         </>
       }
     >

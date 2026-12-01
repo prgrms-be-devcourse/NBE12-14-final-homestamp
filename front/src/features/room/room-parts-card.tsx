@@ -21,10 +21,12 @@ export function RoomPartsCard({
   roomId,
   canEdit,
   lockedReason,
+  bare = false,
 }: {
   roomId: string
   canEdit: boolean
   lockedReason: string
+  bare?: boolean
 }) {
   const { parts, asOf, loading, error, reload, add, hide, show, toggle } =
     useRoomParts(roomId)
@@ -47,7 +49,7 @@ export function RoomPartsCard({
 
   if (!parts)
     return (
-      <Panel title="부위 목록">
+      <Panel title="부위 목록" bare={bare}>
         {loading ? (
           <p className="muted">부위 목록을 불러오는 중이에요.</p>
         ) : (
@@ -133,7 +135,7 @@ export function RoomPartsCard({
   }
 
   return (
-    <Panel title="우리 집 부위 목록">
+    <Panel title={bare ? undefined : "우리 집 부위 목록"} bare={bare}>
       {/* 무슨 기능인지 먼저 한 줄로(테스트 피드백 1). 숫자는 그 아래 작게 */}
       <p className="text-[15px] text-ink">
         하자 등록·점검 때 고르는 우리 집 ‘어디’ 목록이에요. 없는 곳은 숨기고,
@@ -153,7 +155,7 @@ export function RoomPartsCard({
         </p>
       )}
       {!canEdit && <p className="muted mt-2">{lockedReason}</p>}
-      <Fold title="부위 관리" count={shown.length}>
+      <Fold title="부위 관리" count={shown.length} defaultOpen={bare}>
         {PART_ZONES.map((z) => {
           const inZone = shown.filter((p) => p.zone === z)
           if (!inZone.length) return null
