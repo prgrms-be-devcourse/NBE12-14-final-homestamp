@@ -32,8 +32,7 @@ type ReinviteFormProps = {
 }
 
 // 번호 고쳐 다시 초대(06 4-3 counterpart-phone, #430). 초대됨·거절됨 자리만이고, 번호만 자리는 초대 창의 [다른 번호로 초대]가 맡아요.
-// 버튼은 호실의 availableActions에 counterpart-phone이 있을 때만 보여요. 서버는 #370 "상대 초대 API" 활성화 조건이 채워진 뒤에
-// 그 행동을 주고, 화면도 그때 connected.ts에 주소를 더해요. 그 전에는 HTTP 모드에서 요청이 서버로 가지 않아요.
+// 버튼은 호실의 availableActions에 counterpart-phone이 있을 때만 보여요(서버 RoomViewService.inviteActions와 같은 판단).
 // 같은 번호는 서버가 VALIDATION_FAILED로 막아요. 서버 호실은 가린 번호만 있어 화면이 비교하지 않고, 목업 호실만 미리 막아요
 export function ReinviteForm({
   room,

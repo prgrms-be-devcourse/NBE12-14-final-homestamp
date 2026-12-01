@@ -47,11 +47,14 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/rooms$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+$/ },
   // 받은 초대·연결·거절(06 4-3, ROOM-5, #429). 같은 집 기록 합류(ROOM-6)는 아직 보내지 않아요.
-  // 상대 초대(POST /api/rooms/{id}/invite)와 번호 고쳐 다시 초대(POST /api/rooms/{id}/counterpart-phone, ROOM-4·LINK-4, #430)는
-  // 화면과 요청 모양만 맞추고 아직 넣지 않아요: #370 "활성화 조건" ③(점검 기록 링크의 운영 사진)·⑤(사용자 흐름 통합 확인)이 남았고
-  // 서버도 호실 availableActions에 invite·counterpart-phone을 주지 않아요. 켤 때 이 줄 아래에 더해요
   { method: "GET", path: /^\/api\/invitations$/ },
   { method: "POST", path: /^\/api\/invitations\/[^/]+\/(connect|reject)$/ },
+  // 상대 초대·번호 고쳐 다시 초대(06 4-3, ROOM-4·LINK-4, #430). #370 "상대 초대 API" 활성화 조건 뒤에 켜요.
+  // 버튼은 서버 availableActions의 invite·counterpart-phone이 있을 때만 보여요
+  {
+    method: "POST",
+    path: /^\/api\/rooms\/[^/]+\/(invite|counterpart-phone)$/,
+  },
   // 거주 종료·거주 종료 요청과 답(06 4-3, ROOM-9, #445). 버튼은 서버 availableActions가 있을 때만 보여요
   {
     method: "POST",

@@ -126,7 +126,7 @@ function ServerInviteForm({
       {ready && !invitable && (
         <Notice>
           {status === "INVITED" || status === "REJECTED"
-            ? "이미 초대한 상대예요. 번호를 고쳐 다시 초대하는 기능은 아직 준비 중이에요."
+            ? "이미 초대한 상대예요. 번호를 바꾸려면 연결 화면의 [번호 고쳐 다시 초대]를 눌러 주세요."
             : "지금은 상대를 초대할 수 없어요."}
         </Notice>
       )}

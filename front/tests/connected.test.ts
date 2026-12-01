@@ -98,9 +98,10 @@ describe("HTTP 모드는 연결을 마친 API만 서버로 보내요", () => {
     expect(isConnected("POST", "/api/regions")).toBe(false)
     expect(isConnected("GET", "/api/regions/11")).toBe(false)
   })
-  it("상대 초대·번호 고쳐 다시 초대는 #370 활성화 조건 확인 전이라 아직 서버로 보내지 않아요(#430)", () => {
-    expect(isConnected("POST", "/api/rooms/r1/invite")).toBe(false)
-    expect(isConnected("POST", "/api/rooms/r1/counterpart-phone")).toBe(false)
+  it("상대 초대·번호 고쳐 다시 초대를 보내요(#430)", () => {
+    expect(isConnected("POST", "/api/rooms/r1/invite")).toBe(true)
+    expect(isConnected("POST", "/api/rooms/r1/counterpart-phone")).toBe(true)
+    expect(isConnected("POST", "/api/rooms/r1/invite/x")).toBe(false)
   })
   it("수리 건 지불 기록·부담 제안·금액 응답·지불 보충(06 4-6)을 보내요", () => {
     expect(isConnected("POST", "/api/repair-cases/c1/payments")).toBe(true)

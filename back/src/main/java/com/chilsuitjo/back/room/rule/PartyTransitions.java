@@ -112,12 +112,12 @@ public class PartyTransitions implements Transitions<PartyState> {
   }
 
   /** 03 B "번호 고치기": 초대됨·거절됨 자리에서만(#437). 번호만 자리는 초대가 번호를 덮어쓴다(decisions 2026-11-27). */
-  private static boolean reinvitable(PartyStatus status) {
+  public static boolean reinvitable(PartyStatus status) {
     return status == PartyStatus.INVITED || status == PartyStatus.REJECTED;
   }
 
   /** 03 B "상대 초대하기": 비어 있음·번호만 자리에서만. */
-  private static boolean invitable(PartyStatus status) {
+  public static boolean invitable(PartyStatus status) {
     return status == PartyStatus.EMPTY || status == PartyStatus.NUMBER_ONLY;
   }
 

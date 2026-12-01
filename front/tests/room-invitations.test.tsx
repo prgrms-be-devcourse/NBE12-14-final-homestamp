@@ -76,12 +76,12 @@ const serverRoom = (patch: Partial<RoomDetailBody> = {}) =>
   roomFromDetail(detail(patch), "me")
 
 describe("연결한 API", () => {
-  test("받은 초대·연결·거절은 서버로 보내고, 상대 초대는 #370 활성화 조건 전이라 보내지 않는다", () => {
+  test("받은 초대·연결·거절과 상대 초대·번호 고쳐 다시 초대를 서버로 보낸다(#430)", () => {
     expect(isConnected("GET", endpoints.invitations)).toBe(true)
     expect(isConnected("POST", endpoints.connect("p1"))).toBe(true)
     expect(isConnected("POST", endpoints.rejectInvitation("p1"))).toBe(true)
-    expect(isConnected("POST", endpoints.invite("r1"))).toBe(false)
-    expect(isConnected("POST", endpoints.counterpartPhone("r1"))).toBe(false)
+    expect(isConnected("POST", endpoints.invite("r1"))).toBe(true)
+    expect(isConnected("POST", endpoints.counterpartPhone("r1"))).toBe(true)
   })
 })
 
@@ -421,9 +421,7 @@ describe("서버 호실의 상대 초대", () => {
 
   test("이미 초대했거나 거절된 자리는 초대 창이 아니라 번호 고쳐 다시 초대(counterpart-phone)가 맡는다", () => {
     const commit = show(serverRoom({ counterpartStatus: "INVITED" }))
-    expect(
-      screen.getByText(/번호를 고쳐 다시 초대하는 기능은 아직 준비 중/),
-    ).toBeTruthy()
+    expect(screen.getByText(/연결 화면의 \[번호 고쳐 다시 초대\]/)).toBeTruthy()
     expect(submitButton(/동의하고 보여 주기/).disabled).toBe(true)
     expect(commit).not.toHaveBeenCalled()
   })

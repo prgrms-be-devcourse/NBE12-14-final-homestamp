@@ -32,7 +32,6 @@ npm run dev                    # http://localhost:5173, /api는 백엔드(8080)�
 
 `src/api/connected.ts` 주석과 `notInSpec`(`grep -rn notInSpec src`)이 기준입니다. 이 기능들은 화면에서 "아직 서버에 연결되지 않은 기능이에요"·"준비 중"으로 보입니다.
 
-- 상대 초대(`POST /api/rooms/{id}/invite`, ROOM-4): 요청 모양만 맞춤(#370 활성화 조건 뒤에 연결)
 - 같은 집 기록 합류(ROOM-6)
 - 지불 보충, 사진 지우기(PHO-5), 점검 사진·부위 사진
 - 공유 그만두기·다시 공유
