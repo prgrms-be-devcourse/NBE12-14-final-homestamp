@@ -7,15 +7,19 @@ import { readPhotos } from "@/lib/photos"
 
 // 보류·이견을 받은 쪽의 [보충하고 다시 확인 요청] / (이대로 둘게요)(08-화면-기본-틀 2장, 03 G '응답과 그 뒤').
 // 사진이나 설명을 하나 이상 더해야 보내지고, 한 기록에 7일에 한 번이에요. 7일 안이면 버튼 자리에 "N일 뒤 다시 요청할 수 있어요".
+// 사진을 받지 않는 기록(정산 송금)은 photos={false}로 사진 칸을 빼고 설명만 받아요
 export function SupplementRequest({
   waitDays,
   label = "보충하고 다시 확인 요청",
+  photos: withPhotos = true,
   onSupplement,
 }: {
   // 다시 요청할 수 있을 때까지 남은 날(0이면 지금 할 수 있음). 서버가 알려 준 값을 그대로 써요.
   waitDays: number
   // 버튼 이름(고친 내용은 "사진 더해서 다시 요청", 08 3장 장면 4)
   label?: string
+  // 사진 칸을 보일지(기본 true). 서버가 사진을 받지 않는 기록이면 false
+  photos?: boolean
   onSupplement: (data: {
     text: string
     photos: string[]
@@ -48,13 +52,19 @@ export function SupplementRequest({
       <ActionDialog
         open={open}
         title={label}
-        description="사진이나 설명을 하나 이상 더해 주세요. 한 기록에 7일에 한 번 보낼 수 있어요."
+        description={
+          withPhotos
+            ? "사진이나 설명을 하나 이상 더해 주세요. 한 기록에 7일에 한 번 보낼 수 있어요."
+            : "설명을 더해 주세요. 한 기록에 7일에 한 번 보낼 수 있어요."
+        }
         submitLabel="다시 확인 요청"
         onClose={() => setOpen(false)}
         onSubmit={(f) => {
           const text = String(f.get("text") || "").trim()
           if (!text && !photos.length)
-            return "사진이나 설명을 하나 이상 더해 주세요."
+            return withPhotos
+              ? "사진이나 설명을 하나 이상 더해 주세요."
+              : "설명을 적어 주세요."
           return Promise.resolve(onSupplement({ text, photos })).then(
             (r) => r || undefined,
           )
@@ -69,23 +79,25 @@ export function SupplementRequest({
             maxLength={2000}
           />
         </div>
-        <div className="field">
-          <label htmlFor="supplement-photos">사진 더하기</label>
-          <Input
-            id="supplement-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => setPhotos((old) => [...old, ...p]))
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 && (
-            <small className="muted">사진 {photos.length}장 선택됨</small>
-          )}
-        </div>
+        {withPhotos && (
+          <div className="field">
+            <label htmlFor="supplement-photos">사진 더하기</label>
+            <Input
+              id="supplement-photos"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              onChange={(e) =>
+                readPhotos(e.target.files, photos.length)
+                  .then((p) => setPhotos((old) => [...old, ...p]))
+                  .catch((err) => setError(err.message))
+              }
+            />
+            {photos.length > 0 && (
+              <small className="muted">사진 {photos.length}장 선택됨</small>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="form-error">
             {error}
