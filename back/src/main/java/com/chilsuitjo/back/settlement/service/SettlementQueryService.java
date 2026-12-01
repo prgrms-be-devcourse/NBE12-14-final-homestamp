@@ -10,6 +10,7 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
+import com.chilsuitjo.back.correction.rule.CorrectionTransitions;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
@@ -123,9 +124,14 @@ public class SettlementQueryService {
         cutoff == null ? Map.of() : responsesIn(row.getRoomRecordId());
     boolean canAnswer = gate.rejection(ActionType.RESPOND_TRANSFER).isEmpty();
     boolean canCorrect = gate.rejection(ActionType.CORRECT).isEmpty();
+    CorrectionButtons fixButtons =
+        new CorrectionButtons(
+            gate.rejection(ActionType.RESPOND_CORRECTION).isEmpty(),
+            gate.rejection(ActionType.WITHDRAW_CORRECTION).isEmpty(),
+            gate.rejection(ActionType.RESUBMIT_CORRECTION).isEmpty());
     List<SettlementDetail.Transfer> views = new ArrayList<>();
     for (SettlementTransfer t : shown) {
-      views.add(view(t, byId, viewer, cutoff, responses, canAnswer, canCorrect));
+      views.add(view(t, byId, viewer, cutoff, responses, canAnswer, canCorrect, fixButtons));
     }
     List<String> actions = new ArrayList<>();
     if (gate.rejection(ActionType.RECORD_TRANSFER).isEmpty()) {
@@ -388,7 +394,8 @@ public class SettlementQueryService {
       Instant cutoff,
       Map<UUID, List<ActionEntry>> responses,
       boolean canAnswer,
-      boolean canCorrect) {
+      boolean canCorrect,
+      CorrectionButtons fixButtons) {
     // 지금 판·도장 판도 공유를 그만둔 시각까지와 보는 사람 자신이 만든 것만 보인다(불변식 18)
     VersionSight seen =
         versionSight(t, byTransfer.getOrDefault(t.getId(), List.of()), viewer, cutoff);
@@ -408,11 +415,17 @@ public class SettlementQueryService {
       actions.add("corrections");
     }
     // 고친 내용: 내가 고친 것은 늘, 상대가 고친 것은 공유를 그만둔 시각까지 보인다(불변식 18)
-    List<CorrectionView> pending =
-        correctionReader.findByRecord(CorrectionTargetKind.SETTLEMENT_TRANSFER, t.getId()).stream()
+    List<CorrectionView> all =
+        correctionReader.findByRecord(CorrectionTargetKind.SETTLEMENT_TRANSFER, t.getId());
+    Set<UUID> canResubmit = resubmittable(t, all, viewer, fixButtons);
+    List<SettlementDetail.TransferCorrection> pending =
+        all.stream()
             .filter(c ->
                 c.requestedBySide() == viewer || cutoff == null || !c.createdAt().isAfter(cutoff))
-            .map(c -> correctionAsOf(c, viewer, cutoff))
+            .map(c ->
+                SettlementDetail.TransferCorrection.of(
+                    correctionAsOf(c, viewer, cutoff),
+                    correctionActions(c, viewer, fixButtons, canResubmit)))
             .toList();
     return new SettlementDetail.Transfer(
         t.getId(),
@@ -428,6 +441,48 @@ public class SettlementQueryService {
         t.getCreatedAt(),
         pending,
         List.copyOf(actions));
+  }
+
+  /** 고친 내용 버튼마다 호실 단위로 막히지 않았는지({@code RoomGate.rejection}). 송금마다 다시 묻지 않게 한 번 센다. */
+  private record CorrectionButtons(boolean respond, boolean withdraw, boolean resubmit) {}
+
+  /**
+   * 고친 내용 하나에 지금 누를 수 있는 행동(06 4-8, 03 G). 수리 지불의 고친 내용({@code RepairCorrectionsReader})과 같은 판단이다:
+   * 응답은 고친 측의 반대 측, 거두기는 고친 측이 기다릴 때, 다시 요청은 거절된 마지막 것이고 간격이 지났을 때. 판단은 실제 요청과 같게 저장된 상태로 한다.
+   */
+  private static List<String> correctionActions(
+      CorrectionView view, PartySide viewer, CorrectionButtons buttons, Set<UUID> canResubmit) {
+    List<String> result = new ArrayList<>();
+    if (buttons.respond()
+        && CorrectionTransitions.canRespond(view.status(), view.requestedBySide(), viewer)) {
+      result.add("respond");
+    }
+    if (buttons.withdraw()
+        && CorrectionTransitions.canWithdraw(view.status(), view.requestedBySide(), viewer)) {
+      result.add("withdraw");
+    }
+    if (canResubmit.contains(view.id())) {
+      result.add("resubmit");
+    }
+    return result;
+  }
+
+  /**
+   * 다시 요청할 수 있는 고친 내용. 송금에는 보충이 없어 다시 요청 간격은 고친 내용의 다시 요청만 센다({@code
+   * SettlementTransferCorrectable}).
+   */
+  private Set<UUID> resubmittable(
+      SettlementTransfer t, List<CorrectionView> all, PartySide viewer, CorrectionButtons buttons) {
+    if (!buttons.resubmit()
+        || all.stream().noneMatch(v -> v.status() == CorrectionStatus.REJECTED)) {
+      return Set.of();
+    }
+    return correctionReader.resubmittable(
+        t.getRoomRecordId(),
+        all,
+        viewer,
+        correctionReader.lastResubmitAt(CorrectionTargetKind.SETTLEMENT_TRANSFER, t.getId()),
+        clock.instant());
   }
 
   /**

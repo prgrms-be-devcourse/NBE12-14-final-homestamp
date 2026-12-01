@@ -32,7 +32,9 @@ export const endpoints = {
   // 4-9 보낸 쪽 통지 상태 한 줄(NOTI-4, #536)과 최종 실패 뒤 다시 보내기(NOTI-6b)
   sentRequests: (rid: string) => `/api/rooms/${id(rid)}/sent-requests`,
   resendNotice: (nid: string) => `/api/notices/${id(nid)}/resend`,
-  sharing: "/api/me/sharing",
+  // 4-2 설정 공유 내역(CONS-2·3, #747). 커서 방식(size 1~100)
+  sharingPage: (size: number, cursor?: string) =>
+    `/api/me/sharing?size=${size}${cursor ? `&cursor=${id(cursor)}` : ""}`,
   // 4-3 호실과 참여
   // 법정동 찾기·단계 선택(호실 만들기, ROOM-1)
   regionSearch: (q: string) => `/api/regions/search?q=${id(q)}`,

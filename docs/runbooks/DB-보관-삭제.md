@@ -240,6 +240,18 @@ FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
   - 4·3이면 켜지 않고 범위(날짜 끝 포함·밀리초 형식)와 사용자 정의 칸을 업체 콘솔에서 본다.
 - **호출 한도와 다시 시도**: 이 명령과 결과 조회기(#653)는 같은 솔라피 계정의 호출 한도를 함께 쓴다. 조회기가 돌고 있는 판에서 돌리면 서로의 한도를 줄인다. 429(호출 한도)나 다 보지 못한 조회는 종료 5이고 명령은 **스스로 다시 시도하지 않는다**. 다시 돌릴지는 사람이 정하고, 돌리기 전에 한도 창(5초)을 기다린다
 
+## 행동 체인 검증 (`--verify-chain`, #749)
+
+행동 기록(`record.action`)의 해시 체인과 수리 내용 지문을 다시 계산해 DB를 직접 고친 흔적을 찾는 일회성 읽기 명령이다(04 4-0 해시 체인, 05 2-10 「해시 체인」). 화면·API는 없다(decisions 2026-11-18).
+
+- **돌리는 법**: 승인한 판 이미지로 `--sms-hold-status`처럼 `docker run --rm … --verify-chain=<호실 기록 ID>` 또는 `--verify-chain-all`. 인자는 이것 하나만 받는다. **앱 역할로는 돌릴 수 없다**: `log.deletion_log`를 읽어야 하는데 앱은 INSERT만 있다(05 0장). 사람 읽기 역할(`hs_human_read` 그룹의 사람 계정)의 접속 정보를 환경 변수(`SPRING_DATASOURCE_USERNAME`·`SPRING_DATASOURCE_PASSWORD`)로 주고 돌린다(정확한 실행 줄은 인프라 세션). 앱 역할이면 권한 오류로 종료 1이다. 로컬은 `cd back && ./gradlew bootRun --args='--verify-chain=<ID>'`
+- **하지 않는 것**: DB 쓰기(호실마다 `REPEATABLE READ` 읽기 전용 트랜잭션의 SELECT만), 고치기, 알림. `--verify-chain-all`은 호실을 200개씩, 한 호실의 행동은 500개씩 번호 순으로 읽는다
+- **출력**(호실마다 한 줄): `room=<ID> result=ok|broken|unverifiable checked=<n> content_checked=<n> content_skipped=<n> first_broken_seq=<n>|- kind=<종류>|-`. 이름·번호·사유·payload·해시·판 내용은 쓰지 않는다. `checked`는 체인을 확인한 번호 수(지운 번호 포함), `content_checked`는 판에서 지문을 다시 계산해 맞은 행동 수, `content_skipped`는 지문이 있지만 아직 다시 계산하지 않는 판(지불·점검 항목·송금·보충·진행 상황·원인 설명·고친 내용)의 행동 수다
+- **종류**: `HASH_MISMATCH`(그 행동의 칸이 바뀜) · `PREV_MISMATCH`(앞 번호의 해시가 바뀜) · `GAP`(번호가 행동에도 삭제 기록에도 없음, 또는 머리보다 짧음) · `DUPLICATE`(둘 다 있음) · `HEAD_MISMATCH`(체인 머리와 다름·머리 없음) · `CONTENT_MISMATCH`(체인은 맞는데 본 수리 내용 판이 바뀌었거나 없음) · `UNSUPPORTED_VERSION`(이 판이 모르는 해시 형식, `result=unverifiable`). 처음 깨진 곳에서 그 호실은 멈춘다
+- **종료 코드**: 0 모두 맞음, 3 깨졌거나 확인하지 못한 호실이 있음, 2 인자 오류, 1 DB 오류(권한 포함, 그때까지 본 호실의 줄은 나온다)
+- **깨졌을 때**: 고치지 않는다. 호실 ID·번호·종류만 이슈에 남기고 유출 대응 런북(`유출-대응.md`)의 판단 절차로 넘긴다. 같은 시각의 DB 접속 기록(04 「운영 접근」)을 먼저 본다
+- **한계**: DB 소유자 권한이 있는 사람이 체인 전체와 머리를 함께 다시 계산해 쓰면 서버 쪽 검증만으로는 잡지 못한다. 다음 단계는 마지막 해시를 당사자에게 주는 것이다(이번 범위 밖, 04 4-0)
+
 ## 사진 속 다른 사람의 지우기 요청 (`--photo-third-party-*`, PHO-7, #691)
 
 사진에 찍힌 다른 사람(당사자가 아닌 사람)이 권리 요청 창구로 사진 삭제를 요청했을 때 쓰는 운영 명령이다. 앱과 같은 판 이미지·같은 설정(prod는 SSM)으로 `--sms-hold-status`처럼 `docker run --rm …`으로 돌린다. 관리자 화면·API는 없다.

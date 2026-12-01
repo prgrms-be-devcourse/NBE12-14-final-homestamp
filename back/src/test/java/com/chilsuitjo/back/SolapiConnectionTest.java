@@ -233,7 +233,9 @@ class SolapiConnectionTest {
     worker().runOnce();
 
     assertThat(sendsFor(notice)).isZero();
-    assertThat(column(notice, "status")).isEqualTo("REQUESTED");
+    // 초대 번호도 회원과 같이 통지와 줄을 보내기 전 취소로 끝낸다(03 K, #729)
+    assertThat(column(notice, "status")).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(notice)).isEqualTo("CANCELLED");
   }
 
   // ---- 도우미 ----
