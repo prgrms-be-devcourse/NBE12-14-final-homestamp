@@ -92,7 +92,8 @@ import { ReceivedInvitations } from "@/features/room/received-invitations"
 import { RoomDownload } from "@/features/download/room-download"
 import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
-import { MoneyLeftNotice } from "@/features/payment/money-left"
+import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
+import { useRoomMoneyLeft } from "@/api/home-money"
 import { RepairAfterForm } from "@/features/repair/repair-after-form"
 import { PhoneForm } from "@/features/room/phone-form"
 import { ConnectForm } from "@/features/room/connect-form"
@@ -126,7 +127,6 @@ import {
 } from "@/lib/workflows"
 import { moneyLabel } from "@/lib/activity"
 import { nextForMe } from "@/lib/repair-stage"
-import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
@@ -700,9 +700,18 @@ function HomeStampApp({
     ? db.settlements.filter((s) => s.roomId === roomId)
     : []
   const openCount = repairs.filter((r) => r.status !== "처리 완료").length
-  const moneyLeft = repairs.filter(
-    (r) => r.status === "처리 완료" && hasUnsettledMoney(r),
+  // 수리비 정리가 남은 수리 건은 서버 판단(GET /api/me/home moneyLeft, 06 MONEY-5, #369)을 그대로 써요.
+  // 화면에서 다시 판정하지 않고, 이 호실 목록에 있는 수리 건만 그려요(볼 수 없게 된 건은 빠짐). 기록이 늘면 다시 읽어요
+  const moneyLines = useRoomMoneyLeft(
+    accountId,
+    hasRoomAccess ? roomId : undefined,
+    // 홈·수리 목록에 들어올 때, 공용 입력 창이 수리 건을 바꿨을 때, 기록이 늘었을 때 다시 읽어요
+    `${listing}:${repairTick}:${events.length}`,
   )
+  const moneyLineOf = new Map(
+    (moneyLines ?? []).map((m) => [m.repairCaseId, m] as const),
+  )
+  const moneyLeft = repairs.filter((r) => moneyLineOf.has(r.id))
   // 정산 완료 또는 상대 기록에 합류한 '합류 전 기록'은 읽기만
   const readOnly = room.status === "정산 완료" || isPreJoin(room)
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
@@ -1590,19 +1599,24 @@ function HomeStampApp({
                           layout="compact"
                         />
                       )}
-                      moneyNotice={(r) => (
-                        <NotReady ready={READY.payments()}>
-                          <MoneyLeftNotice
-                            r={r}
-                            role={role}
-                            readOnly={readOnly}
-                            onRecord={(from, to, amount) => {
-                              setMoneyPrefill({ from, to, amount })
-                              detail(r.id)
-                            }}
-                          />
-                        </NotReady>
-                      )}
+                      moneyNotice={(r) => {
+                        const line = moneyLineOf.get(r.id)
+                        return (
+                          line && (
+                            <NotReady ready={READY.payments()}>
+                              <HomeMoneyNotice
+                                line={line}
+                                role={role}
+                                readOnly={readOnly}
+                                onRecord={(from, to, amount) => {
+                                  setMoneyPrefill({ from, to, amount })
+                                  detail(r.id)
+                                }}
+                              />
+                            </NotReady>
+                          )
+                        )
+                      }}
                     />
                   )}
                   {page === "home" && hasRoomAccess && (
