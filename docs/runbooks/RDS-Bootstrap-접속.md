@@ -4,7 +4,8 @@
 
 - 언제: 최초 설치, 역할 구조가 바뀔 때. **일반 배포에서는 돌리지 않는다**(배포는 Migration 계정, decisions 2026-11-25)
 - 누가: 운영 담당 1명(`homestamp-ops-admin`, 세션 이름 = GitHub 아이디). 실행 전 팀 작업 대장에 목적·시각을 적는다
-- 이 문서는 아직 실제 AWS에서 돌려 보지 않았다. 처음 실행할 때 각 단계의 결과를 확인하며 고친다
+- 2026-11-29 실제 AWS에서 처음 돌렸다(Bootstrap·점검 통과, 9b 공급, 12~14 즉시 교체). 그때 알게 된 것을 아래에 적었다
+- **관리 역할(`homestamp-ops-admin`)에는 `rds:Describe*`와 Secret `DescribeSecret`이 없다**(그 RDS Secret의 `GetSecretValue`만). RDS 상태·이벤트·Secret 교체 상태 조회는 공용 팀 사용자 프로필(`homestamp`)로 한다. 대장에는 어느 프로필로 조회했는지 적는다
 
 ```
 노트북 127.0.0.1:15432 ──SSM(homestamp-rds-forward)──▶ 앱 EC2 ──5432──▶ RDS
@@ -166,7 +167,7 @@ AWS_PROFILE=homestamp aws secretsmanager describe-secret --secret-id "$SECRET_AR
 ### 자동 교체와 이번 교체의 차이
 | | 자동 교체 | Bootstrap 뒤 즉시 교체 |
 |---|---|---|
-| 언제 | RDS가 기본 7일마다(AWS 문서) | Bootstrap·역할 변경으로 사람이 값을 꺼낸 직후 |
+| 언제 | RDS가 기본 7일마다(AWS 문서). **RDS가 꺼진 시간에 예정되면 어떻게 되는지는 확인하지 않았다**: 첫 예정이 2026-12-06 08:59 KST(꺼진 시간). 그 뒤 처음 켜졌을 때 `SecretStatus`·`LastRotatedDate`를 보고 대장에 적는다(`impaired`면 아래 "교체가 실패하면") | Bootstrap·역할 변경으로 사람이 값을 꺼낸 직후 |
 | 누가 | RDS | 운영 담당(교육 계정은 공용 팀 사용자 프로필) |
 | 목적 | 정기적으로 바꿈 | 노트북에 꺼낸 값의 유효 기간을 줄임 |
 | 열린 세션 | 끊지 않음 | 끊지 않음 → 10·14단계에서 직접 끊는다 |
@@ -214,6 +215,28 @@ env -u PGPASSWORD PGPASSFILE=/dev/null PGUSER=hs_migrator PGOPTIONS='-c default_
 
 **앱 키**: 무엇을 바꿔도 되는지는 04 6장 "키를 잃거나 바꾸면"을 본다. 바꾼 뒤 적용은 App과 같다(값 바꿈 → 재시작).
 
+### 앱 키 복구 사본으로 SSM 되돌리기 (`phone-hmac`·`link-token`만)
+- 사본: Secrets Manager `homestamp/prod/recovery/app.keys.phone-hmac`, `homestamp/prod/recovery/app.keys.link-token`(같은 계정, 기본 키 `aws/secretsmanager`, 자동 교체 없음, Terraform 밖에서 만듦). 2026-11-29 SSM 값과 같은 값으로 넣고 값을 내지 않고 일치를 확인했다(decisions 2026-11-29 복구 사본 줄)
+- 언제: SSM의 두 키를 지우거나 잘못 덮어썼을 때만(**같은 운영 환경의 장애 복구**). 개인 계정의 새 환경에는 쓰지 않는다(04 6장)
+- 누가: 운영 담당, 공용 팀 사용자 프로필(`homestamp`). 실행 전 대장에 목적·시각을 적는다
+- 접근 범위: **IAM이 막는 것**은 웹 EC2 역할(`GetSecretValue` 명시적 Deny), Terraform plan 역할(명시적 Deny), 배포 역할·관리 역할·읽기 역할(허용 없음, 관리 역할은 RDS 마스터 Secret 하나만)이다. **IAM이 막지 못하는 것**은 공용 팀 사용자(`AdministratorAccess`)로, 이 키를 가진 사람은 누구나 읽을 수 있다. 그래서 "운영 담당만 쓴다"는 팀 약속이고, 대장과 CloudTrail 이벤트 기록(`GetSecretValue`)을 대조해 지킨다
+- **자동 동기화는 없다.** SSM 값을 바꿔도 사본은 그대로이고, 사본에서 SSM을 되돌려도 실행 중인 앱은 이전 값을 쓴다. 지켜야 하는 두 키는 바꾸지 않는 것이 원칙이라(04 6장) 둘이 달라질 일은 없어야 하며, 공급·복구 때마다 아래 일치 확인을 한다
+- 값 노출: 값은 셸 변수에만 두고 화면·파일·클립보드·명령 인자에 내지 않는다. `printf`·`[`는 셸 내장이라 프로세스 목록에 안 나오고, AWS CLI에는 표준 입력으로 넘긴다. 시작 전에 `set +x`(추적 끔), `--debug`는 쓰지 않는다. 명령에 값이 없으므로 셸 기록에도 남지 않는다. AI 도구·화면 녹화 밖의 터미널에서 한다
+```sh
+export AWS_PROFILE=homestamp AWS_REGION=ap-northeast-2 AWS_PAGER=""
+K=phone-hmac                                       # 또는 link-token
+aws secretsmanager describe-secret --secret-id "homestamp/prod/recovery/app.keys.$K" --query '[Name,DeletedDate]' --output text
+#   DeletedDate가 None이 아니면(삭제 예정) 멈추고 팀에 알린다
+V="$(aws secretsmanager get-secret-value --secret-id "homestamp/prod/recovery/app.keys.$K" --query SecretString --output text)"
+if [[ $V =~ ^[0-9a-f]{64}$ ]]; then                # 형식이 아니면 SSM을 건드리지 않는다
+  printf '%s' "$V" | aws ssm put-parameter --name "/homestamp/prod/app/app.keys.$K" --type SecureString --overwrite --value file:///dev/stdin
+  [ "$(aws ssm get-parameter --name "/homestamp/prod/app/app.keys.$K" --with-decryption --query Parameter.Value --output text)" = "$V" ] && echo "SSM = 사본: 일치" || echo "다름: 멈춤"
+else echo "사본 형식이 아님: 멈춤"; fi
+unset V
+```
+- **SSM을 되돌린 것만으로는 앱에 적용되지 않는다.** 앱은 시작할 때만 SSM을 읽으므로 위 App 4~5(잠금 → 활성 앱 재시작 → 헬스)를 따로 한다
+- 사본 자체를 잃었고 SSM 값이 남아 있으면 같은 방식으로 SSM에서 사본을 다시 만든다(`create-secret`, 값은 표준 입력). 둘 다 잃었으면 04 6장 "키를 잃거나 바꾸면"의 결과를 받아들이는 결정이라 팀이 정한다
+
 ## apply 뒤 1회 확인 (보안 경계로 쓰기 전)
 
 AWS 문서는 "문서의 `parameters`에 없는 값은 StartSession에서 덮어쓸 수 없다"를 명시하지 않는다. 그래서 문서를 만든 뒤 한 번, 목적지를 바꾸는 요청이 **거절되는지** 확인하고 결과를 대장에 남긴다(RDS가 아닌 주소로 실제 연결이 열리면 문서를 쓰지 않고 팀에 알린다).
@@ -226,7 +249,7 @@ aws ssm start-session --target "$INSTANCE_ID" --document-name homestamp-rds-forw
 
 | 항목 | 남는 것 | 한계 |
 |---|---|---|
-| CloudTrail | `AssumeRole`·`GetSecretValue`·`StartSession`·`ModifyDBInstance` 같은 API 호출, 시각, 주체 | 세션 이름은 입력한 값이라 신원 증명이 아니다. 공용 팀 사용자 키로 직접 부른 호출은 사람을 구분하지 못한다. **추적(Trail)은 아직 없어** 이벤트 기록(90일)만 있다 |
+| CloudTrail | `AssumeRole`·`GetSecretValue`·`StartSession`·`ModifyDBInstance` 같은 API 호출, 시각, 주체 | 세션 이름은 입력한 값이라 신원 증명이 아니다. 공용 팀 사용자 키로 직접 부른 호출은 사람을 구분하지 못한다. **있음**: 과정 조직이 만든 Trail이 이 계정에 보인다(다중 리전, 관리 이벤트 읽기·쓰기, 로그 파일 검증, 데이터 이벤트 없음). **기록**: 그 Trail은 기록 중 상태였다(2026-11-29 조회). **팀 접근**: 그 저장소(S3·CloudWatch)는 팀 계정에서 읽지 못한다(S3 `HeadBucket` 403, 로그 그룹 없음). 팀이 직접 보는 것은 CloudTrail 이벤트 기록(관리 이벤트 90일)뿐이다. 04 16장의 "우리 운영 버킷에 저장하는 추적"은 아직 만들지 않았다 |
 | SSM 세션 로그 | 없음(포트 포워딩 세션은 Session Manager 로깅 대상이 아니다. 시작·종료는 CloudTrail에 남는다) | 오간 내용(SQL)은 S3·CloudWatch 어디에도 남지 않는다 |
 | PostgreSQL | RDS `postgresql` 로그(CloudWatch, 365일, terse) | 실행한 SQL을 남기려면 `log_statement` 또는 pgAudit가 필요하다(아직 없음). 켜더라도 비밀번호가 들어가는 문장이 로그에 남지 않게 한다 |
 | 교육 계정 | — | 공용 팀 사용자는 `AdministratorAccess`라 이 절차를 거치지 않고 Secret을 읽거나 세션 문서를 바꿀 수 있다. 팀 약속·대장·CloudTrail 대조로 관리한다(04 8장) |
