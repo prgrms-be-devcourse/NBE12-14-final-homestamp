@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Loader2, MessageSquare } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -7,13 +7,21 @@ import { ErrorState, LoadingState } from "@/components/common/states"
 import { ApiError, errorMessage } from "@/api/errors"
 import type { Account, AccountPatch } from "@/api/auth"
 import type { HomeStampApi } from "@/api/types"
-import { pathOfOpened, type NoticeOpened } from "@/api/member-sms-link"
+import {
+  pathOfOpened,
+  routeOfOpened,
+  type BatchItem,
+  type NoticeOpened,
+} from "@/api/member-sms-link"
+import type { AnswerCard } from "@/api/answers"
 import { SMS_OFF_MESSAGE, SMS_OFF_NOTE } from "@/features/member/account-panel"
 
 // 회원 문자 링크 화면 `/r/:noticeId`(06 NOTI-3c·NOTI-8b, #533).
 // - 로그인 전이면 내용 없이 [로그인하고 보기]와 [문자 그만 받기]만 보여요. 로그인해야 열려서 문자가 다른 사람에게 가도 내용이 드러나지 않아요
 // - 로그인한 회원이 보면 바로 open을 불러요(처음이면 "열어 봤어요", 다시 열어도 같은 답). 상세 주소는 응답의 {roomRecordId, target}로만 만들어요
 // - [로그인하고 보기]로 로그인했으면 open 뒤 바로 그 기록으로 가요
+// - 모은 문자(NOTI-1)면 응답의 batch로 갈 곳을 정해요(#678 A 7298780547): 2건 이상은 "확인할 것 N건" 목록을 그린 뒤 shown,
+//   1건은 shown 뒤 그 상세, 0건은 호실의 확인 카드("이 문자의 확인은 모두 끝났어요", shown 없음). 그리지 않은 요청은 열람으로 적지 않아요
 // - 문자 설정은 [끄기]를 누를 때만 기존 POST /api/me(smsEnabled: false)로 바꿔요. 화면을 열거나 로그인하거나 open해도 바뀌지 않아요(NOTI-8b)
 // - 번호는 지우지 않고 수신 거부 목록에도 넣지 않아요(그건 비회원 링크 /l의 그만 받기, NOTI-8a)
 
@@ -94,6 +102,37 @@ export function MemberSmsLinkPage({
   )
 }
 
+// open 뒤 그 기록으로 가요. 한 건짜리 묶음은 그 한 건을 그린 것으로 보고 가기 전에 열람을 적어요.
+// 실패해도 상세로는 가요(열람은 다시 열면 다시 적음). 목록은 BatchList가 그린 뒤에 적어요
+// 기록 보기 연타·자동 이동(개발 모드의 두 번 실행 포함)이 겹쳐도 한 번 연 결과로는 한 번만 가요(한 건짜리 묶음의 shown도 한 번)
+const left = new WeakSet<NoticeOpened>()
+
+function leaveFor(
+  api: HomeStampApi,
+  accountId: string,
+  noticeId: string,
+  opened: NoticeOpened,
+  onLeave: (path: string) => void,
+) {
+  if (left.has(opened)) return
+  left.add(opened)
+  const route = routeOfOpened(opened)
+  if (route.kind === "list") return
+  if (route.kind !== "one") {
+    onLeave(route.path)
+    return
+  }
+  void api
+    .markRequestsShown(
+      { accountId },
+      opened.roomRecordId,
+      [route.item.requestId],
+      noticeId,
+    )
+    .catch(() => undefined)
+    .finally(() => onLeave(route.path))
+}
+
 function StopLink({ onClick }: { onClick: () => void }) {
   return (
     <Button
@@ -144,12 +183,18 @@ function Member({
 
   const current = loaded?.attempt === attempt ? loaded.outcome : undefined
   const opened = current?.state === "ok" ? current.opened : undefined
-  const goRecord = opened ? () => onLeave(pathOfOpened(opened)) : undefined
+  const route = opened ? routeOfOpened(opened) : undefined
+  const goRecord =
+    opened && route?.kind !== "list"
+      ? () => leaveFor(api, account.id, noticeId, opened, onLeave)
+      : undefined
 
-  // [로그인하고 보기]로 들어왔으면 열자마자 그 기록으로 가요
+  // [로그인하고 보기]로 들어왔으면 열자마자 그 기록으로 가요(목록·끝남 화면은 그대로 보여요)
+  const autoGo =
+    intent === "view" && (route?.kind === "single" || route?.kind === "one")
   useEffect(() => {
-    if (intent === "view" && opened) onLeave(pathOfOpened(opened))
-  }, [intent, opened, onLeave])
+    if (autoGo && opened) leaveFor(api, account.id, noticeId, opened, onLeave)
+  }, [autoGo, opened, api, account.id, noticeId, onLeave])
 
   if (stopping)
     return (
@@ -181,7 +226,30 @@ function Member({
       </Card>
     )
   // [로그인하고 보기]면 위에서 바로 가요. 그동안 같은 화면을 보여요
-  if (intent === "view") return <LoadingState label="기록을 여는 중이에요" />
+  if (autoGo) return <LoadingState label="기록을 여는 중이에요" />
+  if (route?.kind === "list")
+    return (
+      <BatchList
+        api={api}
+        accountId={account.id}
+        roomId={opened!.roomRecordId}
+        noticeId={noticeId}
+        items={route.items}
+        onLeave={onLeave}
+        onStop={() => setStopping(true)}
+      />
+    )
+  if (route?.kind === "done")
+    return (
+      <Card className="guest-cta" role="status">
+        <h2>이 문자의 확인은 모두 끝났어요</h2>
+        <p>남은 확인이 있으면 호실의 확인 카드에서 볼 수 있어요.</p>
+        <Button type="button" onClick={() => onLeave(route.path)}>
+          호실로 가기
+        </Button>
+        <StopLink onClick={() => setStopping(true)} />
+      </Card>
+    )
   return (
     <Card className="guest-cta">
       <div className="guest-banner">
@@ -198,6 +266,93 @@ function Member({
         기록 보기
       </Button>
       <StopLink onClick={() => setStopping(true)} />
+    </Card>
+  )
+}
+
+// 모은 문자에 담긴 확인할 것 목록. 카드 제목은 내가 답할 것(#471 확인 목록과 같은 API)에서 가져오고, 없으면 기본 이름을 써요.
+// 목록을 실제로 그린 뒤 한 번만 shown을 불러요(이 목록의 요청만, 다시 그려도 다시 부르지 않음)
+function BatchList({
+  api,
+  accountId,
+  roomId,
+  noticeId,
+  items,
+  onLeave,
+  onStop,
+}: {
+  api: HomeStampApi
+  accountId: string
+  roomId: string
+  noticeId: string
+  items: readonly BatchItem[]
+  onLeave: (path: string) => void
+  onStop: () => void
+}) {
+  const [cards, setCards] = useState<Map<string, AnswerCard>>()
+  const sent = useRef(false)
+
+  useEffect(() => {
+    let alive = true
+    api.answers.list({ accountId }).then(
+      ({ cards }) => {
+        if (alive) setCards(new Map(cards.map((c) => [c.requestId, c])))
+      },
+      () => {
+        if (alive) setCards(new Map())
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [api, accountId])
+
+  const ready = cards !== undefined
+  useEffect(() => {
+    if (!ready || sent.current) return
+    sent.current = true
+    void api
+      .markRequestsShown(
+        { accountId },
+        roomId,
+        items.map((i) => i.requestId),
+        noticeId,
+      )
+      .catch(() => undefined)
+  }, [ready, api, accountId, roomId, items, noticeId])
+
+  if (!ready) return <LoadingState label="확인할 것을 불러오는 중이에요" />
+  return (
+    <Card className="guest-cta">
+      <h1>{`확인할 것 ${items.length}건`}</h1>
+      <p>
+        하나씩 열어 확인해 주세요. 열어 보기만 해서는 답한 것으로 남지 않아요.
+      </p>
+      <ul className="grid gap-2">
+        {items.map((item) => {
+          const card = cards.get(item.requestId)
+          return (
+            <li key={item.requestId}>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full justify-start"
+                onClick={() =>
+                  onLeave(
+                    pathOfOpened({ roomRecordId: roomId, target: item.target }),
+                  )
+                }
+              >
+                {card?.title ?? "확인 요청"}
+                {card?.detail && (
+                  <span className="muted">{` · ${card.detail}`}</span>
+                )}
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+      <StopLink onClick={onStop} />
     </Card>
   )
 }

@@ -3,10 +3,56 @@ import { toPath } from "@/lib/router"
 // 회원 문자 링크(06 NOTI-3c·NOTI-8b, 4-1 `POST /api/me/notices/{id}/open`, #533·#548).
 // 연결된 회원에게 가는 응답 요청 문자에만 `/r/<통지 ID>`가 붙어요(토큰 없음, 로그인해야 열림).
 
+export interface RequestTarget {
+  kind: string
+  id: string
+}
+
+// 모은 문자(NOTI-1)에 담긴 열린 요청 하나
+export interface BatchItem {
+  requestId: string
+  target: RequestTarget
+}
+
 // 06 4-1 open 응답. 화면은 이 값으로만 상세 주소를 만들어요(돌아올 주소에서 상세 경로를 받지 않음)
+// batch: 모은 문자를 이끈 통지면 그 문자에 담긴 내 열린 요청, 혼자 나간 문자면 null(#678 A 7298780547)
 export interface NoticeOpened {
   roomRecordId: string
-  target: { kind: string; id: string }
+  target: RequestTarget
+  batch?: BatchItem[] | null
+}
+
+// open 뒤 갈 곳. batch가 없을 때만 target을 써요
+// - single: 혼자 나간 문자 → target 상세(그리기 전 열람은 open이 이미 적음)
+// - one: 모은 문자에 남은 열린 요청이 하나 → 그 요청 상세(가기 전에 shown으로 그 한 건만 열람)
+// - list: 둘 이상 → "확인할 것 N건" 목록(그린 뒤 shown)
+// - done: 모두 닫힘 → 호실의 확인 카드로("이 문자의 확인은 모두 끝났어요", shown 없음)
+export type OpenedRoute =
+  | { kind: "single"; path: string }
+  | { kind: "one"; path: string; item: BatchItem }
+  | { kind: "list"; items: BatchItem[] }
+  | { kind: "done"; path: string }
+
+export function routeOfOpened(opened: NoticeOpened): OpenedRoute {
+  const { roomRecordId, batch } = opened
+  if (!batch) return { kind: "single", path: pathOfOpened(opened) }
+  if (batch.length === 0)
+    return {
+      kind: "done",
+      path: pathOfOpened({
+        roomRecordId,
+        target: { kind: "ROOM_RECORD", id: roomRecordId },
+      }),
+    }
+  if (batch.length === 1) {
+    const [item] = batch
+    return {
+      kind: "one",
+      item,
+      path: pathOfOpened({ roomRecordId, target: item.target }),
+    }
+  }
+  return { kind: "list", items: batch }
 }
 
 export const MEMBER_LINK_PREFIX = "/r/"
@@ -28,7 +74,10 @@ export function memberNoticeIdOf(
 // 그 밖(원인 메모·진행 상황·지불·고친 내용 등, 상위 기록 ID가 응답에 없음)은 호실 경과에서 찾아요.
 // recordRoute는 송금을 받은 돈 확인일 때만 정산으로 보내지만, open 응답에는 요청 종류가 없어 송금은 늘 정산 화면으로 보내요
 // (송금 고친 내용 확인도 정산 화면의 그 송금에서 찾을 수 있음)
-export function pathOfOpened({ roomRecordId, target }: NoticeOpened): string {
+export function pathOfOpened({
+  roomRecordId,
+  target,
+}: Pick<NoticeOpened, "roomRecordId" | "target">): string {
   const roomId = roomRecordId
   const base = { roomId, repairId: "" }
   switch (target.kind) {

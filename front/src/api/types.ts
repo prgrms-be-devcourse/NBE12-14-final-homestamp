@@ -39,6 +39,14 @@ export interface HomeStampApi {
   readAllNotifications(session: Session): Promise<void>
   // POST /api/me/notices/{id}/open — 회원 문자 링크(/r/)를 연다. 처음 열면 "열어 봤어요"(NOTI-3c), 남의 통지는 NOT_FOUND
   openMemberNotice(session: Session, id: string): Promise<NoticeOpened>
+  // POST /api/rooms/{id}/requests/shown — 확인할 것 목록을 실제로 그린 뒤에만 불러요(미리 읽기·조회로는 부르지 않음).
+  // 모은 문자 링크로 왔으면 openedNoticeId를 함께 보내 그 문자의 통지 가운데 그린 요청의 것만 열람이 돼요(#678)
+  markRequestsShown(
+    session: Session,
+    roomId: string,
+    requestIds: readonly string[],
+    openedNoticeId?: string,
+  ): Promise<{ viewed: number }>
   // GET /api/regions/search?q= — 동 이름으로 법정동 찾기
   searchRegions(q: string): Promise<Region[]>
   // GET /api/regions?parent= — 없으면 시·도, 2자리면 시·군·구, 5자리면 읍·면·동
