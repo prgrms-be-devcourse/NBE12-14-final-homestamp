@@ -237,6 +237,9 @@ notice:
 photo:
   max:
     repair: 30
+  # 사진 속 다른 사람의 요청을 올린 측이 처리할 기한(06 0-1 photo.third-party.deadline, PHO-7). 받은 날 0시(app.zone)부터 센다
+  third-party:
+    deadline: 10d
   # 사진 주소(06 0-1 photo.url.*): 회원 썸네일은 정각부터 member, 원본은 short. 둘 다 자격 증명 만료 − 10분을 넘지 않는다
   url:
     member: 2h

@@ -44,6 +44,7 @@ public class PhotoVisibilityStateStore implements StateStore<State> {
   private final PhotoService photoService;
   private final S3DeleteOutbox fileDeletes;
   private final ActionRequestContext requestContext;
+  private final PhotoUploaderNotices uploaderNotices;
 
   @Override
   public State load(ActionCommand command) {
@@ -53,11 +54,17 @@ public class PhotoVisibilityStateStore implements StateStore<State> {
             .findByIdAndRoomRecordId(photoId, command.roomRecordId())
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     PhotoVisibility state = visibility(photoId);
-    var viewer = access.require(command.roomRecordId(), command.actor().memberId());
+    // 운영 명령은 회원이 아니라 보이는 범위를 따지지 않는다(PhotoVisibilityTransitions가 측 검사를 건너뜀)
+    Instant counterpartCutoff =
+        command.actor().isOperator()
+            ? null
+            : access
+                .require(command.roomRecordId(), command.actor().memberId())
+                .counterpartCutoff();
     return new State(
         photo.getUploadedBySide(),
         state.getReleasedAt(),
-        viewer.counterpartCutoff(),
+        counterpartCutoff,
         state.getErasedAt() != null,
         state.presentation());
   }
@@ -127,12 +134,30 @@ public class PhotoVisibilityStateStore implements StateStore<State> {
                   next.releasedAt() != null,
                   photoId));
     }
+    if (command.actor().isOperator()) {
+      return eraseOnRequest(photo, at);
+    }
     visibility(photoId).erase(at, EraseReason.PRIVACY);
     fileDeletes.schedule(photo.getOriginalKey(), photo.getThumbKey(), at);
     if (next.releasedAt() != null) {
       notifyCounterpart(command, InAppTopic.PHOTO_ERASED, null);
     }
     return copy.isEmpty() ? SavedState.unchanged() : SavedState.unchanged().withPhotos(copy);
+  }
+
+  /**
+   * 사진 속 다른 사람의 요청을 운영 명령으로 처리(06 PHO-7a, OPS-3a). 개인정보 지우기와 같이 지운 사실과 파일 삭제 줄을 남기고, 사유는 {@code
+   * THIRD_PARTY}다. 올린 측이 지운 것이 아니라 상대에게 "상대가 지웠다"({@code PHOTO_ERASED})를 보내지 않고, 올린 측에게만 알린다.
+   */
+  private SavedState eraseOnRequest(Photo photo, Instant at) {
+    visibility(photo.getId()).erase(at, EraseReason.THIRD_PARTY);
+    fileDeletes.schedule(photo.getOriginalKey(), photo.getThumbKey(), at);
+    uploaderNotices.notify(
+        photo.getRoomRecordId(),
+        photo.getUploadedBySide(),
+        photo.getId(),
+        InAppTopic.PHOTO_ERASED_ON_REQUEST);
+    return SavedState.unchanged();
   }
 
   private PhotoVisibility visibility(UUID photoId) {

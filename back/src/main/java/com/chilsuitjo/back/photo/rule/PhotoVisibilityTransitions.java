@@ -31,10 +31,14 @@ public class PhotoVisibilityTransitions implements Transitions<PhotoVisibilityTr
   @Override
   public State apply(State now, ActionEntry action) {
     ActionType type = action.type();
+    if (now.uploadedBy() == null) {
+      throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+    if (byOperator(action)) {
+      return eraseByOperator(now, type);
+    }
     PartySide side = action.actorSide();
-    if (now.uploadedBy() == null
-        || !PhotoSight.visibleTo(
-            now.uploadedBy(), now.releasedAt(), side, now.counterpartCutoff())) {
+    if (!PhotoSight.visibleTo(now.uploadedBy(), now.releasedAt(), side, now.counterpartCutoff())) {
       throw new BusinessException(ErrorCode.NOT_FOUND);
     }
     if (side != now.uploadedBy()) {
@@ -57,6 +61,26 @@ public class PhotoVisibilityTransitions implements Transitions<PhotoVisibilityTr
         now.counterpartCutoff(),
         now.erased(),
         now.presentation().apply(action));
+  }
+
+  /**
+   * 운영 명령({@code ops:<담당>})은 사진 속 다른 사람의 요청으로 파일을 지우는 것만 한다(06 PHO-7a, 불변식 16 예외). 측이 없어 보이는 범위·올린
+   * 측 검사를 하지 않고, 지운 사진은 다시 지우지 않는다. 표시는 지운 때 모습으로 남는다.
+   */
+  private static State eraseByOperator(State now, ActionType type) {
+    if (type != ActionType.ERASE_PHOTO) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    if (now.erased()) {
+      throw new BusinessException(ErrorCode.ALREADY_ERASED);
+    }
+    return new State(
+        now.uploadedBy(), now.releasedAt(), now.counterpartCutoff(), true, now.presentation());
+  }
+
+  /** 운영 명령으로 남은 행동인가({@code Actor.ops}의 {@code ops:<담당>}). */
+  private static boolean byOperator(ActionEntry action) {
+    return action.actorKey() != null && action.actorKey().startsWith("ops:");
   }
 
   public List<String> available(
