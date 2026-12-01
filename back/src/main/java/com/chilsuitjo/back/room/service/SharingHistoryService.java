@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.RoomGate;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -122,6 +123,7 @@ public class SharingHistoryService {
       throw new IllegalStateException("코드표에 없는 법정동이에요: " + room.getRegionCode());
     }
     Party mine = seats.seatOf(memberId);
+    RoomGate gate = JpaRoomGateReader.memberGate(seats, mine);
     return new SharingHistory(
         room.getId(),
         room.getAlias(),
@@ -130,9 +132,10 @@ public class SharingHistoryService {
         mine.getSide(),
         mine.getStatus(),
         seats.counterpartOf(mine).getStatus(),
-        JpaRoomGateReader.memberGate(seats, mine).joinedAway(),
+        gate.joinedAway(),
         mine.getSharingStoppedAt(),
-        events.stream().map(SharingHistoryService::event).toList());
+        events.stream().map(SharingHistoryService::event).toList(),
+        RoomViewService.sharingActions(gate, mine, seats.counterpartOf(mine)));
   }
 
   private static SharingEvent event(ActionEntry entry) {

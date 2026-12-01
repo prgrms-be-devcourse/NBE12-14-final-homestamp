@@ -87,7 +87,8 @@ public class PartyTransitions implements Transitions<PartyState> {
 
   /**
    * 다시 공유할 수 있는 자리인가: 내 자리가 공유 중단이고 상대가 탈퇴하지 않았다. 다시 공유 미리보기({@code SharingService.preview})와 실제 다시
-   * 공유({@link #apply})가 이 함수 하나를 쓴다(06 4-0 "버튼과 실제 요청은 서버의 같은 함수"). 미리보기 뒤 기록 비교는 따로 본다.
+   * 공유({@link #apply}), 호실 상세 {@code availableActions}의 {@code resume-sharing}이 이 함수 하나를 쓴다(06 4-0
+   * "버튼과 실제 요청은 서버의 같은 함수"). 미리보기 뒤 기록 비교는 따로 본다.
    */
   public static boolean resumable(PartyState now) {
     return now.status() == PartyStatus.SHARING_STOPPED
@@ -96,9 +97,10 @@ public class PartyTransitions implements Transitions<PartyState> {
 
   /**
    * 공유를 그만둘 수 있나: 내 자리가 연결됨이고, 상대 자리가 보여 줄 상대가 있는 자리(연결됨·공유 중단·초대됨)다. 다시 계산(상대 자리 상태를 모름)이면 상대 자리는
-   * 보지 않는다.
+   * 보지 않는다. 실제 그만두기({@link #apply})와 호실 상세 {@code availableActions}의 {@code stop-sharing}이 이 함수 하나를
+   * 쓴다.
    */
-  private static boolean stoppable(PartyState now) {
+  public static boolean stoppable(PartyState now) {
     PartyStatus counterpart = now.counterpartStatus();
     return now.status() == PartyStatus.CONNECTED
         && (counterpart == null

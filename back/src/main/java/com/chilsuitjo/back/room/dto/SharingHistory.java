@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /**
  * 설정 공유 내역의 한 호실(06 4-2 {@code GET /api/me/sharing}, S-18 "공유 내역", CONS-2·3). 읽기만 한다. 공유 그만두기·다시
- * 공유하기 버튼({@code availableActions})과 결과 알림은 공유 중단 입구를 켤 때(#314) 더한다.
+ * 공유하기 버튼은 {@code availableActions}다. 그만둔 결과 알림은 아직 없다(#314 후속, D 계약).
  *
  * @param roomId 호실 기록 ID
  * @param roomStatus 호실 상태
@@ -19,6 +19,8 @@ import java.util.UUID;
  * @param joinedAway 합류 전 기록(쓴 사람만 읽음, 03 3-1)
  * @param sharingStoppedAt 내가 지금 공유를 그만둔 시각. 아니면 null
  * @param history 내가 이 호실에 남긴 공유 동의·그만두기·다시 공유 행동, 시각 순
+ * @param availableActions 지금 누를 수 있는 공유 행동({@code stop-sharing}·{@code resume-sharing}). 호실 상세와 같은
+ *     판단이다
  */
 public record SharingHistory(
     UUID roomId,
@@ -30,4 +32,5 @@ public record SharingHistory(
     PartyStatus counterpartStatus,
     boolean joinedAway,
     Instant sharingStoppedAt,
-    List<SharingEvent> history) {}
+    List<SharingEvent> history,
+    List<String> availableActions) {}
