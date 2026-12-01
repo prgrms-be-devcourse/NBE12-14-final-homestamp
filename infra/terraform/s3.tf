@@ -168,6 +168,42 @@ data "aws_iam_policy_document" "ops" {
       values   = [data.aws_caller_identity.current.account_id]
     }
   }
+
+  # 삭제 기록(audit/deletions/)은 한 번 쓰면 바꾸거나 지우지 못한다(04 "삭제 기록·접속기록 보호", 12-1).
+  # 앱이 뚫려도 기록을 덮어쓰거나 지울 수 없게 버킷 정책에서 모든 주체에 건다(역할 정책 Allow보다 Deny가 우선).
+  # 버전 관리가 켜져 있어 덮어써도 이전 판은 남지만, 같은 키 재기록 자체를 막아 "어느 판이 진짜인지" 묻지 않게 한다.
+  # 지워야 할 일이 생기면(보관 기간·계정 정리) 이 문장을 바꾸는 Terraform 변경을 따로 승인받아 한다.
+  statement {
+    sid    = "DenyAuditDeletionsDelete"
+    effect = "Deny"
+    actions = [
+      "s3:DeleteObject",
+      "s3:DeleteObjectVersion",
+    ]
+    resources = ["arn:aws:s3:::${local.ops_bucket}/audit/deletions/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+  }
+
+  # 조건부 쓰기(If-None-Match: *)만 받는다. 같은 키가 있으면 S3가 412로 거절하므로 덮어쓰기가 생기지 않는다.
+  # 412는 "이미 있음"만 뜻한다. 작업자는 412를 바로 성공으로 보지 않는다(내용 확인 계약은 #775 8번).
+  statement {
+    sid       = "DenyAuditDeletionsOverwrite"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["arn:aws:s3:::${local.ops_bucket}/audit/deletions/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Null"
+      variable = "s3:if-none-match"
+      values   = ["true"]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "ops" {
