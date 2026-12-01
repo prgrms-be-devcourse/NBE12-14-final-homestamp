@@ -3,6 +3,8 @@ import type { FactCorrection } from "../src/data/demo"
 import {
   acceptAllRequest,
   editRequest,
+  evidenceRequest,
+  paymentEditRequest,
   respondRequest,
   resubmitRequest,
 } from "../src/features/repair/correction-requests"
@@ -112,5 +114,96 @@ describe("고치기", () => {
     expect(editRequest(repair, [], repair, "부위", true)).toHaveProperty(
       "missing",
     )
+  })
+})
+
+describe("지불 고치기·보충(06 4-6, MONEY-2b, #668)", () => {
+  const pay = { id: "pay1", amount: 50000, paidOn: "2026-11-26" }
+
+  test("고치기는 targetKind PAYMENT로 바꾼 칸(amount·paidOn)만 보내요", () => {
+    expect(
+      paymentEditRequest(
+        pay,
+        [],
+        { amount: 45000, paidOn: "2026-11-26" },
+        " 영수증 다시 봤어요 ",
+      ),
+    ).toEqual({
+      path: "/api/corrections",
+      body: {
+        targetKind: "PAYMENT",
+        targetId: "pay1",
+        changes: [{ field: "amount", newValue: 45000 }],
+        reason: "영수증 다시 봤어요",
+      },
+    })
+    expect(
+      paymentEditRequest(pay, [], { amount: 50000, paidOn: "2026-11-25" }, ""),
+    ).toMatchObject({
+      body: {
+        changes: [{ field: "paidOn", newValue: "2026-11-25" }],
+        reason: null,
+      },
+    })
+  })
+
+  test("확인 전 고친 내용이 있으면 그 값에서 바뀐 칸만 보내요", () => {
+    const list = [
+      c({ field: "금액", from: "50000", to: "45000" }) as FactCorrection<
+        string | number
+      >,
+    ]
+    expect(
+      paymentEditRequest(
+        pay,
+        list,
+        { amount: 45000, paidOn: "2026-11-24" },
+        "날짜도",
+      ),
+    ).toMatchObject({
+      body: { changes: [{ field: "paidOn", newValue: "2026-11-24" }] },
+    })
+  })
+
+  test("보충은 다시 요청과 같은 {description, uploadTickets}이에요", () => {
+    expect(
+      evidenceRequest("/api/payments/pay1/supplement", {
+        text: " 영수증 원본이에요 ",
+        photos: [],
+      }),
+    ).toEqual({
+      path: "/api/payments/pay1/supplement",
+      body: { description: "영수증 원본이에요", uploadTickets: [] },
+    })
+    expect(
+      evidenceRequest("/api/payments/pay1/supplement", {
+        text: "",
+        photos: ["data:image/png;base64,AA"],
+      }),
+    ).toEqual({
+      path: "/api/payments/pay1/supplement",
+      body: { description: null },
+      photos: ["data:image/png;base64,AA"],
+    })
+  })
+
+  test("모두 확인은 지불 ID와 지불 판 번호로 보내요", () => {
+    expect(
+      acceptAllRequest(
+        "pay1",
+        [c({ id: "f1", by: "임차인" }), c({ id: "f2", by: "임대인" })],
+        "임대인",
+        4,
+        "PAYMENT",
+      ),
+    ).toEqual({
+      path: "/api/corrections/accept-all",
+      body: {
+        targetKind: "PAYMENT",
+        targetId: "pay1",
+        seenVersionNo: 4,
+        correctionIds: ["f1"],
+      },
+    })
   })
 })

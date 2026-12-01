@@ -269,7 +269,8 @@ public class ProposalStateStore implements StateStore<ProposalState> {
      * 06 MONEY-3f). 역제안이면 상대 안을 {@code counter_of_id}에 기록하고 이전 요청에 답한 뒤 반대 방향으로 새 요청을 연다.
      *
      * <p>물을 수 없으면 {@code open}·{@code restart} 둘 다 부르지 않는다. 제안 행·줄·head는 그대로 써서 혼자 낸 안으로 기다린다(연결
-     * 전에도 혼자 제안할 수 있고 요청·문자만 없다, 03 1-4 "연결 전 상대" ②).
+     * 전에도 혼자 제안할 수 있고 요청·문자만 없다, 03 1-4 "연결 전 상대" ②). 상대가 공유를 그만둔 동안의 [바꾸기]면 바꾸기 전 안에 남은 요청(미확인
+     * 포함)을 {@code SHARING_STOPPED}로 닫는다(#471). 바뀐 안은 다시 공유할 때 새 요청으로 묻는다.
      *
      * <p>{@code apply}는 새 안의 ID를 모르므로 head의 기다리는 안은 여기서 채운다. 상태·합의는 {@code apply}가 정한 그대로다.
      */
@@ -304,6 +305,12 @@ public class ProposalStateStore implements StateStore<ProposalState> {
         waits.answered(requestTarget(agenda), RequestKind.PROPOSAL, side);
       }
       if (!canAsk(roomRecordId, side)) {
+        // 상대가 공유를 그만둔 동안 [바꾸기]하면 바꾸기 전 안에 남은 요청(미확인 포함)은 더 답할 안이 아니다. 새 안은 다시 공유할 때 새 요청으로
+        // 묻는다(03 1-4 "다시 공유한 뒤 새 확인 요청", CONS-3 병합 조건 2, #471)
+        if (replacesId != null
+            && parties.read(roomRecordId, side).counterpartSharingStoppedApplies()) {
+          waits.close(requestTarget(agenda), RequestKind.PROPOSAL, ClosedReason.SHARING_STOPPED);
+        }
         return SavedState.created(ActionTarget.of(TargetKind.PROPOSAL, proposalId));
       }
       OpenRequestCommand request =

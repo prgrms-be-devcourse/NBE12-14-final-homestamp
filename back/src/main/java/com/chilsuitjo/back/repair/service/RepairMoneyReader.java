@@ -256,6 +256,8 @@ class RepairMoneyReader {
               v.responseReason(),
               v.respondedAt(),
               v.createdAt(),
+              v.stamped(),
+              v.nextRerequestAt(),
               evidence,
               corrections,
               List.copyOf(buttons)));

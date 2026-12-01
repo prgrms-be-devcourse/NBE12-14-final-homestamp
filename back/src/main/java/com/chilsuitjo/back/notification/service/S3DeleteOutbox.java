@@ -38,8 +38,8 @@ import tools.jackson.databind.json.JsonMapper;
  * 꺼낸다(S3 삭제는 없는 키도 성공이라 다시 지워도 같다). 지울 키를 알 수 없는 줄만 {@code FAILED}로 두고 지표({@code
  * homestamp.photo.erase.failed})로 남긴다.
  *
- * <p>같은 키가 다른 파일을 가리킬 일은 없다: 키는 업로드 표마다 새로 생기고 {@code photo.original_key}가 UNIQUE이며, 지운 사진의 카드는
- * 남는다. 사진 버킷은 버전 관리를 끄므로(04 8장, {@code infra/terraform/s3.tf}) 지우면 이전 버전도 남지 않는다.
+ * <p>잠금 밖에서 같은 표를 동시에 복사해도 각 시도는 다른 정식 키를 쓴다. 같은 표로 확정할 수 있는 카드는 하나이고 삭제 뒤에도 남는다. 사진 버킷은 버전 관리를
+ * 끄므로(04 8장, {@code infra/terraform/s3.tf}) 지우면 이전 버전도 남지 않는다.
  */
 @Service
 public class S3DeleteOutbox {

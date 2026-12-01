@@ -6,15 +6,21 @@ import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -35,12 +41,13 @@ import org.springframework.stereotype.Component;
  *       결과가 없어 고치지 않으면 다시 시도 기한(3일)이 지나 결국 실패가 된다(A에 전달한 미정)
  * </ul>
  *
- * <p>결과 조회: 메시지 ID가 있는 문자만 업체에 묻는다. 4000이면 {@code DELIVERED}, 3000을 뺀 3xxx와 공식 표의 발송불가 2xxx({@link
- * #PLATFORM_REJECTED_CODES})는 실패다(보내지 못한 사실, 받는 사람 탓이 아닌 코드는 error 로그). 실패는 원인에 따라 {@link #failed}로
- * 나눈다: 확인된 운영 원인 {@code FAILED_OPERATIONAL}, 확인되지 않은 운영 원인 {@code FAILED_OPERATIONAL_SUSPECTED}, 그
- * 밖 {@code FAILED}(#588, 통지의 {@code failure_cause}로 남아 다시 보내기 횟수와 "문자가 가지 않음"에 쓰임). 2000(발송대기:
- * 잔액·한도로 보류)·3000·표에 없는 2xxx·1xxx와 찾지 못한 것과 메시지 ID가 없는 것은 {@code NONE}(04 4-2, {@link
- * DeliveryOutcome}). 업체가 돌려준 사용자 정의 칸의 묶음 ID가 묻는 묶음과 다르면 그 결과를 쓰지 않는다(다른 문자의 결과로 기다림을 시작하지 않게).
+ * <p>결과 조회: 메시지 ID가 있는 문자만 업체에 묻는다(메시지 ID 없이 보낸 문자는 {@link #findMessageIds}로 먼저 찾는다). 4000이면 {@code
+ * DELIVERED}, 3000을 뺀 3xxx와 공식 표의 발송불가 2xxx({@link #PLATFORM_REJECTED_CODES})는 실패다(보내지 못한 사실, 받는 사람
+ * 탓이 아닌 코드는 error 로그). 실패는 원인에 따라 {@link #failed}로 나눈다: 확인된 운영 원인 {@code FAILED_OPERATIONAL}, 확인되지
+ * 않은 운영 원인 {@code FAILED_OPERATIONAL_SUSPECTED}, 그 밖 {@code FAILED}(#588, 통지의 {@code
+ * failure_cause}로 남아 다시 보내기 횟수와 "문자가 가지 않음"에 쓰임). 2000(발송대기: 잔액·한도로 보류)·3000·표에 없는 2xxx·1xxx와 찾지 못한
+ * 것과 메시지 ID가 없는 것은 {@code NONE}(04 4-2, {@link DeliveryOutcome}). 업체가 돌려준 사용자 정의 칸의 묶음 ID가 묻는 묶음과
+ * 다르면 그 결과를 쓰지 않는다(다른 문자의 결과로 기다림을 시작하지 않게).
  */
 @Component
 @ConditionalOnProperty(name = "app.sms.mode", havingValue = "solapi")
@@ -87,17 +94,77 @@ public class SolapiSmsGateway implements SmsGateway {
   /** 운영 원인 실패 수(코드 묶음만: operational·suspected). 1건이라도 오면 운영자가 보고 전체 보류를 건다(런북, 자동 보류 없음). */
   private static final String OPERATIONAL_FAILED = "homestamp.sms.delivery.operational_failed";
 
+  /** 보낸 시각 뒤로 찾는 여유(서버가 적은 보낸 시각은 복구 시각이라 실제 호출보다 늦다). */
+  static final Duration LOOKUP_AFTER = Duration.ofMinutes(10);
+
+  /**
+   * 한 번의 찾기({@link #findMessageIds})가 부르는 목록 쪽 수 상한(여러 문자가 나눠 씀). 쪽마다 응답 제한(prod 3초)이 있어 최악 15초로
+   * 조회기의 보호 시간(`app.delivery.poller.protect-for` 2분) 안에 끝나고, 같은 주기의 결과 조회(보통 1쪽)와 두 앱(블루·그린)이 함께
+   * 불러도 조회 API 한도(공식 rateLimit 5초당 20회) 아래다. 다 보지 못한 문자는 이번에 찾지 않은 것이고 다음 주기에 다시 찾는다.
+   */
+  static final int LOOKUP_PAGES_PER_CALL = 5;
+
+  /**
+   * 한 문자의 찾기가 쓸 수 있는 쪽 수. 앞 문자 하나가 예산을 다 써 뒤 문자들이 늘 못 찾는 일을 막는다. 하루 한도(전체 40통)로 보면 1일 범위는
+   * 1쪽(500통)이면 충분하고, 넘으면 그 문자만 이번에 못 찾는다.
+   */
+  static final int LOOKUP_PAGES_PER_MESSAGE = 2;
+
+  /** 429를 받으면 찾기를 쉬는 시간. {@code x-retry-after}가 있으면 그 값이되 이 범위로 묶는다(없으면 최소값, 한도 창이 5초). */
+  static final Duration PAUSE_MIN = Duration.ofSeconds(5);
+
+  static final Duration PAUSE_MAX = Duration.ofMinutes(1);
+
   private final SolapiClient client;
+  private final boolean batchLookup;
+  private final Duration lookback;
   private final MeterRegistry meters;
 
+  /** 이 시각 전에는 찾지 않는다(429 뒤 쉬기). 결과 조회는 막지 않는다. */
+  private final AtomicReference<Instant> lookupPausedUntil = new AtomicReference<>(Instant.MIN);
+
   public SolapiSmsGateway(SolapiClient client) {
-    this(client, new SimpleMeterRegistry());
+    this(client, false, Duration.ofDays(1));
   }
 
-  @Autowired
   public SolapiSmsGateway(SolapiClient client, MeterRegistry meters) {
+    this(client, false, Duration.ofDays(1), meters);
+  }
+
+  SolapiSmsGateway(SolapiClient client, boolean batchLookup, Duration lookback) {
+    this(client, batchLookup, lookback, new SimpleMeterRegistry());
+  }
+
+  /**
+   * @param batchLookup 메시지 ID 없이 보낸 문자를 묶음 ID로 찾을지(OPS-1). 쿼리 이름·형식은 공식 문서로 확인했고, 문서에 없는 업체
+   *     동작({@link SolapiClient#START_DATE})을 실제 업체로 확인한 뒤에만 켠다
+   * @param lookback 보낸 시각 앞으로 찾는 범위. 복구는 통지의 보낸 시각을 실제 업체 호출(줄을 가져간 때)이 아니라 <b>복구한 때</b>로 적는다. 둘의
+   *     차이는 {@code stale-after}(10분)에 앱이 멈춰 있던 시간을 더한 것이라, 그 합이 이 값보다 길면 실제 문자가 범위 밖이라 찾지 못한다(지금처럼
+   *     기한 뒤 실패)
+   * @param meters 찾기 결과별 문자 수({@code homestamp.sms.lookup}, {@code result}:
+   *     found·none·multiple·incomplete·failed· rate_limited·paused·skipped): 같은 문자를 매 주기 못 찾는지 운영에서
+   *     본다
+   */
+  @Autowired
+  public SolapiSmsGateway(
+      SolapiClient client,
+      @Value("${app.sms.solapi.batch-lookup.enabled:false}") boolean batchLookup,
+      @Value("${app.sms.solapi.batch-lookup.lookback:1d}") Duration lookback,
+      MeterRegistry meters) {
+    if (lookback == null || lookback.isNegative() || lookback.isZero()) {
+      throw new IllegalArgumentException("app.sms.solapi.batch-lookup.lookback은 0보다 커야 해요");
+    }
     this.client = client;
+    this.batchLookup = batchLookup;
+    this.lookback = lookback;
     this.meters = meters;
+  }
+
+  /** 찾을 문자 {@code n}통의 결과를 센다(문자 단위, 묶음 ID·번호 없음). */
+  private void count(String result, int n) {
+    if (n > 0) {
+      meters.counter("homestamp.sms.lookup", "result", result).increment(n);
+    }
   }
 
   @Override
@@ -129,21 +196,128 @@ public class SolapiSmsGateway implements SmsGateway {
             .filter(id -> id != null && !id.isBlank())
             .distinct()
             .toList();
-    Map<String, SolapiClient.ListedMessage> found = ids.isEmpty() ? Map.of() : client.list(ids);
+    Map<String, SolapiClient.ListedMessage> found;
+    try {
+      found = ids.isEmpty() ? Map.of() : client.list(ids);
+    } catch (SolapiClient.RateLimited e) {
+      // 결과 조회가 한도에 걸렸으면 찾기도 쉬어 한도를 더 쓰지 않는다. 결과 조회 실패는 지금처럼 예외다
+      pauseLookups(e.retryAfter());
+      throw e;
+    }
     Map<UUID, DeliveryOutcome> results = new LinkedHashMap<>();
     Map<String, Integer> unknownCodes = new TreeMap<>();
     for (DeliveryQuery query : queries) {
       String id = query.providerMessageId();
-      // 메시지 ID 없이 보낸 문자(결과 모름)는 업체에서 찾을 방법이 정해지지 않아 결과 없음이다(OPS-1)
+      // 메시지 ID가 없는 문자는 결과 없음이다. 찾기는 조회기가 이 조회 전에 따로 부른다({@link #findMessageIds}, OPS-1)
       results.put(
           query.batchLeadId(),
-          id == null ? DeliveryOutcome.NONE : counted(outcome(query, found.get(id), unknownCodes)));
+          id == null || id.isBlank()
+              ? DeliveryOutcome.NONE
+              : counted(outcome(query, found.get(id), unknownCodes)));
     }
     if (!unknownCodes.isEmpty()) {
       // 결과 없음은 다음 주기에 다시 묻는다. 문자마다 남기면 3일 동안 같은 줄이 쌓여 한 번의 조회에 코드별 개수 한 줄만 남긴다(ID·번호 없음)
       log.error("솔라피 결과가 접수 중·처리 중 오류인데 뜻을 몰라 결과 없음으로 둠(계정·발신번호 확인): codes={}", unknownCodes);
     }
     return results;
+  }
+
+  /**
+   * 메시지 ID 없이 보낸 문자(결과 모름, OPS-1)의 메시지 ID를 찾는다. 켜져 있으면 보낸 시각 앞 {@code lookback}부터 뒤 10분까지의 목록에서 사용자
+   * 정의 칸의 묶음 ID가 똑같은 문자가 <b>정확히 한 통</b>일 때만 그 메시지 ID를 담는다. 없음·여럿·다 보지 못함·조회 실패는 담지 않는다(확실한 미발송으로 보지
+   * 않음). 결과(전달됨·실패)는 여기서 정하지 않고, 조회기가 이 ID를 저장한 뒤 지금의 결과 조회로 묻는다.
+   *
+   * <p>한 번에 {@link #LOOKUP_PAGES_PER_CALL}쪽, 한 문자에 {@link #LOOKUP_PAGES_PER_MESSAGE}쪽까지만 부른다. 다 보지
+   * 못한 문자는 건너뛰고, 한 문자의 찾기가 실패하면 이번 찾기를 멈춘다(장애 때 호출을 늘리지 않음). 429면 {@code x-retry-after} 동안 찾지 않는다.
+   * 예외를 던지지 않는다.
+   */
+  @Override
+  public Map<UUID, String> findMessageIds(List<DeliveryQuery> queries) {
+    if (!batchLookup || queries.isEmpty()) {
+      return Map.of();
+    }
+    // 찾을 문자(메시지 ID가 없고 보낸 시각을 알고 같은 묶음은 한 번). 지표는 모두 이 문자마다 한 번 센다
+    List<DeliveryQuery> targets = new ArrayList<>();
+    Set<UUID> seen = new HashSet<>();
+    for (DeliveryQuery query : queries) {
+      if ((query.providerMessageId() == null || query.providerMessageId().isBlank())
+          && query.sentAt() != null
+          && seen.add(query.batchLeadId())) {
+        targets.add(query);
+      }
+    }
+    if (targets.isEmpty()) {
+      return Map.of();
+    }
+    if (client.clock().instant().isBefore(lookupPausedUntil.get())) {
+      count("paused", targets.size());
+      return Map.of();
+    }
+    SolapiClient.PageBudget budget = new SolapiClient.PageBudget(LOOKUP_PAGES_PER_CALL);
+    Map<UUID, String> found = new LinkedHashMap<>();
+    int tried = 0;
+    for (DeliveryQuery query : targets) {
+      if (budget.exhausted() || Thread.currentThread().isInterrupted()) {
+        break;
+      }
+      tried++;
+      List<SolapiClient.ListedMessage> matches;
+      try {
+        matches =
+            client.findByBatch(
+                query.batchLeadId().toString(),
+                query.sentAt().minus(lookback),
+                query.sentAt().plus(LOOKUP_AFTER),
+                budget,
+                LOOKUP_PAGES_PER_MESSAGE);
+      } catch (SolapiClient.Incomplete e) {
+        // 장애가 아니라 이번에 다 보지 못한 것: 이 문자만 건너뛰고 남은 예산으로 다음 문자를 찾는다
+        log.warn("메시지 ID 없는 문자의 목록을 정한 쪽 수 안에 다 보지 못해 이번에는 찾지 않음: batch={}", query.batchLeadId());
+        count("incomplete", 1);
+        continue;
+      } catch (SolapiClient.RateLimited e) {
+        pauseLookups(e.retryAfter());
+        log.warn("메시지 ID 없는 문자 찾기가 호출 한도에 걸려 쉼(결과 조회는 계속)");
+        count("rate_limited", 1);
+        break;
+      } catch (RuntimeException e) {
+        log.warn("메시지 ID 없는 문자를 묶음 ID로 찾지 못해 이번 찾기를 멈춤: error={}", e.getMessage());
+        count("failed", 1);
+        break;
+      }
+      List<String> ids =
+          matches.stream()
+              .map(SolapiClient.ListedMessage::messageId)
+              .filter(id -> id != null && !id.isBlank())
+              .distinct()
+              .toList();
+      if (ids.size() == 1) {
+        found.put(query.batchLeadId(), ids.getFirst());
+        count("found", 1);
+      } else {
+        count(ids.isEmpty() ? "none" : "multiple", 1);
+        log.warn(
+            "메시지 ID 없는 문자를 묶음 ID로 {}통 찾아 쓰지 않음(정확히 한 통만 씀): batch={}",
+            ids.size(),
+            query.batchLeadId());
+      }
+    }
+    // 예산·한도·실패로 이번에 시도하지 못한 문자(다음 주기에 다시 찾음). 같은 문자가 매 주기 밀리는지 본다
+    count("skipped", targets.size() - tried);
+    return found;
+  }
+
+  private void pauseLookups(Duration retryAfter) {
+    Duration pause = retryAfter == null ? PAUSE_MIN : retryAfter;
+    if (pause.compareTo(PAUSE_MIN) < 0) {
+      pause = PAUSE_MIN;
+    }
+    if (pause.compareTo(PAUSE_MAX) > 0) {
+      pause = PAUSE_MAX;
+    }
+    Instant until = client.clock().instant().plus(pause);
+    // 동시에 받은 429 가운데 더 긴 쉬기를 남긴다(짧은 값으로 덮지 않음)
+    lookupPausedUntil.accumulateAndGet(until, (a, b) -> a.isAfter(b) ? a : b);
   }
 
   /**
