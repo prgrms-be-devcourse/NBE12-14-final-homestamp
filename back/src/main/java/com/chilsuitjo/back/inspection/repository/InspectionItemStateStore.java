@@ -283,6 +283,30 @@ public class InspectionItemStateStore {
   }
 
   /**
+   * 그 방향(요청한 측 = 항목을 더한 측)에 상대 답을 기다리는 것이 남았나. [확인 요청] 다시(#314 Q6)가 물을 것이 있는지 볼 때 쓴다.
+   *
+   * <ul>
+   *   <li>그 측이 더한 항목 중 확인 기다림({@code PENDING})이 있으면 참. 보류·이견·상대 미확인은 이미 결과가 있어 다시 묻지 않는다(보류·이견은
+   *       [보충하고 다시 확인 요청]이 따로 있다)
+   *   <li>기준 측 방향에 기준 측 항목이 없으면 확인 요청 중인 점검에서 상대가 아직 "하자 기록 없음"을 확인하지 않았을 때 참이다({@link
+   *       #lockIfSettled}와 같은 기준, #392 논의 6)
+   * </ul>
+   */
+  public boolean awaitingAnswer(Inspection parent, PartySide requestedBy) {
+    List<InspectionItem> all = items.findByInspectionIdOrderByIdAsc(parent.getId());
+    if (all.stream()
+        .anyMatch(
+            item -> item.getAddedBySide() == requestedBy && item.getStatus() == AckState.PENDING)) {
+      return true;
+    }
+    PartySide author = parent.getAuthorSide();
+    return requestedBy == author
+        && parent.getStatus() == InspectionStatus.REQUESTED
+        && all.stream().noneMatch(item -> item.getAddedBySide() == author)
+        && !noItemsConfirmedBefore(parent.getId(), author);
+  }
+
+  /**
    * 그 방향(요청한 측 = 항목을 더한 측)에 미응답 항목이 하나도 없으면 점검 확인 요청을 "답함"으로 닫는다. 열린 요청이 없으면(요청을 열지 않은 경우·늦은 답)
    * notification이 아무것도 하지 않는다({@code WaitService#answered}).
    */

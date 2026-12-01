@@ -192,6 +192,22 @@ class DeliveryResultPollerTest {
     assertThat(column(id, "status")).isEqualTo("FAILED");
     assertThat(time(id, "failed_at")).isEqualTo(FIRST_POLL);
     assertThat(time(id, "next_poll_at")).isNull();
+    assertThat(column(id, "failure_cause")).isNull();
+  }
+
+  @Test
+  void 운영_원인의_최종_실패면_원인을_함께_남기고_기한_만료_실패에는_원인이_없다() {
+    UUID operational = notice(FIRST_POLL);
+    UUID suspected = notice(FIRST_POLL);
+    fake.respondDelivery(operational, DeliveryOutcome.FAILED_OPERATIONAL);
+    fake.respondDelivery(suspected, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED);
+
+    poller(FIRST_POLL, FIRST_POLL, fake).runOnce(50);
+
+    assertThat(column(operational, "status")).isEqualTo("FAILED");
+    assertThat(column(operational, "failure_cause")).isEqualTo("OPERATIONAL");
+    assertThat(column(suspected, "status")).isEqualTo("FAILED");
+    assertThat(column(suspected, "failure_cause")).isEqualTo("OPERATIONAL_SUSPECTED");
   }
 
   @Test

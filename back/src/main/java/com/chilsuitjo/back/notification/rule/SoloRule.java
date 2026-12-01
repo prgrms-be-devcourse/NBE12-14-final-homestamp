@@ -104,17 +104,26 @@ public final class SoloRule {
    * <p>기다림이 시작됐으면(전달·열람·문자를 끈 회원의 알림) 상대가 받은 것이라 이 이유가 아니고 미확인 타이머를 따른다. 보내기 전 취소는 최종 실패가 아니다(마지막
    * 문자 통지에서 빠짐). 상대 미확인으로 바꾸지 않는다(NOTI-6a "상대 미확인이라고 표시하지 않는다").
    *
+   * <p>그 실패가 받는 사람 탓이 아닌 원인(운영 원인, 확인됐든 아니든)이면 열지 않는다(#588): 받는 사람이 닿지 않은 근거가 아니라 우리 쪽 문제라서다. 확인된
+   * 운영 원인이면 보낸 사람이 한 번 더 다시 보낼 수 있다({@code NoticeResendEligibility}).
+   *
    * @param lastSmsResend 마지막 문자 통지가 다시 보낸 통지인가
    * @param lastSmsFailedAt 그 통지가 최종 실패한 시각(실패가 아니면 null)
+   * @param lastSmsFailureCause 그 실패의 원인(받는 사람 탓이거나 모르면 null)
    */
   public static SoloCheck undelivered(
-      RequestKind kind, boolean waitStarted, boolean lastSmsResend, Instant lastSmsFailedAt) {
+      RequestKind kind,
+      boolean waitStarted,
+      boolean lastSmsResend,
+      Instant lastSmsFailedAt,
+      NoticeFailureCause lastSmsFailureCause) {
     Objects.requireNonNull(kind, "kind");
     if (!SOLO_KINDS.contains(kind)
         || NOT_BY_UNDELIVERED.contains(kind)
         || waitStarted
         || !lastSmsResend
-        || lastSmsFailedAt == null) {
+        || lastSmsFailedAt == null
+        || lastSmsFailureCause != null) {
       return SoloCheck.notYet(null);
     }
     return SoloCheck.allowedSince(SoloReason.SMS_UNDELIVERED, lastSmsFailedAt);

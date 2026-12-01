@@ -13,7 +13,7 @@ import { listAllRepairs, type RepairList } from "./http-repair-cases"
 import {
   getInspection,
   inspectionFromDetail,
-  moveInInspectionId,
+  inspectionIdInTimeline,
 } from "./http-inspection-view"
 import {
   getRoomSettlement,
@@ -125,8 +125,9 @@ export function createHttpRecords(
   // - 수리 건 목록만 실패하면 그 호실의 수리 건은 앞서 받은 것을 둬요(list 없음). 알리지 않아요(다음 받기 때 다시 받아요)
   // 목록에 아직 없는 호실(before 없음)은 상세만으로 만들어요.
   // 경과(GET /api/rooms/{id}/timeline, REP-11)도 함께 받아요. 경과만 실패하면 수리 건 목록처럼 앞서 받은 경과를 둬요(#359)
-  // 입주 점검은 그 경과의 점검 시작 줄에서 ID를 찾아 상세(GET /api/inspections/{id})를 받아요(#357).
-  // 경과나 점검 상세만 실패하면 앞서 받은 점검을 둬요(inspections 없음). 점검이 없으면 빈 목록이에요
+  // 입주·퇴거 점검은 그 경과의 점검 시작 줄에서 ID를 찾아 상세(GET /api/inspections/{id})를 받아요(#357·#660).
+  // 경과나 점검 상세 하나라도 실패하면 두 점검 모두 앞서 받은 것을 둬요(inspections 없음, 항목이 점검 머리와 어긋나지 않게).
+  // 점검이 없으면 빈 목록이에요
   type Detail = {
     room: Room | null
     list?: RepairList
@@ -134,8 +135,10 @@ export function createHttpRecords(
     inspections?: Inspection[]
     error?: unknown
   }
-  const keptMoveIn = (roomId: string) =>
-    state.rooms.find((r) => r.id === roomId)?.moveIn
+  const kept = (roomId: string) => {
+    const r = state.rooms.find((r) => r.id === roomId)
+    return { moveIn: r?.moveIn, moveOut: r?.moveOut }
+  }
   // 호실의 정산(GET /api/rooms/{id}/settlement, #442)은 퇴거·정산 화면에 들어갈 때(loadSettlement)와 그 호실에서 행동한 뒤에만
   // 받아요(#509). 홈·호실 받기(load·loadRoom)는 받지 않고, 받아 둔 정산을 호실에 다시 붙여요(withSettlement).
   // 호실보다 정산을 먼저 받아도(정산 화면으로 바로 들어옴) 잃지 않게 호실과 따로 둬요. 없으면 아직 받지 않은 정산(undefined)이에요
@@ -144,12 +147,27 @@ export function createHttpRecords(
   const settlementAt = new Map<string, number>()
   const withSettlement = (r: Room): Room =>
     settlements.has(r.id) ? { ...r, settlement: settlements.get(r.id) } : r
-  const moveInOf = async (timeline: RoomTimelineBody | undefined) => {
+  const inspectionOf = async (
+    timeline: RoomTimelineBody,
+    kind: "MOVE_IN" | "MOVE_OUT",
+  ) => {
+    const id = inspectionIdInTimeline(timeline, kind)
+    if (!id) return { session: undefined, items: [] as Inspection[] }
+    return inspectionFromDetail(await getInspection(request, id))
+  }
+  // 두 점검을 함께 받아요. 하나라도 실패하면 undefined(앞서 받은 두 점검을 둠)
+  const inspectionsOf = async (timeline: RoomTimelineBody | undefined) => {
     if (!timeline) return undefined
     try {
-      const id = moveInInspectionId(timeline)
-      if (!id) return { session: undefined, items: [] as Inspection[] }
-      return inspectionFromDetail(await getInspection(request, id))
+      const [moveIn, moveOut] = await Promise.all([
+        inspectionOf(timeline, "MOVE_IN"),
+        inspectionOf(timeline, "MOVE_OUT"),
+      ])
+      return {
+        moveIn: moveIn.session,
+        moveOut: moveOut.session,
+        items: [...moveIn.items, ...moveOut.items],
+      }
     } catch {
       return undefined
     }
@@ -167,7 +185,7 @@ export function createHttpRecords(
     if (d.status === "rejected") {
       if (isNotFound(d.reason))
         return { room: null, list: { asOf: null, items: [] }, inspections: [] }
-      const room = before ? { ...before, moveIn: keptMoveIn(roomId) } : null
+      const room = before ? { ...before, ...kept(roomId) } : null
       return { room, error: d.reason }
     }
     // 줄 모양은 withEvents가 확인해요(다르면 그 호실은 앞서 받은 경과를 둬요)
@@ -175,16 +193,18 @@ export function createHttpRecords(
       t.status === "fulfilled" && t.value && typeof t.value === "object"
         ? t.value
         : undefined
-    const moveIn = await moveInOf(timeline)
+    const fresh = await inspectionsOf(timeline)
     const room = roomFromDetail(d.value, s.accountId, before)
     return {
       room: {
         ...room,
-        moveIn: moveIn ? moveIn.session : keptMoveIn(roomId),
+        ...(fresh
+          ? { moveIn: fresh.moveIn, moveOut: fresh.moveOut }
+          : kept(roomId)),
       },
       list: l.status === "fulfilled" ? l.value : undefined,
       timeline,
-      inspections: moveIn?.items,
+      inspections: fresh?.items,
     }
   }
   // 받은 호실의 점검 항목으로 바꿔요. 받지 못한 호실은 앞서 받은 것을 두고, 목록에서 빠진 호실 것은 지워요
@@ -423,14 +443,14 @@ export function createHttpRecords(
     path.startsWith("/api/settlement-transfers/")
   // 점검 주소는 화면이 서버 점검 ID로 만들어요(inspectionIdIn, #357). 점검을 받기 전이라 목업 자리표(inspectionIdOf)가 든
   // 주소가 연결된 API로 가려 하면 보내지 않아요(없는 점검으로 404가 나지 않게). 연결 전 API는 http-client가 안내해요
-  // 퇴거 점검은 아직 받지 않아(연결 전) 자리표면 "연결 전"으로 안내해요(#357 리뷰)
+  // 입주·퇴거 점검 모두 같아요(#660)
   const placeholderError = (roomId: string, path: string) => {
     const has = (kind: "in" | "out") =>
       path.startsWith(
         `/api/inspections/${encodeURIComponent(inspectionIdOf(roomId, kind))}/`,
       )
-    if (has("out")) return notConnected()
-    if (has("in") && isConnected("POST", path)) return inspectionNotLoaded()
+    if ((has("in") || has("out")) && isConnected("POST", path))
+      return inspectionNotLoaded()
     // 정산도 같아요: 받기 전 자리표(호실 ID)로 연결된 정산 행동을 보내지 않아요(#442)
     const settlementPlaceholder = `/api/settlements/${encodeURIComponent(settlementIdOf(roomId))}/`
     if (path.startsWith(settlementPlaceholder) && isConnected("POST", path))

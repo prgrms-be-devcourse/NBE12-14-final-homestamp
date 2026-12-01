@@ -24,4 +24,10 @@ public class DisabledVerificationSmsSender implements VerificationSmsSender {
     log.warn("문자 발송이 꺼져 있어(app.sms.mode=disabled) 인증 문자를 보내지 않음");
     return VerificationSendResult.NOT_SENT;
   }
+
+  @Override
+  public VerificationSendResult sendAccountSecurity(String phone) {
+    log.warn("문자 발송이 꺼져 있어(app.sms.mode=disabled) 계정 보안 문자를 보내지 않음");
+    return VerificationSendResult.NOT_SENT;
+  }
 }
