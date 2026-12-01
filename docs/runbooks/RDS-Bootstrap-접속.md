@@ -221,10 +221,11 @@ env -u PGPASSWORD PGPASSFILE=/dev/null PGUSER=hs_migrator PGOPTIONS='-c default_
 - 누가: 운영 담당, 공용 팀 사용자 프로필(`homestamp`). 실행 전 대장에 목적·시각을 적는다
 - 접근 범위: **IAM이 막는 것**은 웹 EC2 역할(`GetSecretValue` 명시적 Deny), Terraform plan 역할(명시적 Deny), 배포 역할·관리 역할·읽기 역할(허용 없음, 관리 역할은 RDS 마스터 Secret 하나만)이다. **IAM이 막지 못하는 것**은 공용 팀 사용자(`AdministratorAccess`)로, 이 키를 가진 사람은 누구나 읽을 수 있다. 그래서 "운영 담당만 쓴다"는 팀 약속이고, 대장과 CloudTrail 이벤트 기록(`GetSecretValue`)을 대조해 지킨다
 - **자동 동기화는 없다.** SSM 값을 바꿔도 사본은 그대로이고, 사본에서 SSM을 되돌려도 실행 중인 앱은 이전 값을 쓴다. 지켜야 하는 두 키는 바꾸지 않는 것이 원칙이라(04 6장) 둘이 달라질 일은 없어야 하며, 공급·복구 때마다 아래 일치 확인을 한다
-- 값 노출: 값은 셸 변수에만 두고 화면·파일·클립보드·명령 인자에 내지 않는다. `printf`·`[`는 셸 내장이라 프로세스 목록에 안 나오고, AWS CLI에는 표준 입력으로 넘긴다. 시작 전에 `set +x`(추적 끔), `--debug`는 쓰지 않는다. 명령에 값이 없으므로 셸 기록에도 남지 않는다. AI 도구·화면 녹화 밖의 터미널에서 한다
+- 값 노출: 값은 셸 변수에만 두고 화면·파일·클립보드·명령 인자에 내지 않는다. `printf`·`[`는 셸 내장이라 프로세스 목록에 안 나오고, AWS CLI에는 표준 입력으로 넘긴다. 시작 전에 `set +x`(추적 끔), `--debug`는 쓰지 않는다. **AWS CLI 기록이 꺼져 있어야 한다**(`aws configure get cli_history`가 `enabled`가 아님): 켜져 있으면 이 절차의 `get-secret-value`·`get-parameter --with-decryption` **응답의 평문 값**이 `~/.aws/cli/history/history.db`에 남는다(2026-12-01 로컬 가짜 엔드포인트로 응답 기록 확인, 넣는 쪽 요청 기록은 배포-블루그린 11번 "SSM에 솔라피 값 넣기"). 아래 명령은 켜져 있으면 아무것도 읽지 않고 멈춘다. 명령에 값이 없으므로 셸 기록에도 남지 않는다. AI 도구·화면 녹화 밖의 터미널에서 한다
 ```sh
 export AWS_PROFILE=homestamp AWS_REGION=ap-northeast-2 AWS_PAGER=""
 K=phone-hmac                                       # 또는 link-token
+if [ "$(aws configure get cli_history)" = enabled ]; then echo "AWS CLI 기록이 켜져 있음: 멈춤(끄고 다시)"; else
 aws secretsmanager describe-secret --secret-id "homestamp/prod/recovery/app.keys.$K" --query '[Name,DeletedDate]' --output text
 #   DeletedDate가 None이 아니면(삭제 예정) 멈추고 팀에 알린다
 V="$(aws secretsmanager get-secret-value --secret-id "homestamp/prod/recovery/app.keys.$K" --query SecretString --output text)"
@@ -232,6 +233,7 @@ if [[ $V =~ ^[0-9a-f]{64}$ ]]; then                # 형식이 아니면 SSM을 
   printf '%s' "$V" | aws ssm put-parameter --name "/homestamp/prod/app/app.keys.$K" --type SecureString --overwrite --value file:///dev/stdin
   [ "$(aws ssm get-parameter --name "/homestamp/prod/app/app.keys.$K" --with-decryption --query Parameter.Value --output text)" = "$V" ] && echo "SSM = 사본: 일치" || echo "다름: 멈춤"
 else echo "사본 형식이 아님: 멈춤"; fi
+fi
 unset V
 ```
 - **SSM을 되돌린 것만으로는 앱에 적용되지 않는다.** 앱은 시작할 때만 SSM을 읽으므로 위 App 4~5(잠금 → 활성 앱 재시작 → 헬스)를 따로 한다
