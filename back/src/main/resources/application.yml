@@ -59,6 +59,15 @@ app:
       enabled: true
       interval-ms: 5000
       batch-size: 50
+  # 수신 거부한 번호로 초대된 다른 호실 자리 비우기(#754, outbox OPT_OUT_SEAT). 기본은 꺼 둔다(local·test). prod는 아래 prod 구역에서 켠다
+  opt-out-seat:
+    worker:
+      enabled: false
+      interval-ms: 30000
+      batch-size: 50
+      # 다시 시도 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지. 포기하지 않는다
+      retry: 1m
+      retry-max: 1h
   # 개인정보로 지운 사진의 파일 삭제(06 PHO-5b, outbox S3_DELETE). 기본은 꺼 둔다(local·test). prod는 아래 prod 구역에서 켠다. 사진 버킷이 없으면 켜도 아무것도 하지 않는다
   photo-erase:
     worker:
@@ -343,6 +352,10 @@ app:
     worker:
       enabled: true
       paused: false
+  # 다른 호실 자리 비우기(#754): DB만 쓰는 작업이라 prod에서 켠다
+  opt-out-seat:
+    worker:
+      enabled: true
   sms:
     mode: solapi
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM

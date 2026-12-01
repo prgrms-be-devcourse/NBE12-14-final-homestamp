@@ -7,13 +7,16 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.link.entity.Link;
 import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.dto.InviteSeat;
 import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.InvitePhoneClearResult;
 import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.InvitePhoneOptOuts;
+import com.chilsuitjo.back.notification.service.OptOutSeatJobs;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.VerifiedPhoneOwners;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import org.springframework.stereotype.Component;
 
@@ -33,7 +36,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>인증된 활동 회원의 번호: 목록에 넣지 않고 자리도 건드리지 않는다({@code UNCHANGED}, 03 K "회원이면 문자 설정을 끈 것과 같다"는 로그인 뒤
  *       NOTI-8b 몫)
- *   <li>그 밖: 목록에 넣고(이미 있으면 그대로) room 포트로 그 링크 자리의 초대 번호가 이 번호면 비운다
+ *   <li>그 밖: 목록에 넣고(이미 있으면 그대로), 같은 번호로 초대된 다른 호실 자리마다 비우기 줄({@code OPT_OUT_SEAT}, #754, 커밋 뒤
+ *       {@code OptOutSeatWorker})을 남긴 뒤, room 포트로 그 링크 자리의 초대 번호가 이 번호면 비운다
  * </ul>
  *
  * <p>번호 잠금의 회원 확인 실패({@code IllegalStateException}, 회원 번호 HMAC을 아직 채우지 않음)는 잡지 않는다. "회원 아님"으로 바꾸면
@@ -48,6 +52,7 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
   private final SmsOptOuts optOuts;
   private final InvitePhoneOptOuts invitePhones;
   private final InAppNotifier notifier;
+  private final OptOutSeatJobs seatJobs;
   private final Clock clock;
 
   public LinkStopStateStore(
@@ -57,6 +62,7 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
       SmsOptOuts optOuts,
       InvitePhoneOptOuts invitePhones,
       InAppNotifier notifier,
+      OptOutSeatJobs seatJobs,
       Clock clock) {
     this.links = links;
     this.actions = actions;
@@ -64,6 +70,7 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
     this.optOuts = optOuts;
     this.invitePhones = invitePhones;
     this.notifier = notifier;
+    this.seatJobs = seatJobs;
     this.clock = clock;
   }
 
@@ -79,7 +86,14 @@ public class LinkStopStateStore implements StateStore<InvitePhoneClearResult> {
     if (verifiedOwners.lockAndCheckVerifiedMember(phoneHmac)) {
       return InvitePhoneClearResult.UNCHANGED;
     }
-    optOuts.optOutHmac(phoneHmac, clock.instant().truncatedTo(ChronoUnit.MICROS));
+    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    optOuts.optOutHmac(phoneHmac, at);
+    // 다른 호실 자리(#754): 링크 자리 번호를 비우기 전에 찾고(번호 원문이 그 자리에만 있음), 자리마다 줄을 남긴다. 비우기는 커밋 뒤 작업자가
+    // 호실마다 따로 한다. 이 트랜잭션이 되돌아가면 줄도 함께 사라진다
+    for (InviteSeat seat :
+        invitePhones.otherInviteSeats(link.getRoomRecordId(), link.getPartyId(), phoneHmac)) {
+      seatJobs.enqueue(link.getId(), seat, at);
+    }
     return invitePhones.clearInvitePhoneForOptOut(
         link.getRoomRecordId(), link.getPartyId(), phoneHmac);
   }
