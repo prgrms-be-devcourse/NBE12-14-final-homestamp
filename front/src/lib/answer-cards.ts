@@ -31,12 +31,16 @@ export function answerLabel(card: AnswerCard, answer: Answer): string {
   }
 }
 
-// 두 칸(03 1-4 "두 칸"): 먼저 보면 좋아요 / 정산 전까지 보면 돼요. 칸 안은 요청이 열린 순서예요
+// 두 칸(03 1-4 "두 칸"): 먼저 보면 좋아요 / 정산 전까지 보면 돼요. 칸 안은 요청이 열린 순서예요.
+// 같은 시각이면 서버 홈 순서(06 4-2: 종류 이름 → 대상 ID)를 따라요. 요청 ID는 UUID라 순서 뜻이 없어 마지막에만 써요(#756)
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 export function splitColumns(cards: readonly AnswerCard[]) {
   const ordered = [...cards].sort(
     (a, b) =>
       Date.parse(a.openedAt) - Date.parse(b.openedAt) ||
-      (a.requestId < b.requestId ? -1 : 1),
+      byText(a.kind, b.kind) ||
+      byText(a.targetId, b.targetId) ||
+      byText(a.requestId, b.requestId),
   )
   return {
     first: ordered.filter((c) => c.first),

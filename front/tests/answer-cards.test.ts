@@ -53,6 +53,35 @@ test("기한을 넘기면 상대가 혼자 진행할 수 있는 요청만 '먼�
   expect(later.map((c) => c.requestId)).toEqual(["e", "c", "a", "d"])
 })
 
+test("같은 시각에 열린 요청은 요청 ID가 아니라 종류 이름 → 대상 ID 순이다(06 4-2 홈 순서, #756)", () => {
+  const at = "2026-11-20T00:00:00Z"
+  const cards = [
+    card({
+      requestId: "0000",
+      kind: "PROPOSAL",
+      targetId: "p-1",
+      openedAt: at,
+    }),
+    card({
+      requestId: "ffff",
+      kind: "AMOUNT_CONFIRM",
+      targetId: "pay-2",
+      openedAt: at,
+    }),
+    card({
+      requestId: "1111",
+      kind: "AMOUNT_CONFIRM",
+      targetId: "pay-9",
+      openedAt: at,
+    }),
+  ]
+  expect(splitColumns(cards).later.map((c) => c.requestId)).toEqual([
+    "ffff",
+    "1111",
+    "0000",
+  ])
+})
+
 test("한 건씩 넘기는 순서는 '먼저' 칸부터, 칸 안은 열린 순서다", () => {
   const cards = [
     card({ requestId: "late", openedAt: "2026-11-19T00:00:00Z" }),
