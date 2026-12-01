@@ -493,7 +493,9 @@ class SettlementSheetApiTest {
 
     org.assertj.core.api.Assertions.assertThat(
             jdbc.queryForObject(
-                "SELECT replaces_id FROM record.proposal WHERE id = ?", UUID.class, waitingOf(item)))
+                "SELECT replaces_id FROM record.proposal WHERE id = ?",
+                UUID.class,
+                waitingOf(item)))
         .isEqualTo(first);
     // 바꾸기 전 안의 요청은 더 답할 안이 아니라 닫는다(사람의 [바꾸기]와 같음, #471). 바꾼 안은 다시 공유할 때 묻는다
     org.assertj.core.api.Assertions.assertThat(waits.latest(RequestKind.PROPOSAL, target))

@@ -23,8 +23,8 @@ public interface MoneyAwaitingConfirm {
    * @param roomRecordId 잠근 호실
    * @param recipientSide 답할 측. 연결이면 연결한 측이고, 다시 공유면 두 측 모두로 한 번씩 부른다(양쪽이 차례로 그만둔 경우, #471 A
    *     7297501920 1번)
-   * @return 열 요청. 없으면 빈 목록. 이미 물었던 기록은 주지 않는다(닫힌 요청을 되살리지 않음, CONS-3j). 물었는지는 공유 중단 시각이 아니라 그
-   *     기록의 요청 이력으로 가른다(#471, #727 C 리뷰)
+   * @return 열 요청. 없으면 빈 목록. 이미 물었던 기록은 주지 않는다(닫힌 요청을 되살리지 않음, CONS-3j). 물었는지는 공유 중단 시각이 아니라 그 기록의
+   *     요청 이력으로 가른다(#471, #727 C 리뷰)
    */
   List<MoneyAwaiting> of(UUID roomRecordId, PartySide recipientSide);
 

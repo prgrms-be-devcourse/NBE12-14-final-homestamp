@@ -29,11 +29,11 @@ public interface ConnectionFollowUp {
    * 공유를 그만뒀던 회원이 다시 공유한 뒤(CONS-3j~3m, #471 7298952277 4번). room의 다시 공유 저장({@code
    * PartyStateStore.Resuming.save})이 자리를 연결됨으로 바꾸고 {@code flush}한 뒤 같은 트랜잭션에서 한 번 부른다. 그만둔 동안 요청 없이
    * 남은 수리 건(하자 확인·종료 확인, {@link RepairsAwaitingReshare}), 고친 내용({@link
-   * CorrectionsAwaitingConfirm}), 점검({@link InspectionsAwaitingConfirm}), 지불의 금액 확인과 돈 안건의 제안({@link
-   * MoneyAwaitingConfirm})의 확인 요청을 받는 측 둘 다로 연다(양쪽이 차례로 그만뒀다 다시 공유해도 빠지지 않게, #471 A 7297501920). 열
-   * 수 없는 단계({@code canOpen}, 정산 완료 뒤면 모두·거주 종료 뒤면 정산을 마무리하는 종류만)·{@link WaitService#canAsk}가 막는 것·그
-   * 판에 이미 물은 것은 열지 않는다. 그래서 공유 중단으로 닫힌 요청을 되살리지 않는다. 지불은 요청을 연 뒤 보이는 범위가 실제로 열린 측의 공개 시각({@code
-   * markShown})도 채운다.
+   * CorrectionsAwaitingConfirm}), 점검 방향({@link InspectionsAwaitingReshare}, #737), 지불의 금액 확인과 돈 안건의
+   * 제안({@link MoneyAwaitingConfirm})의 확인 요청을 받는 측 둘 다로 연다(양쪽이 차례로 그만뒀다 다시 공유해도 빠지지 않게, #471 A
+   * 7297501920). 열 수 없는 단계({@code canOpen}, 정산 완료 뒤면 모두·거주 종료 뒤면 정산을 마무리하는 종류만)·{@link
+   * WaitService#canAsk}가 막는 것·그 판에 이미 물은 것은 열지 않는다. 그래서 공유 중단으로 닫힌 요청을 되살리지 않는다. 지불은 요청을 연 뒤 보이는
+   * 범위가 실제로 열린 측의 공개 시각({@code markShown})도 채운다.
    *
    * <p>첫 통지는 받는 자리와 상관없이 {@link WaitService#open} 그대로다: 회원 요청 문자는 모으기({@code notice.collect}) 뒤로
    * 미뤄지고, 다시 공유한 사람이 그사이 마친 화면에서 목록을 보면 {@code requests/shown}이 열람으로 적고 그 문자를 취소한다(03 1-4 "다시 공유할

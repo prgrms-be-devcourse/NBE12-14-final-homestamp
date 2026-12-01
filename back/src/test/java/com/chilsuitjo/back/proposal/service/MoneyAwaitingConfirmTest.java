@@ -47,9 +47,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 연결·다시 공유 때 열 돈 확인 요청 포트({@link MoneyAwaitingConfirm}, 06 LINK-1e·CONS-3j·3k, #471)의
- * payment·proposal 구현을 진짜 DB 응답 요청({@code JpaWaitService})과 pipeline으로 본다. 지불·제안은 실제 API로 남기고, 연결 전 자리는
- * 행을 바로 바꾼다(그 흐름은 room이 맡음). 공유 그만두기·다시 공유는 {@link SharingService}로 부른다(요청 닫힌 시각이 행동 시각과 같아야
- * 제안 판정을 볼 수 있음).
+ * payment·proposal 구현을 진짜 DB 응답 요청({@code JpaWaitService})과 pipeline으로 본다. 지불·제안은 실제 API로 남기고, 연결 전
+ * 자리는 행을 바로 바꾼다(그 흐름은 room이 맡음). 공유 그만두기·다시 공유는 {@link SharingService}로 부른다(요청 닫힌 시각이 행동 시각과 같아야 제안
+ * 판정을 볼 수 있음).
  *
  * <p>pipeline이 바깥 트랜잭션을 거절해서 {@code @Transactional}로 되돌리지 않는다. 테스트마다 새 호실을 만든다.
  */
