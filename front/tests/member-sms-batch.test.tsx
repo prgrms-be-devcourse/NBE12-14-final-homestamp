@@ -1,7 +1,14 @@
 import { expect, test, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemberSmsLinkPage } from "../src/features/link/member-sms-link-page"
-import { routeOfOpened, type NoticeOpened } from "../src/api/member-sms-link"
+import {
+  clearShown,
+  dropShown,
+  holdShown,
+  routeOfOpened,
+  takeShown,
+  type NoticeOpened,
+} from "../src/api/member-sms-link"
 import type { Account } from "../src/api/auth"
 import type { HomeStampApi } from "../src/api/types"
 
@@ -92,7 +99,7 @@ test("2건 이상이면 확인할 것 목록을 그린 뒤 그 요청만 한 번
   expect(markRequestsShown).toHaveBeenCalledOnce()
 })
 
-test("남은 1건이면 기록 보기에서 그 건만 shown하고 상세로 간다", async () => {
+test("남은 1건이면 링크 화면에서는 shown하지 않고 상세가 뜬 뒤 앱이 꺼내 쓰게 맡긴다", async () => {
   const { api, markRequestsShown } = fakeApi({
     roomRecordId: ROOM,
     target: roomTarget,
@@ -103,18 +110,50 @@ test("남은 1건이면 기록 보기에서 그 건만 shown하고 상세로 간
   const go = await screen.findByRole("button", { name: "기록 보기" })
   fireEvent.click(go)
   fireEvent.click(go)
-  await waitFor(() =>
-    expect(onLeave).toHaveBeenCalledWith(expect.stringContaining(REPAIR)),
-  )
-  expect(markRequestsShown).toHaveBeenCalledWith(
-    { accountId: "me" },
-    ROOM,
-    [B],
-    NOTICE,
-  )
-  // 연타해도 한 번만
-  expect(markRequestsShown).toHaveBeenCalledOnce()
   expect(onLeave).toHaveBeenCalledOnce()
+  const path = onLeave.mock.calls[0][0] as string
+  expect(path).toContain(REPAIR)
+  // 상세가 뜨기 전에는 열람을 적지 않는다
+  expect(markRequestsShown).not.toHaveBeenCalled()
+  // 맡긴 값: 이 계정·호실·주소·그 한 건·연 통지
+  expect(takeShown("me", ROOM, path)).toEqual({
+    accountId: "me",
+    roomId: ROOM,
+    path,
+    requestIds: [B],
+    openedNoticeId: NOTICE,
+  })
+})
+
+test("맡긴 shown은 같은 계정·호실·주소일 때 한 번만 꺼내고 아니면 버리거나 남긴다", () => {
+  const held = {
+    accountId: "me",
+    roomId: ROOM,
+    path: `/rooms/${ROOM}`,
+    requestIds: [B],
+    openedNoticeId: NOTICE,
+  }
+  // 다른 호실을 받은 것이면 남겨 둔다(그 호실은 아직 받는 중)
+  holdShown(held)
+  expect(takeShown("me", "other-room", held.path)).toBeUndefined()
+  expect(takeShown("me", ROOM, held.path)).toEqual(held)
+  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  // 같은 호실인데 다른 화면으로 갔으면 버린다
+  holdShown(held)
+  expect(takeShown("me", ROOM, `/rooms/${ROOM}/timeline`)).toBeUndefined()
+  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  // 다른 계정이면 버린다
+  holdShown(held)
+  expect(takeShown("someone", ROOM, held.path)).toBeUndefined()
+  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  // 호실을 받지 못했거나 로그아웃하면 버린다
+  holdShown(held)
+  dropShown("other-room")
+  dropShown(ROOM)
+  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  holdShown(held)
+  clearShown()
+  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
 })
 
 test("모두 닫혔으면 끝났다고 알리고 shown하지 않는다", async () => {

@@ -55,6 +55,52 @@ export function routeOfOpened(opened: NoticeOpened): OpenedRoute {
   return { kind: "list", items: batch }
 }
 
+// 모은 문자에 남은 한 건은 그 상세로 가서, 상세가 실제로 뜬 뒤에 shown을 불러요(#678 A 7298780547).
+// 링크 화면이 맡겨 두고, 앱이 그 호실 상세를 받아 그 주소를 그대로 보고 있을 때만 한 번 꺼내 써요.
+// 호실을 받지 못했거나(권한이 바뀜·연결 오류) 그사이 다른 화면으로 갔거나 다른 계정이면 버려요(보여 주지 않은 것을 열람으로 적지 않음).
+// 한계: 호실 상세를 받은 때를 "보임"으로 봐요. 수리 건 상세처럼 화면이 자기 데이터를 따로 받다 실패해도 이미 적힐 수 있어요(서버가 내 열린 요청만 적음)
+export interface PendingShown {
+  accountId: string
+  roomId: string
+  path: string
+  requestIds: string[]
+  openedNoticeId: string
+}
+
+let pendingShown: PendingShown | undefined
+
+export function holdShown(p: PendingShown) {
+  pendingShown = p
+}
+
+// 그 호실을 받은 뒤 맡긴 것을 꺼내요(한 번만). 다른 호실을 받은 것이면 그대로 두고(그 호실은 아직 받는 중일 수 있음),
+// 같은 호실인데 다른 화면이거나 다른 계정이 맡긴 것이면 버려요. 계정·호실·지금 주소가 모두 같을 때만 돌려줘요
+export function takeShown(
+  accountId: string,
+  roomId: string,
+  path = window.location.pathname,
+): PendingShown | undefined {
+  const p = pendingShown
+  if (!p) return undefined
+  if (p.accountId !== accountId) {
+    pendingShown = undefined
+    return undefined
+  }
+  if (p.roomId !== roomId) return undefined
+  pendingShown = undefined
+  return p.path === path ? p : undefined
+}
+
+// 그 호실을 받지 못했으면(권한이 바뀜·연결 오류) 맡긴 것을 버려요
+export function dropShown(roomId: string) {
+  if (pendingShown?.roomId === roomId) pendingShown = undefined
+}
+
+// 로그아웃·계정이 바뀌면 버려요
+export function clearShown() {
+  pendingShown = undefined
+}
+
 export const MEMBER_LINK_PREFIX = "/r/"
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

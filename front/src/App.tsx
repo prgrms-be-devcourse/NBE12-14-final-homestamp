@@ -52,7 +52,12 @@ import {
   MemberSmsLinkPage,
   type MemberLinkIntent,
 } from "@/features/link/member-sms-link-page"
-import { memberNoticeIdOf } from "@/api/member-sms-link"
+import {
+  clearShown,
+  dropShown,
+  memberNoticeIdOf,
+  takeShown,
+} from "@/api/member-sms-link"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
@@ -362,6 +367,7 @@ export default function App() {
           auth.logout().then(() => {
             // 확인 카드에서 고르고 보내지 않은 것은 로그아웃하면 지워요(03 1-4 "로그아웃하면 지움")
             clearAllDrafts()
+            clearShown()
             replaceUrl(null, "", "/")
             setAccount(null)
             // 만료된 세션을 로그아웃하다 재발급이 401이면 세션 끝 안내가 함께 오지만, 사람이 고른 로그아웃이라 안내하지 않아요
@@ -372,6 +378,7 @@ export default function App() {
         onWithdraw={(password) =>
           auth.withdraw(password).then(() => {
             clearAllDrafts()
+            clearShown()
             replaceUrl(null, "", "/")
             setAccount(null)
             setEnded(WITHDRAWN_MESSAGE)
@@ -455,9 +462,26 @@ function HomeStampApp({
     const key = `${accountId}:${route.roomId}`
     if (loadedRoom.current === key && !listing) return
     loadedRoom.current = key
-    api.records
-      .loadRoom({ accountId }, route.roomId)
-      .catch((e) => toast(errorMessage(e)))
+    const roomId = route.roomId
+    api.records.loadRoom({ accountId }, roomId).then(
+      () => {
+        // 모은 문자 링크의 남은 한 건: 그 호실 상세를 받았고 아직 그 화면이면 그 요청만 열람(#678). 실패는 조용히 둬요
+        const shown = takeShown(accountId, roomId)
+        if (!shown) return
+        api
+          .markRequestsShown(
+            { accountId },
+            roomId,
+            shown.requestIds,
+            shown.openedNoticeId,
+          )
+          .catch(() => undefined)
+      },
+      (e) => {
+        dropShown(roomId)
+        toast(errorMessage(e))
+      },
+    )
   }, [api, accountId, route.roomId, listing, inRoom])
   // 퇴거·정산 화면에 들어가면 그 호실의 정산만 받아요(GET /api/rooms/{id}/settlement, #509). 홈·호실 받기는 정산을 받지 않아요.
   // 화면 안에서 행동한 뒤에는 기록 API가 그 호실의 정산을 다시 받아요

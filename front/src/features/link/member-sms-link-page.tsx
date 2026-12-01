@@ -8,6 +8,7 @@ import { ApiError, errorMessage } from "@/api/errors"
 import type { Account, AccountPatch } from "@/api/auth"
 import type { HomeStampApi } from "@/api/types"
 import {
+  holdShown,
   pathOfOpened,
   routeOfOpened,
   type BatchItem,
@@ -102,13 +103,11 @@ export function MemberSmsLinkPage({
   )
 }
 
-// open 뒤 그 기록으로 가요. 한 건짜리 묶음은 그 한 건을 그린 것으로 보고 가기 전에 열람을 적어요.
-// 실패해도 상세로는 가요(열람은 다시 열면 다시 적음). 목록은 BatchList가 그린 뒤에 적어요
-// 기록 보기 연타·자동 이동(개발 모드의 두 번 실행 포함)이 겹쳐도 한 번 연 결과로는 한 번만 가요(한 건짜리 묶음의 shown도 한 번)
+// open 뒤 그 기록으로 가요. 목록은 BatchList가 그린 뒤에 적어요
+// 기록 보기 연타·자동 이동(개발 모드의 두 번 실행 포함)이 겹쳐도 한 번 연 결과로는 한 번만 가요
 const left = new WeakSet<NoticeOpened>()
 
 function leaveFor(
-  api: HomeStampApi,
   accountId: string,
   noticeId: string,
   opened: NoticeOpened,
@@ -118,19 +117,16 @@ function leaveFor(
   left.add(opened)
   const route = routeOfOpened(opened)
   if (route.kind === "list") return
-  if (route.kind !== "one") {
-    onLeave(route.path)
-    return
-  }
-  void api
-    .markRequestsShown(
-      { accountId },
-      opened.roomRecordId,
-      [route.item.requestId],
-      noticeId,
-    )
-    .catch(() => undefined)
-    .finally(() => onLeave(route.path))
+  // 한 건짜리 묶음은 상세가 뜬 뒤 앱이 shown을 불러요(holdShown → App의 호실 받기 뒤 takeShown)
+  if (route.kind === "one")
+    holdShown({
+      accountId,
+      roomId: opened.roomRecordId,
+      path: route.path,
+      requestIds: [route.item.requestId],
+      openedNoticeId: noticeId,
+    })
+  onLeave(route.path)
 }
 
 function StopLink({ onClick }: { onClick: () => void }) {
@@ -186,15 +182,15 @@ function Member({
   const route = opened ? routeOfOpened(opened) : undefined
   const goRecord =
     opened && route?.kind !== "list"
-      ? () => leaveFor(api, account.id, noticeId, opened, onLeave)
+      ? () => leaveFor(account.id, noticeId, opened, onLeave)
       : undefined
 
   // [로그인하고 보기]로 들어왔으면 열자마자 그 기록으로 가요(목록·끝남 화면은 그대로 보여요)
   const autoGo =
     intent === "view" && (route?.kind === "single" || route?.kind === "one")
   useEffect(() => {
-    if (autoGo && opened) leaveFor(api, account.id, noticeId, opened, onLeave)
-  }, [autoGo, opened, api, account.id, noticeId, onLeave])
+    if (autoGo && opened) leaveFor(account.id, noticeId, opened, onLeave)
+  }, [autoGo, opened, account.id, noticeId, onLeave])
 
   if (stopping)
     return (
