@@ -11,7 +11,7 @@ import {
   type ServerPhotoCard,
   type RepairCaseDetailBody,
 } from "../src/api/http-repair-view"
-import { ERASED_PHOTO, UNAVAILABLE_PHOTO } from "../src/lib/photos"
+import { erasedPhoto, UNAVAILABLE_PHOTO } from "../src/lib/photos"
 
 // 수리 건 상세(06 4-6 GET /api/repair-cases/{id})의 서버 모양 → 화면 모델(#179)
 const body = (
@@ -544,7 +544,7 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     )
     expect(repair.photos).toEqual([
       "https://s3/b",
-      ERASED_PHOTO,
+      erasedPhoto({ side: "TENANT", reason: "PRIVACY" }, "11월 26일"),
       "https://s3/e",
     ])
     expect(repair.afterPhotos).toEqual(["https://s3/a", UNAVAILABLE_PHOTO])
@@ -634,7 +634,7 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     const api = createHttpRepairCases(request)
     expect((await api.get(session, "c1")).repair.photos).toEqual([
       "https://s3/b",
-      ERASED_PHOTO,
+      erasedPhoto({ side: null, reason: "THIRD_PARTY" }, "11월 26일"),
     ])
     expect(sent[1]).toEqual({
       path: endpoints.photoViewUrls,
@@ -643,7 +643,7 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     fail = true
     expect((await api.get(session, "c1")).repair.photos).toEqual([
       UNAVAILABLE_PHOTO,
-      ERASED_PHOTO,
+      erasedPhoto({ side: null, reason: "THIRD_PARTY" }, "11월 26일"),
     ])
   })
 })

@@ -25,6 +25,7 @@ export type PhotoAction =
   | "show-on-link" // 링크에 다시 공개
   | "mark-wrong" // 잘못 올린 사진 표시(PHO-9)
   | "unmark-wrong" // 잘못 올린 사진 표시 떼기
+  | "erase" // 개인정보 사진 지우기(PHO-5): 파일만 지우고 되돌릴 수 없어요. 흔적은 남아요(불변식 16)
 
 // 지불 하나(수리 건 상세 응답 안의 지불마다, POST /api/payments/{id}/respond · /supplement, POST /api/corrections)
 export type PaymentAction =
