@@ -386,6 +386,9 @@ BEGIN
 
     EXECUTE format('GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA record TO %I', app_role);
     EXECUTE format('GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA state TO %I', app_role);
+    -- Withdrawal purge target list (V38, #775 Q1): the app only INSERTs it in the withdrawal transaction (ON CONFLICT DO
+    -- NOTHING needs no SELECT). Reading and marking rows is the purge job's.
+    EXECUTE format('REVOKE SELECT ON TABLE state.withdrawal_purge_target FROM %I', app_role);
     -- Only classified mutable C tables receive UPDATE/DELETE; new state tables stay append-only.
     EXECUTE format(
         'GRANT UPDATE, DELETE ON TABLE state.correction_request, state.in_app_notification, '
@@ -427,7 +430,7 @@ BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) TO %I',
                    purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz) TO %I', purge_role);
-    -- Withdrawal purge target list (V38): the app INSERTs it in the withdrawal transaction (schema default above);
+    -- Withdrawal purge target list (V38): the app only INSERTs it (schema default above, SELECT revoked above);
     -- the purge job only marks a row done. No DELETE, no other column (#775 Q1, D: no table DELETE for purge).
     EXECUTE format('GRANT UPDATE (status, outcome, done_at) ON TABLE state.withdrawal_purge_target TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record.purge_member_acknowledgements(uuid, timestamptz) TO %I',

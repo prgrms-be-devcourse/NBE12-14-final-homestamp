@@ -472,6 +472,17 @@ class DatabaseGrantsIntegrationTest {
               + "SELECT '00000000-0000-0000-0000-000000000001'::uuid, "
               + "'00000000-0000-0000-0000-000000000002'::uuid, "
               + "'00000000-0000-0000-0000-000000000003'::uuid, 'TENANT', now() WHERE false");
+      // 탈퇴 삭제 대상 목록(V38, #775 Q1): 앱은 넣기만 한다. 같은 대상을 다시 넣어도(ON CONFLICT DO NOTHING) SELECT 없이 된다
+      String target =
+          "INSERT INTO state.withdrawal_purge_target (id, member_id, room_record_id, target_kind,"
+              + " target_id, withdrawn_at, created_at) VALUES (uuidv7(), '"
+              + withdrawnMember
+              + "', '00000000-0000-0000-0000-0000000000a1', 'ROOM_RECORD',"
+              + " '00000000-0000-0000-0000-0000000000a1', now(), now()) ON CONFLICT DO NOTHING";
+      statement.execute(target);
+      statement.execute(target);
+      assertPermissionDenied(statement, "SELECT count(*) FROM state.withdrawal_purge_target");
+      assertPermissionDenied(statement, "UPDATE state.withdrawal_purge_target SET status = 'DONE'");
       assertEquals(
           "1",
           scalar(
@@ -565,12 +576,12 @@ class DatabaseGrantsIntegrationTest {
               || table.equals("state.sms_send_hold");
       // 전체 문자 보류는 released_at 칸만 고친다(칸 단위 UPDATE라 표 단위 UPDATE는 없음)
       boolean hold = table.equals("state.sms_send_hold");
-      // 탈퇴 삭제 대상 목록(V38): 앱은 넣기만 하고, 삭제 작업은 상태 칸만 칸 단위로 고친다(#775)
+      // 탈퇴 삭제 대상 목록(V38): 앱은 넣기만 하고(SELECT도 없음), 삭제 작업은 상태 칸만 칸 단위로 고친다(#775 Q1, C 6132480824)
       boolean purgeTargets = table.equals("state.withdrawal_purge_target");
       assertRolePrivileges(
           APP,
           table,
-          true,
+          !purgeTargets,
           !lookup,
           !lookup && !optOut && !hold && !purgeTargets,
           !lookup && !noDelete && !purgeTargets);
