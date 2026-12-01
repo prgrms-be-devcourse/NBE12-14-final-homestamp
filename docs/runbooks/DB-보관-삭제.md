@@ -262,4 +262,5 @@ FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
   - `MISMATCH`(다른 내용) → 사고. 줄은 그대로, 종료 4. 덮어쓰거나 지우지 않고 유출 대응·복구 절차로 조사한다
   - `NOT_FOUND`·`UNVERIFIABLE`(자격 증명·권한 없음, 체크섬 없이 올라간 파일, 멀티파트 합성 체크섬) → 줄은 그대로, 종료 3
   - 확인 대기 줄이 아니거나 그 사이 바뀜 → 아무것도 바꾸지 않음, 종료 5. 인자·설정 오류 2, DB 오류 1
-- **근거**: 결과와 관계없이 확인할 때마다 `log.audit_write_check`에 한 줄(키·결과·기대·실제 해시·버전·시각). 출력에도 같은 값만 있고 본문·번호 HMAC은 없다.
+- **근거**: 결과와 관계없이 확인할 때마다 `log.audit_write_check`에 한 줄(키·결과·기대·실제 해시·버전·시각). 확인하는 사이 줄이 바뀌었으면 어떤 결과도 남기지 않는다(종료 5). 출력에도 같은 값만 있고 본문·번호 HMAC은 없다.
+- **한계**: 이 기록은 앱 DB 역할이 쓰는 값이라 침해된 앱은 가짜 `MATCH` 줄을 넣고 아웃박스 줄을 `DONE`으로 바꿀 수 있다. 사고 조사 때는 기록의 `version_id`를 S3 객체 버전·CloudTrail과 맞춰 본다. 함수 `log.deletion_audit_failed_entry`도 `FAILED` 줄의 번호 HMAC(`SMS_OPT_OUT`만)을 주므로 V39 함수와 같은 한계다.
