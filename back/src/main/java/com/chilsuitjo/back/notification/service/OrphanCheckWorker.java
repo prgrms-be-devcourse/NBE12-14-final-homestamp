@@ -61,6 +61,9 @@ public class OrphanCheckWorker {
 
   private Instant skipUntil = Instant.MIN;
 
+  /** 구현 없이 켜졌다는 경고를 이미 남겼는지(앱마다 한 번). */
+  private boolean warnedNoStore;
+
   OrphanCheckWorker(
       OrphanCheckOutbox checks,
       ObjectProvider<OrphanPhotoFiles> files,
@@ -97,10 +100,17 @@ public class OrphanCheckWorker {
   /** 결과 수. */
   public record Result(int deleted, int kept, int stopped, int failed) {}
 
-  /** 한 번 돈다. 구현이 없으면 아무것도 하지 않는다. */
+  /**
+   * 한 번 돈다. 구현이 없으면 아무것도 하지 않는다. 작업자를 켰는데(이 메서드는 켜졌을 때만 {@link OrphanCheckPoller}가 부름) 구현이 없으면 사진
+   * 버킷 설정이 빠진 것이라 고아 파일이 지워지지 않는다. 조용히 지나가지 않게 처음 한 번 경고를 남긴다.
+   */
   public Result runOnce() {
     OrphanPhotoFiles store = files.getIfAvailable();
     if (store == null) {
+      if (!warnedNoStore) {
+        warnedNoStore = true;
+        log.warn("고아 사진 확인 작업자를 켰지만 사진 저장소 구현(OrphanPhotoFiles)이 없어 아무것도 지우지 않음: 사진 버킷 설정을 확인");
+      }
       return new Result(0, 0, 0, 0);
     }
     return runOnce(store, clock::instant);
