@@ -70,7 +70,7 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
   // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
-  // 버튼은 사진 카드의 availableActions로만 그려요. [지우고 가린 사본 올리기](redactedUpload)는 아직 보내지 않아요.
+  // 버튼은 사진 카드의 availableActions로만 그려요.
   // 점검 사진도 사진 카드의 availableActions로 같은 주소에 보내요
   {
     method: "POST",
@@ -142,8 +142,8 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/me\/withdraw$/ },
   { method: "GET", path: /^\/api\/me\/withdraw-preview$/ },
   // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
-  // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
   { method: "GET", path: /^\/api\/me\/notifications$/ },
+  { method: "GET", path: /^\/api\/me\/notifications\/unread-count$/ },
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
   { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },

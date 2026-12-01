@@ -371,49 +371,53 @@ export function InspectionItemCorrections({
           )
         }
       />
-      {!readOnly && !guest && i.author === role && i.photos.length > 0 && (
-        <Fold title="사진 관리" icon={<ImageIcon size={16} />}>
-          <PhotoManageList
-            items={i.photos.map((src, n) => ({
-              key: String(n),
-              src,
-              label: `사진 ${n + 1}`,
-              wrong: Boolean(i.wrongPhotos?.includes(n)),
-              canWrong: true,
-              masked: Boolean(maskOf(i, String(n))),
-            }))}
-            onWrong={(keys, mark) =>
-              run(
-                keys.map((k) =>
-                  post(
-                    endpoints.photoAction(
-                      photoIdOf(i.id, k),
-                      mark ? "mark-wrong" : "unmark-wrong",
+      {!i.server &&
+        !readOnly &&
+        !guest &&
+        i.author === role &&
+        i.photos.length > 0 && (
+          <Fold title="사진 관리" icon={<ImageIcon size={16} />}>
+            <PhotoManageList
+              items={i.photos.map((src, n) => ({
+                key: String(n),
+                src,
+                label: `사진 ${n + 1}`,
+                wrong: Boolean(i.wrongPhotos?.includes(n)),
+                canWrong: true,
+                masked: Boolean(maskOf(i, String(n))),
+              }))}
+              onWrong={(keys, mark) =>
+                run(
+                  keys.map((k) =>
+                    post(
+                      endpoints.photoAction(
+                        photoIdOf(i.id, k),
+                        mark ? "mark-wrong" : "unmark-wrong",
+                      ),
                     ),
                   ),
-                ),
-                `${i.title} · ${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
-                (d) =>
-                  keys.forEach((k) =>
-                    toggleItemWrongPhoto(d, role, i.id, Number(k)),
+                  `${i.title} · ${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
+                  (d) =>
+                    keys.forEach((k) =>
+                      toggleItemWrongPhoto(d, role, i.id, Number(k)),
+                    ),
+                )
+              }
+              onMask={(keys) =>
+                run(
+                  notInSpec(
+                    "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
                   ),
-              )
-            }
-            onMask={(keys) =>
-              run(
-                notInSpec(
-                  "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
-                ),
-                `${i.title} · 개인정보 이유로 사진 가림 · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
-                (d) => {
-                  const x = d.inspections.find((v) => v.id === i.id)!
-                  keys.forEach((k) => maskPhoto(x, k, role, x.author))
-                },
-              )
-            }
-          />
-        </Fold>
-      )}
+                  `${i.title} · 개인정보 이유로 사진 가림 · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
+                  (d) => {
+                    const x = d.inspections.find((v) => v.id === i.id)!
+                    keys.forEach((k) => maskPhoto(x, k, role, x.author))
+                  },
+                )
+              }
+            />
+          </Fold>
+        )}
       {error && (
         <p role="alert" className="form-error">
           {error}

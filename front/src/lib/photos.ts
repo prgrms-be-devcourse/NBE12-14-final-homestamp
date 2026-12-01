@@ -19,7 +19,7 @@ export const clearTakenAt = () => takenAt.clear()
 // 사진 읽기: JPEG·PNG·WebP 10장, 장당 10MB. 브라우저에서 다시 그려(긴 변 2048px) 위치 정보(EXIF)를 없앱니다.
 // 촬영 시각만 다시 그리기 전에 읽어 둬요(04 "사진" 올리기 ①)
 export function readPhotos(
-  files: FileList | null,
+  files: FileList | readonly File[] | null,
   already = 0,
 ): Promise<string[]> {
   if (!files) return Promise.resolve([])

@@ -1,5 +1,6 @@
 import type { DemoState, RecordTarget, Repair, Role, Room } from "@/data/demo"
 import type { Session } from "./types"
+import { endpoints } from "./endpoints"
 
 // 호실 기록 API: 화면이 읽는 기록과, 기록을 바꾸는 요청이 모두 이곳을 지나요.
 // 뒤에는 HTTP(api/http-records.ts)가 들어가요.
@@ -11,6 +12,7 @@ export interface ApiRequest {
   // 함께 올릴 사진(화면의 data URL). HTTP는 보내기 전에 호실 업로드 표로 올리고(06 4-5, api/photo-uploads)
   // 받은 표를 본문의 uploadTickets로 넣어요. 목업은 보내지 않아 쓰지 않아요
   photos?: readonly string[]
+  redactedPhoto?: string
 }
 // 06 4장에 아직 주소가 없는 행동. 서버를 붙이기 전에 팀이 주소를 정해야 해요(HTTP에서는 보내지 않고 안내해요).
 export interface MissingApi {
@@ -78,6 +80,13 @@ export interface RecordsApi {
 export const post = (path: string, body?: unknown): ApiRequest => ({
   path,
   body,
+})
+export const erasePhotoRequest = (
+  id: string,
+  redactedPhoto?: string,
+): ApiRequest => ({
+  path: endpoints.photoAction(id, "erase"),
+  redactedPhoto,
 })
 // 사진을 함께 보내는 요청: postWithPhotos(주소, 본문, 사진). 본문에는 uploadTickets를 넣지 않아요
 export const postWithPhotos = (

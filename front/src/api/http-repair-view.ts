@@ -187,17 +187,16 @@ function photosOf(cards: readonly ServerPhotoCard[]) {
     cards.filter((c) => stages.includes(c.stage)).sort(bySort)
   return { before: of("BEFORE", "EVIDENCE"), after: of("AFTER") }
 }
-// 수리 전 사진의 서버 값을 화면 키(b:<순번>)에 붙여요. 사진 행동은 서버 사진 ID로 보내고, 버튼은 카드의 availableActions로만
-// 그려요(06 4-5 PHO-3·5·9). 숨김·잘못 올림 표시도 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 행동이 없어 빼요.
-// 수리 후 사진(AFTER)은 수리 후 칸에 그리기만 하고 사진 행동(숨김·잘못 올림 표시·지우기)은 아직 붙이지 않아요
-function beforePhotoStateOf(
-  before: readonly ServerPhotoCard[],
+// 수리 전·후 사진을 화면 순번과 서버 사진 ID로 연결해요. 지운 사진에는 행동을 붙이지 않아요.
+function photoStateOf(
+  { before, after }: ReturnType<typeof photosOf>,
   mySide: ServerSide,
   urls: PhotoUrls,
 ): Pick<Repair, "serverPhotos" | "hiddenPhotos" | "wrongPhotos"> {
-  const live = before
-    .map((c, n) => ({ c, n, key: `b:${n}` }))
-    .filter((x) => !photoErased(x.c, urls))
+  const live = [
+    ...before.map((c, n) => ({ c, n, key: `b:${n}` })),
+    ...after.map((c, n) => ({ c, n, key: `a:${n}` })),
+  ].filter((x) => !photoErased(x.c, urls))
   const serverPhotos: Record<string, PhotoServerState> = Object.fromEntries(
     live.map(({ c, key }) => [
       key,
@@ -205,11 +204,14 @@ function beforePhotoStateOf(
         id: c.id,
         mine: c.uploadedBy === mySide,
         availableActions: photoActionsOf(c),
+        ...(key.startsWith("a:") && c.markedWrongAt ? { wrong: true } : {}),
       },
     ]),
   )
   const hidden = live.filter((x) => x.c.hiddenOnLink).map((x) => x.key)
-  const wrong = live.filter((x) => x.c.markedWrongAt).map((x) => x.n)
+  const wrong = live
+    .filter((x) => x.key.startsWith("b:") && x.c.markedWrongAt)
+    .map((x) => x.n)
   return {
     serverPhotos,
     ...(hidden.length ? { hiddenPhotos: hidden } : {}),
@@ -650,6 +652,9 @@ export function fixesOf(
       field: CORRECTION_FIELD[c.field] ?? c.field,
       from,
       to,
+      ...(c.field === "roomPartId" && typeof c.newValue === "string"
+        ? { toPartId: c.newValue }
+        : {}),
       reason: c.reason ?? "",
       at: c.createdAt,
       status: CORRECTION_STATUS[c.status],
@@ -788,7 +793,7 @@ export function repairFromDetail(
     progressNotes: progressNotesOf(b.progressNotes, urls),
     ...moneyOf(b.money, urls),
     photos: photos.before,
-    ...beforePhotoStateOf(cards.before, b.mySide, urls),
+    ...photoStateOf(cards, b.mySide, urls),
     ...(photos.after.length ? { afterPhotos: photos.after } : {}),
     // 종료 확인 대기에서 상대가 기한 안에 답하지 않았으면 "확인 없음(날짜부터) · 이유"(03 4장)
     ...(b.status === "CLOSE_WAIT" && b.closeRequest?.status === "UNCONFIRMED"

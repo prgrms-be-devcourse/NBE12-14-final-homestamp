@@ -1,16 +1,18 @@
 import type { Inspection } from "@/data/demo"
 import type { PhotoAction } from "@/api/actions"
 import { endpoints } from "@/api/endpoints"
-import { post, type RecordRequest } from "@/api/records"
+import { erasePhotoRequest, post, type RecordRequest } from "@/api/records"
 import { Button } from "@/components/ui/button"
 import { Fold } from "@/components/common/fold"
 import { PhotoManageList } from "@/features/photo/photo-masks"
 
 export function InspectionPhotoActions({
   item,
+  readOnly,
   onAct,
 }: {
   item: Inspection
+  readOnly?: boolean
   onAct: (
     request: RecordRequest,
     text: string,
@@ -18,12 +20,23 @@ export function InspectionPhotoActions({
     targetId: string,
   ) => Promise<boolean> | void
 }) {
-  const photos = item.server?.photos
+  const photos = item.server?.photos?.filter(
+    (photo) => !readOnly || photo.availableActions.includes("erase"),
+  )
   if (!photos?.length) return null
 
-  async function send(ids: string[], action: PhotoAction, label: string) {
+  async function send(
+    ids: string[],
+    action: PhotoAction,
+    label: string,
+    redacted?: string,
+  ) {
     const ok = await onAct(
-      ids.map((id) => post(endpoints.photoAction(id, action))),
+      ids.map((id) =>
+        action === "erase"
+          ? erasePhotoRequest(id, redacted)
+          : post(endpoints.photoAction(id, action)),
+      ),
       label,
       () => {},
       item.id,
@@ -43,20 +56,21 @@ export function InspectionPhotoActions({
             src: item.photos[index],
             label: `사진 ${index + 1}`,
             wrong,
-            canWrong: availableActions.includes(
-              wrong ? "unmark-wrong" : "mark-wrong",
-            ),
+            canWrong:
+              !readOnly &&
+              availableActions.includes(wrong ? "unmark-wrong" : "mark-wrong"),
             canErase: availableActions.includes("erase"),
             note: hiddenOnLink ? "링크에서 숨김" : undefined,
-            extra: availableActions.includes(link) ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void send([id], link, linkLabel)}
-              >
-                {linkLabel}
-              </Button>
-            ) : undefined,
+            extra:
+              !readOnly && availableActions.includes(link) ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void send([id], link, linkLabel)}
+                >
+                  {linkLabel}
+                </Button>
+              ) : undefined,
           }
         })}
         onWrong={(ids, mark) =>
@@ -66,7 +80,10 @@ export function InspectionPhotoActions({
             mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기",
           )
         }
-        onErase={(ids) => send(ids, "erase", "개인정보 사진 지우기")}
+        onErase={(ids, redacted) =>
+          send(ids, "erase", "개인정보 사진 지우기", redacted)
+        }
+        allowRedaction
       />
     </Fold>
   )

@@ -8,9 +8,10 @@ import { createHttpRecords } from "../src/api/http-records"
 import {
   repairFromDetail,
   type RepairCaseDetailBody,
-  type ServerPhotoCard,
 } from "../src/api/http-repair-view"
+import type { ServerPhotoCard } from "../src/api/http-photo-view"
 import {
+  erasePhotoRequest,
   photoIdIn,
   photoIdOf,
   post,
@@ -144,10 +145,17 @@ describe("사진 카드의 서버 값을 화면 모델로 옮겨요", () => {
 })
 
 describe("내 사진 관리 버튼은 서버가 준 행동으로만 그려요", () => {
-  const show = (photos: ServerPhotoCard[]) => {
+  const show = (photos: ServerPhotoCard[], readOnly = false) => {
     const onAction = vi.fn<(request: RecordRequest) => void>()
     const { repair } = repairFromDetail(body(photos), new Map())
-    render(<PhotoVisibility r={repair} role="임차인" onAction={onAction} />)
+    render(
+      <PhotoVisibility
+        r={repair}
+        role="임차인"
+        onAction={onAction}
+        readOnly={readOnly}
+      />,
+    )
     fireEvent.click(screen.getByText("내 사진 관리"))
     return onAction
   }
@@ -178,22 +186,57 @@ describe("내 사진 관리 버튼은 서버가 준 행동으로만 그려요", 
     show([card({ id: "p-1", availableActions: [] })])
     expect(screen.queryByRole("button", { name: "링크에서 숨김" })).toBeNull()
     expect(
-      (
-        screen.getByRole("button", {
-          name: "잘못 올린 사진 표시",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true)
+      screen.queryByRole("button", { name: "잘못 올린 사진 표시" }),
+    ).toBeNull()
   })
 
-  test("지울 수 있으면 [지우기]를 보이고, 확인 창에서 되돌릴 수 없다고 알린 뒤 서버 사진 ID로 지워요", () => {
+  test("수리 후 사진의 관리 요청도 서버 사진 ID로 보낸다", () => {
+    const onAction = show([
+      card({
+        id: "after-id",
+        stage: "AFTER",
+        availableActions: ["hide-on-link"],
+      }),
+    ])
+    expect(screen.getByText("수리 후 1")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "링크에서 숨김" }))
+    expect(onAction.mock.calls[0][0]).toEqual(
+      post(endpoints.photoAction("after-id", "hide-on-link")),
+    )
+  })
+
+  test("읽기 전용 기록에서는 서버가 허용한 내 사진 지우기만 제공한다", () => {
+    show(
+      [
+        card({
+          stage: "AFTER",
+          availableActions: ["erase", "hide-on-link", "mark-wrong"],
+        }),
+      ],
+      true,
+    )
+    expect(screen.getByRole("button", { name: "사진 지우기" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "링크에서 숨김" })).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "잘못 올린 사진 표시" }),
+    ).toBeNull()
+  })
+
+  test("사진 관리에서 개인정보 조건을 안내하고, 확인 창을 거쳐 서버 사진 ID로 지워요", () => {
     const onAction = show([
       card({ id: "p-1", availableActions: ["erase"] }),
       card({ id: "p-2", sortOrder: 1, availableActions: ["mark-wrong"] }),
     ])
     const erase = screen.getByRole("button", {
-      name: "지우기",
+      name: "사진 지우기",
+      description: "개인정보가 포함된 사진만 지울 수 있어요.",
     }) as HTMLButtonElement
+    expect(
+      screen.getByText("개인정보가 포함된 사진만 지울 수 있어요."),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "잘못 올린 사진 표시" }),
+    ).toBeTruthy()
     // 고르기 전에는 누를 수 없어요
     expect(erase.disabled).toBe(true)
     fireEvent.click(screen.getByRole("checkbox", { name: "전체 선택" }))
@@ -213,9 +256,12 @@ describe("내 사진 관리 버튼은 서버가 준 행동으로만 그려요", 
     ])
   })
 
-  test("서버가 지우기를 주지 않으면 [지우기]를 그리지 않아요(예전 [개인정보로 가리기]도 없어요)", () => {
+  test("서버가 지우기를 주지 않으면 사진 지우기 버튼과 개인정보 안내를 숨겨요", () => {
     show([card({ id: "p-1", availableActions: ["mark-wrong"] })])
-    expect(screen.queryByRole("button", { name: "지우기" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "사진 지우기" })).toBeNull()
+    expect(
+      screen.queryByText("개인정보가 포함된 사진만 지울 수 있어요."),
+    ).toBeNull()
     expect(
       screen.queryByRole("button", { name: "개인정보로 가리기" }),
     ).toBeNull()
@@ -351,6 +397,29 @@ describe("사진 행동 보내기(http-records)", () => {
       { method: "POST", path: "/api/photos/p-1/erase" },
     ])
     expect(roomGets(calls)).toBe(before + 1)
+  })
+
+  test("가린 사본 업로드에 성공한 뒤에만 업로드 표와 함께 원본 지우기를 보낸다", async () => {
+    const request = vi.fn(fakeServer().request)
+    const upload = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("올리기 실패"))
+      .mockResolvedValueOnce(["ticket"])
+    const records = createHttpRecords(request, { upload })
+    await records.load(s)
+    const action = change(erasePhotoRequest("p-1", "redacted-data"))
+    await expect(records.send(s, action)).rejects.toThrow("올리기 실패")
+    expect(request.mock.calls.some(([method]) => method === "POST")).toBe(false)
+
+    await records.send(s, action)
+    expect(upload).toHaveBeenLastCalledWith(ROOM, ["redacted-data"])
+    expect(request).toHaveBeenCalledWith(
+      "POST",
+      endpoints.photoAction("p-1", "erase"),
+      {
+        body: { redactedUpload: "ticket" },
+      },
+    )
   })
 
   test("그사이 지운 사진이라 거절되면(ALREADY_ERASED) 호실을 다시 받아 지금 상태로 그려요", async () => {

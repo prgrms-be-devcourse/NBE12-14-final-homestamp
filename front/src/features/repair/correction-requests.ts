@@ -1,10 +1,5 @@
 import { endpoints } from "@/api/endpoints"
-import {
-  notInSpec,
-  post,
-  postWithPhotos,
-  type RecordRequest,
-} from "@/api/records"
+import { post, postWithPhotos, type RecordRequest } from "@/api/records"
 import type { FactCorrection, Role } from "@/data/demo"
 import { pendingValue } from "@/lib/corrections"
 import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
@@ -67,15 +62,24 @@ export function acceptAllRequest(
 }
 
 // [고치기] {targetKind, targetId, changes, reason}: 창에 채워 둔 값(확인 전 고친 내용이 있으면 그 값)에서 바꾼 칸만 보내요.
-// 부위는 서버가 부위 ID를 받는데 고치기 창이 아직 호실 부위 목록(ID)으로 고르지 않아 보내지 않아요
-export function editRequest(
-  repair: { id: string; title: string; description: string },
+export const selectedRepairPartId = (
+  repair: { roomPartId?: string },
   list: readonly C[],
-  next: { title: string; description: string },
+) =>
+  list.findLast((c) => c.status === "확인 대기" && c.field === "부위")
+    ?.toPartId ?? repair.roomPartId
+
+export function editRequest(
+  repair: {
+    id: string
+    title: string
+    description: string
+    roomPartId?: string
+  },
+  list: readonly C[],
+  next: { title: string; description: string; roomPartId?: string },
   reason: string,
-  zoneChanged: boolean,
 ): RecordRequest {
-  if (zoneChanged) return notInSpec("부위 고치기(호실 부위 목록으로 고르기 전)")
   const changes = [
     { field: "title", label: "제목", now: repair.title, value: next.title },
     {
@@ -89,6 +93,8 @@ export function editRequest(
       (x) => x.value !== String(pendingValue([...list], x.label) ?? x.now),
     )
     .map((x) => ({ field: x.field, newValue: x.value }))
+  if (next.roomPartId && next.roomPartId !== selectedRepairPartId(repair, list))
+    changes.push({ field: "roomPartId", newValue: next.roomPartId })
   return post(endpoints.corrections, {
     targetKind: REPAIR_CASE,
     targetId: repair.id,
