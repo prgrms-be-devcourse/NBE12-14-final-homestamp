@@ -235,15 +235,15 @@ public final class SmsLookupCheckCommand {
               SolapiSmsGateway.newLookupBudget(),
               SolapiSmsGateway.LOOKUP_PAGES_PER_MESSAGE);
     } catch (SolapiClient.Incomplete e) {
-      out.println(lead + " found=? statuses=" + stored + " match=n/a incomplete=true");
+      out.println(lead + " found=? statuses=?" + stored + " match=n/a incomplete=true");
       return 5;
     } catch (SolapiClient.RateLimited e) {
-      out.println(lead + " found=? statuses=" + stored + " match=n/a incomplete=true");
+      out.println(lead + " found=? statuses=?" + stored + " match=n/a incomplete=true");
       err.println("호출 한도에 걸렸어요(다시 시도하지 않음)");
       return 5;
     } catch (RuntimeException e) {
       // 업체 오류(IllegalStateException)와 그 밖 호출 중 예외는 모두 5다(1은 DB 오류만). 메시지는 쓰지 않는다
-      out.println(lead + " found=? statuses=" + stored + " match=n/a incomplete=true");
+      out.println(lead + " found=? statuses=?" + stored + " match=n/a incomplete=true");
       err.println("업체 목록을 묻지 못했어요: " + e.getClass().getSimpleName());
       return 5;
     }

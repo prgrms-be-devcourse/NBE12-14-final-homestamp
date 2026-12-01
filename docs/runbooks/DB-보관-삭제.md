@@ -207,6 +207,6 @@ ORDER BY created_at;
 
 - **돌리는 법**: 승인한 판 이미지로 `--sms-hold-status`처럼 `docker run --rm … --sms-lookup-check=<통지 ID>`. 인자는 이것 하나만 받는다(DB·업체 설정을 인자로 바꾸지 못함). 통지 ID는 업체에 보낸 시험 문자의 문자 통지 ID다. 묶음의 한 통이면 이끈 통지로 바꿔 본다
 - **하지 않는 것**: 문자 보내기, DB 쓰기(읽기 전용 트랜잭션의 SELECT만), 작업자·스케줄러·Migration, 다시 시도. 업체에는 목록 조회만 한 번(최대 2쪽) 간다. 범위·쪽 수·예산은 조회기와 같은 코드다(보낸 시각 앞 `lookback`부터 뒤 10분)
-- **출력**(한 줄): `lead=self|other found=<찾은 메시지 수> statuses=<결과 코드:수> stored_id=present|absent match=yes|no|n/a incomplete=true|false`. 번호·본문·키·메시지 ID는 쓰지 않고, `stored_id`는 저장된 메시지 ID가 있는지만 알린다
+- **출력**(한 줄): `lead=self|other found=<찾은 메시지 수> statuses=<결과 코드:수> stored_id=present|absent match=yes|no|n/a incomplete=true|false`. 번호·본문·키·메시지 ID는 쓰지 않고, `stored_id`는 저장된 메시지 ID가 있는지만 알린다. 다 보지 못함·한도·업체 오류(종료 5)면 `found=? statuses=?`로 찾은 것을 알리지 않는다
 - **종료 코드**: 0 정확히 한 통을 찾았고 저장된 메시지 ID와 같음(또는 저장된 ID 없음), 3 조회기가 쓰지 않을 결과(찾은 한 통이 저장된 ID와 다름, 또는 같은 묶음 ID가 여러 통: 조회기는 한 통일 때만 씀), 4 다 보았지만 못 찾음, 5 다 보지 못함·호출 한도·업체 오류, 2 인자 오류·대상 아님(문자 통지가 아님, 보냄·전달됨·실패가 아님, 보낸 시각·묶음 ID 없음)·`app.sms.mode`가 `solapi`가 아니거나 솔라피 설정이 빔, 1 DB 오류
 - **읽는 법**: 0이면 이 문자에서는 찾기가 맞게 동작했다. 4·3이면 켜지 않고 범위(날짜 끝 포함·밀리초 형식)와 사용자 정의 칸을 업체 콘솔에서 본다. 5면 다시 돌리기 전에 한도 창(5초)을 기다린다
