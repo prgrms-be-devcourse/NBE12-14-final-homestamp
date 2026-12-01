@@ -19,6 +19,7 @@ import com.chilsuitjo.back.payment.repository.PaymentStateStore;
 import com.chilsuitjo.back.payment.repository.PaymentVersionRepository;
 import com.chilsuitjo.back.payment.rule.PaymentAmountConfirmed;
 import com.chilsuitjo.back.payment.rule.PaymentResponse;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -45,6 +46,7 @@ public class PaymentCorrectable implements Correctable {
   private final PaymentStateStore store;
   private final ActionRequestContext requestContext;
   private final ApplicationEventPublisher events;
+  private final PhotoService photos;
 
   @Override
   public CorrectionTargetKind kind() {
@@ -134,6 +136,12 @@ public class PaymentCorrectable implements Correctable {
       ActionCommand command, UUID targetId, UUID correctionRequestId, List<String> uploadTickets) {
     return store.attachCorrectionEvidence(
         command, payment(targetId), correctionRequestId, uploadTickets);
+  }
+
+  /** 근거 사진 파일을 트랜잭션 전에 준비한다(#275, {@link PhotoService#prepare}). */
+  @Override
+  public void prepareEvidence(UUID roomRecordId, UUID memberId, List<String> uploadTickets) {
+    photos.prepare(roomRecordId, memberId, uploadTickets);
   }
 
   private PaymentVersion save(PaymentVersion current, Map<String, Object> fields) {

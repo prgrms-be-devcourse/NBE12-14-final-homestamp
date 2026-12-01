@@ -79,4 +79,11 @@ public interface Correctable {
    */
   List<PhotoDigest> attachEvidence(
       ActionCommand command, UUID targetId, UUID correctionRequestId, List<String> uploadTickets);
+
+  /**
+   * {@link #attachEvidence}가 쓸 근거 사진 파일을 <b>트랜잭션 전에</b> 미리 검사·복사한다(#275, {@code
+   * PhotoService.prepare}). {@code correction}은 {@code photo}를 부를 수 없어서 대상 도메인이 한다. 다시 요청의 pipeline
+   * 트랜잭션 전 준비로 불린다. 사진이 붙지 않는 기록은 아무것도 하지 않는다.
+   */
+  default void prepareEvidence(UUID roomRecordId, UUID memberId, List<String> uploadTickets) {}
 }

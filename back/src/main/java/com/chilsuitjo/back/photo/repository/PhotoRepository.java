@@ -20,6 +20,9 @@ public interface PhotoRepository extends JpaRepository<Photo, UUID> {
   @Query("select p.id from Photo p where p.redactedFromPhotoId = :id")
   Optional<UUID> findIdByRedactedFromPhotoId(@Param("id") UUID originalId);
 
-  /** 이 정식 키로 이미 붙은 사진이 있나({@code UNIQUE(original_key)}, 같은 표로 두 번 확정하지 않음). */
-  boolean existsByOriginalKey(String originalKey);
+  /** 이미 이 업로드 표로 확정된 사진이 있는지 본다. 정식 키의 복사 시도와 무관하다. */
+  @Query(
+      value = "SELECT EXISTS (SELECT 1 FROM record.photo WHERE upload_original_key = :key)",
+      nativeQuery = true)
+  boolean existsByUploadOriginalKey(@Param("key") String key);
 }
