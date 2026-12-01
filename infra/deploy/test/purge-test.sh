@@ -227,11 +227,12 @@ expect "U2 남은 PENDING 0" "$(pending)" 0
 echo "== V. 런북 '실행 뒤 확인' SQL이 사람 읽기 역할 권한으로 실제 스키마에서 돈다(읽기 전용, SET ROLE로 슈퍼유저 권한을 버림)"
 psqla -c "SET ROLE hs_human_read" -c "SELECT email FROM state.member LIMIT 0" >/dev/null 2>&1 &&
   bad "V0 사람 읽기 역할이 회원 이메일 칸을 읽음(SET ROLE이 권한을 안 바꿈)" || ok "V0 사람 읽기 역할은 회원 이메일 칸 거절"
-awk '/^## 실행 뒤 확인/{f=1} f&&/^```sql/{g=1;next} g&&/^```/{exit} g' "$SRC/docs/runbooks/탈퇴-파기-실행.md" >"$W/out/runbook.sql"
+awk '/^## 실행 뒤 확인/{f=1} /^## 복구와의 관계/{f=0} f&&/^ *```sql/{g=1;next} g&&/^ *```/{g=0;next} g' "$SRC/docs/runbooks/탈퇴-파기-실행.md" >"$W/out/runbook.sql"
+expect "V1 런북 SQL 블록에 사진 키 조회 포함" "$(grep -c 'FROM record.photo' "$W/out/runbook.sql")" 1
 [ -s "$W/out/runbook.sql" ] || bad "V1 런북 SQL 못 찾음"
 { echo "SET default_transaction_read_only = on;"; echo "SET ROLE hs_human_read;"; cat "$W/out/runbook.sql"; } |
   docker exec -i $T-pg psql -X -q -v ON_ERROR_STOP=1 -U postgres -d homestamp \
-    -v started="$(date -u -d '-1 hour' '+%F %T' 2>/dev/null || date -u -v-1H '+%F %T')" -v finished="$(date -u '+%F %T')" >"$W/out/runbook.res" 2>&1 &&
+    -v room="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n' | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/')" -v started="$(date -u -d '-1 hour' '+%F %T' 2>/dev/null || date -u -v-1H '+%F %T')" -v finished="$(date -u '+%F %T')" >"$W/out/runbook.res" 2>&1 &&
   ok "V1 런북 SQL 오류 없음" || bad "V1 런북 SQL: $(grep -m1 ERROR "$W/out/runbook.res")"
 
 echo "== S. 새는 것"
