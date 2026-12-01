@@ -1,6 +1,9 @@
 package com.chilsuitjo.back.room.service;
 
+import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.room.dto.MemberRoom;
@@ -46,14 +49,17 @@ public class JpaRoomQueryService implements RoomQueryService {
   private final PartyRepository parties;
   private final WithdrawalRooms withdrawalRooms;
   private final ActionReader actionReader;
+  private final List<WithdrawalDrafts> withdrawalDrafts;
 
   public JpaRoomQueryService(
       PartViews partViews,
       RoomRecordRepository rooms,
       PartyRepository parties,
       WithdrawalRooms withdrawalRooms,
-      ActionReader actionReader) {
+      ActionReader actionReader,
+      List<WithdrawalDrafts> withdrawalDrafts) {
     this.actionReader = actionReader;
+    this.withdrawalDrafts = withdrawalDrafts;
     this.partViews = partViews;
     this.rooms = rooms;
     this.parties = parties;
@@ -114,7 +120,12 @@ public class JpaRoomQueryService implements RoomQueryService {
           if (mine.getSharingStoppedAt() != null || counterpartStopped != null) {
             var actions = actionReader.findByRoom(room.getId());
             unseen +=
-                WithdrawalUnseen.of(actions, mine.getSide(), mine.getSharingStoppedAt()).records();
+                WithdrawalUnseen.of(
+                        actions,
+                        mine.getSide(),
+                        mine.getSharingStoppedAt(),
+                        draftCases(room.getId(), mine, counterpartStopped, actions))
+                    .records();
             revealed +=
                 WithdrawalReveal.count(
                     actions, mine.getSide(), mine.getSharingStoppedAt(), counterpartStopped);
@@ -124,6 +135,38 @@ public class JpaRoomQueryService implements RoomQueryService {
     }
     return new WithdrawalImpact(
         shared, unsettledShared, counterparts.size(), solo, bothWithdrawn, unseen, revealed);
+  }
+
+  /**
+   * 탈퇴하면 #775 ①이 맡을 수리 건 머리(KEEP-4e, #314 7315331443). 탈퇴 저장과 같은 고르기({@link WithdrawalDrafts}의
+   * {@code REPAIR_CASE} 구현)를 쓰되, 탈퇴 저장은 그 전에 {@link ShownOnWithdrawal}로 상대가 그만둔 동안의 건을 보이게 채우므로
+   * 여기서도 그 건을 뺀다: 상대가 지금 공유를 그만둔 채면 내가 그만둔 시각까지(그만두지 않았으면 모두) 등록한 건은 ①이 아니다({@code
+   * RepairShownOnWithdrawal}과 같은 기준). 실제 삭제 목록은 탈퇴 저장(#775)이 넣고 여기서는 세기만 한다.
+   */
+  private Set<UUID> draftCases(
+      UUID roomId, Party mine, Instant counterpartStopped, List<ActionEntry> actions) {
+    Set<UUID> drafts = new HashSet<>();
+    for (WithdrawalDrafts each : withdrawalDrafts) {
+      if (each.kind() == TargetKind.REPAIR_CASE) {
+        drafts.addAll(each.draftsOf(roomId, mine.getSide()));
+      }
+    }
+    if (counterpartStopped == null) {
+      return drafts;
+    }
+    Instant myStop = mine.getSharingStoppedAt();
+    Set<UUID> revealed = new HashSet<>();
+    for (ActionEntry entry : actions) {
+      if (entry.type() == ActionType.REGISTER
+          && entry.actorSide() == mine.getSide()
+          && entry.target() != null
+          && entry.target().kind() == TargetKind.REPAIR_CASE
+          && (myStop == null || !entry.createdAt().isAfter(myStop))) {
+        revealed.add(entry.target().id());
+      }
+    }
+    drafts.removeAll(revealed);
+    return drafts;
   }
 
   private static MemberRoom memberRoom(RoomSeats seats, UUID memberId) {
