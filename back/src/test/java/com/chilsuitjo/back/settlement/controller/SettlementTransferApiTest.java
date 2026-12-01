@@ -362,6 +362,52 @@ class SettlementTransferApiTest {
   }
 
   @Test
+  void 송금의_고친_내용마다_지금_누를_수_있는_행동을_준다() throws Exception {
+    UUID id = created(transfer(landlord, "r", "REFUND", 9_845_000, null));
+    respond(tenant, id, "ack", "ACK", null, 1).andExpect(status().isOk());
+    UUID correction = correctionId(correct(landlord, id, "fix", 9_800_000, "숫자를 잘못 적었어요"));
+
+    // 기다림: 상대는 응답, 고친 측은 거두기(수리 지불의 고친 내용과 같은 판단, 03 G)
+    detail(tenant)
+        .andExpect(jsonPath("$.transfers[0].corrections[0].id").value(correction.toString()))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions[0]").value("respond"))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions.length()").value(1));
+    detail(landlord)
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions[0]").value("withdraw"))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions.length()").value(1));
+
+    mvc.perform(
+            post("/api/corrections/{id}/respond", correction)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "reject")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"DISPUTE\",\"reason\":\"받은 건 맞아요\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+
+    // 거절: 고친 측은 다시 요청, 상대는 맞아요로 바꾸는 응답만
+    detail(landlord)
+        .andExpect(jsonPath("$.transfers[0].corrections[0].status").value("REJECTED"))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions[0]").value("resubmit"))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions.length()").value(1));
+    detail(tenant)
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions[0]").value("respond"))
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions.length()").value(1));
+
+    // 다시 요청하면 새 고친 내용이 기다리고, 간격(7일) 안에는 또 다시 요청할 수 없다
+    mvc.perform(
+            post("/api/corrections/{id}/resubmit", correction)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "resubmit")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"description\":\"통장 내역을 다시 봤어요\",\"uploadTickets\":[]}"))
+        .andExpect(status().isOk());
+    detail(landlord)
+        .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions").isEmpty())
+        .andExpect(jsonPath("$.transfers[0].corrections[1].status").value("WAITING"))
+        .andExpect(jsonPath("$.transfers[0].corrections[1].availableActions[0]").value("withdraw"));
+  }
+
+  @Test
   void SET_4d_상대가_고친_내용을_확인하면_합계가_바뀐다() throws Exception {
     UUID id = created(transfer(landlord, "r", "REFUND", 9_845_000, null));
     respond(tenant, id, "ack", "ACK", null, 1).andExpect(status().isOk());
