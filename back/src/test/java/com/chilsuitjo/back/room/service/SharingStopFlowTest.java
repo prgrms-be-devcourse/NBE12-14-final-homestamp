@@ -63,6 +63,7 @@ class SharingStopFlowTest {
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private PaymentService payments;
   @Autowired private RoomAccessService access;
+  @Autowired private RoomWithdrawalService withdrawals;
 
   @Value("${terms.version.share-consent}")
   private String shareConsent;
@@ -1018,6 +1019,41 @@ class SharingStopFlowTest {
     return id;
   }
 
+  // ---- 공유를 그만둔 적 있는 호실의 탈퇴(#314 (라), #432 임시 막음을 지움) ----
+
+  @Test
+  void 그만둔_사람이_그만둔_뒤_남긴_새_하자는_탈퇴해도_남은_사람에게_계속_보이지_않는다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    UUID mine = register(); // 그만둔 사람의 나만 보는 새 하자(CONS-3o)
+
+    withdraw(tenant);
+
+    assertThat(seat(PartySide.TENANT))
+        .containsEntry("status", "WITHDRAWN")
+        .containsEntry("sharing_stopped_at", actionAt("STOP_SHARING"));
+    detail(mine, landlord).andExpect(status().isNotFound());
+    assertThat(caseFirstShownAt(mine)).isNull(); // 초안으로 남아 탈퇴 삭제 ①의 대상
+  }
+
+  @Test
+  void 상대가_그만둔_동안_남긴_하자는_탈퇴하면_공동_기록으로_남고_그_시각에_보인다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID kept = register(); // 남은 사람(세입자)이 상대 중단 동안 남긴 기록
+    detail(kept, landlord).andExpect(status().isNotFound()); // 그만둔 사람에게는 아직 안 보임
+    assertThat(caseFirstShownAt(kept)).isNull();
+
+    Instant at = withdraw(tenant);
+
+    // 상대 탈퇴로 그만둔 사람의 보기 고정이 풀리고(CONS-3p), 그 기록은 탈퇴 시각에 공개된다(#580)
+    detail(kept, landlord).andExpect(status().isOk());
+    assertThat(caseFirstShownAt(kept)).isEqualTo(Timestamp.from(at));
+    assertThat(seat(PartySide.LANDLORD)).containsEntry("status", "SHARING_STOPPED");
+  }
+
   /** 세입자가 요청한, 이 호실 입주일 기록의 기다리는 고친 내용 확인 요청(이미 전달됨). */
   private UUID correctionRequest() {
     UUID id = UUID.randomUUID();
@@ -1032,6 +1068,31 @@ class SharingStopFlowTest {
         id,
         room);
     return id;
+  }
+
+  /**
+   * 탈퇴의 호실 쪽 일({@link RoomWithdrawalService})을 auth 탈퇴와 같은 순서로 한 트랜잭션에서 부른다: 호실 잠금 → 회원 가림 → 자리
+   * 바꾸기. 회원 행 가림은 이 테스트의 관심이 아니라 상태만 바꾼다.
+   *
+   * @return 탈퇴 시각(마이크로초)
+   */
+  private Instant withdraw(UUID memberId) {
+    Instant at = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status -> {
+          List<UUID> locked = withdrawals.lockRoomsOf(memberId);
+          jdbc.update(
+              "UPDATE state.member SET status = 'WITHDRAWN', withdrawn_at = ? WHERE id = ?",
+              Timestamp.from(at),
+              memberId);
+          assertThat(withdrawals.leave(memberId, locked, at)).isTrue();
+        });
+    return at;
+  }
+
+  private Timestamp caseFirstShownAt(UUID caseId) {
+    return jdbc.queryForObject(
+        "SELECT first_shown_at FROM state.repair_case WHERE id = ?", Timestamp.class, caseId);
   }
 
   private Timestamp actionAt(String type) {

@@ -78,7 +78,7 @@ public class RoomWithdrawalService {
    * 않는다({@link Party#withdraw}). 회원 행을 잠근 뒤 부른다.
    *
    * <p>자리를 바꾸기 전에, 상대가 지금 공유를 그만둔 호실이면 모든 {@link ShownOnWithdrawal}로 그동안 탈퇴자가 만든 기록의 공개 시각을
-   * 채운다(#580, 탈퇴 삭제 ①보다 먼저). 아래 임시 막음이 있는 동안은 그 호실이 먼저 거절되어 닿지 않는다.
+   * 채운다(#580, 탈퇴 삭제 ①보다 먼저).
    *
    * <ol>
    *   <li>열린 확인 요청을 양방향·모든 종류 닫는다({@code COUNTERPART_WITHDRAWN})
@@ -92,10 +92,10 @@ public class RoomWithdrawalService {
    *
    * <p>넷 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
    *
-   * <p><b>임시 막음(#314)</b>: 잠근 호실의 어느 자리에든 공유를 그만둔 시각({@code sharing_stopped_at})이 있으면 아무것도 바꾸지 않고
-   * {@link IllegalStateException}을 던져 탈퇴 전체를 되돌린다. 그 호실은 탈퇴자가 중단 동안 남긴 행동을 상태 행에서도 빼야 하는데(03 6-4,
-   * #314) 그 다시 계산이 아직 없어서다. 지금 운영에는 공유를 그만두는 경로(CONS-3)가 없어 걸리지 않는다. 공유 그만두기보다 먼저 들어올 다시 계산 PR이 이
-   * 막음을 지우고 그 호출을 더한다.
+   * <p><b>공유를 그만둔 적 있는 호실</b>(#314 (라), decisions 2026-11-30): 상태 행은 다시 계산하지 않는다. 그만둔 사람은 공동 상태를 바꿀
+   * 수 없어(03 B) 뺄 것이 없다. 탈퇴자 자신의 지금 {@code sharing_stopped_at} 뒤 기록은 탈퇴 기준 시각({@code
+   * RoomParties.departedCutoff()}, #579)으로 남은 사람에게 계속 보이지 않고, 상대가 그만둔 동안 탈퇴자가 남긴 기록은 위 공개 시각 채우기로
+   * 공동 기록으로 남는다. 자리를 바꿀 때 {@code sharing_stopped_at}은 지우지 않는다(그 값이 탈퇴 기준 시각이다).
    *
    * <p>상대가 연결된 적 없는 호실(06 KEEP-4a)도 같은 방법으로 자리만 바꾼다. 그 호실은 받은 초대·연결에서 빠지고({@code
    * InvitationQueryService}, {@code JpaRoomGateReader#lockAndReadAsInvitee}) 통째 삭제는 삭제 작업이 한다(아직
@@ -115,13 +115,9 @@ public class RoomWithdrawalService {
     }
     Map<UUID, List<Party>> seats = new LinkedHashMap<>();
     for (UUID roomId : now) {
-      List<Party> ofRoom = parties.findByRoomRecordId(roomId);
-      if (ofRoom.stream().anyMatch(party -> party.getSharingStoppedAt() != null)) {
-        throw new IllegalStateException("공유를 그만둔 적 있는 호실의 탈퇴는 상태 다시 계산(#314) 뒤에 열어요: " + roomId);
-      }
-      seats.put(roomId, ofRoom);
+      seats.put(roomId, parties.findByRoomRecordId(roomId));
     }
-    // 자리를 바꾸기 전에, 탈퇴 삭제 ①보다 먼저 공개 시각을 채운다(#580). 지금은 위 임시 막음 때문에 닿지 않는다
+    // 자리를 바꾸기 전에, 탈퇴 삭제 ①보다 먼저 공개 시각을 채운다(#580)
     seats.forEach((roomId, ofRoom) ->
         revealingSeat(ofRoom, memberId)
             .ifPresent(withdrawer ->
