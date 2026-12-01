@@ -100,6 +100,15 @@ class StartupGuardTest {
   }
 
   @Test
+  void prod에서_가짜_사진_창구거나_값이_비면_시작하지_않는다() {
+    for (String service : new String[] {"fake", ""}) {
+      assertThatThrownBy(() -> start("--spring.profiles.active=prod", "--photo.service=" + service))
+          .as(service)
+          .hasStackTraceContaining("photo.service");
+    }
+  }
+
+  @Test
   void 모르는_값이나_대문자는_다른_방식으로_바꾸지_않고_멈춘다() {
     assertThatThrownBy(() -> start("--spring.profiles.active=prod", "--app.sms.mode=DISABLED"))
         .hasStackTraceContaining("fake·disabled·solapi 중 하나다");

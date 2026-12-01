@@ -84,7 +84,12 @@ export function createMockApi(store: MockStore): HomeStampApi {
         (n.repairId
           ? { kind: "REPAIR_CASE", id: n.repairId }
           : { kind: "ROOM_RECORD", id: n.roomId })
-      return { roomRecordId: n.roomId, target }
+      return { roomRecordId: n.roomId, target, batch: null }
+    },
+    // 목업 알림은 문자 통지 줄이 없어 열람할 것이 없어요
+    async markRequestsShown() {
+      await delay()
+      return { viewed: 0 }
     },
     async readAllNotifications(s) {
       await delay()

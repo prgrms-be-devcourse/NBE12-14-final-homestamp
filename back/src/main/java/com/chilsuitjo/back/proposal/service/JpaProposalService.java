@@ -7,6 +7,7 @@ import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.PipelineResult;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.service.ActionFollowUps;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.common.PartySide;
@@ -72,6 +73,7 @@ public class JpaProposalService implements ProposalService {
   private final ProposalTransitions rules;
   private final ActionReader actionReader;
   private final ProposalLineRepository lines;
+  private final ActionFollowUps followUps;
 
   /** 다시 쌓는 제안 행동({@link ProposalTransitions}와 같음). */
   private static final Set<ActionType> AGENDA_ACTIONS =
@@ -343,6 +345,45 @@ public class JpaProposalService implements ProposalService {
     }
     ProposalState now = stateStore.loadForRebase(roomRecordId, agenda);
     stateStore.saveRebased(now, rules.rebase(now));
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>트랜잭션은 {@link #rebase}와 같이 원인 행동의 것을 쓴다({@code MANDATORY}). 모양은 직접 넣은 정산 항목 안과 같은 검사를 지난다.
+   */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public UUID reproposeFromSource(
+      UUID roomRecordId, AgendaRef agenda, PartySide side, ProposalCommand cmd) {
+    if (agenda.kind() != AgendaKind.SETTLEMENT_ITEM || side == null) {
+      throw new IllegalStateException("정산 항목 안건과 낸 측이 있어야 해요: " + agenda);
+    }
+    ProposalCommand checked = checkItemShape(cmd);
+    ProposalState now = stateStore.loadForSource(roomRecordId, agenda, checked);
+    ProposalState next = rules.fromSource(now, side);
+    UUID proposalId = stateStore.saveFromSource(now, next, side, checked);
+    followUps.add(
+        Actor.server(),
+        ActionType.PROPOSE,
+        ActionTarget.of(TargetKind.PROPOSAL, proposalId),
+        Map.of(
+            ProposalTransitions.SOURCE,
+            ProposalTransitions.FROM_REPAIR,
+            ProposalTransitions.SOURCE_SIDE,
+            side.name()));
+    return proposalId;
+  }
+
+  /** {@inheritDoc} 트랜잭션은 {@link #rebase}와 같다({@code MANDATORY}). */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void releaseFromSource(UUID roomRecordId, AgendaRef agenda) {
+    if (agenda.kind() != AgendaKind.SETTLEMENT_ITEM) {
+      throw new IllegalStateException("정산 항목 안건이어야 해요: " + agenda);
+    }
+    ProposalState now = stateStore.loadForSource(roomRecordId, agenda, null);
+    stateStore.saveReleased(now, rules.releaseForSource(now));
   }
 
   /** {@inheritDoc} head는 {@code ProposalStateStore}가 안건 주인의 {@code AgendaHeadStore}로 쓴다. */

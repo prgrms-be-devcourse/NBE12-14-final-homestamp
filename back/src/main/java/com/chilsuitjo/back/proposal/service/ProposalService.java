@@ -83,6 +83,34 @@ public interface ProposalService {
   void rebase(UUID roomRecordId, AgendaRef agenda);
 
   /**
+   * 수리 건에서 온 정산 항목을 수리 건 금액에 다시 맞추는 안(03 I "(자동) 수리 건 변경", 06 SET-2c). 수리 건 합의가 새로 정해지거나 같이 확인한 금액이
+   * 바뀌어 후보가 달라졌을 때 settlement가 부른다. {@link #rebase}처럼 원인 행동에 딸린 일이라 그 트랜잭션 안에서 호실을 잠근 뒤에만 부른다.
+   *
+   * <p>{@code side}가 낸 새 안이 기다리는 안이 되고 합의는 풀려 확인 대기다(이전 합의는 이력). 기다리던 안이 같은 측의 금액 안이면 그 안을 바꾸는 것이라
+   * 같은 요청에 묶이고 문자는 다시 가지 않는다. 그 밖의 기다리던 안은 "금액이 바뀌어 닫힘"이다. 전이는 {@code
+   * ProposalTransitions.fromSource}다. 행동 기록은 원인 행동에 딸린 서버 행동 {@code PROPOSE}(대상은 새 안, payload
+   * {@code source} {@code REPAIR}·{@code side})이고, 같은 전이로 다시 쌓인다. 같은지 비교는 부르는 쪽이 한다(같으면 부르지 않음).
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 정산 항목 안건({@code SETTLEMENT_ITEM})
+   * @param side 새 안을 낸 측으로 남길 측(원인 행동을 한 측)
+   * @param cmd 금액 줄 하나(공제·추가) 또는 빼기 안, 사유
+   * @return 새 안 ID
+   */
+  UUID reproposeFromSource(
+      UUID roomRecordId, AgendaRef agenda, PartySide side, ProposalCommand cmd);
+
+  /**
+   * 수리 건 돈이 다시 정해지지 않았을 때 그 수리 건에서 온 정산 항목의 합의를 풀고 기다리던 안을 닫는다(06 SET-2c). 새 안은 없고 기다리는 안이 없는 확인
+   * 대기(금액 미정)다. {@link #rebase}처럼 행동으로 남기지 않고 원인 행동의 트랜잭션 안에서만 부른다. 전이는 {@code
+   * ProposalTransitions.releaseForSource}다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 정산 항목 안건({@code SETTLEMENT_ITEM})
+   */
+  void releaseFromSource(UUID roomRecordId, AgendaRef agenda);
+
+  /**
    * 정산 완료 때 그 호실의 기다리는 안을 모두 비운다(03 3장 G "정산 완료 때 … 기다리던 제안 … 정산 완료로 닫힘", 06 SET-5f). {@link
    * #rebase}처럼 행동으로 남기지 않고 정산 완료 행동에 딸린 일이라, 그 트랜잭션 안에서 호실을 잠근 뒤에만 부른다.
    *
