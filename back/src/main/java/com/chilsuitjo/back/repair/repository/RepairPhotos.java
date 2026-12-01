@@ -171,8 +171,12 @@ public class RepairPhotos implements RepairPhotoScope {
         corrections.idsByRecord(CorrectionTargetKind.REPAIR_CASE, repairCaseId)) {
       counted.add(new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, correctionId));
     }
-    for (UUID paymentId : payments.idsByRepairCase(roomRecordId, repairCaseId)) {
+    List<UUID> paymentIds = payments.idsByRepairCase(roomRecordId, repairCaseId);
+    for (UUID paymentId : paymentIds) {
       counted.add(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, paymentId));
+    }
+    for (UUID correctionId : corrections.paymentIdsByCorrection(paymentIds).keySet()) {
+      counted.add(new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, correctionId));
     }
     return new PhotoQuota(maxRepair, List.copyOf(counted));
   }

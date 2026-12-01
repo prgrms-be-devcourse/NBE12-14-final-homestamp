@@ -92,12 +92,15 @@ export function CostAgreement({
   role,
   readOnly,
   onAction,
+  bare = false,
 }: {
   repair: Repair
   room: Room
   role: Role
   readOnly: boolean
   onAction: OnAction
+  // 수리비 카드 안의 한 칸으로 그려요(테스트 피드백 8)
+  bare?: boolean
 }) {
   const [mode, setMode] = useState<
     "propose" | "counter" | "dispute" | "change-dispute" | "disagree" | null
@@ -204,11 +207,16 @@ export function CostAgreement({
     )
   }
   return (
-    <Panel title="수리비 나누기">
-      <p className="muted">
-        하자 사실·원인 설명·수리 진행과 독립적인 비용 합의입니다. 금액만 적고
-        비율은 쓰지 않아요.
-      </p>
+    <Panel
+      title={bare ? "나누기 · 누가 얼마나 낼까" : "수리비 나누기"}
+      bare={bare}
+    >
+      {!bare && (
+        <p className="muted">
+          하자 사실·원인 설명·수리 진행과 독립적인 비용 합의입니다. 금액만 적고
+          비율은 쓰지 않아요.
+        </p>
+      )}
       <div className="badges">
         <Status>{p?.status || "미정"}</Status>
         <WaitStatus stage={stage} />
@@ -389,10 +397,7 @@ export function CostAgreement({
               >
                 제안 거두기
               </Button>
-              <p className="muted">
-                내 제안입니다. 상대가 같은 안에 동의해야 합의돼요. 응답 전에는
-                거둘 수 있어요.
-              </p>
+              <p className="muted">내 제안이에요. 상대가 동의하면 합의돼요.</p>
             </>
           )}
           {showPropose && (

@@ -866,9 +866,7 @@ export function RoomFinancials({
                                 {s.direction === "가산" ? "+" : "−"}
                                 {won(s.autoChange.from)} · {s.autoChange.at}
                                 <p className="muted">
-                                  수리 건 부담이 정해지면 새 금액으로 바뀌어요.
-                                  그때까지 금액이 정해지지 않아 동의할 수 없고
-                                  정산 계산에도 넣지 않아요.
+                                  수리비 부담이 정해지면 금액이 바뀌어요.
                                 </p>
                               </>
                             ) : (

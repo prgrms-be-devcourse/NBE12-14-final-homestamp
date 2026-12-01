@@ -37,6 +37,7 @@ import com.chilsuitjo.back.repair.dto.RepairCaseSummary;
 import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.service.RoomAccessService;
+import com.chilsuitjo.back.room.service.RoomEndActions;
 import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Clock;
 import java.time.Instant;
@@ -75,6 +76,7 @@ public class InspectionQueryService {
   private final InspectionTransitions rules;
   private final InspectionItemTransitions itemRules;
   private final Clock clock;
+  private final RoomEndActions roomEnds;
 
   /**
    * 점검 하나(06 4-7, S-14). 없는 ID, 그 호실 당사자가 아님, 공유를 그만둔 뒤 상대가 시작해 볼 수 없는 점검(불변식 18)은 모두 {@code
@@ -342,6 +344,13 @@ public class InspectionQueryService {
     if (gate.rejection(ActionType.LOCK).isEmpty()
         && rules.canLockAlone(store.currentForLockAlone(row, gate.side()), gate.side())) {
       result.add("lock-alone");
+    }
+    // 점검 마침 뒤 거주 종료 단계는 [이사했어요]·[이사함]과 같아서 호실 상세의 move-out과 같은 판단을 잇는다. 그 행동이 설정
+    // app.room.end.actions-enabled(기본 꺼짐)로 숨겨지면 점검 마침도 숨긴다(거주 종료 요청 문자·안내 연결 전, #445)
+    if (gate.rejection(ActionType.FINISH_INSPECTION).isEmpty()
+        && rules.canFinish(store.currentForFinish(row), gate.side())
+        && roomEnds.actions(row.getRoomRecordId(), gate.side(), gate).contains("move-out")) {
+      result.add("finish");
     }
     return List.copyOf(result);
   }
