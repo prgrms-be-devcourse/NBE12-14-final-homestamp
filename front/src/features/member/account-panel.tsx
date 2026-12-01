@@ -20,7 +20,10 @@ import { maskPhone } from "@/lib/phone"
 import { ACKNOWLEDGEMENT_LABELS } from "@/features/member/terms-text"
 import { passwordCheckLimitedMessage } from "@/features/member/password-check-text"
 import { WithdrawSection } from "@/features/member/withdraw-section"
-import { SharingSection } from "@/features/member/sharing-section"
+import {
+  SharingSection,
+  type SharingRoomActions,
+} from "@/features/member/sharing-section"
 
 const KINDS = Object.keys(ACKNOWLEDGEMENT_LABELS) as AcknowledgementKind[]
 
@@ -65,6 +68,7 @@ export function AccountPanel({
   onChangePassword,
   loadWithdrawPreview,
   loadSharingHistory,
+  sharingActions,
   onWithdraw,
   onOpenRooms,
   onCancel,
@@ -83,6 +87,8 @@ export function AccountPanel({
   loadWithdrawPreview: () => Promise<WithdrawPreview>
   // 공유 내역(GET /api/me/sharing, S-18, #747)
   loadSharingHistory: () => Promise<SharingRoom[]>
+  // 공유 내역의 [공유 그만두기]·[다시 공유하기](06 4-3, #314). 없으면 버튼을 그리지 않아요
+  sharingActions?: SharingRoomActions
   // 탈퇴(POST /api/me/withdraw, KEEP-4c). 성공하면 부르는 쪽이 세션을 끝내고 로그인 전 화면으로 보내요
   onWithdraw: (password: string) => Promise<void>
   // [내려받기]: 내 호실 목록으로 보내요(호실마다 S-19)
@@ -351,7 +357,7 @@ export function AccountPanel({
           )}
         </section>
         {/* 06 S-18 "공유 내역"(읽기 전용, #747) */}
-        <SharingSection load={loadSharingHistory} />
+        <SharingSection load={loadSharingHistory} actions={sharingActions} />
         {/* 06 S-18 "약관·처리방침". 서버가 알려 주는 것은 다시 확인할 새 판뿐이라 그것만 판을 보여 줘요.
             옛 판·바뀐 점은 실제로 제공된 문구가 없어 보여 주지 않아요 */}
         <section aria-labelledby="account-terms" className="space-y-2">

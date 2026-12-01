@@ -8,6 +8,7 @@ import type { PhotoUploadsApi } from "./photo-uploads"
 import type { AnswersApi } from "./answers"
 import type { NoticeOpened } from "./member-sms-link"
 import type { SentRequestsApi } from "./sent-requests"
+import type { SharingApi } from "./sharing"
 
 // 화면이 쓰는 API 모양. HTTP(api/http-api)가 구현하고, 테스트는 요청 함수만 바꿔 끼워요.
 // 명세에 응답 본문 형식이 아직 정해지지 않은 곳은 화면 모델(data/demo의 타입)을 그대로 쓰고, 백엔드 연결 때 변환 함수만 바꿉니다.
@@ -67,4 +68,7 @@ export interface HomeStampApi {
   answers: AnswersApi
   // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, NOTI-4·6b, #536). 목업에는 두지 않아요(#711에서 목업이 빠지면 꼭 있는 칸으로 바꿔요)
   sentRequests?: SentRequestsApi
+  // 다시 공유 미리보기(06 4-3 resume-sharing/preview, CONS-3h, #314). 그만두기·다시 공유 저장은 records.send로 보내요.
+  // 목업에는 두지 않아요(없으면 미리보기 없이 기록 수 0으로 보내요)
+  sharing?: SharingApi
 }

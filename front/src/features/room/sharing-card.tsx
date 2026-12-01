@@ -1,0 +1,239 @@
+import { useEffect, useState } from "react"
+import { Loader2 } from "lucide-react"
+import { errorMessage } from "@/api/errors"
+import {
+  RESUME_PREVIEW_CHANGED,
+  RESUME_SETTLED_TEXT,
+  resumePreviewLine,
+  STOP_SHARING_TEXT,
+  type ResumeSharingPreview,
+} from "@/api/sharing"
+import { ActionDialog } from "@/components/common/action-dialog"
+import { Panel } from "@/components/common/blocks"
+import { ConsentList } from "@/components/common/consent-list"
+import { Button } from "@/components/ui/button"
+
+export const RESUME_FAILED =
+  "다시 공유하지 못했어요. 잠시 뒤 다시 시도해 주세요."
+export const STOP_FAILED =
+  "공유를 그만두지 못했어요. 잠시 뒤 다시 시도해 주세요."
+
+type Preview =
+  | { state: "loading" }
+  | { state: "ready"; preview: ResumeSharingPreview; changed: boolean }
+  | { state: "failed"; message: string }
+
+// S-09 공유 그만두기·다시 공유하기(06 4-3 stop-sharing·resume-sharing, CONS-3, 03 B·6-2, #314).
+// 버튼은 서버 availableActions(stop-sharing·resume-sharing)에 있을 때만 보여요(06 4-0).
+// 다시 공유는 미리보기(새로 보이게 될 내 기록 수)를 먼저 보여 주고 공유 동의를 다시 거쳐요. 미리보기의 recordCount를
+// 그대로 보내고, 그사이 기록이 바뀌어 거절되면 새 미리보기를 보여 줘요(CONS-3h)
+export interface SharingButtonsProps {
+  canStop: boolean
+  canResume: boolean
+  // 동의 칸의 "함께 볼 사람"
+  counterpartName: string
+  // 없으면(목업) 미리보기 없이 기록 수 0으로 보내요
+  loadPreview?: () => Promise<ResumeSharingPreview>
+  // 저장 결과(성공 true, 실패 false). 실패 안내는 부르는 쪽이 띄워요
+  onStop: () => Promise<boolean>
+  onResume: (seenRecordCount: number) => Promise<boolean>
+}
+
+// 호실 홈의 공유 카드
+export function SharingCard(props: SharingButtonsProps) {
+  if (!props.canStop && !props.canResume) return null
+  return (
+    <Panel className="mb-5" title="공유">
+      {props.canResume && (
+        <p className="mb-3">
+          공유를 그만둔 상태예요. 지금 남기는 기록은 상대에게 보이지 않아요.
+        </p>
+      )}
+      <SharingButtons {...props} />
+    </Panel>
+  )
+}
+
+// 버튼 두 개와 확인 창. 호실 홈 카드와 설정 공유 내역(06 4-2, #747)이 같이 써요
+export function SharingButtons({
+  canStop,
+  canResume,
+  counterpartName,
+  loadPreview,
+  onStop,
+  onResume,
+}: SharingButtonsProps) {
+  const [stopping, setStopping] = useState(false)
+  const [resuming, setResuming] = useState(false)
+  if (!canStop && !canResume) return null
+
+  return (
+    <>
+      <div className="actions">
+        {canResume && (
+          <Button onClick={() => setResuming(true)}>다시 공유하기</Button>
+        )}
+        {canStop && (
+          <Button variant="outline" onClick={() => setStopping(true)}>
+            공유 그만두기
+          </Button>
+        )}
+      </div>
+      <ActionDialog
+        open={stopping}
+        title="이 호실 기록 공유를 그만둘까요?"
+        submitLabel="공유 그만두기"
+        onClose={() => setStopping(false)}
+        onSubmit={async () => {
+          if (!(await onStop())) return STOP_FAILED
+        }}
+      >
+        <dl className="consent-list">
+          <div>
+            <dt>바로 멈추는 것</dt>
+            <dd>{STOP_SHARING_TEXT.stops}</dd>
+          </div>
+          <div>
+            <dt>그대로 남는 것</dt>
+            <dd>{STOP_SHARING_TEXT.keeps}</dd>
+          </div>
+          <div>
+            <dt>나는 계속</dt>
+            <dd>{STOP_SHARING_TEXT.continues}</dd>
+          </div>
+          <div>
+            <dt>다시 함께 쓰려면</dt>
+            <dd>{STOP_SHARING_TEXT.again}</dd>
+          </div>
+        </dl>
+      </ActionDialog>
+      {resuming && (
+        <ResumeDialog
+          counterpartName={counterpartName}
+          loadPreview={loadPreview}
+          onResume={onResume}
+          onClose={() => setResuming(false)}
+        />
+      )}
+    </>
+  )
+}
+
+// 열 때마다 새로 그려 미리보기를 다시 받아요
+function ResumeDialog({
+  counterpartName,
+  loadPreview,
+  onResume,
+  onClose,
+}: {
+  counterpartName: string
+  loadPreview?: () => Promise<ResumeSharingPreview>
+  onResume: (seenRecordCount: number) => Promise<boolean>
+  onClose: () => void
+}) {
+  // 부르는 쪽이 그릴 때마다 새 함수를 넘겨도 창을 연 동안은 처음 받은 함수만 써요(다시 받기는 attempt로만)
+  const [load] = useState(() => loadPreview)
+  const [preview, setPreview] = useState<Preview>(() =>
+    load
+      ? { state: "loading" }
+      : { state: "ready", preview: EMPTY_PREVIEW, changed: false },
+  )
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!load) return
+    let alive = true
+    load().then(
+      (p) =>
+        alive &&
+        setPreview((before) => ({
+          state: "ready",
+          preview: p,
+          // 다시 받은 미리보기의 기록 수가 앞과 다르면 바뀐 것을 알려요
+          changed:
+            before.state === "ready" &&
+            before.preview.recordCount !== p.recordCount,
+        })),
+      (e) => alive && setPreview({ state: "failed", message: errorMessage(e) }),
+    )
+    return () => {
+      alive = false
+    }
+  }, [load, attempt])
+
+  const ready = preview.state === "ready" ? preview : undefined
+  return (
+    <ActionDialog
+      open
+      title="다시 공유하기"
+      submitLabel="동의하고 다시 공유하기"
+      onClose={onClose}
+      onSubmit={async () => {
+        if (!ready) return "미리보기를 불러온 뒤에 다시 공유할 수 있어요."
+        if (await onResume(ready.preview.recordCount)) return
+        // 거절 이유를 몰라도 미리보기를 다시 받아요. 기록 수가 바뀌었으면(VERSION_CONFLICT) 새 수를 보여 줘요
+        setAttempt((n) => n + 1)
+        return RESUME_FAILED
+      }}
+    >
+      {preview.state === "loading" && (
+        <p className="muted" role="status">
+          <Loader2 className="inline animate-spin" /> 새로 보이게 될 기록을 세고
+          있어요
+        </p>
+      )}
+      {preview.state === "failed" && (
+        <div className="space-y-2">
+          <p role="alert" className="text-sm text-destructive">
+            미리보기를 불러오지 못했어요. {preview.message}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setPreview({ state: "loading" })
+              setAttempt((n) => n + 1)
+            }}
+          >
+            다시 불러오기
+          </Button>
+        </div>
+      )}
+      {ready && (
+        <>
+          {ready.changed && (
+            <p role="alert" className="form-error">
+              {RESUME_PREVIEW_CHANGED}
+            </p>
+          )}
+          <p>{resumePreviewLine(ready.preview)}</p>
+          {ready.preview.settled && (
+            <p className="muted">{RESUME_SETTLED_TEXT}</p>
+          )}
+          <ConsentList
+            rows={[
+              ["함께 볼 사람", counterpartName],
+              [
+                "함께 보는 것",
+                "이 호실의 사진·설명·행동 기록 (그만둔 동안 남긴 기록 포함, 이름은 가려서)",
+              ],
+              ["목적", "집 상태와 수리 기록을 함께 확인하려고"],
+              ["기간", "정산 완료 뒤 1년까지"],
+              ["동의하지 않으면", "공유를 그만둔 상태 그대로예요"],
+            ]}
+          />
+        </>
+      )}
+    </ActionDialog>
+  )
+}
+
+const EMPTY_PREVIEW: ResumeSharingPreview = {
+  since: "",
+  newRepairCases: 0,
+  progressNotes: 0,
+  photos: 0,
+  recordCount: 0,
+  settled: false,
+}

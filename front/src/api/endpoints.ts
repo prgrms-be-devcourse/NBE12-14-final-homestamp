@@ -65,6 +65,8 @@ export const endpoints = {
   counterpartPhone: (rid: string) => `/api/rooms/${id(rid)}/counterpart-phone`,
   stopSharing: (rid: string) => `/api/rooms/${id(rid)}/stop-sharing`,
   resumeSharing: (rid: string) => `/api/rooms/${id(rid)}/resume-sharing`,
+  resumePreview: (rid: string) =>
+    `/api/rooms/${id(rid)}/resume-sharing/preview`,
   moveOut: (rid: string) => `/api/rooms/${id(rid)}/move-out`,
   // 세입자 측이 집주인의 거주 종료 요청에 "맞아요" / "아직 살고 있어요"
   moveOutAnswer: (rid: string, answer: "confirm" | "reject") =>

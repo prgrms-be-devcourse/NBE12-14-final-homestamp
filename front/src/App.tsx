@@ -69,7 +69,11 @@ import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
 import { recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
-import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
+import {
+  rejectInvitation,
+  SHARE_CONSENT_VERSION,
+  withAccountPhone,
+} from "@/api/http-invitations"
 import { errorMessage, shouldReload } from "@/api/errors"
 import { createApi } from "@/api/create-api"
 import {
@@ -83,6 +87,7 @@ import {
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { RoomEndCard } from "@/features/room/room-end-card"
+import { SharingCard } from "@/features/room/sharing-card"
 import { moveOutEndsNow, roomEndView } from "@/lib/room-end"
 import { createAuth, type Account, type AuthApi } from "@/api/auth"
 import { AuthScreen } from "@/features/auth/auth-screen"
@@ -571,6 +576,12 @@ function HomeStampApp({
     () => setConnectedRoomId(undefined),
     [],
   )
+  // 방금 다시 공유한 호실: 연결을 마친 화면과 같은 "확인할 것 N건"을 보여요(06 CONS-3k, #314)
+  const [resumedRoomId, setResumedRoomId] = useState<string>()
+  const closeResumedRequests = useCallback(
+    () => setResumedRoomId(undefined),
+    [],
+  )
   const [message, setMessage] = useState("")
   const [filter, setFilter] = useState("전체")
   const [search, setSearch] = useState("")
@@ -661,6 +672,43 @@ function HomeStampApp({
       connecting,
       privateTo,
       target,
+    })
+  // 공유 그만두기·다시 공유하기(06 4-3, CONS-3, #314). 호실 홈 카드와 설정 공유 내역이 같이 써요.
+  // 설정 창 안에서도 부르므로 commit과 달리 입력 창을 닫지 않아요
+  const stopSharing = (id: string) =>
+    act(
+      post(endpoints.stopSharing(id)),
+      "공유 그만두기",
+      (d) => {
+        const r = d.rooms.find((r) => r.id === id)
+        if (r?.server) r.server.myStatus = "SHARING_STOPPED"
+      },
+      true,
+      id,
+    ).then((made) => {
+      if (!made) return false
+      toast("공유를 그만뒀어요.")
+      return true
+    })
+  const resumeSharing = (id: string, seenRecordCount: number) =>
+    act(
+      post(endpoints.resumeSharing(id), {
+        consentVersion: SHARE_CONSENT_VERSION,
+        seenRecordCount,
+      }),
+      "다시 공유하기 · 기록 공유 동의",
+      (d) => {
+        const r = d.rooms.find((r) => r.id === id)
+        if (r?.server) r.server.myStatus = "CONNECTED"
+      },
+      true,
+      id,
+    ).then((made) => {
+      if (!made) return false
+      toast("다시 공유했어요.")
+      // 다시 공유를 마친 화면: 그 호실의 확인할 것을 "확인할 것 N건"으로 보여요(06 CONS-3k, 08 "다시 공유를 마친 화면")
+      setResumedRoomId(id)
+      return true
     })
   const sessionPhone = account?.phone ?? ""
   const hasRoomAccess =
@@ -1214,6 +1262,13 @@ function HomeStampApp({
           loadWithdrawPreview={auth.withdrawPreview}
           // 공유 내역(S-18, #747). 같은 함수를 넘겨 창이 다시 그려져도 한 번만 불러요
           loadSharingHistory={auth.sharingHistory}
+          sharingActions={{
+            loadPreview: api.sharing
+              ? (id) => api.sharing!.preview(id)
+              : undefined,
+            stop: stopSharing,
+            resume: resumeSharing,
+          }}
           onWithdraw={onWithdraw}
           onOpenRooms={() => {
             closeModal()
@@ -1537,6 +1592,20 @@ function HomeStampApp({
                     />
                   )}
                   {page === "home" && (
+                    <SharingCard
+                      canStop={roomHas("stop-sharing")}
+                      canResume={roomHas("resume-sharing")}
+                      counterpartName={role === "임차인" ? "집주인" : "세입자"}
+                      loadPreview={
+                        api.sharing
+                          ? () => api.sharing!.preview(roomId)
+                          : undefined
+                      }
+                      onStop={() => stopSharing(roomId)}
+                      onResume={(seen) => resumeSharing(roomId, seen)}
+                    />
+                  )}
+                  {page === "home" && (
                     <HomePage
                       showFirstSteps={showFirstSteps}
                       onStartInspection={() => go("inspection")}
@@ -1842,6 +1911,14 @@ function HomeStampApp({
           roomId={termsOpen ? undefined : connectedRoomId}
           description="이 호실에서 내가 확인할 것이에요."
           onClose={closeConnectedRequests}
+        />
+      )}
+      {accountId && resumedRoomId && (
+        <RequestsShownDialog
+          accountId={accountId}
+          roomId={termsOpen ? undefined : resumedRoomId}
+          description="다시 공유했어요. 이 호실에서 내가 확인할 것이에요."
+          onClose={closeResumedRequests}
         />
       )}
       {account && (
