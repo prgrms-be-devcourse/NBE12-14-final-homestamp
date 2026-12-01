@@ -14,7 +14,8 @@ export interface RepairStage {
 export const moneySettled = (r: Repair) =>
   moneyLabel(r) === "합의됨" || moneyLabel(r) === "비용 없음"
 
-export function repairStage(r: Repair): RepairStage {
+// alone: 상대가 아직 없으면 "확인 기다리는 중" 대신 "고치기 전"(기다릴 상대가 없어요)
+export function repairStage(r: Repair, alone = false): RepairStage {
   // 끝남은 홈 돈 카드·돈 탭과 같은 기준(hasUnsettledMoney, 03 E "완전히 끝남"): 합의했어도 낸 돈이 몫과 다르면 남은 건이에요
   if (r.status === "처리 완료")
     return hasUnsettledMoney(r)
@@ -23,7 +24,8 @@ export function repairStage(r: Repair): RepairStage {
   if (r.closeBy) return { text: "다 고쳤는지 확인 중", tone: "progress" }
   if (r.status === "처리 중") return { text: "고치는 중", tone: "progress" }
   // 아직 고치기 전: 하자를 어디까지 이야기했는지로 나눠요
-  if (r.ack === "확인됨") return { text: "고치기 전", tone: "progress" }
+  if (r.ack === "확인됨" || (alone && r.ack === "확인 대기"))
+    return { text: "고치기 전", tone: "progress" }
   if (r.ack === "보충 요청")
     return { text: "사진·설명이 더 필요해요", tone: "wait" }
   if (r.ack === "이견") return { text: "서로 기억이 달라요", tone: "wait" }

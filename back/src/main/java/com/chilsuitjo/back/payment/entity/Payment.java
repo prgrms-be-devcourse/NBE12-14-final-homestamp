@@ -44,7 +44,7 @@ public class Payment {
   @Column(name = "current_version_id", nullable = false)
   private UUID currentVersionId;
 
-  /** 같이 확인한 판. 상대가 확인하기 전에는 null. */
+  /** 상대가 응답으로 본 판. 맞아요를 받았는지는 {@link #response}가 나타낸다. */
   @Column(name = "confirmed_version_id")
   private UUID confirmedVersionId;
 
@@ -87,16 +87,35 @@ public class Payment {
     this.createdAt = createdAt;
   }
 
-  /**
-   * 상대의 보류·이견을 남긴다(06 MONEY-2a). 지금 판·같이 확인한 판·확인 강도는 그대로다(원래 기록은 그대로이고 이견은 행동 기록에 나란히 남는다). 그래서 기준
-   * 금액에 들어가지 않는다. [맞아요]는 {@link #confirmCurrent}로 남긴다.
-   */
+  /** 상대의 보류·이견은 지금 판에 남긴다(03 G). 보충으로 PENDING이 되어도 본 판을 유지한다. 기준 금액에는 맞아요로 확인한 지불만 들어간다. */
   public void changeResponse(PaymentResponse next) {
     Objects.requireNonNull(next, "next");
     if (next == PaymentResponse.ACK) {
       throw new IllegalArgumentException("맞아요는 confirmCurrent로 남겨요");
     }
     this.response = next;
+    if (next != PaymentResponse.PENDING) {
+      this.confirmedVersionId = currentVersionId;
+    }
+  }
+
+  /** 지불에 증빙 사진을 더했다. */
+  public void addEvidence() {
+    this.confirmStrength = ConfirmStrength.of(true, response == PaymentResponse.ACK);
+  }
+
+  /** 도장 전 고치기로 지금 판만 옮긴다. */
+  public void moveCurrent(UUID versionId) {
+    this.currentVersionId = Objects.requireNonNull(versionId, "versionId");
+  }
+
+  /** 확인한 고침이 새 앞모습이 된다. 금액 맞아요가 없으면 새 판의 금액 응답을 기다린다. */
+  public void moveCurrentAndConfirmed(UUID versionId) {
+    moveCurrent(versionId);
+    this.confirmedVersionId = versionId;
+    if (response != PaymentResponse.ACK) {
+      this.response = PaymentResponse.PENDING;
+    }
   }
 
   /**

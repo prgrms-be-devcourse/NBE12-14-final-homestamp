@@ -77,9 +77,8 @@ export function RoomDownload({
   return (
     <Panel className="mt-5" title="기록 내려받기">
       <p className="muted">
-        서비스에 남긴 기록의 사본이에요. 내가 볼 수 있는 행동 기록(기록.json)과
-        원본 사진을 ZIP 파일 하나로 받아요. 함께 든 읽어보기.html은 인터넷 없이
-        열리고, 인쇄해서 PDF로 저장할 수 있어요.
+        내 기록과 원본 사진을 ZIP 하나로 받아요. 안의 읽어보기.html은 인터넷
+        없이 열려요.
       </p>
       {error && (
         <p role="alert" className="mt-3 text-[13px] text-destructive">

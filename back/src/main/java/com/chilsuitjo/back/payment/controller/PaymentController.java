@@ -2,6 +2,7 @@ package com.chilsuitjo.back.payment.controller;
 
 import com.chilsuitjo.back.global.common.dto.AnswerResult;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
+import com.chilsuitjo.back.global.common.dto.SupplementRequest;
 import com.chilsuitjo.back.global.security.LoginMember;
 import com.chilsuitjo.back.payment.service.PaymentService;
 import java.util.UUID;
@@ -34,6 +35,20 @@ public class PaymentController {
       @RequestHeader("Idempotency-Key") String idempotencyKey,
       @RequestBody RespondRequest request) {
     AnswerResult result = payments.respond(id, memberId, idempotencyKey, request);
+    return response(result);
+  }
+
+  /** 보류·이견이 남은 지불에 근거를 더해 금액 확인을 다시 요청한다(MONEY-2b). */
+  @PostMapping("/api/payments/{id}/supplement")
+  public ResponseEntity<AnswerResult> supplement(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @RequestBody SupplementRequest request) {
+    return response(payments.supplement(id, memberId, idempotencyKey, request));
+  }
+
+  private static ResponseEntity<AnswerResult> response(AnswerResult result) {
     ResponseEntity.BodyBuilder response = ResponseEntity.ok();
     if (result.replayed()) {
       response.header(REPLAYED, "true");
