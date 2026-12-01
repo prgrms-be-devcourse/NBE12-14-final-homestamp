@@ -66,7 +66,7 @@ jobs:
           head, base, title = os.environ["HEAD_REF"], os.environ["BASE_REF"], os.environ["PR_TITLE"]
           errors = []
           if base == "main":
-              if re.fullmatch(r"chore/common/release-v[0-9]+-[0-9]+", head):
+              if re.fullmatch(r"chore/common/release-v[0-9]+-[0-9]+(-[a-z0-9]+)*", head):
                   # 릴리스 브랜치(04 9장 "릴리스 브랜치", decisions 2026-12-01): dev에서 리뷰된 변경만 main에 간다.
                   # dev에 없는 커밋은 (가) .github/만 바꾸거나 (나) dev 커밋과 patch-id가 같은 cherry-pick이거나
                   # (다) 손댄 내용이 없는 병합 커밋(두 부모를 git이 합친 트리와 같음)이어야 한다
