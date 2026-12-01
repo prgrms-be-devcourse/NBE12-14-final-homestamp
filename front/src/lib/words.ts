@@ -15,6 +15,25 @@ export const monthDay = (iso: string) => {
     .split("-")
   return `${Number(m)}월 ${Number(d)}일`
 }
+const recordTimeInSeoul = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+})
+
+// 브라우저마다 날짜 구분자와 오전·오후 표기가 달라 날짜와 시각의 값만 받아 조합해요.
+export function koreanRecordTime(ms: number, hour12: boolean) {
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    recordTimeInSeoul.formatToParts(ms).map(({ type, value }) => [type, value]),
+  )
+  if (!hour12) return `${year}. ${month}. ${day}. ${hour}:${minute}`
+  const h = Number(hour)
+  return `${year}. ${Number(month)}. ${Number(day)}. ${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${minute}`
+}
 // 사람을 가리킬 때의 이름(GLOSSARY: 임차인·임대인은 호실을 만들 때 고르는 버튼 말고는 쓰지 않음).
 export const sideName = (side?: string) =>
   side === "임차인" ? "세입자" : side === "임대인" ? "집주인" : (side ?? "상대")

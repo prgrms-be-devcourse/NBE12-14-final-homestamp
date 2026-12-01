@@ -16,7 +16,7 @@ import {
   versionOf,
   VERSION_CONFLICT_MESSAGE,
 } from "@/lib/versions"
-import { sideName, sideText } from "@/lib/words"
+import { koreanRecordTime, sideName, sideText } from "@/lib/words"
 import {
   assertCanReask,
   newEvidence,
@@ -96,16 +96,7 @@ export const recordDateText = (text?: string) => {
 export const recordTimeText = (text?: string) => {
   if (!text || !/^\d{4}-\d{2}-\d{2}T/.test(text)) return text ?? ""
   const ms = Date.parse(text)
-  return Number.isNaN(ms)
-    ? text
-    : new Date(ms).toLocaleString("ko-KR", {
-        timeZone: "Asia/Seoul",
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
+  return Number.isNaN(ms) ? text : koreanRecordTime(ms, true)
 }
 
 export interface PendingRequest {
