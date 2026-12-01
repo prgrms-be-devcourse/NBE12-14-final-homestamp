@@ -10,11 +10,7 @@ import {
   type SettlementServerState,
 } from "@/data/demo"
 import { listAllRepairs, type RepairList } from "./http-repair-cases"
-import {
-  getInspection,
-  inspectionFromDetail,
-  inspectionIdInTimeline,
-} from "./http-inspection-view"
+import { getInspection, inspectionIdInTimeline } from "./http-inspection-view"
 import {
   getRoomSettlement,
   isSettlementBody,
@@ -153,7 +149,7 @@ export function createHttpRecords(
   ) => {
     const id = inspectionIdInTimeline(timeline, kind)
     if (!id) return { session: undefined, items: [] as Inspection[] }
-    return inspectionFromDetail(await getInspection(request, id))
+    return getInspection(request, id)
   }
   // 두 점검을 함께 받아요. 하나라도 실패하면 undefined(앞서 받은 두 점검을 둠)
   const inspectionsOf = async (timeline: RoomTimelineBody | undefined) => {

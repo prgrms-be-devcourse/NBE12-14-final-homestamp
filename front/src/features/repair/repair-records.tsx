@@ -16,7 +16,7 @@ import {
   type Repair,
   type Role,
 } from "@/data/demo"
-import { readPhotos } from "@/lib/photos"
+import { readPhotos, showUnavailable } from "@/lib/photos"
 import {
   acceptAllCorrections,
   answerCorrection,
@@ -309,7 +309,7 @@ export function WrongPhotos({
               className="photo-masked masked-note-thumb"
               title="개인정보 이유로 가림"
             >
-              <img src={src} alt="" />
+              <img src={src} alt="" onError={showUnavailable} />
               <span className="sr-only">
                 잘못 올린 사진 {n + 1} · 개인정보 이유로 가림
               </span>
@@ -318,6 +318,7 @@ export function WrongPhotos({
             <img
               key={n}
               src={src}
+              onError={showUnavailable}
               alt={`잘못 올린 사진 ${n + 1}`}
               className="h-12 w-12 rounded object-cover opacity-40"
             />

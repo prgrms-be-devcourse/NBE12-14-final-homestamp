@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/common/states"
 import { HousePlan, type PlanSpot } from "@/components/common/house-plan"
 import { Stamp } from "@/components/common/stamp"
+import type { HomeStaleRepair } from "@/api/answers"
 import type { Event, Notice, Repair, Role, Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
 import { theirWaits } from "@/lib/turn"
@@ -282,6 +283,7 @@ export interface HomeDashboardProps {
   events: Event[]
   notices: Notice[]
   moneyLeft: Repair[]
+  staleRepairs?: HomeStaleRepair[]
   readOnly: boolean
   nextStep: (room: Room) => string
   // 다음 할 일로 바로 가는 버튼(없으면 카드에 버튼 없이 문장만)
@@ -307,14 +309,25 @@ export interface HomeDashboardProps {
 export function HomeDashboard(p: HomeDashboardProps) {
   const { role, room, rooms, repairs, events, notices, moneyLeft } = p
   const toAnswer = notices.filter((n) => !n.read)
-  const stale = repairs.filter((r) => staleReason(r, events))
+  const staleInRoom = p.staleRepairs?.filter((r) => r.roomRecordId === room.id)
+  const staleById = new Map(staleInRoom?.map((r) => [r.repairCaseId, r]))
+  const stale = staleInRoom
+    ? staleInRoom.flatMap(({ repairCaseId }) =>
+        repairs.filter((r) => r.id === repairCaseId),
+      )
+    : repairs.filter((r) => !room.server && staleReason(r, events))
   const moneyIds = new Set(moneyLeft.map((r) => r.id))
   const staleIds = new Set(stale.map((r) => r.id))
   const recent = repairs
     .filter((r) => !staleIds.has(r.id) && !moneyIds.has(r.id))
     .slice(0, 4)
-  const staleText = (r: Repair) =>
-    `${daysSince(lastActivity(r, events))}일째 새 기록 없음`
+  const staleText = (r: Repair) => {
+    const server = staleById.get(r.id)
+    const last = server
+      ? Date.parse(server.lastActionAt)
+      : lastActivity(r, events)
+    return `${daysSince(last)}일째 새 기록 없음`
+  }
   // 평면도 점은 세 가지만: 내가 할 일 · 진행 중(오래 멈춤·수리비 남음 포함) · 끝남(수리 끝 + 수리비 정리 끝)
   const spots: PlanSpot[] = repairs.map((r) => ({
     area: planArea(r.zone),

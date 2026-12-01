@@ -85,7 +85,7 @@ interface Props {
     request: RecordRequest,
     text: string,
     update: (draft: DemoState) => void,
-  ) => void
+  ) => Promise<boolean> | void
   onAdd: () => void
   candidates?: ReactNode
   // 서버가 준 지금 누를 수 있는 행동(availableActions): 정산 전체 · 항목마다 · 송금마다
@@ -165,6 +165,7 @@ export function RoomFinancials({
   const excludedItems = allItems.filter((s) => s.excluded)
   const withdrawnItems = allItems.filter((s) => s.withdrawn)
   const [mode, setMode] = useState<Mode>(null)
+  const [submittingCounter, setSubmittingCounter] = useState(false)
   const [itemId, setItemId] = useState("")
   const [direction, setDirection] = useState("차감")
   const [transferDirection, setTransferDirection] = useState("반환")
@@ -249,8 +250,8 @@ export function RoomFinancials({
             ? t.server.response
             : undefined
         }
-        onRespond={(answer, reason) =>
-          onAction(
+        onRespond={async (answer, reason) => {
+          const saved = await onAction(
             post(endpoints.transferRespond(t.id), {
               answer,
               ...(reason ? { reason } : {}),
@@ -259,7 +260,9 @@ export function RoomFinancials({
             `${t.direction} ${won(t.amount)} · 송금 응답`,
             () => {},
           )
-        }
+          if (saved === false)
+            return "응답을 보내지 못했어요. 다시 시도해 주세요."
+        }}
       />
     )
   // 송금 [고치기]와 고친 내용(SET-4c·4d). 묶어 적은 받은 금액도 그 기록을 고쳐 바꿔요(SET-4e)
@@ -331,8 +334,20 @@ export function RoomFinancials({
     setTransferDirection(t.direction)
     setSameAs(t)
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const canCounterItem = Boolean(
+    item && (!server || hasAction(itemActionsOf(item), "proposals")),
+  )
+  const counterMode = mode === "item-counter" || mode === "exclude-reject"
+  const showCounterAmount = counterMode && canCounterItem
+  const showAmount =
+    mode === "deposit" ||
+    mode === "item" ||
+    mode === "transfer" ||
+    (mode === "deposit-dispute" && !server) ||
+    showCounterAmount
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submittingCounter) return
     const f = new FormData(event.currentTarget)
     const reason = String(f.get("reason") || "").trim()
     if (hasResidentId(reason)) {
@@ -342,7 +357,7 @@ export function RoomFinancials({
     const rawAmount = String(f.get("amount") || "").trim()
     const amount = parseMoney(rawAmount)
     // [아니에요 · 다른 안]·[아니에요 · 다른 금액]의 금액은 선택이에요(08 7장·10장)
-    const optionalAmount = mode === "item-counter" || mode === "deposit-dispute"
+    const optionalAmount = counterMode || mode === "deposit-dispute"
     if (
       (["deposit", "item", "transfer"].includes(mode || "") ||
         (optionalAmount && rawAmount)) &&
@@ -454,7 +469,7 @@ export function RoomFinancials({
         },
       )
     // 이견 + 역제안(1-2 제안 기계): 이전 안은 '이견'으로 이력에 남고, 역제안이 새 현재 제안이 돼요.
-    else if (mode === "item-counter" && (!rawAmount || server)) {
+    else if (mode === "item-counter" && (!rawAmount || !canCounterItem)) {
       // 다른 안 없이 사유만: 이견
       // 서버 정산이면 버튼은 서버가 준 것이라 미리 검사하지 않아요(합의 뒤 바꾸자는 안에도 답할 수 있어요)
       if (
@@ -475,39 +490,47 @@ export function RoomFinancials({
             reason,
           ),
       )
-    } else if (mode === "item-counter") {
-      // 서버 정산이면 버튼은 서버가 준 것이라 미리 검사하지 않아요(합의 뒤 바꾸자는 안에도 답할 수 있어요)
-      if (
-        !item ||
-        (!server && (item.by === role || item.status !== "합의 대기"))
-      )
+    } else if (counterMode && rawAmount && canCounterItem) {
+      if (!item) return
+      const proposalReason =
+        String(f.get("proposalReason") || "").trim() || reason
+      if (hasResidentId(proposalReason)) {
+        setError(RESIDENT_ID_MESSAGE)
         return
-      onAction(
-        post(endpoints.proposalAction(proposalIdOf(itemId), "counter"), {
-          amount,
-          direction,
-          reason,
-        }),
-        `${item.title} · 정산 이견 + 다른 안 제안 ${won(amount)} · ${reason}`,
-        (d) => {
-          const s = d.settlements.find((s) => s.id === itemId)!
-          const old = structuredClone(s)
-          delete old.history
-          old.status = "이견"
-          old.disputeReason = reason
-          old.disputeBy = role
-          s.history = [...(s.history || []), old]
-          s.amount = amount
-          s.direction = direction as Settlement["direction"]
-          s.by = role
-          s.status = "합의 대기"
-          s.proposalReason = reason
-          s.round = (s.round || 1) + 1
-          s.disputeReason = undefined
-          s.disputeBy = undefined
-          s.autoChange = undefined
-        },
-      )
+      }
+      setSubmittingCounter(true)
+      const saved = await Promise.resolve(
+        onAction(
+          post(endpoints.settlementItemAction(itemId, "proposals"), {
+            direction: itemDirectionOf(direction as Settlement["direction"]),
+            amount,
+            reason: proposalReason,
+            ...seen(item),
+            disputeReason: reason,
+          }),
+          `${item.title} · 정산 이견 + 다른 안 제안 ${won(amount)} · ${reason}`,
+          (d) => {
+            const s = d.settlements.find((s) => s.id === itemId)!
+            const old = structuredClone(s)
+            delete old.history
+            old.status = "이견"
+            old.disputeReason = reason
+            old.disputeBy = role
+            s.history = [...(s.history || []), old]
+            s.amount = amount
+            s.direction = direction as Settlement["direction"]
+            s.by = role
+            s.status = "합의 대기"
+            s.proposalReason = proposalReason
+            s.round = (s.round || 1) + 1
+            s.disputeReason = undefined
+            s.disputeBy = undefined
+            s.autoChange = undefined
+            s.excludeProposal = undefined
+          },
+        ),
+      ).finally(() => setSubmittingCounter(false))
+      if (saved === false) return
     }
     // 빼기 제안(기획서 305): 넣는 것도 빼는 것도 제안이라 상대 확인이 필요해요.
     else if (mode === "exclude") {
@@ -613,7 +636,8 @@ export function RoomFinancials({
       if (can("dispute"))
         acts.push({
           key: "dispute",
-          label: "아니에요 · 다른 안",
+          label:
+            can("proposals") || !server ? "아니에요 · 다른 안" : "아니에요",
           variant: "outline",
           onClick: () => open("item-counter", s),
         })
@@ -684,7 +708,9 @@ export function RoomFinancials({
     if (can("exclude-dispute"))
       acts.push({
         key: "exclude-reject",
-        label: "빼기에 동의하지 않아요",
+        label: can("proposals")
+          ? "빼기에 다른 안 제안"
+          : "빼기에 동의하지 않아요",
         variant: "outline",
         onClick: () => open("exclude-reject", s),
       })
@@ -709,7 +735,7 @@ export function RoomFinancials({
             },
           ),
       })
-    if (can("proposals"))
+    if (can("proposals") && !can("dispute") && !can("exclude-dispute"))
       acts.push({
         key: "new",
         label: "바꾸기",
@@ -1325,7 +1351,7 @@ export function RoomFinancials({
       <Dialog
         open={mode !== null}
         onOpenChange={(v) => {
-          if (!v) setMode(null)
+          if (!v && !submittingCounter) setMode(null)
         }}
       >
         <DialogContent className="app-dialog">
@@ -1334,7 +1360,9 @@ export function RoomFinancials({
               {mode === "transfer"
                 ? "반환·수령 사실 기록"
                 : mode === "item-counter"
-                  ? "아니에요 · 다른 안"
+                  ? canCounterItem
+                    ? "아니에요 · 다른 안"
+                    : "아니에요"
                   : mode === "finish-not-yet"
                     ? "아직 안 끝났어요"
                     : mode === "deposit-dispute"
@@ -1358,45 +1386,32 @@ export function RoomFinancials({
             </DialogDescription>
           </DialogHeader>
           <form className="modal-form" onSubmit={submit}>
-            {[
-              "deposit",
-              "deposit-dispute",
-              "item",
-              "item-counter",
-              "transfer",
-            ].includes(mode || "") &&
-              // 서버 정산에는 역제안이 없어 [아니에요]는 사유만 받아요(06 4-8, 다른 금액은 그 뒤 다시 적기)
-              !(
-                server &&
-                (mode === "deposit-dispute" || mode === "item-counter")
-              ) && (
-                <div className="field">
-                  <label htmlFor="financial-amount">
-                    {mode === "item-counter"
-                      ? "다른 안 금액 (원) · 선택"
-                      : mode === "deposit-dispute"
-                        ? "다른 금액 (원) · 선택"
-                        : "금액 (원)"}
-                  </label>
-                  <MoneyInput
-                    id="financial-amount"
-                    name="amount"
-                    defaultValue={
-                      mode === "deposit"
-                        ? (offer?.amount ?? room.deposit)
-                        : mode === "item"
-                          ? item?.amount
-                          : mode === "transfer" && totalKnown
-                            ? Math.abs(total - paid)
-                            : undefined
-                    }
-                    required={
-                      mode !== "item-counter" && mode !== "deposit-dispute"
-                    }
-                  />
-                </div>
-              )}
-            {(mode === "item" || (mode === "item-counter" && !server)) && (
+            {showAmount && (
+              <div className="field">
+                <label htmlFor="financial-amount">
+                  {counterMode
+                    ? "다른 안 금액 (원) · 선택"
+                    : mode === "deposit-dispute"
+                      ? "다른 금액 (원) · 선택"
+                      : "금액 (원)"}
+                </label>
+                <MoneyInput
+                  id="financial-amount"
+                  name="amount"
+                  defaultValue={
+                    mode === "deposit"
+                      ? (offer?.amount ?? room.deposit)
+                      : mode === "item"
+                        ? item?.amount
+                        : mode === "transfer" && totalKnown
+                          ? Math.abs(total - paid)
+                          : undefined
+                  }
+                  required={!counterMode && mode !== "deposit-dispute"}
+                />
+              </div>
+            )}
+            {(mode === "item" || showCounterAmount) && (
               <Choice
                 label="계산 방향"
                 value={direction}
@@ -1451,11 +1466,22 @@ export function RoomFinancials({
             ) : mode === "deposit" && serverDeposit ? null : (
               <div className="field">
                 <label htmlFor="financial-reason">
-                  {mode === "item-counter" || mode === "deposit-dispute"
+                  {counterMode || mode === "deposit-dispute"
                     ? "아닌 이유 · 필수"
                     : "사유 · 필수"}
                 </label>
                 <Textarea id="financial-reason" name="reason" required />
+              </div>
+            )}
+            {showCounterAmount && (
+              <div className="field">
+                <label htmlFor="financial-proposal-reason">
+                  다른 안의 근거 · 선택
+                </label>
+                <Textarea
+                  id="financial-proposal-reason"
+                  name="proposalReason"
+                />
               </div>
             )}
             {error && (
@@ -1467,11 +1493,12 @@ export function RoomFinancials({
               <Button
                 type="button"
                 variant="outline"
+                disabled={submittingCounter}
                 onClick={() => setMode(null)}
               >
                 취소
               </Button>
-              <Button type="submit">
+              <Button type="submit" disabled={submittingCounter}>
                 {mode === "transfer" ? "사실 기록 남기기" : "제안·응답 남기기"}
               </Button>
             </div>

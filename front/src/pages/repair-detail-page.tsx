@@ -67,7 +67,7 @@ type OnAction = (
   request: RecordRequest,
   text: string,
   update: (r: Repair) => void,
-) => void
+) => Promise<boolean> | void
 const afterConfirmPhotos = (r: Repair) =>
   (r.notes || [])
     .filter((n) => n.kind.includes("확인 뒤 추가"))

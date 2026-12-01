@@ -49,7 +49,7 @@ type OnAction = (
   request: RecordRequest,
   text: string,
   update: (r: Repair) => void,
-) => void
+) => Promise<boolean> | void
 const PLANS = [
   "집주인 전부",
   "세입자 전부",
@@ -102,9 +102,7 @@ export function CostAgreement({
   // 수리비 카드 안의 한 칸으로 그려요(테스트 피드백 8)
   bare?: boolean
 }) {
-  const [mode, setMode] = useState<
-    "propose" | "counter" | "dispute" | "change-dispute" | "disagree" | null
-  >(null)
+  const [mode, setMode] = useState<"propose" | "disagree" | null>(null)
   const [withCounter, setWithCounter] = useState(false)
   const [plan, setPlan] = useState("집주인 전부")
   const [error, setError] = useState("")
@@ -131,8 +129,17 @@ export function CostAgreement({
   const showWithdraw = server
     ? mainWaiting && can("withdraw")
     : p?.status === "합의 대기" && p.by === role && !p.totalChanged
+  const waiting = r.changeProposal ?? p
+  const proposalsAllowed = server?.actions.includes("proposals")
+  const canCounter = server
+    ? Boolean(
+        proposalsAllowed &&
+        server.proposalId &&
+        (showDisagree || (r.changeProposal && can("dispute"))),
+      )
+    : !waiting?.totalChanged && !r.changeProposal
   const showPropose = server
-    ? server.actions.includes("proposals")
+    ? proposalsAllowed && !canCounter
     : (p?.status !== "합의 대기" || p.totalChanged) &&
       !(
         (p?.status === "합의됨" || p?.status === "비용 없음") &&
@@ -140,10 +147,15 @@ export function CostAgreement({
       )
   const changeAgree = server ? can("agree") : r.changeProposal?.by !== role
   const changeDispute = server ? can("dispute") : r.changeProposal?.by !== role
+  const openDisagreement = () => {
+    setWithCounter(false)
+    setPlan("나눠서")
+    setMode("disagree")
+  }
   const changeWithdraw = server
     ? can("withdraw")
     : r.changeProposal?.by === role
-  const run = (
+  const run = async (
     request: RecordRequest,
     text: string,
     update: (x: Repair) => void,
@@ -155,7 +167,8 @@ export function CostAgreement({
       return e
     }
     setError("")
-    onAction(request, text, update)
+    if ((await onAction(request, text, update)) === false)
+      return "기록을 보내지 못했어요. 다시 시도해 주세요."
   }
   function lines(f: FormData): BurdenLine[] | string {
     if (plan === "비용 없음") return []
@@ -187,10 +200,6 @@ export function CostAgreement({
     const l = lines(f)
     if (typeof l === "string") return l
     const reason = String(f.get("reason") || "")
-    const counter =
-      mode === "counter"
-        ? { disputeReason: String(f.get("disputeReason") || "") }
-        : undefined
     const preview = {
       lines: l,
       amount: l.reduce((s, x) => s + x.amount, 0),
@@ -198,12 +207,10 @@ export function CostAgreement({
       status: "합의 대기",
       by: role,
     } as Proposal
-    // 수리비 제안 본문에는 사유를 넣지 않아요(06 4-6: reason은 정산 항목에만). 역제안은 서버에 없고
-    // 이견은 `/dispute`라 이견 사유도 보내지 않아요(서버 모드에선 다른 안 칸이 숨겨져요)
     return run(
       post(endpoints.proposals(r.id), proposalBody(l, seen)),
-      `${counter ? `부담 이견 + 다른 안 제안 ·${counter.disputeReason} · ` : "부담 제안 · "}${proposalText(preview)}`,
-      (x) => makeProposal(x, role, l, reason, counter),
+      `부담 제안 · ${proposalText(preview)}`,
+      (x) => makeProposal(x, role, l, reason),
     )
   }
   return (
@@ -267,6 +274,12 @@ export function CostAgreement({
             {r.changeProposal.at ? ` · ${r.changeProposal.at}` : ""}
           </strong>
           <p>{proposalText(r.changeProposal)}</p>
+          {r.changeProposal.disputeReason && (
+            <ProposalDispute
+              title="이견 사유"
+              reason={r.changeProposal.disputeReason}
+            />
+          )}
           {r.changeProposal.reason && (
             <p className="muted">{r.changeProposal.reason}</p>
           )}
@@ -293,11 +306,7 @@ export function CostAgreement({
                 </Button>
               )}
               {changeDispute && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setMode("change-dispute")}
-                >
+                <Button size="sm" variant="outline" onClick={openDisagreement}>
                   이견
                 </Button>
               )}
@@ -374,13 +383,9 @@ export function CostAgreement({
             <Button
               variant="outline"
               className="flex-1"
-              onClick={() => {
-                setWithCounter(false)
-                setPlan("나눠서")
-                setMode("disagree")
-              }}
+              onClick={openDisagreement}
             >
-              {server ? "아니에요" : "아니에요 · 다른 안"}
+              {canCounter ? "아니에요 · 다른 안" : "아니에요"}
             </Button>
           )}
           {showWithdraw && (
@@ -426,19 +431,13 @@ export function CostAgreement({
         </p>
       )}
       <ActionDialog
-        open={mode === "propose" || mode === "counter"}
-        title={mode === "counter" ? "이견 + 다른 안 제안" : "비용 부담 제안"}
+        open={mode === "propose"}
+        title="비용 부담 제안"
         description="상대가 같은 안에 동의해야 합의됩니다. 다른 안은 새 현재 제안이 되고 차례가 바뀌어요."
         submitLabel="제안 보내기"
         onClose={() => setMode(null)}
         onSubmit={submitProposal}
       >
-        {mode === "counter" && (
-          <div className="field">
-            <label htmlFor="counter-dispute">이견 사유 · 필수</label>
-            <Textarea id="counter-dispute" name="disputeReason" required />
-          </div>
-        )}
         <div className="field">
           <label>나누는 방식</label>
           <Choice
@@ -498,50 +497,28 @@ export function CostAgreement({
         )}
       </ActionDialog>
       <ActionDialog
-        open={mode === "change-dispute"}
-        title="바꾸자는 안에 이견"
-        description="이견을 남기면 바꾸자는 안은 이력으로 닫히고 지금 합의가 그대로 유지돼요."
-        submitLabel="이견 남기기"
-        onClose={() => setMode(null)}
-        onSubmit={(f) =>
-          run(
-            post(endpoints.proposalAction(proposalOf("change"), "dispute"), {
-              reason: String(f.get("reason") || ""),
-            }),
-            `바꾸자는 안 이견 · ${String(f.get("reason") || "")}`,
-            (x) =>
-              answerChangeProposal(
-                x,
-                role,
-                false,
-                String(f.get("reason") || ""),
-              ),
-          )
-        }
-      >
-        <div className="field">
-          <label htmlFor="change-dispute">이견 사유 · 필수</label>
-          <Textarea id="change-dispute" name="reason" required />
-        </div>
-      </ActionDialog>
-      <ActionDialog
         open={mode === "disagree"}
-        title={server ? "아니에요" : "아니에요 · 다른 안"}
+        title={canCounter ? "아니에요 · 다른 안" : "아니에요"}
         description={
-          p ? `${sideName(p.by)} 제안: ${proposalText(p)}` : undefined
+          waiting
+            ? `${sideName(waiting.by)} 제안: ${proposalText(waiting)}`
+            : undefined
         }
         submitLabel="보내기"
         onClose={() => setMode(null)}
         onSubmit={(f) => {
-          const reason = String(f.get("disagreeReason") || "")
+          const reason = String(f.get("disagreeReason") || "").trim()
           if (!reason.trim()) return "이유를 입력해 주세요."
-          if (!withCounter)
+          if (!withCounter || !canCounter)
             return run(
               post(endpoints.proposalAction(proposalOf(), "dispute"), {
                 reason,
               }),
               `부담 제안 이견 · ${reason}`,
-              (x) => disputeProposal(x, role, reason),
+              (x) =>
+                r.changeProposal
+                  ? answerChangeProposal(x, role, false, reason)
+                  : disputeProposal(x, role, reason),
             )
           const l = lines(f)
           if (typeof l === "string") return l
@@ -552,10 +529,11 @@ export function CostAgreement({
             status: "합의 대기",
             by: role,
           } as Proposal
-          // 역제안은 서버에 없어요(상대 안이 기다리는 중엔 proposals가 INVALID_STATE, 이견은 `/dispute`, 06 4-6·decisions 2026-11-29).
-          // 서버 모드에선 이 칸이 숨겨져 닿지 않고, 이견 사유는 제안 본문에 넣지 않아요
           return run(
-            post(endpoints.proposals(r.id), proposalBody(l, seen)),
+            post(
+              endpoints.proposals(r.id),
+              proposalBody(l, { ...seen, disputeReason: reason }),
+            ),
             `부담 이견 + 다른 안 · ${reason} · ${proposalText(preview)}`,
             (x) => makeProposal(x, role, l, "", { disputeReason: reason }),
           )
@@ -570,18 +548,16 @@ export function CostAgreement({
             placeholder="예: 출장비 영수증이 빠져 있어요."
           />
         </div>
-        {/* 서버에는 역제안이 아직 없어요(상대 안이 기다리는 중엔 proposals를 주지 않음). 그동안은 이유만 보내요 */}
-        {!p?.totalChanged &&
-          (!server || server.actions.includes("proposals")) && (
-            <label className="consent">
-              <Checkbox
-                checked={withCounter}
-                onCheckedChange={(v) => setWithCounter(Boolean(v))}
-              />
-              다른 안 제안하기 (선택)
-            </label>
-          )}
-        {withCounter && (
+        {canCounter && (
+          <label className="consent">
+            <Checkbox
+              checked={withCounter}
+              onCheckedChange={(v) => setWithCounter(Boolean(v))}
+            />
+            다른 안 제안하기 (선택)
+          </label>
+        )}
+        {canCounter && withCounter && (
           <div className="svc-summary space-y-3">
             <div className="field">
               <label>나누는 방식</label>
@@ -637,32 +613,9 @@ export function CostAgreement({
             )}
           </div>
         )}
-        <p className="muted">
-          {withCounter
-            ? "이견과 함께 다른 안을 보내요. 상대가 그 안에 동의해야 합의돼요."
-            : "체크를 끄면 이유만 보내요."}
-        </p>
-      </ActionDialog>
-      <ActionDialog
-        open={mode === "dispute"}
-        title="수리비 제안에 이견"
-        description="사유는 필수예요. 다른 안 없이 이견만 남기면 돈 상태는 ‘이견’이 되고, 누구든 새 제안을 낼 수 있어요."
-        submitLabel="이견 남기기"
-        onClose={() => setMode(null)}
-        onSubmit={(f) =>
-          run(
-            post(endpoints.proposalAction(proposalOf(), "dispute"), {
-              reason: String(f.get("reason") || ""),
-            }),
-            `부담 제안 이견 · ${String(f.get("reason") || "")}`,
-            (x) => disputeProposal(x, role, String(f.get("reason") || "")),
-          )
-        }
-      >
-        <div className="field">
-          <label htmlFor="money-dispute">이견 사유 · 필수</label>
-          <Textarea id="money-dispute" name="reason" required />
-        </div>
+        {canCounter && withCounter && (
+          <p className="muted">상대가 새 안에 동의하면 합의돼요.</p>
+        )}
       </ActionDialog>
     </Panel>
   )

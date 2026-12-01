@@ -2,6 +2,7 @@ import type { Notice } from "@/data/demo"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ErrorState, LoadingState } from "@/components/common/states"
 import { Textarea } from "@/components/ui/textarea"
 import {
   Dialog,
@@ -15,6 +16,7 @@ import type {
   AnswerCard,
   AnswerChoice,
   SendResult,
+  HomeStaleRepair,
 } from "@/api/answers"
 import {
   answerLabel,
@@ -28,6 +30,7 @@ import {
 import { clearDraft, loadDraft, saveDraft } from "@/lib/answer-draft"
 import { useApi } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
+import { markShownInChunks } from "@/api/requests-shown"
 import { hasResidentId, RESIDENT_ID_MESSAGE } from "@/lib/service-rules"
 
 // 확인 카드(03 1-4 "확인 카드", 08 12장, 06 NOTI-7): 홈 맨 위에서 내가 답할 것을 두 칸으로 보여 주고,
@@ -56,59 +59,127 @@ export function HomeConfirmCard({
   accountId,
   readOnly,
   onOpenRecord,
+  onStale,
+  suspended,
   responseNotices,
   onOpenNotice,
 }: {
   accountId: string
   readOnly?: boolean
   onOpenRecord: (card: AnswerCard) => void
+  onStale?: (repairs: HomeStaleRepair[]) => void
+  suspended?: boolean
   responseNotices?: readonly Notice[]
   onOpenNotice?: (n: Notice) => void
 }) {
   const api = useApi()
-  const [state, setState] = useState<{
-    cards: AnswerCard[]
-    connected: boolean
-    error?: string
-  }>({ cards: [], connected: true })
+  const [state, setState] =
+    useState<Awaited<ReturnType<typeof api.answers.list>>>()
+  const [error, setError] = useState("")
   const [tick, setTick] = useState(0)
-  // 목업은 저장소가 바뀌면(다른 화면에서 답함 등) 다시 받아요. HTTP는 기록을 다시 받을 때 알려 줘요
+  const shown = useRef(new Set<string>())
+  const retry = () => {
+    setError("")
+    setTick((t) => t + 1)
+  }
+
   useEffect(() => api.records.subscribe(() => setTick((t) => t + 1)), [api])
   useEffect(() => {
     let alive = true
     api.answers.list({ accountId }).then(
-      (r) => alive && setState(r),
-      (e) => alive && setState((s) => ({ ...s, error: errorMessage(e) })),
+      (result) => {
+        if (!alive) return
+        setState(result)
+        setError("")
+        if (result.stale) onStale?.(result.stale)
+      },
+      (e) => {
+        if (alive) setError(errorMessage(e))
+      },
     )
     return () => {
       alive = false
     }
-  }, [api, accountId, tick])
-  const session = { accountId }
+  }, [api, accountId, onStale, tick])
+
+  useEffect(() => {
+    if (suspended || error || !state?.connected) return
+    const byRoom = new Map<string, string[]>()
+    for (const { serverRequestId, roomId } of state.cards) {
+      if (!serverRequestId || shown.current.has(serverRequestId)) continue
+      const ids = byRoom.get(roomId) ?? []
+      ids.push(serverRequestId)
+      byRoom.set(roomId, ids)
+      shown.current.add(serverRequestId)
+    }
+    for (const [roomId, ids] of byRoom)
+      void markShownInChunks(api, accountId, roomId, ids)
+  }, [api, accountId, error, state, suspended])
+
+  if (error)
+    return (
+      <Shell>
+        <ErrorState message={error} onRetry={retry} />
+      </Shell>
+    )
+  if (!state)
+    return (
+      <Shell>
+        <LoadingState label="확인할 일을 불러오는 중이에요" />
+      </Shell>
+    )
+
+  if (state.cards.length > 0 && state.cards.every((card) => card.openInRecord))
+    return (
+      <Shell count={state.cards.length}>
+        <ul className="m-0 grid list-none gap-2 p-0">
+          {state.cards.map((card) => (
+            <li key={card.requestId}>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-line bg-white p-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-brand"
+                onClick={() => onOpenRecord(card)}
+              >
+                <span className="grid min-w-0 gap-0.5">
+                  <strong className="break-words text-sm text-ink">
+                    {card.title}
+                  </strong>
+                  {card.roomName && (
+                    <small className="text-sub">{card.roomName}</small>
+                  )}
+                  {card.detail && (
+                    <small className="text-sub">{card.detail}</small>
+                  )}
+                </span>
+                <ChevronRight
+                  size={18}
+                  className="shrink-0 text-faint"
+                  aria-hidden
+                />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Shell>
+    )
+
   return (
-    <>
-      <ConfirmCard
-        accountId={accountId}
-        cards={state.cards}
-        connected={state.connected}
-        readOnly={readOnly}
-        onOpenRecord={onOpenRecord}
-        responseNotices={responseNotices}
-        onOpenNotice={onOpenNotice}
-        onSend={async (choices) => {
-          const results = await api.answers.send(session, state.cards, choices)
-          // 보낸 결과를 기록 화면에도 보이게 다시 받아요(목업은 이미 바뀜)
-          await api.records.load(session).catch(() => {})
-          setTick((t) => t + 1)
-          return results
-        }}
-      />
-      {state.error && (
-        <p role="alert" className="form-error">
-          {state.error}
-        </p>
-      )}
-    </>
+    <ConfirmCard
+      accountId={accountId}
+      cards={state.cards}
+      connected={state.connected}
+      readOnly={readOnly}
+      onOpenRecord={onOpenRecord}
+      responseNotices={responseNotices}
+      onOpenNotice={onOpenNotice}
+      onSend={async (choices) => {
+        const session = { accountId }
+        const results = await api.answers.send(session, state.cards, choices)
+        await api.records.load(session).catch(() => {})
+        setTick((t) => t + 1)
+        return results
+      }}
+    />
   )
 }
 

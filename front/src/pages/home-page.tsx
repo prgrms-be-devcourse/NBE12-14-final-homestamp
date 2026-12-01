@@ -7,11 +7,13 @@ import { HomeDashboard } from "@/components/common/home-dashboard"
 type HomePageProps = ComponentProps<typeof HomeDashboard> & {
   // 하자 등록을 할 수 있고(호실의 availableActions) 아직 남긴 기록이 없을 때
   showFirstSteps: boolean
-  onStartInspection: () => void
+  onStartInspection?: () => void
+  canRegisterRepair?: boolean
 }
 export function HomePage({
   showFirstSteps,
   onStartInspection,
+  canRegisterRepair = true,
   ...dashboard
 }: HomePageProps) {
   return (
@@ -25,14 +27,21 @@ export function HomePage({
             </p>
           </div>
           <div className="first-steps-actions">
-            <Button onClick={onStartInspection}>
-              <ClipboardCheck />
-              입주 점검 시작
-            </Button>
-            <Button variant="outline" onClick={dashboard.onNewRepair}>
-              <Wrench />
-              하자 등록
-            </Button>
+            {onStartInspection && (
+              <Button onClick={onStartInspection}>
+                <ClipboardCheck />
+                입주 점검 시작
+              </Button>
+            )}
+            {canRegisterRepair && (
+              <Button
+                variant={onStartInspection ? "outline" : "default"}
+                onClick={dashboard.onNewRepair}
+              >
+                <Wrench />
+                하자 등록
+              </Button>
+            )}
           </div>
         </div>
       )}

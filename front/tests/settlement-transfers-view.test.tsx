@@ -368,3 +368,187 @@ test("송금의 고친 내용은 확인 기다림으로 보이고, 서버가 행
   expect(screen.queryByRole("button", { name: /맞아요/ })).toBeNull()
   expect(screen.queryByRole("button", { name: /거두기/ })).toBeNull()
 })
+
+// 서버가 고친 내용마다 행동을 주면(#738) 정산 화면에서 답해요. 응답에는 송금의 지금 판 번호를 함께 보내요
+test("송금 고친 내용에 서버가 respond를 주면 [맞아요]로 답하고, 송금 판 번호를 함께 보내요", () => {
+  const server = serverOf([
+    {
+      ...base,
+      id: "t-1",
+      amount: 9_845_000,
+      confirmedAmount: 9_845_000,
+      response: "ACK",
+      corrections: [
+        {
+          id: "c-1",
+          field: "amount",
+          newValue: 9_485_000,
+          requestedBySide: "LANDLORD",
+          reason: "잘못 적었어요",
+          status: "WAITING",
+          answer: "PENDING",
+          answerReason: null,
+          answeredAt: null,
+          closedReason: null,
+          createdAt: "2026-11-28T01:00:00Z",
+          availableActions: ["respond"],
+        },
+      ],
+      availableActions: [],
+    },
+  ])
+  const onAction = vi.fn<(r: RecordRequest, text: string) => void>()
+  render(
+    <RoomFinancials
+      room={room}
+      role="임차인"
+      items={[]}
+      onAction={onAction}
+      onAdd={() => {}}
+      actions={[]}
+      itemActionsOf={() => []}
+      transferActionsOf={(t) => httpAvailableActions.transfer(t, "임차인")}
+      correctionActionsOf={(c, list) =>
+        httpAvailableActions.correction(c, "임차인", list)
+      }
+      server={server}
+    />,
+  )
+  expect(screen.getByText("내 확인 필요")).toBeTruthy()
+  fireEvent.click(screen.getByText("고치기 요청"))
+  fireEvent.click(screen.getByRole("button", { name: "맞아요" }))
+  expect(onAction.mock.calls[0][0]).toMatchObject({
+    path: "/api/corrections/c-1/respond",
+    body: { answer: "ACK", seenVersionNo: 4 },
+  })
+})
+
+// 송금은 사진을 받지 않아요(서버 VALIDATION_FAILED). [다시 요청] 창은 처음부터 사진 칸 없이 설명만 받아요(#744 리뷰)
+test("송금 고친 내용의 다시 요청은 '설명 더해서 다시 요청'이고 사진 칸 없이 설명만 보내요", () => {
+  const server = serverOf(
+    [
+      {
+        ...base,
+        id: "t-1",
+        amount: 9_845_000,
+        confirmedAmount: 9_845_000,
+        response: "ACK",
+        corrections: [
+          {
+            id: "c-1",
+            field: "amount",
+            newValue: 9_485_000,
+            requestedBySide: "LANDLORD",
+            reason: "잘못 적었어요",
+            status: "REJECTED",
+            answer: "DISPUTE",
+            answerReason: "받은 건 맞아요",
+            answeredAt: "2026-11-28T02:00:00Z",
+            closedReason: null,
+            createdAt: "2026-11-28T01:00:00Z",
+            availableActions: ["resubmit"],
+          },
+        ],
+        availableActions: ["corrections"],
+      },
+    ],
+    { mySide: "LANDLORD" },
+  )
+  const onAction = vi.fn<(r: RecordRequest, text: string) => void>()
+  render(
+    <RoomFinancials
+      room={room}
+      role="임대인"
+      items={[]}
+      onAction={onAction}
+      onAdd={() => {}}
+      actions={[]}
+      itemActionsOf={() => []}
+      transferActionsOf={(t) => httpAvailableActions.transfer(t, "임대인")}
+      correctionActionsOf={(c, list) =>
+        httpAvailableActions.correction(c, "임대인", list)
+      }
+      server={server}
+    />,
+  )
+  expect(
+    screen.queryByRole("button", { name: "사진 더해서 다시 요청" }),
+  ).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "설명 더해서 다시 요청" }))
+  expect(screen.queryByLabelText("사진 더하기")).toBeNull()
+  fireEvent.change(screen.getByLabelText("보충 설명"), {
+    target: { value: "통장 내역을 다시 봤어요" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "다시 확인 요청" }))
+  return waitFor(() =>
+    expect(onAction.mock.calls[0][0]).toMatchObject({
+      path: "/api/corrections/c-1/resubmit",
+      body: { description: "통장 내역을 다시 봤어요", uploadTickets: [] },
+    }),
+  )
+})
+
+test("정산 항목의 다른 안은 같은 항목에 본 안 ID와 이견 사유를 함께 보낸다", async () => {
+  const server = serverOf([], {
+    items: [
+      {
+        id: "wall",
+        source: "MANUAL",
+        repairCaseId: null,
+        category: "도배",
+        status: "PENDING",
+        agreed: null,
+        last: null,
+        availableActions: ["proposals"],
+        waiting: {
+          proposalId: "before",
+          proposedAt: "2026-12-01T00:00:00Z",
+          proposedBySide: "LANDLORD",
+          exclude: false,
+          terms: { direction: "DEDUCT", amount: 150000, reason: "도배 비용" },
+          availableActions: ["agree", "dispute"],
+        },
+      },
+    ],
+  })
+  const onAction = vi.fn(async () => true)
+  render(
+    <RoomFinancials
+      room={room}
+      role="임차인"
+      items={server.items}
+      server={server}
+      actions={[]}
+      onAdd={() => {}}
+      onAction={onAction}
+      itemActionsOf={(item) =>
+        httpAvailableActions.settlementItem(item, "임차인")
+      }
+      transferActionsOf={() => []}
+    />,
+  )
+  fireEvent.click(screen.getByRole("button", { name: "아니에요 · 다른 안" }))
+  fireEvent.change(screen.getByLabelText(/다른 안 금액/), {
+    target: { value: "0" },
+  })
+  fireEvent.change(screen.getByLabelText("아닌 이유 · 필수"), {
+    target: { value: "입주 때 이미 손상됐어요." },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "제안·응답 남기기" }))
+  await waitFor(() =>
+    expect(onAction).toHaveBeenCalledWith(
+      {
+        path: "/api/settlement-items/wall/proposals",
+        body: {
+          direction: "DEDUCT",
+          amount: 0,
+          seenProposalId: "before",
+          reason: "입주 때 이미 손상됐어요.",
+          disputeReason: "입주 때 이미 손상됐어요.",
+        },
+      },
+      expect.any(String),
+      expect.any(Function),
+    ),
+  )
+})

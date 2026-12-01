@@ -204,9 +204,22 @@ export async function sendAnswers(
 }
 
 // 확인 카드 API. 뒤에는 HTTP(api/http-answers.ts)가 들어가요
+export interface HomeStaleRepair {
+  roomRecordId: string
+  repairCaseId: string
+  title: string
+  partName: string
+  reason: "IN_PROGRESS" | "NEED_MORE"
+  lastActionAt: string
+}
+
 export interface AnswersApi {
   // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요
-  list(s: Session): Promise<{ cards: AnswerCard[]; connected: boolean }>
+  list(s: Session): Promise<{
+    cards: AnswerCard[]
+    connected: boolean
+    stale?: HomeStaleRepair[]
+  }>
   // 고른 것을 보내요(기록마다 따로, 결과는 고른 순서대로)
   send(
     s: Session,

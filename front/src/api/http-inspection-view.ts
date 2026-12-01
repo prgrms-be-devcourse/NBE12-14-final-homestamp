@@ -3,6 +3,15 @@ import type { InspectionAction, InspectionItemAction } from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
+import {
+  bySort,
+  photoActionsOf,
+  photoErased,
+  photoSrc,
+  thumbUrls,
+  type PhotoUrls,
+  type ServerPhotoCard,
+} from "./http-photo-view"
 import { seoulDate } from "./http-rooms"
 
 // 점검 상세(GET /api/inspections/{id}, 06 4-7)의 서버 모양. 칸 이름은 백엔드 InspectionDetail과 같아요.
@@ -25,7 +34,7 @@ export interface InspectionItemBody {
     partName: string
     description: string
   }
-  photos: unknown[]
+  photos: ServerPhotoCard[]
   nextRerequestAt: string | null
   // 이 항목에 남은 보충(남긴 순서, 06 4-7, #728). 설명은 사진만 보충했으면 null
   supplements?: ServerSupplement[]
@@ -122,7 +131,10 @@ export function moveInInspectionId(timeline: TimelineBody): string | null {
 }
 
 // 서버 점검 → 화면 모델(호실의 점검 머리 + 항목들)
-export function inspectionFromDetail(b: InspectionDetailBody): {
+export function inspectionFromDetail(
+  b: InspectionDetailBody,
+  urls: PhotoUrls = new Map(),
+): {
   session: InspectionSession
   items: Inspection[]
 } {
@@ -157,39 +169,71 @@ export function inspectionFromDetail(b: InspectionDetailBody): {
         : {}),
     },
   }
-  const items = b.items.map((i): Inspection => ({
-    id: i.id,
-    roomId: b.roomRecordId,
-    kind,
-    // 서버 항목에는 제목이 없어요(부위 + 설명, 03 H). 제목 자리에 부위 이름을 써요
-    title: i.version.partName,
-    zone: i.version.partName,
-    description: i.version.description,
-    // 사진 주소는 사진 창구(POST /api/photos/view-urls)로 따로 받아요. 이번 연결 범위 밖이라 비워 둬요(#295)
-    photos: [],
-    ack: ACK[i.status],
-    author: toRole(i.addedBy),
-    art: "",
-    late: b.late,
-    afterEnd: i.addedAfterEnd,
-    // 작성 중에 가려지는 것은 기준 측 항목뿐이에요. 상대가 작성 중에 더한 항목은 더할 때 기준 측에게 보이고 바로 답해요(06 4-7, #286)
-    publication:
-      b.status === "DRAFT" && i.addedBy === b.authorSide
-        ? "draft"
-        : "requested",
-    version: i.version.no,
-    reaskedAt: reaskedAtOf(i.nextRerequestAt),
-    supplements: supplementsOf(i.supplements),
-    // 부위 ID(06 4-7 version.roomPartId). 부위 고치기 창이 지금 부위로 써요(#356)
-    roomPartId: i.version.roomPartId,
-    server: {
-      availableActions: only(ITEM_ACTIONS, i.availableActions),
-      addedAfterLock: i.addedAfterLock,
-    },
-  }))
+  const items = b.items.map((i): Inspection => {
+    const cards = [...(i.photos ?? [])].sort(bySort)
+    const photos = cards.map((card) => photoSrc(card, urls))
+    return {
+      id: i.id,
+      roomId: b.roomRecordId,
+      kind,
+      // 서버 항목에는 제목이 없어요(부위 + 설명, 03 H). 제목 자리에 부위 이름을 써요
+      title: i.version.partName,
+      zone: i.version.partName,
+      description: i.version.description,
+      photos,
+      wrongPhotos: cards.flatMap((card, index) =>
+        card.markedWrongAt && !photoErased(card, urls) ? [index] : [],
+      ),
+      ack: ACK[i.status],
+      author: toRole(i.addedBy),
+      art: "",
+      late: b.late,
+      afterEnd: i.addedAfterEnd,
+      // 작성 중에 가려지는 것은 기준 측 항목뿐이에요. 상대가 작성 중에 더한 항목은 더할 때 기준 측에게 보이고 바로 답해요(06 4-7, #286)
+      publication:
+        b.status === "DRAFT" && i.addedBy === b.authorSide
+          ? "draft"
+          : "requested",
+      version: i.version.no,
+      reaskedAt: reaskedAtOf(i.nextRerequestAt),
+      supplements: supplementsOf(i.supplements),
+      // 부위 ID(06 4-7 version.roomPartId). 부위 고치기 창이 지금 부위로 써요(#356)
+      roomPartId: i.version.roomPartId,
+      server: {
+        availableActions: only(ITEM_ACTIONS, i.availableActions),
+        addedAfterLock: i.addedAfterLock,
+        photos: cards.flatMap((card, index) => {
+          if (photoErased(card, urls)) return []
+          const actions = photoActionsOf(card)
+          return actions.length
+            ? [
+                {
+                  id: card.id,
+                  index,
+                  hiddenOnLink: card.hiddenOnLink,
+                  availableActions: actions,
+                },
+              ]
+            : []
+        }),
+      },
+    }
+  })
   return { session, items }
 }
 
 // 점검 상세(GET /api/inspections/{id})
-export const getInspection = (request: HttpRequest, id: string) =>
-  request<InspectionDetailBody>("GET", endpoints.inspection(id))
+export async function getInspection(request: HttpRequest, id: string) {
+  const body = await request<InspectionDetailBody>(
+    "GET",
+    endpoints.inspection(id),
+  )
+  const ids = new Set(
+    body.items.flatMap((item) =>
+      (item.photos ?? [])
+        .filter((photo) => !photo.erased)
+        .map((photo) => photo.id),
+    ),
+  )
+  return inspectionFromDetail(body, await thumbUrls(request, [...ids]))
+}

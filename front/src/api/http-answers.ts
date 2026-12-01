@@ -3,6 +3,7 @@ import {
   type AnswerCard,
   type AnswerKind,
   type AnswersApi,
+  type HomeStaleRepair,
 } from "./answers"
 import { endpoints } from "./endpoints"
 import { ApiError } from "./errors"
@@ -31,6 +32,7 @@ interface HomeRoomBody {
 }
 interface HomeBody {
   toAnswer?: HomeToAnswerBody[]
+  stale?: HomeStaleRepair[]
   rooms?: { items?: HomeRoomBody[] }
 }
 
@@ -91,6 +93,7 @@ export function createHttpAnswers(request: HttpRequest): AnswersApi {
         return {
           cards: (body.toAnswer ?? []).map((b) => cardFromHome(b, roomNames)),
           connected: true,
+          ...(body.stale ? { stale: body.stale } : {}),
         }
       } catch (e) {
         if (e instanceof ApiError && e.code === "NOT_CONNECTED")

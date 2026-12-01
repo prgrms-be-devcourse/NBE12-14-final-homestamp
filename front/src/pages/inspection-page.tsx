@@ -3,6 +3,7 @@ import {
   inspectionIdIn,
   notInSpec,
   post,
+  postWithPhotos,
   settlementIdOf,
   type RecordRequest,
 } from "@/api/records"
@@ -13,11 +14,16 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Panel } from "@/components/common/blocks"
-import { EmptyState } from "@/components/common/states"
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "@/components/common/states"
 import { Notice } from "@/components/common/notice"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { moveOutEndsNow } from "@/lib/room-end"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
+import { InspectionPhotoActions } from "@/features/inspection/inspection-photo-actions"
 import { RecordDescription } from "@/components/common/record-description"
 import { RepairListItem, StatusTag } from "@/components/common/home-dashboard"
 import { RoomFinancials } from "@/features/settlement/room-financials"
@@ -117,11 +123,13 @@ export interface InspectionPageProps {
     text: string,
     update: (d: DemoState) => void,
     targetId: string,
-  ) => void
+  ) => Promise<boolean> | void
   itemMasks: (i: Inspection, wrong?: boolean) => ReturnType<typeof maskOf>[]
   photoContent: (p: PartPhoto) => ReactNode
   // 입주 점검 항목에서 같은 부위·제목으로 하자 등록 창을 열어요(입주 때 있던 하자를 고칠 때)
   onRepairFrom?: (i: Inspection) => void
+  settlementLoadFailed?: boolean
+  onRetrySettlement?: () => void
 }
 
 // S-14 점검(입주·퇴거, 나란히 보기). 퇴거 화면에는 거주 종료와 정산(S-15)이 함께 있어요.
@@ -155,6 +163,8 @@ export function InspectionPage({
   itemMasks,
   photoContent,
   onRepairFrom,
+  settlementLoadFailed,
+  onRetrySettlement,
 }: InspectionPageProps) {
   const [missingOpen, setMissingOpen] = useState(false)
   const [settlePhone, setSettlePhone] = useState("")
@@ -245,8 +255,8 @@ export function InspectionPage({
                   ? "DISPUTE"
                   : undefined
             }
-            onRespond={(answer, reason) =>
-              answer === "ACK"
+            onRespond={async (answer, reason) => {
+              const ok = await (answer === "ACK"
                 ? inspectionAct(
                     post(endpoints.inspectionItemAction(i.id, "respond"), {
                       answer: "ACK",
@@ -272,29 +282,32 @@ export function InspectionPage({
                         reason,
                       ),
                     i.id,
-                  )
-            }
+                  ))
+              if (ok === false)
+                return "응답을 보내지 못했어요. 다시 시도해 주세요."
+            }}
           />
         )}
         {hasAction(itemActions(i), "supplement") && (
           <SupplementRequest
             waitDays={reaskWaitDays(i.reaskedAt)}
-            onSupplement={(data) =>
-              inspectionAct(
-                // 06 4-7 보충: {description, uploadTickets}. 사진은 업로드 표 연결 전이라 고르면 서버로 보내지 않아요(#295)
-                data.photos.length
-                  ? notInSpec("점검 항목 보충 사진(업로드 표 연결 전)")
-                  : post(endpoints.inspectionItemAction(i.id, "supplement"), {
-                      description: data.text,
-                      uploadTickets: [],
-                    }),
-                `${i.title} · 보충하고 다시 확인 요청${data.text ? ` · ${data.text}` : ""}${data.photos.length ? ` · 사진 ${data.photos.length}장` : ""}`,
+            onSupplement={async (data) => {
+              const ok = await inspectionAct(
+                postWithPhotos(
+                  endpoints.inspectionItemAction(i.id, "supplement"),
+                  { description: data.text || null },
+                  data.photos,
+                ),
+                `${i.title} · 보충하고 다시 확인 요청`,
                 (d) => supplementItem(d, role, i.id, data),
                 i.id,
               )
-            }
+              if (ok === false)
+                return "보충을 보내지 못했어요. 다시 시도해 주세요."
+            }}
           />
         )}
+        {!readOnly && <InspectionPhotoActions item={i} onAct={inspectionAct} />}
         <InspectionItemCorrections
           i={i}
           db={db}
@@ -315,7 +328,7 @@ export function InspectionPage({
             ) : undefined
           }
           onShare={
-            i.author === role && i.publication !== "draft"
+            !i.server && i.author === role && i.publication !== "draft"
               ? () => copyShareLink("inspection", i.id)
               : undefined
           }
@@ -831,7 +844,7 @@ export function InspectionPage({
             )}
             {inspectionLocked && (
               <small className="muted">
-                잠긴 점검은 항목 카드의 고치기로 바꿔요.
+                점검이 잠겼어요. 빠뜨린 하자는 추가 기록으로 남길 수 있어요.
               </small>
             )}
           </div>
@@ -1001,11 +1014,13 @@ export function InspectionPage({
                 </div>
               )}
             </>
+          ) : settlementLoadFailed ? (
+            <ErrorState
+              message="정산을 불러오지 못했어요."
+              onRetry={onRetrySettlement}
+            />
           ) : (
-            // 받는 중이거나 받기가 실패했어요(정산 화면에 다시 들어오거나 이 호실에서 행동하면 다시 받아요, #509)
-            <p className="muted">
-              정산을 불러오는 중이에요. 오래 걸리면 잠시 뒤 다시 들어와 주세요.
-            </p>
+            <LoadingState label="정산을 불러오는 중이에요" />
           )}
         </Panel>
       )}

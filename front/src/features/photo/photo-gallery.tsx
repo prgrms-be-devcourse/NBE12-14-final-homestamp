@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronLeft, ChevronRight, EyeOff, X } from "lucide-react"
+import { Camera, ChevronLeft, ChevronRight, EyeOff, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -78,6 +78,15 @@ export function PhotoGallery({
   masks: givenMasks,
 }: PhotoGalleryProps) {
   const [selected, setSelected] = useState<number | null>(null)
+  if (!given.length && !art)
+    return (
+      <div className={`photo-gallery gallery-${layout}`}>
+        <div className="photo-cover flex min-h-16 items-center justify-center gap-1.5 rounded-[10px] bg-soft p-2 text-xs text-sub">
+          <Camera size={16} aria-hidden />
+          사진 없음
+        </div>
+      </div>
+    )
   // 가린 사진은 뒤로: 열려 있는 사진이 첫 장(대표 사진)이 되게 순서만 바꿔요(각 묶음 안의 순서는 그대로).
   const order = given
     .map((_, n) => n)

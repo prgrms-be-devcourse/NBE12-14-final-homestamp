@@ -39,6 +39,7 @@ import {
 import { NotificationsPage } from "@/pages/notifications-page"
 import { RepairDetailPage } from "@/pages/repair-detail-page"
 import { InspectionPage } from "@/pages/inspection-page"
+import { SentRequestsProvider } from "@/components/common/sent-line"
 import { ConnectionPage } from "@/pages/connection-page"
 import { TimelinePage } from "@/pages/timeline-page"
 import { HomePage } from "@/pages/home-page"
@@ -62,6 +63,7 @@ import { markHeldShown } from "@/features/link/use-shown-on-display"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
+import type { HomeStaleRepair } from "@/api/answers"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
@@ -432,6 +434,7 @@ function HomeStampApp({
   const api = useApi()
   // 공용 입력 창이 수리 건을 바꾸면 상세 화면이 다시 불러오게 올리는 번호
   const [repairTick, setRepairTick] = useState(0)
+  const [staleRepairs, setStaleRepairs] = useState<HomeStaleRepair[]>()
   // 화면·호실·수리 건은 주소(/rooms/:roomId/...)에 둡니다. 뒤로 가기·새로고침·주소 공유가 그대로 동작해요.
   const [route, navigate] = useRouter({
     page: "home",
@@ -505,15 +508,21 @@ function HomeStampApp({
   // 퇴거·정산 화면에 들어가면 그 호실의 정산만 받아요(GET /api/rooms/{id}/settlement, #509). 홈·호실 받기는 정산을 받지 않아요.
   // 화면 안에서 행동한 뒤에는 기록 API가 그 호실의 정산을 다시 받아요
   const inCheckout = page === "checkout"
+  const [settlementLoadFailed, setSettlementLoadFailed] = useState<string>()
+  const [settlementLoadTick, setSettlementLoadTick] = useState(0)
   useEffect(() => {
     if (!accountId || !route.roomId || !inCheckout) return
     const roomId = route.roomId
+    let alive = true
     // 모은 문자 링크의 남은 한 건이 정산이면, 이번에 그 호실의 정산을 받아 그린 뒤에만 열람(#678).
     // 앞서 받아 둔 정산으로는 적지 않아요. 받지 못했거나 아직 열지 않았으면 버리고, 다른 받기에 밀렸으면 한 번 더 받아 정해요
     const settle = (
       loaded: "loaded" | "none" | "failed" | void,
       retried: boolean,
     ) => {
+      if (!alive) return
+      if (loaded)
+        setSettlementLoadFailed(loaded === "failed" ? roomId : undefined)
       if (loaded === "loaded")
         markHeldShown(api, accountId, roomId, "settlement")
       else if (loaded || retried) dropShown(roomId, "settlement")
@@ -525,7 +534,10 @@ function HomeStampApp({
     void api.records
       .loadSettlement({ accountId }, roomId)
       .then((l) => settle(l, false))
-  }, [api, accountId, route.roomId, inCheckout])
+    return () => {
+      alive = false
+    }
+  }, [api, accountId, route.roomId, inCheckout, settlementLoadTick])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
   const myRooms = db.rooms.filter((r) => {
     const s = sideOf(r, accountId)
@@ -569,10 +581,10 @@ function HomeStampApp({
   // 점검 창이 입주(in)·퇴거(out) 중 어느 쪽인지. 화면 이동과 점검 창이 같이 써요
   const [kind, setKind] = useState<"in" | "out">("in")
   const [pending, setPending] = useState<{
-    request: RecordRequest
     text: string
-    update: (d: DemoState) => void
+    confirm: () => Promise<boolean>
   } | null>(null)
+  const [confirming, setConfirming] = useState(false)
   // 없는 호실 주소면 첫 호실 화면 대신 '찾을 수 없는 기록'을 보여 줘요(남의 호실도 같은 응답, 명세 4-3).
   const routeRoom = db.rooms.find((r) => r.id === roomId)
   const room = routeRoom ?? NO_ROOM
@@ -836,7 +848,20 @@ function HomeStampApp({
       return Promise.resolve(false)
     }
     if (/거주 종료$|정산 끝내기/.test(text)) {
-      setPending({ request, text, update })
+      setPending({
+        text,
+        confirm: () =>
+          act(
+            request,
+            text,
+            update,
+            !privateTo,
+            eventRoomId,
+            false,
+            privateTo,
+            recordTarget,
+          ).then(Boolean),
+      })
       return Promise.resolve(true)
     }
     // 저장 결과(성공 true, 실패 false)를 돌려줘요. 창이 기다렸다가 성공일 때만 닫게요(실패면 쓴 내용을 그대로 둬요)
@@ -973,7 +998,12 @@ function HomeStampApp({
         !i.addRequest &&
         !i.removed,
     )
-    if (room.connection === "연결 전" && items.length) {
+    if (
+      CAN_INVITE &&
+      roomHas("invite") &&
+      room.connection === "연결 전" &&
+      items.length
+    ) {
       setInviteTarget({ kind: "inspection", id: items[0].id })
       open("invite")
       return
@@ -1033,7 +1063,7 @@ function HomeStampApp({
     text: string,
     update: (r: Repair) => void,
   ) {
-    commit(
+    return commit(
       request,
       `${repair!.title} · ${text}`,
       (d) => {
@@ -1320,7 +1350,7 @@ function HomeStampApp({
     go(pageAfterRoomChange(page))
   }
   const showFirstSteps =
-    roomHas("repair-cases") &&
+    (roomHas("repair-cases") || roomHas("inspections")) &&
     !sessionOf(room, "in") &&
     !repairs.length &&
     !partPhotos.length
@@ -1447,7 +1477,7 @@ function HomeStampApp({
                       onChange={(next) => go(next)}
                     />
                   )}
-                  {readOnly && (
+                  {room.status === "정산 완료" && (
                     <Notice className="mb-5" icon={<ShieldCheck aria-hidden />}>
                       정산 완료 · 읽기 전용으로 보관 중이에요. 정산 완료 뒤
                       1년이 지나면 삭제돼요.
@@ -1528,7 +1558,12 @@ function HomeStampApp({
                   {page === "home" && (
                     <HomePage
                       showFirstSteps={showFirstSteps}
-                      onStartInspection={() => go("inspection")}
+                      onStartInspection={
+                        roomHas("inspections")
+                          ? () => go("inspection")
+                          : undefined
+                      }
+                      canRegisterRepair={roomHas("repair-cases")}
                       role={role}
                       room={room}
                       rooms={accessibleRooms}
@@ -1539,6 +1574,10 @@ function HomeStampApp({
                         accountId && (
                           <HomeConfirmCard
                             accountId={accountId}
+                            onStale={setStaleRepairs}
+                            suspended={
+                              termsOpen || Boolean(modal || connectedRoomId)
+                            }
                             readOnly={readOnly}
                             responseNotices={notices.filter(
                               (n) => n.kind === "RESPONSE",
@@ -1554,6 +1593,7 @@ function HomeStampApp({
                           />
                         )
                       }
+                      staleRepairs={staleRepairs}
                       moneyLeft={moneyLeft}
                       readOnly={readOnly}
                       nextStep={nextStep}
@@ -1637,37 +1677,48 @@ function HomeStampApp({
                   )}
                   {page === "detail" && repair && detailView(repair)}
                   {(page === "inspection" || page === "checkout") && (
-                    <InspectionPage
-                      page={page}
-                      room={room}
-                      roomId={roomId}
-                      role={role}
-                      db={db}
-                      readOnly={readOnly}
-                      session={session}
-                      moveIn={moveIn}
-                      sessKind={sessKind}
-                      moveInMine={moveInMine}
-                      inspectionLocked={inspectionLocked}
-                      needMoveInDate={needMoveInDate}
-                      partPhotos={partPhotos}
-                      visibleInspections={visibleInspections}
-                      inspectionItems={inspectionItems}
-                      repairs={repairs}
-                      settlements={settlements}
-                      sessionPhone={sessionPhone}
-                      commit={commit}
-                      toast={toast}
-                      open={open}
-                      setKind={setKind}
-                      detail={detail}
-                      copyShareLink={copyShareLink}
-                      requestMoveInCheck={requestMoveInCheck}
-                      inspectionAct={inspectionAct}
-                      itemMasks={itemMasks}
-                      photoContent={photoContent}
-                      onRepairFrom={repairFromInspection}
-                    />
+                    <SentRequestsProvider
+                      roomId={room.id}
+                      enabled={!guest && Boolean(accountId)}
+                      refreshKey={session}
+                    >
+                      <InspectionPage
+                        page={page}
+                        room={room}
+                        roomId={roomId}
+                        role={role}
+                        db={db}
+                        readOnly={readOnly}
+                        session={session}
+                        moveIn={moveIn}
+                        sessKind={sessKind}
+                        moveInMine={moveInMine}
+                        inspectionLocked={inspectionLocked}
+                        needMoveInDate={needMoveInDate}
+                        partPhotos={partPhotos}
+                        visibleInspections={visibleInspections}
+                        inspectionItems={inspectionItems}
+                        repairs={repairs}
+                        settlements={settlements}
+                        sessionPhone={sessionPhone}
+                        commit={commit}
+                        toast={toast}
+                        open={open}
+                        setKind={setKind}
+                        detail={detail}
+                        copyShareLink={copyShareLink}
+                        requestMoveInCheck={requestMoveInCheck}
+                        inspectionAct={inspectionAct}
+                        itemMasks={itemMasks}
+                        photoContent={photoContent}
+                        onRepairFrom={repairFromInspection}
+                        settlementLoadFailed={settlementLoadFailed === roomId}
+                        onRetrySettlement={() => {
+                          setSettlementLoadFailed(undefined)
+                          setSettlementLoadTick((tick) => tick + 1)
+                        }}
+                      />
+                    </SentRequestsProvider>
                   )}
                   {page === "connection" && (
                     <>
@@ -1833,7 +1884,7 @@ function HomeStampApp({
       <Dialog
         open={Boolean(pending)}
         onOpenChange={(v) => {
-          if (!v) setPending(null)
+          if (!v && !confirming) setPending(null)
         }}
       >
         <DialogContent>
@@ -1845,19 +1896,29 @@ function HomeStampApp({
             정산이 끝나면 모든 기록은 읽기만 할 수 있어요.
           </p>
           <div className="actions">
-            <Button variant="outline" onClick={() => setPending(null)}>
+            <Button
+              variant="outline"
+              disabled={confirming}
+              onClick={() => setPending(null)}
+            >
               취소
             </Button>
             <Button
-              onClick={() => {
-                if (pending) {
-                  void act(pending.request, pending.text, pending.update)
-                  setPending(null)
-                  toast("행동 기록에 추가했어요.")
+              disabled={confirming}
+              onClick={async () => {
+                if (!pending) return
+                setConfirming(true)
+                try {
+                  if (await pending.confirm()) {
+                    setPending(null)
+                    toast("기록했어요.")
+                  }
+                } finally {
+                  setConfirming(false)
                 }
               }}
             >
-              확인하고 기록
+              {confirming ? "기록하는 중" : "확인하고 기록"}
             </Button>
           </div>
         </DialogContent>

@@ -31,9 +31,12 @@ export function PhotoManageList({
   onErase,
 }: {
   items: ManagedPhoto[]
-  onWrong: (keys: string[], mark: boolean) => string | void
+  onWrong: (
+    keys: string[],
+    mark: boolean,
+  ) => string | void | Promise<string | void>
   onMask?: (keys: string[]) => string | void
-  onErase?: (keys: string[]) => string | void
+  onErase?: (keys: string[]) => string | void | Promise<string | void>
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
@@ -46,7 +49,9 @@ export function PhotoManageList({
   const selectable = items.filter((it) => !it.masked)
   const all =
     selectable.length > 0 && selectable.every((it) => picked.includes(it.key))
-  const done = (e: string | void) => {
+  const [busy, setBusy] = useState(false)
+  const done = async (result: string | void | Promise<string | void>) => {
+    const e = await result
     if (e) {
       setError(e)
       return e
@@ -76,17 +81,22 @@ export function PhotoManageList({
           <Button
             size="sm"
             variant="outline"
-            disabled={!wrongable.length}
-            onClick={() =>
-              done(
-                onWrong(
-                  wrongable
-                    .filter((it) => Boolean(it.wrong) !== mark)
-                    .map((it) => it.key),
-                  mark,
-                ),
-              )
-            }
+            disabled={busy || !wrongable.length}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                await done(
+                  onWrong(
+                    wrongable
+                      .filter((it) => Boolean(it.wrong) !== mark)
+                      .map((it) => it.key),
+                    mark,
+                  ),
+                )
+              } finally {
+                setBusy(false)
+              }
+            }}
           >
             {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
           </Button>
@@ -96,7 +106,7 @@ export function PhotoManageList({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!erasable.length}
+                  disabled={busy || !erasable.length}
                   onClick={() => setConfirm(true)}
                 >
                   <Trash2 />

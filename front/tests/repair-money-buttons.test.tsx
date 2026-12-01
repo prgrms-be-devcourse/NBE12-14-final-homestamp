@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createDemo } from "./support/demo"
 import {
   repairFromDetail,
@@ -42,7 +42,7 @@ const terms = (proposalId: string, amount: number) => ({
   proposedBySide: "LANDLORD" as const,
   proposedAt: "2026-11-26T00:00:00Z",
 })
-const show = (money: ServerMoney) => {
+const show = (money: ServerMoney, onAction = vi.fn()) => {
   const { repair } = repairFromDetail(body(money))
   render(
     <CostAgreement
@@ -50,7 +50,7 @@ const show = (money: ServerMoney) => {
       room={createDemo().rooms[0]}
       role="임대인"
       readOnly={false}
-      onAction={vi.fn()}
+      onAction={onAction}
     />,
   )
 }
@@ -100,4 +100,56 @@ describe("서버 수리비 칸의 버튼과 이력", () => {
     expect(screen.queryByText(/거둠/)).toBeNull()
     expect(screen.getByText(/닫힘/)).toBeTruthy()
   })
+})
+
+test("수리비 역제안은 본 안 ID와 이견 사유를 한 요청으로 보내고 실패 시 창을 유지한다", async () => {
+  const onAction = vi.fn(async () => false)
+  show(
+    {
+      status: "AGREEMENT_WAIT",
+      confirmedTotal: 50_000,
+      waiting: {
+        ...terms("pr1", 50_000),
+        proposedBySide: "TENANT",
+        availableActions: ["agree", "dispute"],
+      },
+      availableActions: ["payments", "proposals"],
+    },
+    onAction,
+  )
+
+  fireEvent.click(screen.getByRole("button", { name: "아니에요 · 다른 안" }))
+  fireEvent.change(screen.getByLabelText("이유 (필수)"), {
+    target: { value: "절반씩 부담하고 싶어요." },
+  })
+  fireEvent.click(screen.getByRole("checkbox", { name: /다른 안 제안하기/ }))
+  fireEvent.change(screen.getByLabelText(/임차인 부담/), {
+    target: { value: "25000" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "보내기" }))
+
+  await waitFor(() =>
+    expect(onAction).toHaveBeenCalledWith(
+      {
+        path: "/api/repair-cases/c1/proposals",
+        body: {
+          lines: [
+            { kind: "TENANT", amount: 25000, thirdPartyLabel: null },
+            { kind: "LANDLORD", amount: 25000, thirdPartyLabel: null },
+          ],
+          noCost: false,
+          seenProposalId: "pr1",
+          disputeReason: "절반씩 부담하고 싶어요.",
+        },
+      },
+      expect.any(String),
+      expect.any(Function),
+    ),
+  )
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "기록을 보내지 못했어요",
+  )
+  expect(
+    (screen.getByLabelText("이유 (필수)") as HTMLTextAreaElement).value,
+  ).toBe("절반씩 부담하고 싶어요.")
 })

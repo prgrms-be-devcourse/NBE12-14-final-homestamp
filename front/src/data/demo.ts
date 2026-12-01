@@ -387,6 +387,12 @@ export interface InspectionItemServerState {
   availableActions: string[]
   // "잠긴 뒤 추가"(INSP-1e)
   addedAfterLock: boolean
+  photos?: {
+    id: string
+    index: number
+    hiddenOnLink: boolean
+    availableActions: PhotoServerState["availableActions"]
+  }[]
 }
 // ERD photo.inspection_id + room_part_id + MOVE_IN/MOVE_OUT에 대응하는 목업.
 // 하자 항목과 달리 확인 상태를 갖지 않습니다. zone은 기존 화면의 부위 키입니다.
