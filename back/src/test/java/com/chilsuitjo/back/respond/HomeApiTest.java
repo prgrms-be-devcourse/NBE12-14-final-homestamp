@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.PaymentReader;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.persistence.EntityManagerFactory;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -322,7 +323,7 @@ class HomeApiTest {
   }
 
   @Test
-  void 거주_종료_호실은_담고_정산_완료_호실은_빼며_호실은_새것부터다() throws Exception {
+  void 거주_종료_호실은_담고_정산_완료_호실은_빼며_호실은_rooms와_같은_순이다() throws Exception {
     UUID first = register();
     repairStatus(first, "DONE");
     jdbc.update(
@@ -339,10 +340,34 @@ class HomeApiTest {
             + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
         settled);
 
-    home(landlord)
-        .andExpect(jsonPath("$.moneyLeft", hasSize(2)))
-        .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(newerCase.toString()))
-        .andExpect(jsonPath("$.moneyLeft[1].repairCaseId").value(first.toString()));
+    // 호실 순서는 rooms와 같다(호실 ID 역순). 시험의 호실 ID는 무작위라 rooms가 준 순서로 견준다
+    String body = home(landlord).andReturn().getResponse().getContentAsString();
+    List<String> roomOrder = JsonPath.read(body, "$.rooms.items[*].id");
+    List<String> moneyRooms = JsonPath.read(body, "$.moneyLeft[*].roomRecordId");
+    List<String> moneyCases = JsonPath.read(body, "$.moneyLeft[*].repairCaseId");
+    assertThat(moneyRooms)
+        .containsExactlyElementsOf(
+            roomOrder.stream().filter(id -> !id.equals(settled.toString())).toList());
+    assertThat(moneyCases)
+        .containsExactlyElementsOf(
+            moneyRooms.stream()
+                .map(id -> id.equals(room.toString()) ? first.toString() : newerCase.toString())
+                .toList());
+  }
+
+  @Test
+  void 공유를_그만둔_호실은_상태_행이_아니라_그_시각까지_보이는_행동으로_돈이_남은_건을_정한다() throws Exception {
+    // 상태 행만 처리 완료이고 처리 완료 행동은 없다. 공유를 그만둔 뒤에는 그 시각까지의 행동으로 다시 계산하므로 시작 전이고, 담지 않는다
+    UUID caseId = register();
+    repairStatus(caseId, "DONE");
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(clock.instant().plusSeconds(60)),
+        room);
+
+    home(landlord).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
+    home(tenant).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
   }
 
   @Test
