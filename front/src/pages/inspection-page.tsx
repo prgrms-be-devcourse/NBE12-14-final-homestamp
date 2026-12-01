@@ -28,6 +28,7 @@ import {
   MissingDefectDialog,
 } from "@/features/inspection/inspection-corrections"
 import { InspectionDisputes } from "@/features/inspection/inspection-disputes"
+import { InspectionSentLine } from "@/features/inspection/inspection-sent-line"
 import { ComparisonRow } from "@/features/inspection/comparison-row"
 import { WrongPhotos } from "@/features/repair/repair-records"
 import { splitWrong } from "@/features/repair/record-photos"
@@ -540,6 +541,8 @@ export function InspectionPage({
         {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 안내만 */}
         {
           <div className="mb-4 flex flex-wrap items-center gap-2 empty:hidden [&>small]:basis-full [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
+            {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
+            <InspectionSentLine session={session} className="basis-full" />
             {has("request-confirm") && (
               <Button onClick={requestMoveInCheck}>점검 확인 요청</Button>
             )}
