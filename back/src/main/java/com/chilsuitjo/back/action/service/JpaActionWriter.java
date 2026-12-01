@@ -219,6 +219,28 @@ class JpaActionWriter implements ActionWriter, ActionReader {
   }
 
   @Override
+  public List<ActionEntry> findByMember(
+      UUID memberId, Collection<UUID> roomRecordIds, Collection<ActionType> types) {
+    if (roomRecordIds.isEmpty() || types.isEmpty()) {
+      return List.of();
+    }
+    // 호실 조건이 (room_record_id, created_at) 인덱스를 타고, 회원은 actor_member_id로 거른다
+    return entityManager
+        .createQuery(
+            "select a from ActionRecord a where a.roomRecordId in :rooms"
+                + " and a.actorMemberId = :member and a.type in :types"
+                + " order by a.roomRecordId, a.roomSeq",
+            ActionRecord.class)
+        .setParameter("rooms", roomRecordIds)
+        .setParameter("member", memberId)
+        .setParameter("types", types.stream().map(ActionType::name).toList())
+        .getResultList()
+        .stream()
+        .map(JpaActionWriter::entryOf)
+        .toList();
+  }
+
+  @Override
   public List<ActionEntry> findByRoom(UUID roomRecordId) {
     return entityManager
         .createQuery(

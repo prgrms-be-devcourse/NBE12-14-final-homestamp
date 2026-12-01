@@ -2,6 +2,7 @@ package com.chilsuitjo.back.action.service;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.rule.ActionType;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -29,4 +30,11 @@ public interface ActionReader {
    * 빈 목록.
    */
   List<ActionEntry> findByTargets(UUID roomRecordId, Collection<ActionTarget> targets);
+
+  /**
+   * 이 회원이 이 호실들에서 직접 남긴 이 종류의 행동, 호실 안 {@code room_seq} 순. 측이나 자리가 아니라 {@code actor_member_id}로
+   * 고르므로 같은 측 자리에 있던 다른 회원의 행동과 서버 행동은 빠진다(설정 공유 내역, #747). 호실이나 종류가 없으면 빈 목록.
+   */
+  List<ActionEntry> findByMember(
+      UUID memberId, Collection<UUID> roomRecordIds, Collection<ActionType> types);
 }
