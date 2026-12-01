@@ -46,3 +46,28 @@ test("서버 후보가 비어 있으면 후보 줄이 없어요", () => {
   )
   expect(screen.queryByText(/수리 건에서 온 후보/)).toBeNull()
 })
+
+test("[넣기]는 서버 정산 ID로 수리 건만 보내요(금액·방향은 서버가 정함, #513)", () => {
+  const sent: unknown[] = []
+  render(
+    <RepairCandidates
+      repairs={[repair({ id: "r-1", title: "욕실 누수" })]}
+      settlements={[]}
+      role="임차인"
+      readOnly={false}
+      onOpen={() => {}}
+      onAct={(request) => sent.push(request)}
+      serverCandidates={[
+        { repairId: "r-1", amount: 65_000, from: "임대인", owedTo: "임차인" },
+      ]}
+      settlementId="s-server"
+    />,
+  )
+  screen.getByRole("button", { name: "넣기" }).click()
+  expect(sent).toEqual([
+    expect.objectContaining({
+      path: "/api/settlements/s-server/items",
+      body: { repairCaseId: "r-1" },
+    }),
+  ])
+})

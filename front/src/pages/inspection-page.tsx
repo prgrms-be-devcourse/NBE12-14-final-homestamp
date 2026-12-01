@@ -1032,6 +1032,7 @@ export function InspectionPage({
               onOpen={detail}
               onAct={commit}
               serverCandidates={room.settlement?.candidates}
+              settlementId={room.settlement?.id}
             />
           }
         />
