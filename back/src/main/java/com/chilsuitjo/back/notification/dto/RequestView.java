@@ -7,10 +7,12 @@ import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.rule.SoloReason;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
- * 응답 요청 하나를 읽은 값({@code WaitQuery}, #266). 요청 ID나 다른 칸은 필요한 화면이 생길 때만 더한다.
+ * 응답 요청 하나를 읽은 값({@code WaitQuery}, #266). 다른 칸은 필요한 화면이 생길 때만 더한다.
  *
+ * @param requestId 요청 ID. 화면이 그린 요청을 서비스 안 알림 열람으로 적을 때 쓴다(06 4-1 {@code requests/shown}, #471)
  * @param kind 요청 종류
  * @param target 요청 대상(호실 기록이면 {@code ROOM_RECORD})
  * @param requestedBySide 요청한 측. 답할 측은 그 상대다
@@ -26,6 +28,7 @@ import java.util.Objects;
  * @param closedAt {@code CLOSED}일 때만 닫힌 시각, 아니면 null
  */
 public record RequestView(
+    UUID requestId,
     RequestKind kind,
     RequestTarget target,
     PartySide requestedBySide,
@@ -38,6 +41,7 @@ public record RequestView(
     Instant closedAt) {
 
   public RequestView {
+    Objects.requireNonNull(requestId, "requestId");
     Objects.requireNonNull(kind, "kind");
     Objects.requireNonNull(target, "target");
     Objects.requireNonNull(requestedBySide, "requestedBySide");

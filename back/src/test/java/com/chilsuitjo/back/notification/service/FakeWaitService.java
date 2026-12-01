@@ -465,6 +465,7 @@ public class FakeWaitService implements WaitService, WaitQuery {
 
     RequestView view() {
       return new RequestView(
+          id,
           kind,
           target,
           requestedBySide,
