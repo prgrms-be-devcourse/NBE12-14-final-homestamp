@@ -610,6 +610,17 @@ export interface InspectionServerState {
   counterpartCanRequestAt: string
   // 공유를 그만둬 보이는 범위를 고정한 시각. 고정되지 않았으면 null
   asOf: string | null
+  // 퇴거 점검의 나란히 보기(06 4-7 sideBySide, INSP-3b): 기록이 있는 부위마다 그 부위의 기록 ID와 표시. 입주 점검에는 없어요
+  sideBySide?: SideBySidePart[]
+}
+export interface SideBySidePart {
+  roomPartId: string
+  partName: string
+  // 입주 항목이 있으면 PREEXISTING("입주 기존 하자"), 없고 수리 건이 있으면 DURING_STAY("거주 중 하자"), 퇴거 항목만 있으면 null
+  mark: "PREEXISTING" | "DURING_STAY" | null
+  moveInItemIds: string[]
+  repairCaseIds: string[]
+  moveOutItemIds: string[]
 }
 export interface InspectionSession {
   author: Role

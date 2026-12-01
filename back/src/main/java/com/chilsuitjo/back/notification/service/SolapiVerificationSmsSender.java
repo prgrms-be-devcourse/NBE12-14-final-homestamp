@@ -37,11 +37,21 @@ public class SolapiVerificationSmsSender implements VerificationSmsSender {
 
   @Override
   public VerificationSendResult send(String phone, String code) {
-    return switch (client.send(phone, text(code), Map.of())) {
+    return deliver(phone, text(code));
+  }
+
+  /** 결과 나누기는 인증 문자와 같다(#261 합의: 설정 오류·범위 밖은 나가지 않음, 그 밖의 거절은 실패). */
+  @Override
+  public VerificationSendResult sendAccountSecurity(String phone) {
+    return deliver(phone, PASSWORD_CHANGED_TEXT);
+  }
+
+  private VerificationSendResult deliver(String phone, String text) {
+    return switch (client.send(phone, text, Map.of())) {
       case SolapiClient.Accepted accepted -> VerificationSendResult.SENT;
       case SolapiClient.Unknown unknown -> VerificationSendResult.UNKNOWN;
       case SolapiClient.NotSent notSent -> VerificationSendResult.NOT_SENT;
-      // 범위 밖은 인증번호를 만들기 전에 거르므로 여기 오면 빈틈이다. 나가지 않았으니 인증 행을 지우고 sms-total을 되돌린다
+      // 범위 밖은 인증번호를 만들기 전에 거르므로 여기 오면 빈틈이다. 나가지 않았으니 부르는 쪽이 sms-total을 되돌린다(인증 문자는 인증 행도 지움)
       case SolapiClient.OutOfScope outOfScope -> VerificationSendResult.NOT_SENT;
       // 설정 오류는 인증·권한 단계 거절이라 업체 비용도 받는 사람에게 간 것도 없다: 나가지 않음으로 sms-total을 되돌린다(#623 A 답)
       case SolapiClient.Refused refused when refused.kind() == SolapiClient.RefusalKind.CONFIG -> {
@@ -61,6 +71,9 @@ public class SolapiVerificationSmsSender implements VerificationSmsSender {
           .error("설정 오류인데 전체 문자 보류를 시작하지 못함: error={}", e.getClass().getName());
     }
   }
+
+  /** 계정 보안 문자 본문(임시, 문구는 08에서 정하면 바꾼다). 번호·이름·시각을 넣지 않는다. */
+  static final String PASSWORD_CHANGED_TEXT = "[홈스탬프] 비밀번호가 바뀌었어요. 직접 바꾸지 않았다면 바로 비밀번호를 재설정해 주세요.";
 
   /** 인증 문자 본문(임시, 문구는 08에서 정하면 바꾼다). 번호·이름을 넣지 않는다. */
   static String text(String code) {
