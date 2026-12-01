@@ -13,9 +13,11 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -96,7 +98,7 @@ public class DeliveryResultPoller {
     if (started.polls().isEmpty()) {
       return claimed.size();
     }
-    QueriedResults queried = query(started.queries());
+    QueriedResults queried = query(recoverMessageIds(started));
     for (ClaimedDeliveryPoll poll : started.polls()) {
       try {
         // 업체가 이 묶음 ID를 빠뜨렸으면 결과 없음과 같다. 조회 자체가 실패했으면 결과 맵이 null이라 이번에는 아무 결과도 모른다
@@ -146,6 +148,72 @@ public class DeliveryResultPoller {
   }
 
   private record PollCandidate(ClaimedDeliveryPoll poll, Notice notice) {}
+
+  /**
+   * 메시지 ID 없이 보낸 통지(OPS-1)가 있으면 업체에서 찾은 ID를 짧은 트랜잭션으로 적고, 그 ID로 결과를 묻게 바꾼 질문을 돌려준다. 업체에 찾는 동안에는
+   * 트랜잭션·잠금이 없다(가져갈 때 이미 커밋). 찾지 못하면(없음·여럿·실패·꺼짐) 지금처럼 결과 없음으로 묻는다. 찾은 ID를 적지 못한 통지(그사이 끝남·회수됨)는 그
+   * ID로 묻지 않는다.
+   */
+  private List<DeliveryQuery> recoverMessageIds(StartedBatch started) {
+    List<DeliveryQuery> missing =
+        started.queries().stream()
+            .filter(q -> q.providerMessageId() == null || q.providerMessageId().isBlank())
+            .toList();
+    if (missing.isEmpty()) {
+      return started.queries();
+    }
+    Map<UUID, String> found;
+    try {
+      found = gateway.findMessageIds(missing);
+    } catch (RuntimeException e) {
+      log.warn("메시지 ID 없는 문자 찾기 실패: error={}", e.getClass().getName());
+      return started.queries();
+    }
+    if (found == null || found.isEmpty()) {
+      return started.queries();
+    }
+    Map<UUID, ClaimedDeliveryPoll> byId = new HashMap<>();
+    for (ClaimedDeliveryPoll poll : started.polls()) {
+      if (found.containsKey(poll.query().batchLeadId())) {
+        byId.put(poll.noticeId(), poll);
+      }
+    }
+    Set<UUID> saved;
+    try {
+      saved =
+          transaction.execute(status -> {
+            Instant now = clock.instant();
+            Set<UUID> leads = new HashSet<>();
+            for (Notice notice : notices.lockAllInIdOrder(byId.keySet())) {
+              ClaimedDeliveryPoll poll = byId.get(notice.getId());
+              UUID lead = poll.query().batchLeadId();
+              if (notice.recoverMessageId(found.get(lead), poll.token(), now)) {
+                leads.add(lead);
+              }
+            }
+            return leads;
+          });
+    } catch (RuntimeException e) {
+      log.error("찾은 메시지 ID 저장 실패: error={}", e.getClass().getName());
+      return started.queries();
+    }
+    if (saved == null || saved.isEmpty()) {
+      return started.queries();
+    }
+    log.info("메시지 ID 없이 보낸 문자 {}통의 메시지 ID를 찾아 적음(결과는 지금의 조회로 물음)", saved.size());
+    List<DeliveryQuery> queries = new ArrayList<>(started.queries().size());
+    for (DeliveryQuery query : started.queries()) {
+      boolean recovered =
+          (query.providerMessageId() == null || query.providerMessageId().isBlank())
+              && saved.contains(query.batchLeadId());
+      queries.add(
+          recovered
+              ? new DeliveryQuery(
+                  query.batchLeadId(), found.get(query.batchLeadId()), query.sentAt())
+              : query);
+    }
+    return queries;
+  }
 
   private record StartedBatch(List<ClaimedDeliveryPoll> polls, List<DeliveryQuery> queries) {}
 
