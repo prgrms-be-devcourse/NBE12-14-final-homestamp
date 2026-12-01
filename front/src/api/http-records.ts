@@ -379,7 +379,7 @@ export function createHttpRecords(
       state.rooms.find((r) => r.id === roomId),
     )
     // 기다리는 사이 더 늦게 시작한 받기가 이미 반영했거나 계정이 바뀌었으면 이 값(오류 포함)은 버려요(#293·#368 리뷰)
-    if (stale(s) || newer(roomId, startedAt)) return
+    if (stale(s) || newer(roomId, startedAt)) return undefined
     if (error) throw error
     freshAt.set(roomId, startedAt)
     const known = state.rooms.some((r) => r.id === roomId)
@@ -406,6 +406,21 @@ export function createHttpRecords(
       ...withSettlements(rooms),
     }
     emit()
+    // 그린 값 기준: 경과는 줄 모양이 맞아 이번 것으로 바꿨을 때(withEvents가 앞선 경과를 두면 아님), 점검은 이번에 받은 점검이 있을 때
+    let timelineTaken = false
+    if (mine && timeline) {
+      try {
+        eventsFromTimeline(roomId, timeline, repaired.repairs)
+        timelineTaken = true
+      } catch {
+        timelineTaken = false
+      }
+    }
+    return {
+      room: Boolean(mine),
+      timeline: timelineTaken,
+      inspections: Boolean(mine && inspections && inspections.length > 0),
+    }
   }
   // 호실 하나의 정산만 받아요(#509). 퇴거·정산 화면에 들어갈 때와 그 호실에서 행동한 뒤에 불러요.
   // 404면 아직 열지 않은 정산(null)이고, 다른 오류거나 모양이 다르면 앞서 받은 정산을 둬요(던지지 않아요. 화면은 "불러오는 중"을 보이고
@@ -423,16 +438,19 @@ export function createHttpRecords(
     } catch (e) {
       next = isNotFound(e) ? null : undefined
     }
-    if (stale(s) || (settlementAt.get(roomId) ?? 0) > startedAt) return
-    if (next === undefined) return
+    if (stale(s) || (settlementAt.get(roomId) ?? 0) > startedAt)
+      return undefined
+    if (next === undefined) return "failed" as const
+    // 아직 열지 않은 정산(404)은 그릴 정산이 없어요
     settlementAt.set(roomId, startedAt)
     settlements.set(roomId, next)
-    if (!state.rooms.some((r) => r.id === roomId)) return
+    if (!state.rooms.some((r) => r.id === roomId)) return "failed" as const
     const rooms = state.rooms.map((r) =>
       r.id === roomId ? withSettlement(r) : r,
     )
     state = { ...state, rooms, ...withSettlements(rooms) }
     emit()
+    return next === null ? ("none" as const) : ("loaded" as const)
   }
   // 정산을 바꾸는 행동(정산 열기·송금·송금 답·끝내기·정산 항목). 보증금·정산 항목의 안 답(/api/proposals)과 송금 고치기는
   // 주소로 알 수 없어, 그 호실의 정산을 받아 둔 적이 있으면(정산 화면에 들어갔음) 함께 다시 받아요

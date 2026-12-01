@@ -15,6 +15,7 @@ import com.chilsuitjo.back.notification.rule.SmsMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -42,6 +43,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>업체를 부르기 직전에 밤 보류와 하루 한도({@link SmsSendGate})를 본다. 닿으면 보내지 않고 미룬다(실패가 아님).
  *
+ * <p>문자 모으기(03 1-4, 04 4-2, NOTI-1): 연결된 회원에게 가는 요청·재통지 문자를 보낼 때, 같은 호실·같은 받는 자리의 보낼 시각이 된 다른 대기 줄을
+ * 함께 잠가 한 통("확인할 일 N건이 있어요")으로 보낸다. 받는 사람·수신 거부·범위·밤·한도는 받는 사람마다 같아 이끄는 줄에서 한 번만 보고 한도도 한 통으로 센다.
+ * 통지 행은 그대로 따로 두고 결과를 줄마다 적으며, 같은 업체 메시지 ID와 묶음 ID(이끄는 통지 ID)를 남겨 전달 결과가 함께 적힌다. 가입 전 상대·링크를 담은
+ * 문자·정산 끝내기는 모으지 않는다.
+ *
  * <p>업체 호출 중에 앱이 멈추면 줄이 {@code SENDING}으로 남고, 켜질 때 다시 보내지 않고 전달 결과 조회로 맞춘다(OPS-1, 2주차). 그래서 "자동으로 두
  * 번 보내지 않는다".
  */
@@ -49,6 +55,29 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class OutboxWorker {
 
   private static final Logger log = LoggerFactory.getLogger(OutboxWorker.class);
+
+  /** 한 통에 모으는 통지 수의 상한(이끄는 통지 포함). 넘는 줄은 다음 차례에 따로 모인다. */
+  static final int COLLECT_LIMIT = 20;
+
+  /** 이끄는 줄과 함께 잠가 가져온 줄. */
+  private record Collected(UUID outboxId, UUID noticeId) {}
+
+  /** 가져간 줄과 가져가기 전 보낼 시각(가져가면 {@code next_attempt_at}이 가져간 시각으로 바뀐다). */
+  private record Claimed(UUID outboxId, Instant dueAt) {}
+
+  /**
+   * 문자 모으기 구간(06 0-1 {@code notice.collect}). 이끄는 줄의 보낼 시각 + 이 구간까지 보낼 시각이 되는 대기 줄을 함께 묶는다(첫 줄 기준,
+   * 연장 없음, #677 3번). 운영은 설정에서 받고, 생성자로 만든 테스트 작업자는 문서 값 2분이다.
+   */
+  private Duration collectWindow = NoticeOutbox.DEFAULT_COLLECT;
+
+  @Autowired
+  void collectWindow(@Value("${notice.collect:2m}") Duration collectWindow) {
+    if (collectWindow == null || collectWindow.isNegative()) {
+      throw new IllegalArgumentException("notice.collect는 0 이상이어야 해요");
+    }
+    this.collectWindow = collectWindow;
+  }
 
   private final OutboxRepository outbox;
   private final NoticeRepository notices;
@@ -294,13 +323,14 @@ public class OutboxWorker {
     int processed = 0;
     heldThisRun = false;
     while (processed < batchSize && !heldThisRun && !sendHold.isHeld()) {
-      UUID outboxId = claim();
-      if (outboxId == null) {
+      Claimed claimed = claim();
+      if (claimed == null) {
         break;
       }
+      UUID outboxId = claimed.outboxId();
       processed++;
       try {
-        process(outboxId);
+        process(outboxId, claimed.dueAt());
       } catch (RuntimeException e) {
         log.error("아웃박스 줄 처리 실패: outbox={}, error={}", outboxId, e.getClass().getName());
       }
@@ -308,7 +338,7 @@ public class OutboxWorker {
     return processed;
   }
 
-  private UUID claim() {
+  private Claimed claim() {
     return transaction.execute(status -> {
       Instant now = clock.instant();
       List<Outbox> rows = outbox.lockDueSms(now, 1);
@@ -316,8 +346,9 @@ public class OutboxWorker {
         return null;
       }
       Outbox row = rows.getFirst();
+      Instant dueAt = row.getNextAttemptAt();
       row.markSending(now);
-      return row.getId();
+      return new Claimed(row.getId(), dueAt);
     });
   }
 
@@ -325,7 +356,7 @@ public class OutboxWorker {
    * 업체를 부르기 전 단계(통지·번호 읽기)에서 예외가 나면 업체에 닿지 않은 게 확실하므로 다시 시도하게 둔다. 부른 뒤 결과를 적다가 실패하면 줄이 {@code
    * SENDING}으로 남고 전달 결과 조회로 맞춘다(다시 보내지 않음).
    */
-  private void process(UUID outboxId) {
+  private void process(UUID outboxId, Instant dueAt) {
     Optional<Notice> notice;
     Optional<String> phone;
     boolean memberWithoutPhone = false;
@@ -465,11 +496,18 @@ public class OutboxWorker {
       }
       return;
     }
-    SmsSendResult result = send(notice.get(), phone.get(), address, memberLink);
+    // 연결된 회원의 요청 문자면 같은 받는 사람·같은 호실의 보낼 시각이 된 줄을 모은다. 받는 사람·수신 거부·범위·밤·한도는 받는 사람마다 같아 다시 보지
+    // 않고, 한도는 위에서 한 통으로 셌다
+    List<Collected> collected = memberLink ? collect(notice.get(), dueAt, now) : List.of();
+    SmsSendResult result = send(notice.get(), phone.get(), address, memberLink, collected.size());
+    UUID leadId = notice.get().getId();
     if (result.outcome() == SmsSendResult.Outcome.SUPPRESSED) {
       // 앞 범위 검사를 지났는데 업체 접점에서 막혔다(빈틈). 앞 검사와 같이 보내기 전 취소로 끝낸다: 다시 시도하면 포기 때 최종 실패가 된다
       giveBack(outboxId, taken);
-      cancelOutsideScope(outboxId, notice.get().getId());
+      cancelOutsideScope(outboxId, leadId);
+      for (Collected other : collected) {
+        cancelOutsideScope(other.outboxId(), other.noticeId());
+      }
       return;
     }
     // HELD도 업체가 인증·권한 단계에서 받지 않아 접수되지 않았다: 다시 시도마다 세면 설정을 고칠 때까지 번호·계정·전체 한도가 바닥난다(#623 A 답)
@@ -477,9 +515,60 @@ public class OutboxWorker {
         || result.outcome() == SmsSendResult.Outcome.HELD) {
       giveBack(outboxId, taken);
     }
-    finish(outboxId, notice.get().getId(), result);
+    if (collected.isEmpty()) {
+      finish(outboxId, leadId, result, leadId);
+    } else {
+      finishCollected(outboxId, leadId, collected, result);
+    }
     if (result.outcome() == SmsSendResult.Outcome.HELD) {
       startHold(outboxId);
+    }
+  }
+
+  /**
+   * 이끄는 통지와 한 통으로 보낼 다른 대기 줄을 잠가 {@code SENDING}으로 커밋한다(가져가기와 같은 모양). 모으기 대상이 아니거나 잠그기·읽기가 실패하면 이끄는
+   * 줄만 보낸다: 남은 줄은 대기 그대로라 다음 차례에 나간다.
+   */
+  private List<Collected> collect(Notice lead, Instant dueAt, Instant now) {
+    // 구간은 이끄는 줄의 보낼 시각에서 센다(작업자가 늦게 돌아도 넓어지지 않음). 미룬 줄은 미룬 시각이 기준이다
+    Instant dueBy = (dueAt == null ? now : dueAt).plus(collectWindow);
+    try {
+      List<Collected> collected =
+          transaction.execute(status -> {
+            if (!outbox.isCollectable(lead.getId())) {
+              return List.<Collected>of();
+            }
+            // 이끄는 통지를 먼저 잠근다: 통지 → 줄 순서(취소·복구와 같음)를 고정하고, 아래 묶음 적기가 기다리지 않게 한다
+            notices.findForUpdate(lead.getId());
+            List<Collected> rows = new ArrayList<>();
+            for (Outbox row :
+                outbox.lockCollectable(
+                    lead.getRoomRecordId(),
+                    lead.getRecipientPartyId(),
+                    lead.getId(),
+                    dueBy,
+                    now,
+                    COLLECT_LIMIT - 1)) {
+              Optional<UUID> noticeId = row.noticeId();
+              if (noticeId.isEmpty()) {
+                continue; // 질의가 통지와 맞춘 줄이라 오지 않는다. 오면 그 줄은 대기 그대로 둔다
+              }
+              row.markSending(now);
+              rows.add(new Collected(row.getId(), noticeId.get()));
+            }
+            if (!rows.isEmpty()) {
+              // 업체를 부르기 전에 묶음을 DB에 남긴다. 결과를 적기 전에 앱이 멈춰도 어떤 통지가 같은 문자였는지 복구가 안다(묶음 통지는 질의가 이미 잠갔다)
+              List<UUID> members = new ArrayList<>();
+              members.add(lead.getId());
+              rows.forEach(c -> members.add(c.noticeId()));
+              notices.assignBatch(members, lead.getId());
+            }
+            return rows;
+          });
+      return collected == null ? List.of() : collected;
+    } catch (RuntimeException e) {
+      log.warn("문자 모으기 실패, 이 통지만 보냄: notice={}, error={}", lead.getId(), e.getClass().getName());
+      return List.of();
     }
   }
 
@@ -682,17 +771,19 @@ public class OutboxWorker {
   }
 
   private SmsSendResult send(
-      Notice notice, String phone, Optional<String> address, boolean memberLink) {
+      Notice notice, String phone, Optional<String> address, boolean memberLink, int collected) {
     // 본문은 업체를 부르기 전에 만든다. 여기서 실패하면 업체에 닿지 않았으니 결과 모름이 아니라 다시 시도로 둔다
     String text;
     try {
       text =
-          address
-              .map(value ->
-                  memberLink
-                      ? NoticeText.ofMember(notice.getKind(), value)
-                      : NoticeText.of(notice.getKind(), value))
-              .orElseGet(() -> NoticeText.of(notice.getKind()));
+          collected > 0
+              ? NoticeText.ofMemberBatch(collected + 1, address.orElseThrow())
+              : address
+                  .map(value ->
+                      memberLink
+                          ? NoticeText.ofMember(notice.getKind(), value)
+                          : NoticeText.of(notice.getKind(), value))
+                  .orElseGet(() -> NoticeText.of(notice.getKind()));
     } catch (RuntimeException e) {
       log.warn("문자 본문을 만들지 못함, 다시 시도: notice={}, error={}", notice.getId(), e.getClass().getName());
       return SmsSendResult.retry();
@@ -708,71 +799,104 @@ public class OutboxWorker {
   }
 
   private void finish(UUID outboxId, UUID noticeId, SmsSendResult result) {
+    finish(outboxId, noticeId, result, noticeId);
+  }
+
+  /** {@code batchLeadId}는 이 문자를 이끈 통지(모으기가 아니면 자기 자신). 보냈으면 통지에 묶음 ID로 남는다. */
+  private void finish(UUID outboxId, UUID noticeId, SmsSendResult result, UUID batchLeadId) {
+    transaction.executeWithoutResult(
+        status -> record(outboxId, noticeId, result, batchLeadId, clock.instant()));
+  }
+
+  /**
+   * 모은 문자(NOTI-1)의 결과를 이끄는 줄과 모은 줄 모두에 <b>한 트랜잭션</b>으로 적는다. 한 줄만 적히고 나머지가 {@code SENDING}에 남으면 멈춘 줄
+   * 복구가 업체가 받지 않은 줄까지 보낸 것으로 맞추기 때문이다. 통지를 ID 순서로 먼저 잠근다(취소·결과 조회와 같은 통지 → 줄 순서).
+   */
+  private void finishCollected(
+      UUID leadOutboxId, UUID leadId, List<Collected> collected, SmsSendResult result) {
     transaction.executeWithoutResult(status -> {
       Instant now = clock.instant();
-      Outbox row = outbox.findById(outboxId).orElseThrow();
-      if (!row.isSending()) {
-        // 멈춘 줄 복구(SendingRecovery)가 이미 결과 모름으로 맞췄다. 되살리면(다시 시도) 자동으로 두 번 보내게 되고, 통지는 이미 앞으로 갔다
-        log.warn("이미 끝난 문자 줄의 결과는 적지 않음: outbox={}, status={}", outboxId, row.getStatus());
-        return;
-      }
-      Notice notice = noticeId == null ? null : notices.findForUpdate(noticeId).orElse(null);
-      switch (result.outcome()) {
-        case SENT, UNKNOWN -> {
-          row.markDone();
-          if (notice != null) {
-            // 전달 확인 기한은 보낸 이 순간의 설정으로 한 번만 정해 저장한다(06 0-1). 뒤에 설정을 바꿔도 이 통지의 기한은 그대로다
-            Instant deliveryCheckDueAt = DeliveryPollSchedule.deadline(now, giveUpAfter);
-            notice.markSent(
-                result.providerMessageId(),
-                now,
-                deliveryPollSchedule.first(now, deliveryCheckDueAt),
-                deliveryCheckDueAt);
-          }
-        }
-        case REJECTED -> {
-          row.markDone();
-          if (notice != null) {
-            notice.markFailed(now);
-          }
-        }
-        case HELD -> {
-          // 운영 설정 오류(#623 (가)): 포기하지 않고 마지막 간격으로 계속 다시 시도한다. 설정을 고치면 알아서 나가고, 요청이 닫히면 기존 취소 규칙이
-          // 끝낸다. 포기 기준을 이번 시각으로 옮겨(deferTo) 설정이 틀렸던 기간이 업체 장애 기한을 쓰지 않게 한다. 통지는 발송 요청됨 그대로("곧
-          // 보낼게요")
-          heldThisRun = true;
-          Notice target =
-              notice != null ? notice : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
-          if (target != null) {
-            target.deferTo(now);
-          }
-          row.retryAt(now.plus(retryDelays.getLast()));
-        }
-        case RETRY, NOT_SENT -> {
-          Instant next = now.plus(retryDelay(row.getAttempts()));
-          if (next.isAfter(giveUpDeadline(row, notice, now))) {
-            if (noticeId == null) {
-              UUID savedNoticeId =
-                  row.noticeId().orElseThrow(() -> new IllegalStateException("문자 작업에 통지 ID가 없어요"));
-              notice = notices.findForUpdate(savedNoticeId).orElse(null);
-              if (notice == null) {
-                // 호실 삭제로 통지가 사라졌으면 보낼 대상도 없다.
-                row.markDone();
-                return;
-              }
-            }
-            row.markFailed();
-            // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
-            // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
-            if (notice != null && !sendingDisabled) {
-              notice.markFailed(now);
-            }
-          } else {
-            row.retryAt(next);
-          }
-        }
+      List<UUID> ids = new ArrayList<>();
+      ids.add(leadId);
+      collected.forEach(c -> ids.add(c.noticeId()));
+      ids.stream().sorted().forEach(notices::findForUpdate);
+      record(leadOutboxId, leadId, result, leadId, now);
+      for (Collected other : collected) {
+        record(other.outboxId(), other.noticeId(), result, leadId, now);
       }
     });
+  }
+
+  /** 한 줄의 결과를 적는다. 트랜잭션 안에서만 부른다. */
+  private void record(
+      UUID outboxId, UUID noticeId, SmsSendResult result, UUID batchLeadId, Instant now) {
+    Outbox row = outbox.findById(outboxId).orElseThrow();
+    if (!row.isSending()) {
+      // 멈춘 줄 복구(SendingRecovery)가 이미 결과 모름으로 맞췄다. 되살리면(다시 시도) 자동으로 두 번 보내게 되고, 통지는 이미 앞으로 갔다
+      log.warn("이미 끝난 문자 줄의 결과는 적지 않음: outbox={}, status={}", outboxId, row.getStatus());
+      return;
+    }
+    Notice notice = noticeId == null ? null : notices.findForUpdate(noticeId).orElse(null);
+    switch (result.outcome()) {
+      case SENT, UNKNOWN -> {
+        row.markDone();
+        if (notice != null) {
+          // 전달 확인 기한은 보낸 이 순간의 설정으로 한 번만 정해 저장한다(06 0-1). 뒤에 설정을 바꿔도 이 통지의 기한은 그대로다
+          Instant deliveryCheckDueAt = DeliveryPollSchedule.deadline(now, giveUpAfter);
+          notice.markSent(
+              result.providerMessageId(),
+              now,
+              deliveryPollSchedule.first(now, deliveryCheckDueAt),
+              deliveryCheckDueAt,
+              batchLeadId);
+        }
+      }
+      case REJECTED -> {
+        row.markDone();
+        if (notice != null) {
+          notice.markFailed(now);
+        }
+      }
+      case HELD -> {
+        // 운영 설정 오류(#623 (가)): 포기하지 않고 마지막 간격으로 계속 다시 시도한다. 설정을 고치면 알아서 나가고, 요청이 닫히면 기존 취소 규칙이
+        // 끝낸다. 포기 기준을 이번 시각으로 옮겨(deferTo) 설정이 틀렸던 기간이 업체 장애 기한을 쓰지 않게 한다. 통지는 발송 요청됨 그대로("곧
+        // 보낼게요")
+        heldThisRun = true;
+        Notice target =
+            notice != null ? notice : row.noticeId().flatMap(notices::findForUpdate).orElse(null);
+        if (target != null) {
+          target.deferTo(now);
+          target.leaveBatch();
+        }
+        row.retryAt(now.plus(retryDelays.getLast()));
+      }
+      case RETRY, NOT_SENT -> {
+        Instant next = now.plus(retryDelay(row.getAttempts()));
+        if (next.isAfter(giveUpDeadline(row, notice, now))) {
+          if (noticeId == null) {
+            UUID savedNoticeId =
+                row.noticeId().orElseThrow(() -> new IllegalStateException("문자 작업에 통지 ID가 없어요"));
+            notice = notices.findForUpdate(savedNoticeId).orElse(null);
+            if (notice == null) {
+              // 호실 삭제로 통지가 사라졌으면 보낼 대상도 없다.
+              row.markDone();
+              return;
+            }
+          }
+          row.markFailed();
+          // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
+          // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
+          if (notice != null && !sendingDisabled) {
+            notice.markFailed(now);
+          }
+        } else {
+          if (notice != null) {
+            notice.leaveBatch();
+          }
+          row.retryAt(next);
+        }
+      }
+    }
   }
 
   /**
