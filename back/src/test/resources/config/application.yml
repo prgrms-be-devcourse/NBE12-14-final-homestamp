@@ -43,3 +43,7 @@ app:
   sms:
     send-gate:
       enabled: false
+# 문자 모으기(NOTI-1, notice.collect)도 0으로 둔다. 요청 문자를 넣고 바로 작업자를 부르는 테스트가 2분을 기다리지 않게. 모으기는 OutboxCollectTest가
+# 2분으로 만든 부품으로 시각을 정해 본다
+notice:
+  collect: 0s

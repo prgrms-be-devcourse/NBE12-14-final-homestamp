@@ -52,7 +52,13 @@ import {
   MemberSmsLinkPage,
   type MemberLinkIntent,
 } from "@/features/link/member-sms-link-page"
-import { memberNoticeIdOf } from "@/api/member-sms-link"
+import {
+  clearShown,
+  dropShown,
+  leaveShown,
+  memberNoticeIdOf,
+} from "@/api/member-sms-link"
+import { markHeldShown } from "@/features/link/use-shown-on-display"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
@@ -71,6 +77,7 @@ import {
   post,
   type ActionOptions,
   type RecordRequest,
+  type RoomLoad,
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { RoomEndCard } from "@/features/room/room-end-card"
@@ -362,6 +369,7 @@ export default function App() {
           auth.logout().then(() => {
             // 확인 카드에서 고르고 보내지 않은 것은 로그아웃하면 지워요(03 1-4 "로그아웃하면 지움")
             clearAllDrafts()
+            clearShown()
             replaceUrl(null, "", "/")
             setAccount(null)
             // 만료된 세션을 로그아웃하다 재발급이 401이면 세션 끝 안내가 함께 오지만, 사람이 고른 로그아웃이라 안내하지 않아요
@@ -372,6 +380,7 @@ export default function App() {
         onWithdraw={(password) =>
           auth.withdraw(password).then(() => {
             clearAllDrafts()
+            clearShown()
             replaceUrl(null, "", "/")
             setAccount(null)
             setEnded(WITHDRAWN_MESSAGE)
@@ -430,6 +439,10 @@ function HomeStampApp({
     repairId: query.get("share") || "",
   })
   const { page, repairId } = route
+  // 모은 문자 링크의 남은 한 건을 맡긴 주소가 아닌 곳으로 옮겼으면 버려요(#678, 그 상세를 보지 않음)
+  useEffect(() => {
+    leaveShown()
+  }, [route])
   // 화면이 읽는 호실 기록은 기록 API에서 받아요(목업은 저장소, HTTP는 서버에서 받아 둔 것)
   const db = useSyncExternalStore(
     api.records.subscribe,
@@ -455,16 +468,63 @@ function HomeStampApp({
     const key = `${accountId}:${route.roomId}`
     if (loadedRoom.current === key && !listing) return
     loadedRoom.current = key
-    api.records
-      .loadRoom({ accountId }, route.roomId)
-      .catch((e) => toast(errorMessage(e)))
+    const roomId = route.roomId
+    // 다른 받기(행동 뒤 다시 받기 등)에 밀려 이번 결과가 없으면 한 번 더 받아 그 결과로 정해요(한 번만)
+    const settle = (loaded: RoomLoad | void, retried: boolean) => {
+      // 모은 문자 링크의 남은 한 건: 이번 받기로 그 화면의 데이터가 실제로 들어왔을 때만 그 요청을 열람(#678).
+      // 더 늦은 받기에 밀렸으면 그 받기가 정해요. 호실이 404면 아무 화면도 그리지 않아 버려요.
+      // 수리 건·정산은 그 화면이 자기 데이터를 받아 그린 뒤에 불러요(맡긴 화면이 달라 여기서는 꺼내지 않음)
+      if (!loaded) {
+        if (!retried)
+          api.records.loadRoom({ accountId }, roomId).then(
+            (l) => settle(l, true),
+            () => dropShown(roomId),
+          )
+        return
+      }
+      if (!loaded.room) {
+        dropShown(roomId)
+        return
+      }
+      markHeldShown(api, accountId, roomId, "room")
+      if (loaded.timeline) markHeldShown(api, accountId, roomId, "timeline")
+      else dropShown(roomId, "timeline")
+      // 점검이 없으면 점검 화면은 입주일 입력만 그려요(needMoveInDate). 그 호실의 점검을 이번에 받았을 때만
+      if (loaded.inspections)
+        markHeldShown(api, accountId, roomId, "inspection")
+      else dropShown(roomId, "inspection")
+    }
+    api.records.loadRoom({ accountId }, roomId).then(
+      (loaded) => settle(loaded, false),
+      (e) => {
+        dropShown(roomId)
+        toast(errorMessage(e))
+      },
+    )
   }, [api, accountId, route.roomId, listing, inRoom])
   // 퇴거·정산 화면에 들어가면 그 호실의 정산만 받아요(GET /api/rooms/{id}/settlement, #509). 홈·호실 받기는 정산을 받지 않아요.
   // 화면 안에서 행동한 뒤에는 기록 API가 그 호실의 정산을 다시 받아요
   const inCheckout = page === "checkout"
   useEffect(() => {
     if (!accountId || !route.roomId || !inCheckout) return
-    void api.records.loadSettlement({ accountId }, route.roomId)
+    const roomId = route.roomId
+    // 모은 문자 링크의 남은 한 건이 정산이면, 이번에 그 호실의 정산을 받아 그린 뒤에만 열람(#678).
+    // 앞서 받아 둔 정산으로는 적지 않아요. 받지 못했거나 아직 열지 않았으면 버리고, 다른 받기에 밀렸으면 한 번 더 받아 정해요
+    const settle = (
+      loaded: "loaded" | "none" | "failed" | void,
+      retried: boolean,
+    ) => {
+      if (loaded === "loaded")
+        markHeldShown(api, accountId, roomId, "settlement")
+      else if (loaded || retried) dropShown(roomId, "settlement")
+      else
+        void api.records
+          .loadSettlement({ accountId }, roomId)
+          .then((l) => settle(l, true))
+    }
+    void api.records
+      .loadSettlement({ accountId }, roomId)
+      .then((l) => settle(l, false))
   }, [api, accountId, route.roomId, inCheckout])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
   const myRooms = db.rooms.filter((r) => {
