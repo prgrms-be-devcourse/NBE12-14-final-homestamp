@@ -24,6 +24,7 @@ import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
 import { ERASED_PHOTO, UNAVAILABLE_PHOTO } from "@/lib/photos"
+import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
 
 // 수리 건 상세(GET /api/repair-cases/{id}, 06 4-6)의 서버 모양. 칸 이름은 백엔드 RepairCaseDetail과 같아요.
 type ServerSide = "TENANT" | "LANDLORD"
@@ -100,9 +101,14 @@ export interface ServerPayment {
   versionNo: number
   response: "PENDING" | "ACK" | "NEED_MORE" | "DISPUTE"
   confirmedAmount?: number | null
+  // 보이는 응답(보류·이견)의 사유와 시각. 응답 전이면 null
+  responseReason?: string | null
+  respondedAt?: string | null
   createdAt: string
   // 증빙 사진(단계 EVIDENCE)
   photos?: ServerPhotoCard[]
+  // 지불의 고친 내용(수리 건 corrections와 같은 모양, #668). 칸은 amount·paidOn
+  corrections?: ServerCorrection[]
   availableActions?: string[]
 }
 export interface ServerProposalLine {
@@ -236,7 +242,10 @@ export const photoIdsOf = (b: RepairCaseDetailBody) => [
       }),
       ...(b.progressNotes ?? []).flatMap((n) => n.photos),
       ...(b.corrections ?? []).flatMap((c) => c.photos),
-      ...(b.money.payments ?? []).flatMap((p) => p.photos ?? []),
+      ...(b.money.payments ?? []).flatMap((p) => [
+        ...(p.photos ?? []),
+        ...(p.corrections ?? []).flatMap((c) => c.photos),
+      ]),
     ]
       .filter((c) => !c.erased)
       .map((c) => c.id),
@@ -283,7 +292,7 @@ function payeeOf(p: ServerPayment): NonNullable<Payment["payee"]> {
     ? otherRole(p.recordedBySide)
     : otherRole(p.payer.kind)
 }
-// 지불의 금액 응답(보류·이견)은 서버가 사유·시각을 아직 주지 않아 종류만 남겨요(MONEY-2)
+// 지불의 금액 응답(보류·이견). 사유·시각은 보이는 응답의 값이에요(MONEY-2)
 const PAYMENT_DISPUTE: Partial<
   Record<ServerPayment["response"], "보류" | "이견">
 > = { NEED_MORE: "보류", DISPUTE: "이견" }
@@ -310,11 +319,24 @@ function paymentsOf(
       ...(kind
         ? {
             disputes: [
-              { by: otherRole(p.recordedBySide), reason: "", at: "", kind },
+              {
+                by: otherRole(p.recordedBySide),
+                reason: p.responseReason ?? "",
+                at: p.respondedAt ? seoulDate(p.respondedAt) : "",
+                kind,
+              },
             ],
           }
         : {}),
-      availableActions: only<PaymentAction>(["respond"], p.availableActions),
+      corrections: fixesOf(
+        p.corrections ?? [],
+        { amount: String(p.amount), paidOn: p.paidOn },
+        urls,
+      ),
+      availableActions: only<PaymentAction>(
+        ["respond", "supplement", "corrections"],
+        p.availableActions,
+      ),
     }
   })
 }
@@ -572,6 +594,9 @@ const CORRECTION_FIELD: Record<string, string> = {
   title: "제목",
   description: "설명",
   roomPartId: "부위",
+  // 지불(#668)
+  amount: AMOUNT_FIELD,
+  paidOn: PAID_ON_FIELD,
 }
 // 처리 상태(03 G). 미확인도 아직 답할 수 있어 확인 대기로 보여요. 닫힘은 처리 완료(양측)·공유 중단·정산 완료·초대 거절로 생겨요
 const CORRECTION_STATUS: Record<
@@ -598,17 +623,12 @@ export type ServerFactCorrection = FactCorrection<string> & {
 // 서버는 고친 내용의 새 값만 줘요. 이전 값(from)은 같은 칸에서 그전에 확인된 고친 내용의 새 값이고,
 // 그런 것이 없으면 지금 보이는 모습의 값이에요. 같은 칸이 이미 확인돼 처음 모습을 알 수 없으면 "처음 확인한 모습"이라고 적어요.
 export const FIRST_STAMPED = "처음 확인한 모습"
-function correctionsOf(
-  b: RepairCaseDetailBody,
-  shownZone: string,
+// 수리 건 내용과 지불이 함께 써요. shown은 칸마다 지금 보이는 값이에요
+function fixesOf(
+  list: readonly ServerCorrection[],
+  shown: Record<string, string>,
   urls: PhotoUrls,
 ): ServerFactCorrection[] {
-  const list = b.corrections ?? []
-  const shown: Record<string, string> = {
-    title: b.content.title,
-    description: b.content.description ?? "",
-    roomPartId: shownZone,
-  }
   const valueOf = (c: ServerCorrection) =>
     c.field === "roomPartId"
       ? (c.newPartName ?? "")
@@ -757,7 +777,15 @@ export function repairFromDetail(
     zone,
     description: b.content.description ?? "",
     causes: causesOf(b.causeNotes, urls),
-    corrections: correctionsOf(b, zone, urls),
+    corrections: fixesOf(
+      b.corrections ?? [],
+      {
+        title: b.content.title,
+        description: b.content.description ?? "",
+        roomPartId: zone,
+      },
+      urls,
+    ),
     progressNotes: progressNotesOf(b.progressNotes, urls),
     ...moneyOf(b.money, urls),
     photos: photos.before,

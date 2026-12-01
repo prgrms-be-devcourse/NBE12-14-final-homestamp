@@ -334,6 +334,23 @@ public class Notice {
     return true;
   }
 
+  /**
+   * 메시지 ID 없이 보낸 통지(멈춘 줄 복구, 결과 모름)에 업체에서 찾은 메시지 ID를 적는다(OPS-1). 보낸 상태이고 아직 비어 있고 이 조회가 아직 이 통지를
+   * 가졌을 때만 적고, 이미 있는 ID는 바꾸지 않는다. 보낸 시각·기한·다음 조회 시각은 바꾸지 않는다.
+   *
+   * @return 적었으면 참
+   */
+  public boolean recoverMessageId(String messageId, UUID token, Instant now) {
+    if (messageId == null || messageId.isBlank() || providerMessageId != null) {
+      return false;
+    }
+    if (!ownsDeliveryPoll(token, now)) {
+      return false;
+    }
+    this.providerMessageId = messageId;
+    return true;
+  }
+
   public boolean ownsDeliveryPoll(UUID token, Instant now) {
     return status == NoticeStatus.SENT
         && Objects.equals(deliveryPollToken, token)
