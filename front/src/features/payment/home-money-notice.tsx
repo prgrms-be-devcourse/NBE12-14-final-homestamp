@@ -13,15 +13,14 @@ const REASON_TEXT: Record<HomeMoneyLine["reason"], string> = {
   AMOUNT_GAP: "정한 몫과 실제로 낸 돈이 달라요.",
 }
 
-// onRecord: 수리 상세에서 지불 기록 창을 미리 채워 열어요. 서버가 준 금액 그대로예요
+// onRecord: 상태를 바꾸지 않고 수리 상세로 가요. 상세는 서버 availableActions에 payments가 있을 때만 지불 기록 창을 서버 금액으로 미리 채워 열어요.
+// 홈은 누가 기록할 수 있는지 스스로 정하지 않아요(공유 중단·정산 등은 상세의 서버 판단, #772)
 export function HomeMoneyNotice({
   line,
-  role,
   readOnly,
   onRecord,
 }: {
   line: HomeMoneyLine
-  role: Role
   readOnly: boolean
   onRecord?: (from: Role, to: Role, amount: number) => void
 }) {
@@ -42,14 +41,14 @@ export function HomeMoneyNotice({
                 {won(t.amount)}을 돌려줬다면 기록해 주세요.
               </strong>
             </p>
-            {!readOnly && onRecord && (role === t.from || role === t.to) && (
+            {!readOnly && onRecord && (
               <div className="actions">
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => onRecord(t.from, t.to, t.amount)}
                 >
-                  {role === t.from ? "보냈어요" : "받았어요"}
+                  수리 건에서 기록하기
                 </Button>
               </div>
             )}

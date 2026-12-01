@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, renderHook, screen, waitFor } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import type { ReactNode } from "react"
 import { ApiContext } from "@/api/context"
 import type { HomeMoneyLine } from "@/api/answers"
@@ -49,7 +55,6 @@ describe("HomeMoneyNotice", () => {
     render(
       <HomeMoneyNotice
         line={moneyFromHome(body({ reason: "DISPUTED" }))}
-        role="임차인"
         readOnly={false}
         onRecord={() => {}}
       />,
@@ -59,49 +64,26 @@ describe("HomeMoneyNotice", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 
-  it("AMOUNT_GAP은 돌려받을 쪽에 [받았어요], 읽기 전용이면 버튼 없음", () => {
+  it("AMOUNT_GAP은 누구에게나 상세로 가는 버튼 하나, 서버 금액·방향 그대로 넘기고 읽기 전용이면 없음", () => {
     const line = moneyFromHome(
       body({
         reason: "AMOUNT_GAP",
         transfer: { fromSide: "LANDLORD", toSide: "TENANT", amount: 30000 },
       }),
     )
+    const onRecord = vi.fn()
     const { rerender } = render(
-      <HomeMoneyNotice
-        line={line}
-        role="임차인"
-        readOnly={false}
-        onRecord={() => {}}
-      />,
+      <HomeMoneyNotice line={line} readOnly={false} onRecord={onRecord} />,
     )
-    expect(screen.getByRole("button", { name: "받았어요" })).toBeTruthy()
-    rerender(
-      <HomeMoneyNotice
-        line={line}
-        role="임차인"
-        readOnly
-        onRecord={() => {}}
-      />,
+    // 홈은 기록 권한을 정하지 않아요: 보냈어요/받았어요 대신 상세로 가는 버튼 하나
+    expect(screen.queryByRole("button", { name: "보냈어요" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "받았어요" })).toBeNull()
+    fireEvent.click(
+      screen.getByRole("button", { name: "수리 건에서 기록하기" }),
     )
+    expect(onRecord).toHaveBeenCalledWith("임대인", "임차인", 30000)
+    rerender(<HomeMoneyNotice line={line} readOnly onRecord={onRecord} />)
     expect(screen.queryByRole("button")).toBeNull()
-  })
-
-  it("돌려줄 쪽은 [보냈어요]예요", () => {
-    const line = moneyFromHome(
-      body({
-        reason: "AMOUNT_GAP",
-        transfer: { fromSide: "LANDLORD", toSide: "TENANT", amount: 30000 },
-      }),
-    )
-    render(
-      <HomeMoneyNotice
-        line={line}
-        role="임대인"
-        readOnly={false}
-        onRecord={() => {}}
-      />,
-    )
-    expect(screen.getByRole("button", { name: "보냈어요" })).toBeTruthy()
   })
 })
 

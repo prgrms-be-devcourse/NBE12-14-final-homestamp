@@ -1606,7 +1606,6 @@ function HomeStampApp({
                             <NotReady ready={READY.payments()}>
                               <HomeMoneyNotice
                                 line={line}
-                                role={role}
                                 readOnly={readOnly}
                                 onRecord={(from, to, amount) => {
                                   setMoneyPrefill({ from, to, amount })
