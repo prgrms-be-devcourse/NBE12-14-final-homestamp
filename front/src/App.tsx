@@ -75,7 +75,6 @@ import { createApi } from "@/api/create-api"
 import {
   inspectionIdIn,
   noRequest,
-  notInSpec,
   post,
   type ActionOptions,
   type RecordRequest,
@@ -185,12 +184,8 @@ const NO_ROOM: Room = {
   connection: "연결 전",
   received: false,
 }
-const isShareLink = () => {
-  const q = new URLSearchParams(window.location.search)
-  return q.has("share") || q.has("inspection") || q.has("photo")
-}
 
-// 앱 진입점: 로그인 전에는 로그인·가입, 로그인 뒤에는 내 호실. 공유 링크(?share= 등)는 가입 전에도 그 기록 한 건만 읽어요.
+// 앱 진입점: 로그인 전에는 로그인·가입, 로그인 뒤에는 내 호실. 가입 전 링크 열람은 /l·/r/ 링크 화면(LinkViewPage)이 맡아요(#225).
 // 기록은 api(서버, api/create-api)로, 계정·인증은 api/auth(서버)로 처리해요.
 export default function App() {
   const [api] = useState(() => createApi())
@@ -238,7 +233,6 @@ export default function App() {
       }),
     [auth],
   )
-  const link = isShareLink()
   // 링크 화면을 떠나면 주소에서 토큰(#)을 지워요. 연결은 토큰이 아니라 인증한 번호로 받은 초대에서 해요(06 4-3 invitations)
   const leaveLink = () => {
     replaceUrl(null, "", "/")
@@ -326,14 +320,12 @@ export default function App() {
       />
     )
   }
-  if (!account && (!(link || linkOpen) || authOpen))
+  if (!account && (!linkOpen || authOpen))
     return (
       <AuthScreen
         key={linkOpen ? `link-${authMode}` : "auth"}
         auth={auth}
-        initialMode={
-          ended ? "login" : linkOpen ? authMode : link ? "signup" : "login"
-        }
+        initialMode={ended ? "login" : linkOpen ? authMode : "login"}
         onDone={(a) => {
           setAccount(a)
           setAuthOpen(false)
@@ -341,7 +333,7 @@ export default function App() {
           if (linkOpen) leaveLink()
         }}
         onBack={
-          link || linkOpen
+          linkOpen
             ? () => {
                 setAuthOpen(false)
                 setEnded(undefined)
@@ -352,9 +344,7 @@ export default function App() {
           ended ??
           (linkOpen
             ? "링크로 받은 기록에 답하거나 호실에 연결하려면 가입한 뒤, 초대받은 번호로 인증해 주세요."
-            : link
-              ? "공유받은 기록에 응답하려면 가입한 뒤, 초대받은 번호로 호실에 연결해 주세요."
-              : undefined)
+            : undefined)
         }
       />
     )
@@ -408,7 +398,6 @@ function HomeStampApp({
   onLogout: () => Promise<void>
   onWithdraw: (password: string) => Promise<void>
 }) {
-  const query = new URLSearchParams(window.location.search)
   const accountId = account?.id
   // 바뀐 약관 다시 확인(CONS-4a). 이 화면은 계정마다 새로 그려져(key) 로그인·복원 직후 확인할 문구가 있으면 먼저 열어요(03 6-2)
   const [termsOpen, setTermsOpen] = useState(() =>
@@ -438,7 +427,7 @@ function HomeStampApp({
   const [route, navigate] = useRouter({
     page: "home",
     roomId: "",
-    repairId: query.get("share") || "",
+    repairId: "",
   })
   const { page, repairId } = route
   // 모은 문자 링크의 남은 한 건을 맡긴 주소가 아닌 곳으로 옮겼으면 버려요(#678, 그 상세를 보지 않음)
@@ -538,18 +527,9 @@ function HomeStampApp({
     navigate((r) => ({ ...r, roomId: id }), false)
   const setRepairId = (id: string) =>
     navigate((r) => ({ ...r, repairId: id }), false)
-  const [guest, setGuest] = useState(isShareLink())
-  const [sharedKind, setSharedKind] = useState<SharedKind>(
-    query.has("photo")
-      ? "part-photo"
-      : query.has("inspection")
-        ? "inspection"
-        : "repair",
-  )
-  const [sharedInspectionId, setSharedInspectionId] = useState(
-    query.get("inspection") || "",
-  )
-  const [sharedPhotoId, setSharedPhotoId] = useState(query.get("photo") || "")
+  // 받은 초대를 여는 화면(가입·연결 전). 기록 한 건 공유 데모 주소(?share=·?inspection=·?photo=)는 지웠어요(#225)
+  const [guest, setGuest] = useState(false)
+  const [sharedKind, setSharedKind] = useState<SharedKind>("invite")
   const [inviteRoomId, setInviteRoomId] = useState("")
   const [inviteTarget, setInviteTarget] = useState<
     { kind: "repair" | "inspection"; id: string } | undefined
@@ -599,11 +579,6 @@ function HomeStampApp({
   const repair =
     db.repairs.find((r) => r.id === repairId) ??
     (serverOnlyRepair ? repairStub(repairId, roomId) : undefined)
-  const sharedInspection = db.inspections.find(
-    (i) => i.id === sharedInspectionId,
-  )
-  const sharedPhoto = db.partPhotos.find((p) => p.id === sharedPhotoId)
-  const sharedRepair = sharedKind === "repair" ? repair : undefined
   // HTTP의 받은 초대(GET /api/invitations)는 내 호실 목록 밖이라 따로 받아 둬요. 서버가 내 인증 번호로 온 것만 주니
   // 그 번호를 넣어 목업과 같은 받은 초대 확인을 지나게 해요(api/http-invitations)
   const invitationRooms = withAccountPhone(
@@ -611,15 +586,7 @@ function HomeStampApp({
     account?.phone ?? "",
   )
   const sharedRoom = [...db.rooms, ...invitationRooms].find(
-    (r) =>
-      r.id ===
-      (sharedKind === "part-photo"
-        ? sharedPhoto?.roomId
-        : sharedKind === "inspection"
-          ? sharedInspection?.roomId
-          : sharedKind === "invite" || sharedKind === "settlement"
-            ? inviteRoomId
-            : sharedRepair?.roomId),
+    (r) => r.id === inviteRoomId,
   )
   // 지금 화면의 내 쪽: 연결된 호실이면 연결된 쪽, 초대받은 호실이면 초대받는 자리. 수동으로 바꾸지 않아요.
   const roleRoom = guest && sharedRoom ? sharedRoom : routeRoom
@@ -864,57 +831,6 @@ function HomeStampApp({
       return true
     })
   }
-  // 공유받은 기록 한 건 보기(받은 초대에서 '공유받은 기록 보기')
-  function showShared(
-    type: "repair" | "inspection" | "part-photo",
-    id: string,
-  ) {
-    setSharedKind(type)
-    if (type === "repair") setRepairId(id)
-    else if (type === "inspection") setSharedInspectionId(id)
-    else setSharedPhotoId(id)
-    setGuest(true)
-    replaceUrl(
-      null,
-      "",
-      type === "repair"
-        ? `?share=${id}`
-        : type === "inspection"
-          ? `?inspection=${id}`
-          : `?photo=${id}`,
-    )
-    window.scrollTo({ top: 0 })
-  }
-  // 이 기록 한 건만 보이는 링크 복사. 링크에는 위치·개인정보가 없어요(실제 토큰 발급은 서버 연결 시 링크 API로 바꿉니다).
-  function copyShareLink(
-    type: "repair" | "inspection" | "part-photo",
-    id: string,
-  ) {
-    if (type === "part-photo") {
-      const photo = db.partPhotos.find((p) => p.id === id)
-      if (!photo || photo.author !== role || room.status !== "거주 중") return
-      if (!photo.sharedOnLink)
-        void act(
-          notInSpec("부위 사진 한 건 공유 링크 만들기"),
-          "부위 사진 · 이 기록만 읽기 전용 공유",
-          (d) => {
-            d.partPhotos.find((p) => p.id === id)!.sharedOnLink = true
-          },
-          false,
-          photo.roomId,
-          false,
-          role,
-        )
-    }
-    const url = `${window.location.origin}/?${type === "repair" ? "share" : type === "inspection" ? "inspection" : "photo"}=${encodeURIComponent(id)}`
-    const done = () =>
-      toast(
-        "공유 링크를 복사했어요. 받은 사람은 이 기록 한 건만 읽을 수 있어요.",
-      )
-    if (navigator.clipboard)
-      navigator.clipboard.writeText(url).then(done, () => toast(`링크: ${url}`))
-    else toast(`링크: ${url}`)
-  }
   function openReceivedInvite(invitation: Room) {
     if (
       !account ||
@@ -1062,16 +978,7 @@ function HomeStampApp({
           wrong === undefined || Boolean(i.wrongPhotos?.includes(n)) === wrong,
       )
       .map((n) => maskOf(i, String(n)))
-  const photoContent = (p: PartPhoto) => (
-    <PartPhotoContent
-      record={p}
-      onShare={
-        p.author === role && room.status === "거주 중"
-          ? () => copyShareLink("part-photo", p.id)
-          : undefined
-      }
-    />
-  )
+  const photoContent = (p: PartPhoto) => <PartPhotoContent record={p} />
 
   // 입력 창: 창마다 자기 칸 상태·확인·보내기를 가진 부품이에요(features/*/…-form). App은 무엇을 열지와 끝난 뒤 이동만 정해요.
   const closeModal = () => setModal(null)
@@ -1298,7 +1205,6 @@ function HomeStampApp({
       onOpenModal={open}
       onRecur={recur}
       onOpenRepair={detail}
-      onCopyShareLink={copyShareLink}
       onInvite={
         // 처음 알리기: 아직 초대 전인 호실에서 이 기록을 보여 주며 초대해요
         !isGuest &&
@@ -1361,14 +1267,6 @@ function HomeStampApp({
           account={account}
           sharedKind={sharedKind}
           sharedRoom={sharedRoom}
-          sharedRepair={sharedRepair}
-          sharedInspection={sharedInspection}
-          sharedPhoto={sharedPhoto}
-          db={db}
-          role={role}
-          renderRepair={(r) => detailView(r, true)}
-          itemMasks={itemMasks}
-          onAct={inspectionAct}
           onHome={() => {
             setGuest(false)
             replaceUrl(null, "", "/")
@@ -1679,7 +1577,6 @@ function HomeStampApp({
                         open={open}
                         setKind={setKind}
                         detail={detail}
-                        copyShareLink={copyShareLink}
                         requestMoveInCheck={requestMoveInCheck}
                         inspectionAct={inspectionAct}
                         itemMasks={itemMasks}
@@ -1781,12 +1678,8 @@ function HomeStampApp({
                             room.id,
                             true,
                           )
-                          const s = room.shareTarget
-                          if (s) showShared(s.kind, s.id)
-                          else {
-                            setSharedKind("invite")
-                            setGuest(true)
-                          }
+                          setSharedKind("invite")
+                          setGuest(true)
                         }}
                       >
                         공유받은 기록 보기

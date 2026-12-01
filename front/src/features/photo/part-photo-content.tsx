@@ -4,16 +4,13 @@ import { sideName } from "@/lib/words"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 
 // 부위 사진: 썸네일 + 제목·부위·메모 요약. 사진은 썸네일을 눌러 크게 봐요.
 export function PartPhotoContent({
   record,
-  onShare,
   shared = false,
 }: {
   record: PartPhoto
-  onShare?: () => void
   shared?: boolean
 }) {
   const title = shared ? safeSharedText(record.title) : record.title
@@ -44,16 +41,6 @@ export function PartPhotoContent({
         <small className="rec-meta">
           상대 확인 대상이 아니에요. 하자 유무를 판단하지 않아요.
         </small>
-        {onShare && (
-          <Button
-            variant="link"
-            size="sm"
-            className="h-auto p-0"
-            onClick={onShare}
-          >
-            공유 링크 복사
-          </Button>
-        )}
       </div>
     </div>
   )
