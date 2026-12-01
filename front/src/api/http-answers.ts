@@ -17,6 +17,7 @@ import type { HttpRequest } from "./http-client"
 
 // GET /api/me/home의 toAnswer 한 줄(백엔드 HomeAnswer)
 export interface HomeToAnswerBody {
+  requestId?: string
   roomRecordId: string
   kind: AnswerKind
   target: { kind: string; id: string }
@@ -55,8 +56,10 @@ export const cardFromHome = (
   b: HomeToAnswerBody,
   roomNames: ReadonlyMap<string, string>,
 ): AnswerCard => ({
-  // 1단계 줄에는 응답 요청 ID가 없어요. 종류·대상·열린 시각으로 카드를 구분해요(기다림과 미확인이 같은 대상에 함께 있어도 겹치지 않게)
-  requestId: `${b.kind}:${b.target.kind}:${b.target.id}:${b.openedAt}`,
+  // 서버가 준 ID만 실제 열람을 적을 때 사용해요. 이전 서버의 카드에는 화면 키를 만들어 줘요.
+  requestId:
+    b.requestId ?? `${b.kind}:${b.target.kind}:${b.target.id}:${b.openedAt}`,
+  serverRequestId: b.requestId,
   kind: b.kind,
   targetId: b.target.id,
   targetKind: b.target.kind,

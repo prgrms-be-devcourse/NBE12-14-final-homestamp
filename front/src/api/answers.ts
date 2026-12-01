@@ -28,6 +28,8 @@ export type Answer = "ACK" | "NEED_MORE" | "DISPUTE"
 export interface AnswerCard {
   // 응답 요청 ID. 고른 것·멱등 키·보낸 결과를 이 값으로 묶어요
   requestId: string
+  // 서버가 준 ID만 화면에 실제 표시한 요청으로 기록해요.
+  serverRequestId?: string
   kind: AnswerKind
   // 답할 기록(수리 건·지불·고친 내용·진행 상황·제안·송금·정산·호실). 보낼 주소를 이 값으로 만들어요
   targetId: string

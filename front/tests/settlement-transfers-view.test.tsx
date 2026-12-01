@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { expect, test, vi } from "vitest"
 import { RoomFinancials } from "../src/features/settlement/room-financials"
 import { httpAvailableActions } from "../src/api/http-available-actions"

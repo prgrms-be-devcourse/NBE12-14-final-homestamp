@@ -50,13 +50,18 @@ interface Props {
   // 확인 카드 서버 연결 전(connected 거짓)에 대신 보여 줄 응답 필요 알림(#507). 보여 주는 것은 읽음이 아니에요
   responseNotices?: readonly Notice[]
   onOpenNotice?: (n: Notice) => void
+  title?: string
 }
 
 type Step = "cards" | "summary" | "result"
 
-// 홈 맨 위 확인 카드: 내가 답할 것을 받아 오고(api.answers), 보낸 뒤와 기록이 바뀔 때 다시 받아요
+// 홈 맨 위 확인 카드: 내가 답할 것을 받아 오고(api.answers), 보낸 뒤와 기록이 바뀔 때 다시 받아요.
+// roomId를 주면 그 호실의 확인할 일만 걸러 보여 주고(열람 처리도 화면에 보인 것만), hideWhenEmpty면 비어 있을 때 그리지 않아요.
 export function HomeConfirmCard({
   accountId,
+  roomId,
+  hideWhenEmpty = false,
+  title = "확인할 일",
   readOnly,
   onOpenRecord,
   onStale,
@@ -65,6 +70,9 @@ export function HomeConfirmCard({
   onOpenNotice,
 }: {
   accountId: string
+  roomId?: string
+  hideWhenEmpty?: boolean
+  title?: string
   readOnly?: boolean
   onOpenRecord: (card: AnswerCard) => void
   onStale?: (repairs: HomeStaleRepair[]) => void
@@ -102,38 +110,67 @@ export function HomeConfirmCard({
     }
   }, [api, accountId, onStale, tick])
 
+  const visibleCards = useMemo(
+    () =>
+      !state
+        ? []
+        : roomId
+          ? state.cards.filter((c) => c.roomId === roomId)
+          : state.cards,
+    [state, roomId],
+  )
+  const visibleNotices = useMemo(
+    () =>
+      roomId
+        ? (responseNotices ?? []).filter((n) => n.roomId === roomId)
+        : (responseNotices ?? []),
+    [responseNotices, roomId],
+  )
+
   useEffect(() => {
     if (suspended || error || !state?.connected) return
     const byRoom = new Map<string, string[]>()
-    for (const { serverRequestId, roomId } of state.cards) {
+    for (const { serverRequestId, roomId: cardRoomId } of visibleCards) {
       if (!serverRequestId || shown.current.has(serverRequestId)) continue
-      const ids = byRoom.get(roomId) ?? []
+      const ids = byRoom.get(cardRoomId) ?? []
       ids.push(serverRequestId)
-      byRoom.set(roomId, ids)
+      byRoom.set(cardRoomId, ids)
       shown.current.add(serverRequestId)
     }
-    for (const [roomId, ids] of byRoom)
-      void markShownInChunks(api, accountId, roomId, ids)
-  }, [api, accountId, error, state, suspended])
+    for (const [cardRoomId, ids] of byRoom)
+      void markShownInChunks(api, accountId, cardRoomId, ids)
+  }, [api, accountId, error, state, suspended, visibleCards])
 
   if (error)
     return (
-      <Shell>
+      <Shell title={title}>
         <ErrorState message={error} onRetry={retry} />
       </Shell>
     )
-  if (!state)
+  if (!state) {
+    if (hideWhenEmpty) return null
     return (
-      <Shell>
+      <Shell title={title}>
         <LoadingState label="확인할 일을 불러오는 중이에요" />
       </Shell>
     )
+  }
 
-  if (state.cards.length > 0 && state.cards.every((card) => card.openInRecord))
+  if (
+    hideWhenEmpty &&
+    visibleCards.length === 0 &&
+    (state.connected || visibleNotices.length === 0)
+  )
+    return null
+
+  if (
+    visibleCards.length > 0 &&
+    visibleCards.every((card) => card.openInRecord)
+  )
     return (
-      <Shell count={state.cards.length}>
+      <Shell count={visibleCards.length} title={title}>
         <ul className="m-0 grid list-none gap-2 p-0">
-          {state.cards.map((card) => (
+          {visibleCards.map((card) => (
             <li key={card.requestId}>
               <button
                 type="button"
@@ -166,15 +203,16 @@ export function HomeConfirmCard({
   return (
     <ConfirmCard
       accountId={accountId}
-      cards={state.cards}
+      cards={visibleCards}
       connected={state.connected}
       readOnly={readOnly}
       onOpenRecord={onOpenRecord}
-      responseNotices={responseNotices}
+      responseNotices={visibleNotices}
       onOpenNotice={onOpenNotice}
+      title={title}
       onSend={async (choices) => {
         const session = { accountId }
-        const results = await api.answers.send(session, state.cards, choices)
+        const results = await api.answers.send(session, visibleCards, choices)
         await api.records.load(session).catch(() => {})
         setTick((t) => t + 1)
         return results
@@ -192,6 +230,7 @@ export function ConfirmCard({
   readOnly = false,
   responseNotices = [],
   onOpenNotice,
+  title = "확인할 일",
 }: Props) {
   const ordered = useMemo(() => cardOrder(cards), [cards])
   const { first, later } = useMemo(() => splitColumns(cards), [cards])
@@ -319,7 +358,7 @@ export function ConfirmCard({
   // 여기서 보여 주거나 눌러도 알림 읽음이 아니에요. 읽음(기다림 시작)은 알림 목록에서 알림을 열 때만이에요
   if (!connected)
     return (
-      <Shell>
+      <Shell title={title}>
         <p className="m-0 text-sm text-sub">
           확인 카드는 아직 서버에 연결되지 않았어요. 각 기록 화면에서 답할 수
           있어요.
@@ -347,7 +386,7 @@ export function ConfirmCard({
     )
 
   return (
-    <Shell count={cards.length}>
+    <Shell count={cards.length} title={title}>
       {draft.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-[12px] bg-turn-bg p-3 text-sm">
           <span className="flex-1">
@@ -489,7 +528,15 @@ export function ConfirmCard({
 }
 
 // count가 없으면(서버 연결 전) 숫자를 보이지 않아요
-function Shell({ count, children }: { count?: number; children: ReactNode }) {
+function Shell({
+  count,
+  title = "확인할 일",
+  children,
+}: {
+  count?: number
+  title?: string
+  children: ReactNode
+}) {
   return (
     <section
       aria-labelledby="home-answer"
@@ -507,7 +554,7 @@ function Shell({ count, children }: { count?: number; children: ReactNode }) {
           </span>
         )}
         <h2 id="home-answer" className="m-0 text-lg font-extrabold text-ink">
-          확인할 일
+          {title}
         </h2>
       </div>
       {children}
