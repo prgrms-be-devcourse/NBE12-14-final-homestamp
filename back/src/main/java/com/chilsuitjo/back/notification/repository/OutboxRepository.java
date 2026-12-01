@@ -224,6 +224,44 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       nativeQuery = true)
   long countFailedS3Deletes();
 
+  /**
+   * 시각이 된 삭제 기록 옮겨 쓰기 줄과, 가져간 시각이 {@code staleBefore} 이전인 쓰는 중({@code SENDING}) 줄을 잠가 가져온다(#775 8번,
+   * {@code AuditWriteOutbox}). {@code SKIP LOCKED}라서 작업자 둘이 같은 줄을 가져가지 않는다. 트랜잭션 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version
+          FROM state.outbox
+          WHERE kind = 'AUDIT_WRITE'
+            AND ((status = 'PENDING' AND next_attempt_at <= :now)
+              OR (status = 'SENDING' AND next_attempt_at <= :staleBefore))
+          ORDER BY next_attempt_at, id
+          LIMIT :limit
+          FOR UPDATE SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockDueAuditWrites(
+      @Param("now") Instant now,
+      @Param("staleBefore") Instant staleBefore,
+      @Param("limit") int limit);
+
+  /** 아직 끝나지 않은(대기·쓰는 중) 삭제 기록 옮겨 쓰기 줄 가운데 {@code createdBefore} 전에 생긴 수(지표). */
+  @Query(
+      value =
+          """
+          SELECT count(*) FROM state.outbox
+          WHERE kind = 'AUDIT_WRITE' AND status IN ('PENDING', 'SENDING') AND created_at < :createdBefore
+          """,
+      nativeQuery = true)
+  long countOpenAuditWritesCreatedBefore(@Param("createdBefore") Instant createdBefore);
+
+  /** 같은 키의 파일이 이미 있어(412) 운영 확인을 기다리는 삭제 기록 옮겨 쓰기 줄 수(지표). */
+  @Query(
+      value = "SELECT count(*) FROM state.outbox WHERE kind = 'AUDIT_WRITE' AND status = 'FAILED'",
+      nativeQuery = true)
+  long countFailedAuditWrites();
+
   /** 아직 끝나지 않은 고아 파일 확인 줄 가운데 {@code createdBefore} 전에 생긴 수(지표, OPS-2 켜기 조건 #699). */
   @Query(
       value =
