@@ -202,13 +202,15 @@ public class SettlementQueryService {
   }
 
   /**
-   * 수리 건 후보(SET-2a). 수리 건과 보이는 돈 사실은 홈의 돈이 남은 건과 같은 repair 창구({@code
-   * RepairListService.moneyFacts})에서 읽는다: 처리 완료·종료 확인 대기인 수리 건, 보이는 합의한 줄, 같이 확인한 지불({@code
-   * PaymentsSeen.confirmed}). 공유를 그만둔 뒤에도 수리 건 상세 돈 칸과 같은 시점이다.
+   * 수리 건 후보(SET-2a). 보이는 돈 사실(합의한 줄, 같이 확인한 지불 {@code PaymentsSeen.confirmed})은 홈의 돈이 남은 건과 같은 계산으로
+   * repair가 준다({@code RepairListService.settlementMoneyFacts}). 홈과 달리 수리 상태로 거르지 않는다: 거주 종료 뒤 처리
+   * 중으로 멈춘 수리 건의 돈도 정산에 오른다. 공유를 그만둔 뒤에도 수리 건 상세 돈 칸과 같은 시점이다.
    */
   private List<RepairCandidates.Candidate> candidatesOf(UUID roomRecordId, UUID memberId) {
     return RepairCandidates.of(
-        repairs.moneyFacts(roomRecordId, memberId).stream().map(MoneyLeftQuery::money).toList());
+        repairs.settlementMoneyFacts(roomRecordId, memberId).stream()
+            .map(MoneyLeftQuery::money)
+            .toList());
   }
 
   /**

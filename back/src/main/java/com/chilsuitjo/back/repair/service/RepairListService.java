@@ -270,6 +270,24 @@ public class RepairListService {
    */
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public List<RepairMoneyFacts> moneyFacts(UUID roomRecordId, UUID memberId) {
+    return moneyFactsOf(roomRecordId, memberId, true);
+  }
+
+  /**
+   * 정산 후보를 셀 수리 건의 돈 사실(06 SET-2a, 4-8 {@code candidates}, #487). 다른 도메인이 부르는 창구다(정산의 {@code
+   * SettlementQueryService}). {@link #moneyFacts}와 같은 보이는 범위·같은 시점이지만 수리 상태로 거르지 않는다: 거주 종료 뒤에는 수리
+   * 상태가 멈춰도 돈 행동은 되므로(03 "상태별로 할 수 있는 일"), 처리 중으로 멈춘 수리 건의 돈도 정산에 올라야 한다. 올릴지는 부르는 쪽이 돈 상태와 지불 기록으로
+   * 정한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
+   *
+   * @return 보이는 수리 건마다 하나, 등록 순
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public List<RepairMoneyFacts> settlementMoneyFacts(UUID roomRecordId, UUID memberId) {
+    return moneyFactsOf(roomRecordId, memberId, false);
+  }
+
+  private List<RepairMoneyFacts> moneyFactsOf(
+      UUID roomRecordId, UUID memberId, boolean finishedOnly) {
     RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
     PartySide viewer = gate.side();
     RepairSight sight = store.sightFor(roomRecordId, viewer);
@@ -281,7 +299,9 @@ public class RepairListService {
     List<RepairMoneyFacts> facts = new ArrayList<>();
     for (Line line : lines(roomRecordId, memberId, sight, shown, gate.settled())) {
       RepairCaseList.Item item = line.item();
-      if (item.status() != RepairStatus.DONE && item.status() != RepairStatus.CLOSE_WAIT) {
+      if (finishedOnly
+          && item.status() != RepairStatus.DONE
+          && item.status() != RepairStatus.CLOSE_WAIT) {
         continue;
       }
       UUID id = item.id();

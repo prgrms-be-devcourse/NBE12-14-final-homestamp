@@ -122,6 +122,30 @@ class SettlementSheetApiTest {
   }
 
   @Test
+  void 처리_중으로_멈춘_수리_건의_돈도_후보에_오른다() throws Exception {
+    // 거주 종료 뒤에는 수리 상태가 멈춰도 돈 행동은 된다(03 "상태별로 할 수 있는 일"). 홈 돈이 남은 건과 달리 수리 상태로 거르지 않는다
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 65_000);
+    UUID proposal = f.proposed(f.landlord, "p1", split(65_000, 0));
+    f.agree(proposal, f.tenant, "a1").andExpect(status().isOk());
+    repairStatus("IN_PROGRESS");
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.candidates.length()").value(1))
+        .andExpect(jsonPath("$.candidates[0].direction").value("ADD"))
+        .andExpect(jsonPath("$.candidates[0].amount").value(65_000));
+  }
+
+  @Test
+  void 시작_전이어도_지불_기록이_있는_미정_수리_건은_확인_기다림_칸에_오른다() throws Exception {
+    repairStatus("NOT_STARTED");
+    detail(f.tenant).andExpect(jsonPath("$.sheet.undecidedRepairCaseIds", empty()));
+
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    detail(f.tenant)
+        .andExpect(jsonPath("$.sheet.undecidedRepairCaseIds", contains(f.repair.toString())));
+  }
+
+  @Test
   void 이미_정산_항목으로_넣은_수리_건은_후보에서_빠진다() throws Exception {
     payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 65_000);
     UUID proposal = f.proposed(f.landlord, "p1", split(65_000, 0));
