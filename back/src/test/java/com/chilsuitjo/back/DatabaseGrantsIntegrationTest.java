@@ -171,7 +171,8 @@ class DatabaseGrantsIntegrationTest {
           "state.settlement_item",
           "state.settlement_transfer",
           "state.sms_opt_out",
-          "state.sms_send_hold");
+          "state.sms_send_hold",
+          "state.withdrawal_purge_target");
 
   private static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse("postgres:18.6"));
@@ -471,6 +472,17 @@ class DatabaseGrantsIntegrationTest {
               + "SELECT '00000000-0000-0000-0000-000000000001'::uuid, "
               + "'00000000-0000-0000-0000-000000000002'::uuid, "
               + "'00000000-0000-0000-0000-000000000003'::uuid, 'TENANT', now() WHERE false");
+      // 탈퇴 삭제 대상 목록(V38, #775 Q1): 앱은 넣기만 한다. 같은 대상을 다시 넣어도(ON CONFLICT DO NOTHING) SELECT 없이 된다
+      String target =
+          "INSERT INTO state.withdrawal_purge_target (id, member_id, room_record_id, target_kind,"
+              + " target_id, withdrawn_at, created_at) VALUES (uuidv7(), '"
+              + withdrawnMember
+              + "', '00000000-0000-0000-0000-0000000000a1', 'ROOM_RECORD',"
+              + " '00000000-0000-0000-0000-0000000000a1', now(), now()) ON CONFLICT DO NOTHING";
+      statement.execute(target);
+      statement.execute(target);
+      assertPermissionDenied(statement, "SELECT count(*) FROM state.withdrawal_purge_target");
+      assertPermissionDenied(statement, "UPDATE state.withdrawal_purge_target SET status = 'DONE'");
       assertEquals(
           "1",
           scalar(
@@ -632,11 +644,44 @@ class DatabaseGrantsIntegrationTest {
               || table.equals("state.sms_send_hold");
       // 전체 문자 보류는 released_at 칸만 고친다(칸 단위 UPDATE라 표 단위 UPDATE는 없음)
       boolean hold = table.equals("state.sms_send_hold");
+      // 탈퇴 삭제 대상 목록(V38): 앱은 넣기만 하고(SELECT도 없음), 삭제 작업은 상태 칸만 칸 단위로 고친다(#775 Q1, C 6132480824)
+      boolean purgeTargets = table.equals("state.withdrawal_purge_target");
       assertRolePrivileges(
-          APP, table, true, !lookup, !lookup && !optOut && !hold, !lookup && !noDelete);
+          APP,
+          table,
+          !purgeTargets,
+          !lookup,
+          !lookup && !optOut && !hold && !purgeTargets,
+          !lookup && !noDelete && !purgeTargets);
       assertRolePrivileges(PURGE, table, true, table.equals("state.outbox"), false, false);
       assertRolePrivileges(
           HUMAN, table, !HUMAN_COLUMN_ONLY.containsKey(table), false, false, false);
+    }
+    try (Connection connection = adminConnection()) {
+      for (String column : List.of("status", "outcome", "done_at")) {
+        assertEquals(
+            "true",
+            scalar(
+                connection,
+                "SELECT has_column_privilege('"
+                    + PURGE
+                    + "', 'state.withdrawal_purge_target', '"
+                    + column
+                    + "', 'UPDATE')::text"),
+            PURGE + " UPDATE withdrawal_purge_target." + column);
+      }
+      for (String column : List.of("target_id", "target_kind", "withdrawn_at")) {
+        assertEquals(
+            "false",
+            scalar(
+                connection,
+                "SELECT has_column_privilege('"
+                    + PURGE
+                    + "', 'state.withdrawal_purge_target', '"
+                    + column
+                    + "', 'UPDATE')::text"),
+            PURGE + " UPDATE withdrawal_purge_target." + column);
+      }
     }
     assertRolePrivileges(APP, "log.deletion_log", false, true, false, false);
     assertRolePrivileges(PURGE, "log.deletion_log", true, true, false, false);
@@ -705,6 +750,13 @@ class DatabaseGrantsIntegrationTest {
     assertFunctionPermissions("state.forbid_link_revalidate()", false, false, false);
     assertFunctionPermissions("state.guard_room_delete()", false, false, false);
     assertFunctionPermissions("state.purge_room_record(uuid)", false, true, false);
+    assertFunctionPermissions(
+        "state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)",
+        false,
+        true,
+        false);
+    assertFunctionPermissions(
+        "state.purge_withdrawn_room(uuid, timestamp with time zone)", false, true, false);
   }
 
   private static void assertFunctionPermissions(
@@ -970,7 +1022,7 @@ class DatabaseGrantsIntegrationTest {
 
   // ======================================================== JDBC 실행 계약(트랜잭션·역할·잠금·롤백)
 
-  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V36). 역할은 클러스터 전체라 한 번만 만든다. */
+  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V39). 역할은 클러스터 전체라 한 번만 만든다. */
   private static String freshDatabase(String db) throws Exception {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {

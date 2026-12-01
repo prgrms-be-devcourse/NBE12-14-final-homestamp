@@ -312,6 +312,79 @@ class AuthTokenServiceTest {
     assertThat(revokedAtInDb(next.refreshToken())).isNotNull();
   }
 
+  /** 탈퇴(#775): 그 회원의 행을 묶음째 모두 지운다. 로테이션 사슬(replaced_by_id)도 한 문장에 지우고, 다른 회원은 그대로다. */
+  @Test
+  void 탈퇴_삭제는_그_회원의_토큰_행을_모두_지우고_남은_토큰은_LOGIN_REQUIRED다() {
+    IssuedTokens first = service.issue(memberId);
+    IssuedTokens login = service.issue(memberId);
+    IssuedTokens next = service.refresh(login.refreshToken());
+    UUID other = newMember();
+    IssuedTokens others = service.issue(other);
+
+    transaction.executeWithoutResult(status -> service.deleteAllOf(memberId));
+
+    assertThat(rowsOf(memberId)).isZero();
+    assertThat(rowsOf(other)).isOne();
+    for (String token : List.of(first.refreshToken(), login.refreshToken(), next.refreshToken())) {
+      expectError(() -> service.refresh(token), ErrorCode.LOGIN_REQUIRED);
+    }
+    assertThat(service.refresh(others.refreshToken()).memberId()).isEqualTo(other);
+  }
+
+  /**
+   * 재발급이 묶음 잠금을 잡고 새 토큰을 저장하는 중이면 탈퇴 삭제는 그 잠금을 기다렸다가 새 토큰까지 지운다(폐기 {@code revokeAll}과 같은 이유). 회원 행
+   * 잠금으로 재발급을 커밋 직전에 세운다({@link #holdMemberRow}).
+   */
+  @Test
+  void 진행_중인_재발급이_있으면_탈퇴_삭제는_묶음_잠금을_기다렸다가_새_토큰까지_지운다() throws Exception {
+    IssuedTokens login = service.issue(memberId);
+    CountDownLatch release = new CountDownLatch(1);
+    Future<?> holder = holdMemberRow(release);
+    Future<IssuedTokens> rotating = pool.submit(() -> service.refresh(login.refreshToken()));
+    waitForLockWaiters(1);
+    Future<?> deleting =
+        pool.submit(
+            () -> transaction.executeWithoutResult(status -> service.deleteAllOf(memberId)));
+    waitForLockWaiters(2);
+
+    release.countDown();
+    holder.get(10, TimeUnit.SECONDS);
+    IssuedTokens next = rotating.get(10, TimeUnit.SECONDS);
+    deleting.get(10, TimeUnit.SECONDS);
+
+    assertThat(rowsOf(memberId)).isZero();
+    expectError(() -> service.refresh(next.refreshToken()), ErrorCode.LOGIN_REQUIRED);
+  }
+
+  /** 탈퇴 삭제가 커밋되기 전에 온 재발급은 묶음 잠금에서 기다렸다가 행이 없어 {@code LOGIN_REQUIRED}다(새 토큰을 만들지 않음). */
+  @Test
+  void 탈퇴_삭제가_커밋되기_전에_온_재발급은_기다렸다가_LOGIN_REQUIRED다() throws Exception {
+    IssuedTokens login = service.issue(memberId);
+    CountDownLatch deleted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    Future<?> deleting =
+        pool.submit(() ->
+            transaction.executeWithoutResult(status -> {
+              service.deleteAllOf(memberId);
+              deleted.countDown();
+              await(release);
+            }));
+    assertThat(deleted.await(10, TimeUnit.SECONDS)).isTrue();
+    Future<IssuedTokens> refreshing = pool.submit(() -> service.refresh(login.refreshToken()));
+    waitForLockWaiters(1);
+
+    release.countDown();
+    deleting.get(10, TimeUnit.SECONDS);
+
+    expectError(() -> resultOf(refreshing), ErrorCode.LOGIN_REQUIRED);
+    assertThat(rowsOf(memberId)).isZero();
+  }
+
+  private int rowsOf(UUID member) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.refresh_token WHERE member_id = ?", Integer.class, member);
+  }
+
   /**
    * 회원 행을 잠가 둔다. 재발급이 새 토큰 행을 저장하면 외래 키 확인({@code FOR KEY SHARE})이 이 잠금을 기다리므로, 재발급은 묶음과 이전 토큰 행을
    * 잠근 채 커밋 직전에 멈춘다. {@code release}가 오면 놓는다.
