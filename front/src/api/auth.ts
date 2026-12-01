@@ -143,6 +143,11 @@ export interface WithdrawPreview {
   soloRooms: number
   deletedOnBothWithdrawn: number
   openRepairs: number
+  // sharedRooms에서 내가 지금 공유를 그만둔 뒤 남겨 탈퇴하면 지워지는 기록 수(KEEP-4g, #314 7311473259·7313832422).
+  // 이전 서버는 보내지 않아요
+  unseenRecords?: number
+  // sharedRooms에서 상대가 지금 공유를 그만둔 동안 내가 남겨, 탈퇴하면 함께 만든 기록으로 남고 상대에게 보이는 기록 수(KEEP-4h)
+  revealedRecords?: number
 }
 // 설정 공유 내역(06 4-2 GET /api/me/sharing, S-18, CONS-2·3, #747). 내가 공유 동의를 남긴 호실마다
 // 내가 남긴 동의·그만두기·다시 공유 이력이에요. 상대가 공유를 그만둔 것은 counterpartStatus로만 와요.
