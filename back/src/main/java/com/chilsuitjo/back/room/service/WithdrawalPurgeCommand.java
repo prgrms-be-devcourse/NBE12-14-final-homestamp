@@ -31,8 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       WithdrawalPurgeJob.Summary} 참고
  * </ul>
  *
- * <p>종료 코드: 0 모두 처리·기한 초과 없음, 4 일부 실패(남은 대상 있음), 5 기한 초과 대상 있음(처리했어도 알림용, 4보다 먼저), 3 DB 연결 실패(타이머가
- * 다시 시도), 2 인자 오류, 1 그 밖의 DB 오류(권한 포함, 다시 시도해도 같음).
+ * <p>종료 코드: 0 모두 처리(남은 대상 없음)·기한 초과 없음, 4 남은 대상 있음(실패했거나 실행 중에 새로 들어옴), 5 기한 초과 대상 있음(처리했어도 알림용,
+ * 4보다 먼저), 3 DB 연결 실패(타이머가 다시 시도), 2 인자 오류, 1 그 밖의 DB 오류(권한 포함, 다시 시도해도 같음).
  */
 public final class WithdrawalPurgeCommand {
 
@@ -85,14 +85,22 @@ public final class WithdrawalPurgeCommand {
         return 1;
       }
       out.println(s.line());
-      if (s.overdue() > 0) {
-        return 5;
-      }
-      return s.failed() > 0 ? 4 : 0;
+      return exitCode(s);
     } catch (RuntimeException e) {
       err.println("삭제 작업을 시작하지 못했어요: " + e.getClass().getSimpleName());
       return 1;
     }
+  }
+
+  /**
+   * 결과의 종료 코드(#775 Q2 계약). 기한 초과가 있으면 5(처리했어도), 아니면 끝난 뒤 남은 대상이 있으면 4(실패로 남았거나 실행 중에 새로 들어온 것), 없으면
+   * 0이다. 0은 "대상 모두 처리"라 {@code remaining}이 0일 때만이다(C 6132480824).
+   */
+  static int exitCode(WithdrawalPurgeJob.Summary s) {
+    if (s.overdue() > 0) {
+      return 5;
+    }
+    return s.failed() > 0 || s.remaining() > 0 ? 4 : 0;
   }
 
   /** DB 연결과 JdbcTemplate만. */

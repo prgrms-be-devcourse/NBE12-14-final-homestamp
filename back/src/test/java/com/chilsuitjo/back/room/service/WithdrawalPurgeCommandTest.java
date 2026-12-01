@@ -48,6 +48,21 @@ class WithdrawalPurgeCommandTest {
     assertThat(out.toString(StandardCharsets.UTF_8)).isEmpty();
   }
 
+  /** Q2 계약: 0은 남은 대상이 없을 때만, 남으면 4(실패가 없어도), 기한 초과는 5가 먼저다(C 6132480824). */
+  @Test
+  void exitCodeFollowsRemainingAndOverdue() {
+    assertThat(WithdrawalPurgeCommand.exitCode(summary(0, 0, 0))).isZero();
+    assertThat(WithdrawalPurgeCommand.exitCode(summary(1, 1, 0))).isEqualTo(4);
+    assertThat(WithdrawalPurgeCommand.exitCode(summary(0, 2, 0))).isEqualTo(4);
+    assertThat(WithdrawalPurgeCommand.exitCode(summary(1, 1, 1))).isEqualTo(5);
+    assertThat(WithdrawalPurgeCommand.exitCode(summary(0, 0, 1))).isEqualTo(5);
+  }
+
+  private static WithdrawalPurgeJob.Summary summary(int failed, int remaining, int overdue) {
+    return new WithdrawalPurgeJob.Summary(
+        java.util.Map.of("DELETED", 1), failed, remaining, 0, overdue);
+  }
+
   private int run(String... args) {
     return WithdrawalPurgeCommand.run(
         args,
