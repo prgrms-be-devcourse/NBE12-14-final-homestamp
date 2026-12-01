@@ -127,6 +127,78 @@ class WithdrawalRoomPurgeSchemaTest extends SchemaTestSupport {
     assertEquals(Outcome.KEPT_JOINED, purgeAsWorker(room));
   }
 
+  /**
+   * 호실 FK가 {@code ON DELETE CASCADE}인 표는 호실과 함께 지워진다(#775 D 7311581055 2번): 자리(초대 번호 포함)·링크·통지·확인
+   * 요청·호실 알림. 아웃박스는 호실 FK가 없어 줄이 남지만 payload는 통지 ID뿐이다(작업자가 통지 없음으로 끝냄).
+   */
+  @Test
+  void deletesSeatsLinksNoticesRequestsAndRoomNotificationsButKeepsOutboxRows() {
+    UUID room = room();
+    party(room, "TENANT", "WITHDRAWN");
+    party(room, "LANDLORD", "INVITED");
+    jdbc.update(
+        "UPDATE party SET invite_phone = '01055556666' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+    UUID invited =
+        jdbc.queryForObject(
+            "SELECT id FROM party WHERE room_record_id = ? AND side = 'LANDLORD'",
+            UUID.class,
+            room);
+    UUID member = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO member (id, email, status, created_at, version)"
+            + " VALUES (?, ?, 'ACTIVE', CURRENT_TIMESTAMP, 0)",
+        member,
+        member + "@test.local");
+    jdbc.update(
+        "INSERT INTO link (id, room_record_id, kind, party_id, token_hash, issued_by_member_id,"
+            + " created_at, version) VALUES (?, ?, 'INVITE', ?, ?, ?, CURRENT_TIMESTAMP, 0)",
+        UUID.randomUUID(),
+        room,
+        invited,
+        UUID.randomUUID().toString(),
+        member);
+    UUID notice = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO notice (id, room_record_id, recipient_party_id, kind, channel, status,"
+            + " created_at, version) VALUES (?, ?, ?, 'INVITE', 'SMS', 'REQUESTED', CURRENT_TIMESTAMP, 0)",
+        notice,
+        room,
+        invited);
+    jdbc.update(
+        "INSERT INTO outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at,"
+            + " created_at, version) VALUES (gen_random_uuid(), 'SMS', ?, ?::jsonb, 'DONE', 0,"
+            + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)",
+        "sms:" + notice,
+        "{\"noticeId\":\"" + notice + "\"}");
+    request(room, "DEFECT_CONFIRM", repair(room), "WAITING", "TENANT");
+    jdbc.update(
+        "INSERT INTO in_app_notification (id, room_record_id, member_id, kind, topic, expires_at,"
+            + " created_at, version) VALUES (gen_random_uuid(), ?, ?, 'INFO', 'REPAIR_PHOTO_ADDED',"
+            + " CURRENT_TIMESTAMP + interval '30 days', CURRENT_TIMESTAMP, 0)",
+        room,
+        member);
+
+    assertEquals(Outcome.DELETED, purgeAsWorker(room));
+
+    for (String table :
+        new String[] {"party", "link", "notice", "response_request", "in_app_notification"}) {
+      assertEquals(
+          0L, count("SELECT count(*) FROM " + table + " WHERE room_record_id = ?", room), table);
+    }
+    assertEquals(
+        0L,
+        count(
+            "SELECT count(*) FROM party WHERE invite_phone = '01055556666'" + " AND id = ?",
+            invited));
+    assertEquals(
+        "{\"noticeId\": \"" + notice + "\"}",
+        jdbc.queryForObject(
+            "SELECT payload::text FROM outbox WHERE dedupe_key = ?",
+            String.class,
+            "sms:" + notice));
+  }
+
   @Test
   void roleWithoutGrantCannotRunAndTimestampIsRequired() {
     UUID room = room();
