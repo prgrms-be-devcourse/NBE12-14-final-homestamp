@@ -921,20 +921,88 @@ class InspectionApiTest {
   }
 
   @Test
-  void 공유를_그만둔_뒤_상대가_채웠어도_상대가_탈퇴하면_입주일이_보인다() throws Exception {
-    // 상대가 탈퇴하면 함께 볼 상대가 없어 보이는 범위를 고정하지 않는다(RoomSeats.visibleCutoffFor, 06 CONS-3p)
+  void 내가_그만둔_동안_상대가_채운_입주일은_상대가_탈퇴하면_보이고_작성_중_점검은_가린다() throws Exception {
+    // 탈퇴 기준 시각은 탈퇴자 자신의 공유 중단 시각이다(decisions 2026-11-30 (라)). 내가 그만둔 동안 탈퇴자가 남긴 기록은
+    // 공동 기록으로 보인다(03 6-4). 작성 중 점검은 여전히 작성 중으로만 보인다(05 2-10 초안 ①)
     clearMoveInDate();
     stopSharing(PartySide.LANDLORD, Instant.now().minusSeconds(3600));
-    created(start(tenant, "then-withdraw", "MOVE_IN", "2026-02-15"));
-    jdbc.update(
-        "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL"
-            + " WHERE room_record_id = ? AND side = 'TENANT'",
-        room);
+    UUID inspection = created(start(tenant, "then-withdraw", "MOVE_IN", "2026-02-15"));
+    withdraw(PartySide.TENANT);
 
     roomDetail(landlord)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.asOf").doesNotExist())
         .andExpect(jsonPath("$.moveInDate").value("2026-02-15"));
+    detail(landlord, inspection)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DRAFT"))
+        .andExpect(jsonPath("$.items").isEmpty());
+  }
+
+  @Test
+  void 탈퇴자가_자신이_그만둔_뒤_채운_입주일과_시작한_점검은_보이지_않는다() throws Exception {
+    // 그만둔 사람은 점검을 시작할 수 없어(pipeline) 순서를 시각으로 만든다. 탈퇴는 sharing_stopped_at을 지우지 않는다
+    clearMoveInDate();
+    UUID inspection = created(start(tenant, "then-withdraw", "MOVE_IN", "2026-02-15"));
+    stopSharing(PartySide.TENANT, Instant.now().minusSeconds(3600));
+    withdraw(PartySide.TENANT);
+
+    roomDetail(landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.moveInDate").doesNotExist());
+    detail(landlord, inspection).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void 탈퇴자가_공유를_그만두기_전에_채운_입주일은_탈퇴해도_보인다() throws Exception {
+    clearMoveInDate();
+    created(start(tenant, "before-withdraw", "MOVE_IN", "2026-02-15"));
+    stopSharing(PartySide.TENANT, Instant.now().plusSeconds(3600));
+    withdraw(PartySide.TENANT);
+
+    roomDetail(landlord).andExpect(jsonPath("$.moveInDate").value("2026-02-15"));
+  }
+
+  @Test
+  void 내가_그만둔_동안_상대가_보낸_점검은_상대가_탈퇴하면_항목까지_보인다() throws Exception {
+    // 상대 공유 중단 동안 보낸 점검은 공동 기록이다(03 6-4, decisions 2026-11-30 (라)). 상태는 다시 계산하지 않는다
+    UUID inspection = created(start(tenant, "s", "MOVE_IN", null));
+    UUID item = created(addItem(tenant, inspection, "i1", "벽지 찢어짐", "[]"));
+    stopSharing(PartySide.LANDLORD, Instant.now());
+    requestConfirm(tenant, inspection, "after-stop").andExpect(status().isOk());
+    withdraw(PartySide.TENANT);
+
+    detail(landlord, inspection)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.asOf").doesNotExist())
+        .andExpect(jsonPath("$.status").value("REQUESTED"))
+        .andExpect(jsonPath("$.items[0].id").value(item.toString()));
+  }
+
+  @Test
+  void 불변식_18_상대가_탈퇴해도_항목은_탈퇴자_자신의_중단_시각까지_더한_것만_보인다() throws Exception {
+    // 그만둔 사람은 항목을 더할 수 없어 항목 시각을 옮겨 경계만 본다. 남은 사람도 그만뒀지만 그 시각은 보지 않는다
+    UUID inspection = created(start(tenant, "s", "MOVE_IN", null));
+    UUID item = created(addItem(tenant, inspection, "i1", "벽지 찢어짐", "[]"));
+    requestConfirm(tenant, inspection, "r1").andExpect(status().isOk());
+    Instant requestedAt =
+        jdbc.queryForObject(
+                "SELECT created_at FROM record.action WHERE inspection_id = ?"
+                    + " AND type = 'REQUEST_INSPECTION_CONFIRM'",
+                Timestamp.class,
+                inspection)
+            .toInstant();
+    stopSharing(PartySide.LANDLORD, requestedAt.minusSeconds(3600));
+    stopSharing(PartySide.TENANT, requestedAt);
+    withdraw(PartySide.TENANT);
+
+    moveItemCreatedAt(item, requestedAt);
+    detail(landlord, inspection)
+        .andExpect(jsonPath("$.status").value("REQUESTED"))
+        .andExpect(jsonPath("$.items[0].id").value(item.toString()));
+
+    moveItemCreatedAt(item, requestedAt.plus(Duration.ofNanos(1_000)));
+    detail(landlord, inspection).andExpect(jsonPath("$.items").isEmpty());
   }
 
   @Test
@@ -1106,6 +1174,15 @@ class InspectionApiTest {
             + " WHERE room_record_id = ? AND side = 'LANDLORD'",
         status,
         room);
+  }
+
+  /** 탈퇴 처리와 같게 자리만 탈퇴함으로 바꾼다(회원 ID·공유를 그만둔 시각은 남김, {@code Party.withdraw}). */
+  private void withdraw(PartySide side) {
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN', invite_phone = NULL"
+            + " WHERE room_record_id = ? AND side = ?",
+        room,
+        side.name());
   }
 
   private void stopSharing(PartySide side, Instant at) {

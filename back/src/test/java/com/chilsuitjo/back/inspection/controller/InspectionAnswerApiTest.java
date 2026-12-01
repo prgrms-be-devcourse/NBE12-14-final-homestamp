@@ -2,6 +2,7 @@ package com.chilsuitjo.back.inspection.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -11,19 +12,33 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.dto.ActionBatch;
+import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.ActionStep;
 import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.rule.Replay;
+import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
+import com.chilsuitjo.back.inspection.rule.InspectionItemState;
+import com.chilsuitjo.back.inspection.rule.InspectionItemTransitions;
 import com.chilsuitjo.back.inspection.rule.InspectionState;
 import com.chilsuitjo.back.inspection.rule.InspectionStatus;
 import com.chilsuitjo.back.inspection.rule.InspectionTransitions;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.dto.RequestUnconfirmed;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
+import com.chilsuitjo.back.notification.rule.UnconfirmedKey;
+import com.chilsuitjo.back.notification.rule.UnconfirmedPlan;
+import com.chilsuitjo.back.notification.rule.UnconfirmedTransitions;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -31,12 +46,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -62,6 +79,13 @@ class InspectionAnswerApiTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
   @Autowired private InspectionApiTest.MutableClock clock;
+  @Autowired private InspectionItemTransitions itemRules;
+  @Autowired private ActionPipeline pipeline;
+  @Autowired private ApplicationEventPublisher events;
+
+  /** 항목 응답을 바꾸는 항목 대상 행동. */
+  private static final Set<ActionType> ITEM_ACTIONS =
+      Set.of(ActionType.ADD_ITEM, ActionType.RESPOND_ITEM, ActionType.SUPPLEMENT_ITEM);
 
   private UUID room;
   private UUID tenant;
@@ -458,24 +482,35 @@ class InspectionAnswerApiTest {
   }
 
   @Test
-  void 퇴거_점검은_아직_잠그지_않는다() throws Exception {
-    // #326 범위는 입주 점검. 퇴거 점검은 거주 종료와 따로 잠기는 규칙과 함께 후속에서 다룬다
-    UUID inspection =
-        created(
-            mvc.perform(
-                post("/api/rooms/{id}/inspections", room)
-                    .with(loginAs(tenant))
-                    .header("Idempotency-Key", "start-out")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"kind\":\"MOVE_OUT\"}")));
+  void 퇴거_점검도_항목이_모두_정리되면_잠긴다() throws Exception {
+    // 03 H "퇴거 점검은 입주 점검과 같은 규칙"(#659)
+    UUID inspection = created(startMoveOut());
     created(addItem(inspection, "out"));
     requestConfirm(inspection);
     UUID item = items(inspection)[0];
 
     respond(landlord, item, "a1", "ACK", null, 1).andExpect(status().isOk());
 
-    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
-    assertThat(lockActions(inspection)).isZero();
+    assertThat(inspectionRow(inspection))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "ALL_RESOLVED");
+    assertThat(lockActions(inspection)).isEqualTo(1);
+  }
+
+  @Test
+  void INSP_3a_거주_종료_뒤에도_퇴거_점검은_답으로_잠긴다() throws Exception {
+    UUID inspection = created(startMoveOut());
+    created(addItem(inspection, "out"));
+    requestConfirm(inspection);
+    UUID item = items(inspection)[0];
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+
+    respond(landlord, item, "a1", "ACK", null, 1).andExpect(status().isOk());
+
+    assertThat(inspectionRow(inspection)).containsEntry("status", "LOCKED");
+    assertThat(lockActions(inspection)).isEqualTo(1);
   }
 
   @Test
@@ -686,6 +721,185 @@ class InspectionAnswerApiTest {
         .andExpect(jsonPath("$.sideBySide.parts[0].moveInItems[1].status").value("PENDING"));
     detail(landlord, moveOut)
         .andExpect(jsonPath("$.sideBySide.parts[0].moveInItems[1].status").value("ACK"));
+  }
+
+  // ---- 미확인으로 자동 잠금(#460, #392 Q1, #370 A-9) ----
+  // D 미확인 작업자 대신 가짜 단계가 MARK_UNCONFIRMED를 남기며 save 안에서 RequestUnconfirmed를 낸다(markUnconfirmed)
+
+  @Test
+  void 미확인으로_모든_항목이_정리되면_같은_트랜잭션에서_잠기고_재계산과_같다() throws Exception {
+    UUID inspection = requestedWith(2);
+    UUID[] items = items(inspection);
+    respond(landlord, items[0], "a1", "ACK", null, 1).andExpect(status().isOk());
+
+    markUnconfirmed(inspection, PartySide.TENANT);
+
+    assertThat(itemRow(items[0])).containsEntry("status", "ACK");
+    assertThat(itemRow(items[1])).containsEntry("status", "UNCONFIRMED");
+    assertThat(inspectionRow(inspection))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "ALL_RESOLVED");
+    // 잠기면 미확인 항목도 도장 뒤(03 G "점검 전체")
+    assertThat(itemRow(items[1]).get("confirmed_version_id"))
+        .isEqualTo(itemRow(items[1]).get("current_version_id"));
+    // 요청은 미확인으로 열린 채 늦은 답을 받는다(#392 Q1(b) ①)
+    assertThat(confirmRequest(inspection)).contains(RequestStatus.UNCONFIRMED);
+    assertThat(lockActions(inspection)).isEqualTo(1);
+    assertThat(inspectionHistory(inspection))
+        .extracting(ActionEntry::type)
+        .containsExactly(
+            ActionType.START_INSPECTION,
+            ActionType.REQUEST_INSPECTION_CONFIRM,
+            ActionType.MARK_UNCONFIRMED,
+            ActionType.LOCK);
+    assertReplayedMatchesRows(inspection);
+
+    // 늦은 답은 받고 잠금은 그대로
+    respond(landlord, items[1], "late", "ACK", null, 1).andExpect(status().isOk());
+    assertThat(inspectionRow(inspection)).containsEntry("status", "LOCKED");
+    assertThat(lockActions(inspection)).isEqualTo(1);
+    assertReplayedMatchesRows(inspection);
+  }
+
+  @Test
+  void 반대_방향에_확인_기다림이_남으면_미확인이어도_잠기지_않고_그_방향도_미확인이면_잠긴다() throws Exception {
+    UUID inspection = requestedWith(1);
+    UUID tenantItem = items(inspection)[0];
+    UUID landlordItem = created(addItemAs(landlord, inspection, "l1", "[]"));
+
+    markUnconfirmed(inspection, PartySide.TENANT);
+
+    assertThat(itemRow(tenantItem)).containsEntry("status", "UNCONFIRMED");
+    // 다른 방향의 항목은 그대로이고, 아직 세입자가 답할 항목이 남아 잠기지 않는다
+    assertThat(itemRow(landlordItem)).containsEntry("status", "PENDING");
+    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
+    assertThat(lockActions(inspection)).isZero();
+    assertReplayedMatchesRows(inspection);
+
+    markUnconfirmed(inspection, PartySide.LANDLORD);
+
+    assertThat(itemRow(landlordItem)).containsEntry("status", "UNCONFIRMED");
+    assertThat(inspectionRow(inspection))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "ALL_RESOLVED");
+    assertThat(lockActions(inspection)).isEqualTo(1);
+    assertReplayedMatchesRows(inspection);
+  }
+
+  @Test
+  void 항목이_없는_점검은_기준_측_방향이_미확인이면_NO_ITEMS로_잠긴다() throws Exception {
+    UUID inspection = requestedWith(0);
+
+    markUnconfirmed(inspection, PartySide.TENANT);
+
+    assertThat(inspectionRow(inspection))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "NO_ITEMS");
+    assertReplayedMatchesRows(inspection);
+  }
+
+  @Test
+  void 기준_측_항목이_없으면_기준_측_방향의_미확인이_하자_기록_없음_확인을_대신해_뒤의_답으로_잠긴다() throws Exception {
+    // #392 확정 사항: 상대의 "하자 기록 없음" 확인(또는 그 방향 미확인)과 상대 항목 정리가 모두 끝나면 잠금
+    UUID inspection = requestedWith(0);
+    UUID landlordItem = created(addItemAs(landlord, inspection, "l1", "[]"));
+
+    markUnconfirmed(inspection, PartySide.TENANT);
+    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
+
+    respond(tenant, landlordItem, "t1", "ACK", null, 1).andExpect(status().isOk());
+
+    assertThat(inspectionRow(inspection))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "ALL_RESOLVED");
+    assertReplayedMatchesRows(inspection);
+  }
+
+  @Test
+  void 보충하면_다시_확인_기다림이_되고_다음_미확인으로_다시_상대_미확인이_된다() throws Exception {
+    UUID inspection = requestedWith(2);
+    UUID[] items = items(inspection);
+    // 세입자가 답할 임대인 항목이 남아 있어 그사이 잠기지 않는다
+    UUID landlordItem = created(addItemAs(landlord, inspection, "l1", "[]"));
+    respond(landlord, items[0], "a1", "NEED_MORE", "사진이 어두워요", 1).andExpect(status().isOk());
+
+    markUnconfirmed(inspection, PartySide.TENANT);
+    assertThat(itemRow(items[0])).containsEntry("status", "NEED_MORE");
+    assertThat(itemRow(items[1])).containsEntry("status", "UNCONFIRMED");
+
+    supplement(tenant, items[0], "s1", "{\"description\":\"밝게 다시 찍었어요\"}")
+        .andExpect(status().isOk());
+    assertThat(itemRow(items[0])).containsEntry("status", "PENDING");
+
+    // 보충으로 새 기다림이 시작됐고, 그 기한이 지나 다시 미확인이 된다(새 기회라 키가 다름)
+    markUnconfirmed(inspection, PartySide.TENANT);
+    assertThat(itemRow(items[0])).containsEntry("status", "UNCONFIRMED");
+    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
+    assertReplayedMatchesRows(inspection);
+
+    respond(tenant, landlordItem, "t1", "ACK", null, 1).andExpect(status().isOk());
+    assertThat(inspectionRow(inspection)).containsEntry("status", "LOCKED");
+    assertReplayedMatchesRows(inspection);
+  }
+
+  @Test
+  void 공유를_그만둔_사람에게는_그_뒤의_미확인과_잠금이_보이지_않는다() throws Exception {
+    // 불변식 18: 측이 없는 서버 행동도 고정한 시각 뒤면 보이지 않는다(InspectionSight.items)
+    UUID inspection = requestedWith(1);
+    UUID item = items(inspection)[0];
+    clock.advance(Duration.ofMinutes(1));
+    stopSharing(PartySide.LANDLORD, clock.instant());
+    clock.advance(Duration.ofMinutes(1));
+
+    markUnconfirmed(inspection, PartySide.TENANT);
+    assertThat(inspectionRow(inspection)).containsEntry("status", "LOCKED");
+
+    detail(landlord, inspection)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("REQUESTED"))
+        .andExpect(jsonPath("$.items[0].status").value("PENDING"));
+    assertThat(itemRow(item)).containsEntry("status", "UNCONFIRMED");
+  }
+
+  @Test
+  void 리스너가_실패하면_미확인_처리_행동도_남지_않는다() throws Exception {
+    UUID inspection = requestedWith(1);
+    UUID item = items(inspection)[0];
+    // 점검 확인 요청인데 대상이 점검이 아니면 기록이 어긋난 것이라 리스너가 거절한다
+    RequestTarget wrong = RequestTarget.of(TargetKind.REPAIR_CASE, UUID.randomUUID());
+
+    assertThatThrownBy(() -> markUnconfirmed(inspection, PartySide.TENANT, wrong))
+        .isInstanceOf(IllegalStateException.class);
+
+    // 요청 상태가 함께 되돌아가는 것은 진짜 저장소로 UnconfirmedWorkerTest가 본다(가짜 기다림은 되돌리지 않음)
+    assertThat(itemRow(item)).containsEntry("status", "PENDING");
+    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM record.action WHERE room_record_id = ?"
+                    + " AND type = 'MARK_UNCONFIRMED'",
+                Long.class,
+                room))
+        .isZero();
+  }
+
+  @Test
+  void 점검_확인이_아닌_종류의_미확인은_점검을_바꾸지_않는다() throws Exception {
+    UUID inspection = requestedWith(1);
+    UUID item = items(inspection)[0];
+
+    // 종료 확인은 듣는 리스너가 없는 종류다(하자 확인은 repair 리스너가 그 수리 건을 찾는다, #689)
+    transactions.executeWithoutResult(ignored ->
+        events.publishEvent(
+            new RequestUnconfirmed(
+                UUID.randomUUID(),
+                room,
+                RequestKind.CLOSE_CONFIRM,
+                RequestTarget.of(TargetKind.REPAIR_CASE, UUID.randomUUID()),
+                PartySide.TENANT)));
+
+    assertThat(itemRow(item)).containsEntry("status", "PENDING");
+    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
   }
 
   // ---- 보충 ----
@@ -975,6 +1189,82 @@ class InspectionAnswerApiTest {
   }
 
   // ---- 도우미 ----
+
+  private void markUnconfirmed(UUID inspection, PartySide requestedBy) {
+    markUnconfirmed(inspection, requestedBy, target(inspection));
+  }
+
+  /**
+   * D 미확인 작업자({@code UnconfirmedWorker})와 같은 모양의 서버 단계: 대상은 점검, payload는 요청·종류·요청한 측(decisions
+   * 2026-11-28), 멱등 키는 작업자와 같은 {@code UnconfirmedKey}. save 안에서 가짜 기다림의 요청을 미확인으로 하고 동기 이벤트를 낸다. 시간
+   * 경과·후보 조회는 D 테스트가 본다.
+   *
+   * @param eventTarget 이벤트에 실을 요청 대상(보통 그 점검)
+   */
+  private void markUnconfirmed(UUID inspection, PartySide requestedBy, RequestTarget eventTarget) {
+    UUID requestId = UUID.randomUUID();
+    String key = UnconfirmedKey.of(requestId, clock.instant());
+    StateStore<UnconfirmedPlan> fake =
+        new StateStore<>() {
+          @Override
+          public UnconfirmedPlan load(ActionCommand command) {
+            return null;
+          }
+
+          @Override
+          public SavedState save(ActionCommand command, UnconfirmedPlan next) {
+            waits.markUnconfirmed(target(inspection), RequestKind.INSPECTION_CONFIRM, requestedBy);
+            events.publishEvent(
+                new RequestUnconfirmed(
+                    requestId, room, RequestKind.INSPECTION_CONFIRM, eventTarget, requestedBy));
+            return SavedState.unchanged();
+          }
+        };
+    pipeline.executeAll(
+        ActionBatch.of(room, Actor.server(), key)
+            .step(
+                ActionStep.of(
+                        ActionType.MARK_UNCONFIRMED,
+                        done -> ActionTarget.inspection(inspection),
+                        fake,
+                        UnconfirmedTransitions.INSTANCE)
+                    .withPayload(
+                        new UnconfirmedPayload(
+                                requestId, RequestKind.INSPECTION_CONFIRM, requestedBy)
+                            .toMap())));
+  }
+
+  /** 호실의 실제 행동 중 이 점검의 상태를 옮기는 행동({@code room_seq} 순). */
+  private List<ActionEntry> inspectionHistory(UUID inspection) {
+    return transactions.execute(ignored ->
+        actions.findByRoom(room).stream()
+            .filter(action -> ActionTarget.inspection(inspection).equals(action.target()))
+            .filter(action -> InspectionTransitions.CHANGES.contains(action.type()))
+            .toList());
+  }
+
+  /**
+   * 실제 행과 저장된 행동으로 다시 계산한 상태가 같은지(#392 B "실제 상태와 다시 계산한 상태가 같은지", #460). 점검은 {@code CHANGES}만, 항목은
+   * 자기 행동과 그 점검의 미확인 처리를 {@code room_seq} 순으로 접는다.
+   */
+  private void assertReplayedMatchesRows(UUID inspection) {
+    List<ActionEntry> all = transactions.execute(ignored -> actions.findByRoom(room));
+    assertThat(all).isNotNull();
+    InspectionState replayed = Replay.fold(inspectionRules, inspectionHistory(inspection));
+    assertThat(inspectionRow(inspection)).containsEntry("status", replayed.status().name());
+    for (UUID item : items(inspection)) {
+      List<ActionEntry> itemActions =
+          all.stream()
+              .filter(action ->
+                  (ActionTarget.of(TargetKind.INSPECTION_ITEM, item).equals(action.target())
+                          && ITEM_ACTIONS.contains(action.type()))
+                      || (ActionTarget.inspection(inspection).equals(action.target())
+                          && action.type() == ActionType.MARK_UNCONFIRMED))
+              .toList();
+      InspectionItemState replayedItem = Replay.fold(itemRules, itemActions);
+      assertThat(itemRow(item)).containsEntry("status", replayedItem.status().name());
+    }
+  }
 
   /** 세입자가 항목 {@code count}개를 쓰고 확인 요청을 보낸 점검. */
   private UUID requestedWith(int count) throws Exception {

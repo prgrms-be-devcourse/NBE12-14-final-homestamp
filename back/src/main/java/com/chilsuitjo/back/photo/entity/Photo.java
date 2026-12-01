@@ -95,7 +95,7 @@ public class Photo {
   @Column(name = "device_taken_at", updatable = false)
   private Instant deviceTakenAt;
 
-  /** S3 키 {@code photos/{room_record_id}/…}. 같은 업로드 표로 두 번 확정하지 못하게 UNIQUE다. */
+  /** S3 키 {@code photos/{room_record_id}/…}. 업로드 표 중복 확정은 DB의 {@code upload_original_key}가 막는다. */
   @Column(name = "original_key", nullable = false, unique = true, length = 300)
   private String originalKey;
 

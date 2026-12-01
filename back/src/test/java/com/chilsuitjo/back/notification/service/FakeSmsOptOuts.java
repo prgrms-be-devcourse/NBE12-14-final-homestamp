@@ -34,6 +34,12 @@ public class FakeSmsOptOuts implements SmsOptOuts {
     return optedOut.add(PhoneNumber.normalize(phone));
   }
 
+  /** HMAC 등록은 이 가짜가 원문만 다뤄 흉내 내지 않는다. 쓰면 테스트가 실제 구현을 써야 한다는 뜻이다. */
+  @Override
+  public boolean optOutHmac(String phoneHmac, Instant at) {
+    throw new UnsupportedOperationException("HMAC 등록은 JpaSmsOptOuts로 시험해요");
+  }
+
   /** 해제. 지웠을 때만 {@code true}다. 감사·아웃박스는 흉내 내지 않는다(그건 {@code JpaSmsOptOutsTest}가 본다). */
   @Override
   public boolean releaseForVerifiedOwner(String phone, Instant at) {

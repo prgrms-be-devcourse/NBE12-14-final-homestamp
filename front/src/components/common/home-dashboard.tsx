@@ -6,11 +6,12 @@ import { HousePlan, type PlanSpot } from "@/components/common/house-plan"
 import { Stamp } from "@/components/common/stamp"
 import type { Event, Notice, Repair, Role, Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
-import { myTurn, theirWaits } from "@/lib/turn"
+import { theirWaits } from "@/lib/turn"
+import { isAlone } from "@/lib/repair-rules"
+import { moneySettled, nextForMe, repairStage } from "@/lib/repair-stage"
 import { cn } from "cn"
 import {
   dropCheck,
-  repairWord,
   statusText,
   statusTone,
   type StatusTone,
@@ -92,22 +93,9 @@ function ToneDot({ tone }: { tone: StatusTone }) {
   )
 }
 
-// 하자 응답의 짧은 말(회색 줄용)
-const ackWord = (ack: Repair["ack"]) =>
-  (
-    ({
-      "확인 대기": "답 기다림",
-      "보충 요청": "보충 요청됨",
-      이견: "이견",
-      "상대 미확인": "확인 없음",
-    }) as Record<string, string>
-  )[ack] ?? ack
-const moneyDone = (r: Repair) =>
-  moneyLabel(r) === "합의됨" || moneyLabel(r) === "비용 없음"
-
 // 수리 건 한 줄(시안 B2): 왼쪽에 구역과 확인 표시, 가운데에 제목 + 색 꼬리표 하나 + 회색 한 줄, 오른쪽 화살표.
-// 색 꼬리표는 지금 핵심 하나만: 내 차례 > (부르는 쪽이 준) 오래 멈춤 > 수리비 남음(수리 끝) > 수리 상태.
-// 나머지(하자·수리·수리비)는 회색 줄로 낮추고 끝난 단계는 ✓만 붙여요(08 1장 세 줄은 글로 모두 남아요).
+// 색 꼬리표는 지금 핵심 하나만: 내 차례 > (부르는 쪽이 준) 오래 멈춤 > 지금 단계(lib/repair-stage).
+// 회색 줄도 한 가지만 써요. 하자·수리·수리비 세 줄은 상세(08 1장)에서 따로 보여요.
 // 홈에서 바로 누르는 버튼은 홈 API가 줄마다 누를 수 있는 행동을 주면 켜요(지금은 화살표만, 08 0장 원칙 6).
 export function RepairListItem({
   r,
@@ -117,6 +105,8 @@ export function RepairListItem({
   role,
   stale,
   action,
+  alone,
+  ago,
 }: {
   r: Repair
   onOpen: () => void
@@ -127,43 +117,37 @@ export function RepairListItem({
   stale?: string
   // 줄 오른쪽 버튼(진행 상황 묻기 등). 있으면 화살표 대신 둬요
   action?: ReactNode
+  // 그 호실에 아직 상대가 없으면 확인 기다림을 보이지 않아요
+  alone?: boolean
+  // 마지막 기록이 언제였나(예: "오늘", "3일 전"). 카드 오른쪽 위에 작게
+  ago?: string
 }) {
-  const turn = role ? myTurn(r, role) : undefined
+  const turn = role ? nextForMe(r, role) : undefined
   // 상대의 답을 기다리는 요청(서버 목록 waiting, 06 4-6). 목업은 없음
   const waits = role ? theirWaits(r, role) : []
+  const stage = repairStage(r, alone)
   const done = r.status === "처리 완료"
-  const money = `수리비 ${statusText(moneyLabel(r))}`
-  const repair = repairWord(r.status)
-  const lead: {
-    tone: StatusTone
-    text: string
-    part: "repair" | "money" | ""
-  } = turn
-    ? { tone: "turn", text: `내 차례 · ${statusText(turn)}`, part: "" }
-    : waits.length
-      ? { tone: "wait", text: waits[0], part: "" }
-      : stale
-        ? { tone: "stale", text: stale, part: "" }
-        : done && !moneyDone(r)
-          ? { tone: "wait", text: money, part: "money" }
-          : {
-              tone: done ? "done" : "progress",
-              text: repair,
-              part: "repair",
-            }
+  const lead: { tone: StatusTone; text: string } = turn
+    ? { tone: "turn", text: `내 차례 · ${statusText(turn)}` }
+    : stale
+      ? { tone: "stale", text: stale }
+      : stage
+  // 회색 줄은 한 가지만: 누구 답을 기다리는지 > (내 차례면) 지금 단계 > 수리비
+  const money = moneyLabel(r)
+  const moneyNote = done
+    ? moneySettled(r)
+      ? "✓ 수리비 정함"
+      : undefined
+    : money !== "미정"
+      ? `수리비 ${statusText(money)}`
+      : undefined
   const area = r.zone.split(" · ")[0] || r.zone
   // 사진이 있는 줄은 왼쪽 구역 칸 대신 사진이 오니 구역을 회색 줄 앞에 써요
-  const rest = [
-    thumb ? area : undefined,
-    // 꼬리표에 못 담은 나머지 기다림(내 차례가 꼬리표면 전부)
-    ...waits.slice(turn ? 0 : 1),
-    r.ack === "확인됨" ? "✓ 하자 확인" : `하자 ${ackWord(r.ack)}`,
-    lead.part === "repair" ? undefined : done ? "✓ 수리 끝" : repair,
-    lead.part === "money" ? undefined : moneyDone(r) ? "✓ 수리비 정함" : money,
-  ]
+  // 어디(부위)는 제목 위, 지금 단계는 꼬리표, 그 밖의 한 가지는 꼬리표 옆 회색 글로 나눠요(테스트 피드백 17)
+  const rest = waits[0] ?? (turn || stale ? stage.text : moneyNote) ?? ""
+  const label = [lead.text, r.title, r.zone, rest, ago && `마지막 기록 ${ago}`]
     .filter(Boolean)
-    .join(" · ")
-  const label = `${lead.text}. ${r.title}. ${r.zone}. ${rest}`
+    .join(". ")
   const body = (
     <>
       {thumb ? null : (
@@ -179,14 +163,26 @@ export function RepairListItem({
           {r.ack === "확인됨" && <Stamp seed={r.id} size={38} />}
         </span>
       )}
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        {thumb && (
+          <span className="flex items-baseline justify-between gap-2">
+            <small className="truncate text-[13px] text-sub">
+              {r.zone.replace(" · ", " › ")}
+            </small>
+            {ago && (
+              <small className="flex-none text-xs text-faint">{ago}</small>
+            )}
+          </span>
+        )}
         <strong className="text-base leading-snug font-bold text-ink [overflow-wrap:anywhere]">
           {r.title}
         </strong>
-        <StatusTag raw tone={lead.tone} className="self-start font-bold">
-          {lead.text}
-        </StatusTag>
-        <small className="text-[13px] text-hint">{rest}</small>
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <StatusTag raw tone={lead.tone} className="font-bold">
+            {lead.text}
+          </StatusTag>
+          {rest && <small className="text-[13px] text-hint">{rest}</small>}
+        </span>
         {extra && <span className="mt-1 flex flex-wrap gap-1">{extra}</span>}
       </span>
     </>
@@ -288,6 +284,10 @@ export interface HomeDashboardProps {
   moneyLeft: Repair[]
   readOnly: boolean
   nextStep: (room: Room) => string
+  // 다음 할 일로 바로 가는 버튼(없으면 카드에 버튼 없이 문장만)
+  nextAction?: (
+    room: Room,
+  ) => { label: string; onClick: () => void } | undefined
   // 이 계정이 그 호실에서 어느 쪽인지(사는 집 / 관리하는 호실 나누기)
   sideFor: (room: Room) => Role | undefined
   onOpenRepair: (id: string) => void
@@ -318,7 +318,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
   // 평면도 점은 세 가지만: 내가 할 일 · 진행 중(오래 멈춤·수리비 남음 포함) · 끝남(수리 끝 + 수리비 정리 끝)
   const spots: PlanSpot[] = repairs.map((r) => ({
     area: planArea(r.zone),
-    tone: myTurn(r, role)
+    tone: nextForMe(r, role)
       ? "turn"
       : r.status === "처리 완료" && !moneyIds.has(r.id)
         ? "done"
@@ -412,6 +412,9 @@ export function HomeDashboard(p: HomeDashboardProps) {
           </section>
         )}
 
+        {/* 다음 할 일: 답할 일 바로 아래, 할 일이 있을 때만(테스트 피드백 9). 호실 이름·상태는 맨 위 머리말에 있어요 */}
+        <NextStepCard p={p} />
+
         {/* 휴대폰: 답할 일 바로 아래에 평면도 */}
         {planSection("m", "lg:hidden")}
 
@@ -422,6 +425,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
               <div className="flex flex-col gap-2">
                 {stale.map((r) => (
                   <RepairListItem
+                    alone={isAlone(room)}
                     key={r.id}
                     r={r}
                     role={role}
@@ -450,6 +454,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
                 {moneyLeft.slice(0, 3).map((r) => (
                   <div key={r.id} className="flex flex-col gap-2">
                     <RepairListItem
+                      alone={isAlone(room)}
                       r={r}
                       role={role}
                       onOpen={() => p.onOpenRepair(r.id)}
@@ -480,6 +485,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
                 <div className="flex flex-col gap-2">
                   {recent.map((r) => (
                     <RepairListItem
+                      alone={isAlone(room)}
                       key={r.id}
                       r={r}
                       role={role}
@@ -502,16 +508,47 @@ export function HomeDashboard(p: HomeDashboardProps) {
           </Group>
         </div>
 
-        {/* 휴대폰: 맨 아래에 지금 보는 호실 */}
-        {roomSection("m", "lg:hidden")}
+        {/* 호실이 아직 없을 때만 첫 호실 만들기 */}
+        {!rooms.length && roomSection("m", "")}
       </div>
 
-      {/* PC: 오른쪽 칸에 평면도와 호실 */}
+      {/* PC: 오른쪽 칸에 평면도. 호실 고르기는 사이드바, 점검·연결은 메뉴에 있어 따로 두지 않아요 */}
       <aside className="hidden min-w-0 flex-col gap-5 lg:flex">
         {planSection("d", "")}
-        {roomSection("d", "")}
       </aside>
     </div>
+  )
+}
+
+// "새로 답할 일이 없어요"·읽기 전용이면 그리지 않아요(그때는 머리말 한 줄로 충분해요)
+const QUIET = ["새로 답할 일이 없어요", "읽기 전용"]
+function NextStepCard({ p }: { p: HomeDashboardProps }) {
+  if (!p.rooms.length) return null
+  const text = p.nextStep(p.room)
+  if (QUIET.some((q) => text.includes(q))) return null
+  const act = p.readOnly ? undefined : p.nextAction?.(p.room)
+  return (
+    <section
+      aria-label="다음 할 일"
+      className="flex min-w-0 items-center gap-3 rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1px_var(--color-line)]"
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <small className="text-[13px] font-bold text-sub">다음 할 일</small>
+        <strong className="text-[15px] text-ink [overflow-wrap:anywhere]">
+          {text}
+        </strong>
+      </span>
+      {act && (
+        <Button
+          variant="outline"
+          className="h-11 flex-none"
+          onClick={act.onClick}
+        >
+          {act.label}
+          <ChevronRight aria-hidden />
+        </Button>
+      )}
+    </section>
   )
 }
 

@@ -1,10 +1,11 @@
 import type { ReactNode } from "react"
-import { describe, expect, test, vi } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { Dialog, DialogContent } from "../src/components/ui/dialog"
-import { createDemo, type Room } from "../src/data/demo"
+import { type Room } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import type { Account } from "../src/api/auth"
-import { isConnected } from "../src/api/connected"
+import { isConnected, READY } from "../src/api/connected"
 import { endpoints } from "../src/api/endpoints"
 import { ApiError } from "../src/api/errors"
 import type { HttpRequest } from "../src/api/http-client"
@@ -336,6 +337,10 @@ const rejectCommand = () => ({
 })
 
 describe("서버 호실의 상대 초대", () => {
+  // 상대 초대(ROOM-4)는 아직 연결 목록에 없어요(#370). 연결된 뒤의 폼 동작을 미리 봐요
+  beforeEach(() => {
+    vi.spyOn(READY, "invite").mockReturnValue(true)
+  })
   const show = (
     room: Room,
     patch: { target?: { kind: "inspection" | "repair"; id: string } } = {},
@@ -457,6 +462,8 @@ describe("서버 초대 연결", () => {
       />,
     )
     expect(screen.getByText(/반곡동 정\*윤님의 호실/)).toBeTruthy()
+    // 연결하면 초대한 쪽에 알림이 가요(03 L "연결 확인", LINK-1g, #532)
+    expect(screen.getByText("연결하면 정*윤 님에게 알림이 가요.")).toBeTruthy()
     expect(screen.queryByText("같은 집에 대해 내가 만든 기록")).toBeNull()
     fireEvent.click(submitButton(/동의하고 연결하기/))
     const [request] = act.mock.calls[0] as [ApiRequest]
@@ -466,6 +473,43 @@ describe("서버 초대 연결", () => {
     })
     await vi.waitFor(() => expect(onConnected).toHaveBeenCalled())
     expect(onConnected.mock.calls[0][0].id).toBe("room-9")
+  })
+})
+
+describe("연결 확인 화면의 알림 안내", () => {
+  const renderConnect = (shared: Room, phone: string) =>
+    inDialog(
+      <ConnectForm
+        sharedRoom={shared}
+        role="임차인"
+        account={{ ...account, phone }}
+        guest
+        db={createDemo()}
+        myRooms={[]}
+        act={vi.fn()}
+        onConnected={() => {}}
+        onRejectToOwn={() => {}}
+        onReject={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+
+  test("가린 이름이 없으면 초대한 분에게 간다고 보인다", () => {
+    const shared = withAccountPhone(
+      [roomFromInvitation(invitation({ inviterName: null }))],
+      account.phone,
+    )[0]
+    renderConnect(shared, account.phone)
+    expect(screen.getByText("연결하면 초대한 분에게 알림이 가요.")).toBeTruthy()
+  })
+
+  test("번호가 달라 연결할 수 없으면 알림 안내도 없다", () => {
+    const shared = withAccountPhone(
+      [roomFromInvitation(invitation())],
+      account.phone,
+    )[0]
+    renderConnect(shared, "01099998888")
+    expect(screen.queryByText(/에게 알림이 가요/)).toBeNull()
   })
 })
 

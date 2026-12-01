@@ -1,16 +1,16 @@
-import { notInSpec, photoIdOf, post, type RecordRequest } from "@/api/records"
+import { notInSpec, photoIdIn, post, type RecordRequest } from "@/api/records"
+import type { PhotoAction } from "@/api/actions"
 import { endpoints } from "@/api/endpoints"
 import { useImperativeHandle, useState, type Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Choice } from "@/components/common/blocks"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
 import { CorrectionPanel } from "@/components/common/correction-box"
+import { SentLine } from "@/components/common/sent-line"
 import {
   other,
-  partGroups,
   type FactCorrection,
   type PhotoMask,
   type Repair,
@@ -29,19 +29,23 @@ import {
   withdrawCorrection,
 } from "@/lib/repair-rules"
 import { pendingValue } from "@/lib/corrections"
+import {
+  acceptAllRequest,
+  editRequest,
+  respondRequest,
+  resubmitRequest,
+} from "@/features/repair/correction-requests"
 import { versionOf } from "@/lib/versions"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import type { CorrectionAction } from "@/api/actions"
 import { sideText } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
-import {
-  maskOf,
-  maskPhoto,
-  objectToMask,
-  uploaderOf,
-} from "@/lib/photo-privacy"
+import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
+
+// 부위 고치기는 서버가 부위 ID(roomPartId)를 받는데, 고치기 창은 아직 호실 부위 목록(ID)에서 고르지 않아요.
+// 저장된 것처럼 보였다 사라지지 않게 부위 칸을 두지 않고 제목·설명만 고쳐요(#345)
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -81,8 +85,6 @@ export function RepairCorrections({
   ref?: Ref<RepairCorrectionsHandle>
 }) {
   const [mode, setMode] = useState<"edit" | "photos" | null>(null)
-  const [zone, setZone] = useState("욕실")
-  const [part, setPart] = useState("천장")
   const [photos, setPhotos] = useState<string[]>([])
   const [error, setError] = useState("")
   const run = (
@@ -99,10 +101,8 @@ export function RepairCorrections({
     onAction(request, text, update)
   }
   const list = r.corrections || []
+  const shownZone = String(pendingValue(list, "부위") ?? r.zone)
   const openEdit = () => {
-    const [z, p] = String(pendingValue(list, "부위") ?? r.zone).split(" · ")
-    setZone(partGroups[z] ? z : "기타")
-    setPart(p || "기타")
     setError("")
     setMode("edit")
   }
@@ -128,18 +128,12 @@ export function RepairCorrections({
       onRespond={(c, answer, reason) =>
         answer === "ACK"
           ? run(
-              post(endpoints.correctionAction(c.id, "respond"), {
-                answer: "ACK",
-                seenVersionNo: versionOf(r),
-              }),
+              respondRequest(c.id, "ACK", versionOf(r)),
               `고친 내용 확인(${c.field}) · 본 모습 ${versionOf(r)}번`,
               (x) => answerCorrection(x, role, c.id, true),
             )
           : run(
-              post(endpoints.correctionAction(c.id, "respond"), {
-                answer,
-                reason,
-              }),
+              respondRequest(c.id, answer, versionOf(r), reason),
               `고친 내용 ${answer === "NEED_MORE" ? "보충 요청" : "이견"}(${c.field}) · ${reason}`,
               (x) =>
                 answerCorrection(
@@ -154,7 +148,7 @@ export function RepairCorrections({
       }
       onResubmit={(c, data) =>
         run(
-          post(endpoints.correctionAction(c.id, "resubmit"), data),
+          resubmitRequest(c.id, data),
           `고친 내용 사진 더해서 다시 요청(${c.field})${data.text ? ` · ${data.text}` : ""}${data.photos.length ? ` · 사진 ${data.photos.length}장` : ""}`,
           (x) => resubmitRepairCorrection(x, role, c.id, data),
         )
@@ -168,10 +162,7 @@ export function RepairCorrections({
       }
       onAcceptAll={() =>
         run(
-          post(endpoints.acceptAllCorrections, {
-            target: { kind: "repair", id: r.id },
-            seenVersionNo: versionOf(r),
-          }),
+          acceptAllRequest(r.id, list, role, versionOf(r)),
           "고친 내용 모두 확인",
           (x) => acceptAllCorrections(x, role),
         )
@@ -181,6 +172,11 @@ export function RepairCorrections({
   return (
     <>
       {summary}
+      {/* 내가 고친 내용의 확인 요청 통지 상태(NOTI-4a). 고친 내용 요청은 기록(수리 건)을 가리켜요(05 response_request) */}
+      <SentLine
+        kind="CORRECTION_CONFIRM"
+        target={{ kind: "REPAIR_CASE", id: r.id }}
+      />
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -193,25 +189,17 @@ export function RepairCorrections({
         submitLabel={stamped ? "확인 요청" : "고치기"}
         onClose={() => setMode(null)}
         onSubmit={(f) => {
-          const z =
-            zone === "기타" ? String(f.get("customZone") || "").trim() : zone
-          const p =
-            part === "기타" ? String(f.get("customPart") || "").trim() : part
-          if (!z || !p) return "구역과 부위를 입력해 주세요."
           const next = {
             title: String(f.get("title") || ""),
             description: String(f.get("description") || ""),
-            zone: `${z} · ${p}`,
+            zone: shownZone,
           }
+          const reason = String(f.get("reason") || "")
           return run(
-            post(endpoints.corrections, {
-              target: { kind: "repair", id: r.id },
-              fields: next,
-              reason: String(f.get("reason") || ""),
-            }),
+            editRequest(r, list, next, reason, next.zone !== shownZone),
             stamped ? "고친 내용 남김 · 상대 확인 전" : "고쳤어요",
             (x) => {
-              requestRepairEdits(x, role, next, String(f.get("reason") || ""))
+              requestRepairEdits(x, role, next, reason)
             },
           )
         }}
@@ -235,43 +223,6 @@ export function RepairCorrections({
             maxLength={2000}
           />
         </div>
-        <div className="form-grid">
-          <div className="field">
-            <label>구역</label>
-            <Choice
-              label="구역"
-              value={zone}
-              values={Object.keys(partGroups)}
-              onChange={(v) => {
-                setZone(v)
-                setPart(partGroups[v][0])
-              }}
-            />
-          </div>
-          <div className="field">
-            <label>부위</label>
-            <Choice
-              label="부위"
-              value={part}
-              values={Array.from(
-                new Set([...(partGroups[zone] || []), "기타"]),
-              )}
-              onChange={setPart}
-            />
-          </div>
-        </div>
-        {zone === "기타" && (
-          <div className="field">
-            <label htmlFor="fix-zone">구역 이름 · 필수</label>
-            <Input id="fix-zone" name="customZone" required />
-          </div>
-        )}
-        {part === "기타" && (
-          <div className="field">
-            <label htmlFor="fix-part">부위 이름 · 필수</label>
-            <Input id="fix-part" name="customPart" required />
-          </div>
-        )}
         <div className="field">
           <label htmlFor="fix-reason">
             왜 바꾸나요{stamped ? " · 필수" : " · 선택"}
@@ -284,10 +235,7 @@ export function RepairCorrections({
           />
         </div>
         {list.some((c) => c.status === "확인 대기") && (
-          <p className="fix-note">
-            확인을 기다리는 고친 내용이 채워져 있어요. 다시 고친 칸은 이전 고친
-            내용이 ‘새로 고쳐서 바뀜’으로 닫히고, 확인 요청은 하나로 묶여요.
-          </p>
+          <p className="fix-note">확인을 기다리는 고친 내용이 채워져 있어요.</p>
         )}
         <p className="fix-notice">
           {stamped
@@ -298,7 +246,7 @@ export function RepairCorrections({
       <ActionDialog
         open={mode === "photos"}
         title="사진 추가"
-        description="사진은 바꾸지 않고 더하기만 해요. 기존 사진과 하자 내용·확인 상태는 그대로예요. 엉뚱한 사진은 지우지 않고 ‘잘못 올린 사진’ 표시를 붙여 주세요."
+        description="사진은 더하기만 해요. 잘못 올린 사진에는 ‘잘못 올린 사진’ 표시를 붙여요."
         submitLabel="사진 추가"
         onClose={() => setMode(null)}
         onSubmit={async () => {
@@ -434,11 +382,19 @@ export function PhotoVisibility({
   role: Role
   onAction: OnAction
 }) {
+  // HTTP: 서버가 준 사진이면 내 사진·버튼을 서버 값(PhotoCard의 uploadedBy·availableActions)으로 정해요(06 4-5, #543).
+  // 목업에는 serverPhotos가 없어 기록한 쪽이 수리 전 사진을 모두 관리해요
+  const server = r.serverPhotos
+  const mine = (key: string) =>
+    server ? Boolean(server[key]?.mine) : r.author === role
+  const can = (key: string, ...actions: PhotoAction[]) =>
+    !server ||
+    actions.some((a) => server[key]?.availableActions.includes(a) ?? false)
   const items: { key: string; src: string; label: string }[] = []
-  if (r.author === role)
-    r.photos.forEach((src, i) =>
-      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` }),
-    )
+  r.photos.forEach((src, i) => {
+    if (mine(`b:${i}`))
+      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` })
+  })
   r.afterRecords
     ?.filter((a) => a.by === role)
     .forEach((a) =>
@@ -466,7 +422,7 @@ export function PhotoVisibility({
                   items.map((it) =>
                     post(
                       endpoints.photoAction(
-                        photoIdOf(r.id, it.key),
+                        photoIdIn(r, it.key),
                         "show-on-link",
                       ),
                     ),
@@ -488,36 +444,39 @@ export function PhotoVisibility({
           <PhotoManageList
             items={items.map((it) => {
               const b = it.key.startsWith("b:") ? Number(it.key.slice(2)) : -1
+              const linkAction = isHidden(r, it.key)
+                ? "show-on-link"
+                : "hide-on-link"
               return {
                 ...it,
-                canWrong: b >= 0,
+                canWrong: b >= 0 && can(it.key, "mark-wrong", "unmark-wrong"),
+                canErase: b >= 0 && can(it.key, "erase"),
                 wrong: b >= 0 && Boolean(r.wrongPhotos?.includes(b)),
                 masked: Boolean(maskOf(r, it.key)),
                 note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
-                extra: maskOf(r, it.key) ? undefined : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      onAction(
-                        post(
-                          endpoints.photoAction(
-                            photoIdOf(r.id, it.key),
-                            isHidden(r, it.key)
-                              ? "show-on-link"
-                              : "hide-on-link",
+                extra:
+                  maskOf(r, it.key) || !can(it.key, linkAction) ? undefined : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        onAction(
+                          post(
+                            endpoints.photoAction(
+                              photoIdIn(r, it.key),
+                              linkAction,
+                            ),
                           ),
-                        ),
-                        `사진 ${isHidden(r, it.key) ? "링크 공개" : "링크에서 숨김"} · ${it.label}`,
-                        (x) => togglePhoto(x, it.key),
-                      )
-                    }
-                  >
-                    {r.hiddenPhotos?.includes(it.key)
-                      ? "다시 공개"
-                      : "링크에서 숨김"}
-                  </Button>
-                ),
+                          `사진 ${isHidden(r, it.key) ? "링크 공개" : "링크에서 숨김"} · ${it.label}`,
+                          (x) => togglePhoto(x, it.key),
+                        )
+                      }
+                    >
+                      {r.hiddenPhotos?.includes(it.key)
+                        ? "다시 공개"
+                        : "링크에서 숨김"}
+                    </Button>
+                  ),
               }
             })}
             onWrong={(keys, mark) => {
@@ -531,7 +490,7 @@ export function PhotoVisibility({
                 keys.map((k) =>
                   post(
                     endpoints.photoAction(
-                      photoIdOf(r.id, k),
+                      photoIdIn(r, k),
                       mark ? "mark-wrong" : "unmark-wrong",
                     ),
                   ),
@@ -543,19 +502,17 @@ export function PhotoVisibility({
                   ),
               )
             }}
-            onMask={(keys) => {
-              const update = (x: Repair) =>
-                keys.forEach((k) => maskPhoto(x, k, role, uploaderOf(x, k)))
-              const e = tryOn(r, update)
-              if (e) return e
+            // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
+            // 지운 뒤에는 호실·상세를 다시 받아 서버의 흔적(측·시각)으로 그려요. 명세에 없는 [개인정보로 가리기]는 그리지 않아요
+            onErase={(keys) =>
               onAction(
-                notInSpec(
-                  "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
+                keys.map((k) =>
+                  post(endpoints.photoAction(photoIdIn(r, k), "erase")),
                 ),
-                `개인정보 이유로 사진 가림 · ${labelOf(keys)}`,
-                update,
+                `개인정보 사진 지우기 · ${labelOf(keys)}`,
+                () => {},
               )
-            }}
+            }
           />
         </div>
       ) : (

@@ -435,6 +435,54 @@ class RoomPartApiTest {
   }
 
   @Test
+  void 내가_그만둔_동안_상대가_더한_부위는_상대가_탈퇴하면_보인다() throws Exception {
+    // 탈퇴 기준 시각은 탈퇴자 자신의 공유 중단 시각이다(decisions 2026-11-30 (라)). 내가 그만둔 동안 탈퇴자가 남긴 기록은
+    // 공동 기록으로 보인다(03 6-4). 숨김·켜고 끔 같은 상태는 지금 값이다(바로 위 테스트)
+    UUID landlord = connectLandlord();
+    stopSharing("TENANT");
+    UUID during =
+        UUID.fromString(
+            body(addAs(landlord, "{\"zone\":\"주방\",\"name\":\"식탁\"}")
+                    .andExpect(status().isCreated()))
+                .get("id")
+                .asString());
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    assertThat(has(listOf(member).get("parts"), during)).isTrue();
+  }
+
+  @Test
+  void 상대가_탈퇴해도_상대_자신이_그만둔_뒤_더한_부위는_계속_빠지고_그전_부위는_보인다() throws Exception {
+    // 그만둔 사람은 부위를 더할 수 없어(pipeline) 탈퇴자의 중단 시각을 두 부위 사이로 둔다. 탈퇴는 sharing_stopped_at을 남긴다.
+    // 남은 사람의 중단 시각은 보지 않는다(나중에 그만뒀어도 그 뒤 부위가 빠지는 기준이 아님)
+    UUID landlord = connectLandlord();
+    UUID before =
+        UUID.fromString(
+            body(addAs(landlord, "{\"zone\":\"주방\",\"name\":\"선반\"}")
+                    .andExpect(status().isCreated()))
+                .get("id")
+                .asString());
+    Timestamp stoppedAt = stopSharing("TENANT");
+    UUID after =
+        UUID.fromString(
+            body(addAs(landlord, "{\"zone\":\"주방\",\"name\":\"식탁\"}")
+                    .andExpect(status().isCreated()))
+                .get("id")
+                .asString());
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        stoppedAt,
+        room);
+
+    JsonNode parts = listOf(member).get("parts");
+    assertThat(has(parts, before)).isTrue();
+    assertThat(has(parts, after)).isFalse();
+  }
+
+  @Test
   void 다시_공유하면_그만둔_동안의_변경도_보인다() throws Exception {
     UUID landlord = connectLandlord();
     stopSharing("TENANT");

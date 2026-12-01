@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.action.rule;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.PhotoDigest;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import java.time.Instant;
@@ -20,8 +21,9 @@ import java.util.stream.Collectors;
  *
  * <ul>
  *   <li>내가 남긴 행동은 늘 넣는다
- *   <li>공유 중단 기준 시각({@link #cutoff}) 뒤에 상대·서버가 남긴 행동은 뺀다. 상대가 탈퇴했으면 중단 동안 그 측이 남긴 행동은 계속 뺀다(03
- *       6-4). 거주 종료 행동과 정산 완료는 예외로 넣는다(3-1 "예외로 거주 종료 행동(이사했어요, 거주 종료 요청과 답)과 정산 완료는 양쪽에 보인다")
+ *   <li>공유 중단 기준 시각({@link #cutoff}) 뒤에 상대·서버가 남긴 행동은 뺀다. 상대가 탈퇴했으면 그 측이 자기가 그만둔 뒤 남긴 행동은 계속 뺀다(03
+ *       6-4, decisions 2026-11-30 (라)). 거주 종료 행동과 정산 완료는 예외로 넣는다(3-1 "예외로 거주 종료 행동(이사했어요, 거주 종료 요청과
+ *       답)과 정산 완료는 양쪽에 보인다")
  *   <li>상대의 나만 보는 행동({@code CONFIRM_LIVING})과 통지 상태(3-1 "보낸 측만")는 뺀다
  *   <li>확인 요청 전인 점검(작성 중)에서 그 점검 기준 측이 남긴 점검 행동은 기준 측이 아닌 사람에게 뺀다(3-1 "작성 중 점검 → 상대 측은 '작성 중'만", 06
  *       INSP-1a). 공유 중단 기준 시각 뒤의 확인 요청은 누가 보냈든 확인 요청으로 세지 않는다(06 INSP-1f, #352). 기준 측이 아닌 측이 작성 중에
@@ -74,9 +76,10 @@ public final class ActionVisibility {
    *
    * @param shared 상대·서버 행동을 빼는 시각. 제한이 살아 있는 공유 중단 시각 중 이른 것이고, 없으면 null이다. 상대가 탈퇴해 풀린 공유 중단은 보지
    *     않는다(06 CONS-3p·3q)
-   * @param departed 상대가 탈퇴했을 때 그 측 행동을 계속 빼는 시각. 남아 있는 공유 중단 시각(누가 그만뒀든) 중 이른 것이고, 상대가 탈퇴하지 않았거나
-   *     없으면 null이다. 중단 동안 탈퇴자가 남긴 기록은 상대가 본 적이 없어 탈퇴하면 숨기고 지운다(03 6-4). 제한이 풀린 것은 남은 사람이 할 수 있는
-   *     일이고, 그 기록을 보여 준다는 뜻이 아니다. 탈퇴 처리가 {@code sharing_stopped_at}을 지우지 않는다는 전제다
+   * @param departed 상대가 탈퇴했을 때 그 측 행동을 계속 빼는 시각(탈퇴 기준 시각 {@code RoomParties.departedCutoff()}). 탈퇴한
+   *     상대 자신의 지금 공유 중단 시각이고, 상대가 탈퇴하지 않았거나 그 측이 그만두지 않았으면 null이다(decisions 2026-11-30 (라), 03
+   *     6-4). 그 시각 뒤 탈퇴자가 남긴 기록은 상대가 본 적이 없어 빠지고, 내가 그만둔 동안 탈퇴자가 남긴 기록은 공동 기록으로 보인다. 탈퇴 처리가 {@code
+   *     sharing_stopped_at}을 지우지 않는다는 전제다
    */
   public record Cutoff(Instant shared, Instant departed) {
 
@@ -88,16 +91,26 @@ public final class ActionVisibility {
    * 보는 사람 기준 공유 중단 기준 시각({@link Cutoff}). 값은 {@code CounterpartReader.read(호실, 내 측)}가 주는 {@code
    * RoomParties}의 두 자리에서 읽어 넘긴다({@code action}은 {@code notification}을 모른다, 09 3장). 상대가 탈퇴하면 공유 중단
    * 제한이 둘 다 풀린다는 판단은 {@code RoomParties.mySharingStoppedApplies}·{@code
-   * counterpartSharingStoppedApplies}와 같다(06 CONS-3p·3q, 상대 탈퇴가 앞선다).
+   * counterpartSharingStoppedApplies}와 같다(06 CONS-3p·3q, 상대 탈퇴가 앞선다). 탈퇴 기준 시각은 여기서 다시 계산하지 않고 부르는
+   * 쪽이 {@code RoomParties.departedCutoff()}를 넘긴다(#314 선행 계약 3번: 상세·목록·경과·내려받기·점검이 한 규칙을 씀).
    *
    * @param mineStoppedAt 내가 공유를 그만둔 시각. 없으면 null
    * @param counterpartStoppedAt 상대가 공유를 그만둔 시각. 없으면 null
    * @param counterpartWithdrawn 상대가 탈퇴했나
+   * @param departed 탈퇴 기준 시각({@code RoomParties.departedCutoff()}). 상대가 탈퇴하지 않았으면 null이어야 한다
    */
   public static Cutoff cutoff(
-      Instant mineStoppedAt, Instant counterpartStoppedAt, boolean counterpartWithdrawn) {
-    Instant stopped = earliest(mineStoppedAt, counterpartStoppedAt);
-    return counterpartWithdrawn ? new Cutoff(null, stopped) : new Cutoff(stopped, null);
+      Instant mineStoppedAt,
+      Instant counterpartStoppedAt,
+      boolean counterpartWithdrawn,
+      Instant departed) {
+    if (counterpartWithdrawn) {
+      return new Cutoff(null, departed);
+    }
+    if (departed != null) {
+      throw new IllegalArgumentException("상대가 탈퇴하지 않았는데 탈퇴 기준 시각이 있어요");
+    }
+    return new Cutoff(earliest(mineStoppedAt, counterpartStoppedAt), null);
   }
 
   private static Instant earliest(Instant a, Instant b) {
@@ -154,10 +167,30 @@ public final class ActionVisibility {
         authors.putIfAbsent(inspection, entry.actorSide());
       }
     }
-    return passed.stream()
-        .filter(e -> !hiddenDraft(e, viewer, requested, authors))
-        .sorted(ORDER)
-        .toList();
+    List<ActionEntry> shown =
+        passed.stream().filter(e -> !hiddenDraft(e, viewer, requested, authors)).toList();
+    if (shown.stream().anyMatch(entry -> counterpartPhotoChange(entry, viewer))) {
+      Set<UUID> visiblePhotos =
+          shown.stream()
+              .flatMap(entry -> ActionPhotos.attached(entry).stream())
+              .map(PhotoDigest::photoId)
+              .collect(Collectors.toSet());
+      shown =
+          shown.stream()
+              .filter(entry ->
+                  !counterpartPhotoChange(entry, viewer)
+                      || visiblePhotos.contains(entry.target().id()))
+              .toList();
+    }
+    return shown.stream().sorted(ORDER).toList();
+  }
+
+  /** 상대에게 아직 보이지 않는 사진은 공개·표시를 바꾼 행동에서도 드러내지 않는다. */
+  private static boolean counterpartPhotoChange(ActionEntry entry, PartySide viewer) {
+    return entry.actorSide() != viewer
+        && entry.target() != null
+        && entry.target().kind() == TargetKind.PHOTO
+        && ActionPhotos.changesPresentation(entry.type());
   }
 
   /**

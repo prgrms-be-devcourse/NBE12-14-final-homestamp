@@ -34,6 +34,9 @@ import com.chilsuitjo.back.inspection.rule.InspectionItemTransitions;
 import com.chilsuitjo.back.inspection.rule.InspectionKind;
 import com.chilsuitjo.back.inspection.rule.InspectionState;
 import com.chilsuitjo.back.inspection.rule.InspectionTransitions;
+import com.chilsuitjo.back.photo.service.PhotoService;
+import com.chilsuitjo.back.room.dto.MoveOutResult;
+import com.chilsuitjo.back.room.service.RoomEndService;
 import com.chilsuitjo.back.room.service.RoomMoveInDates;
 import com.chilsuitjo.back.settlement.service.SettlementService;
 import java.util.ArrayList;
@@ -61,6 +64,8 @@ public class InspectionService {
   private final InspectionRepository inspections;
   private final InspectionItemRepository items;
   private final SettlementService settlements;
+  private final PhotoService photos;
+  private final RoomEndService roomEnds;
 
   /** 보충 설명 길이(06 4-0, 수리 건 보충과 같은 값). */
   static final int MAX_DESCRIPTION = 2000;
@@ -138,7 +143,8 @@ public class InspectionService {
                 null,
                 Map.of(InspectionItemStateStore.INSPECTION_ID, inspectionId.toString())),
             itemStore.adding(request.roomPartId(), request.description(), request.uploadTickets()),
-            itemRules);
+            itemRules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new InspectionCreated(result.action().target().id(), result.action().replayed());
   }
 
@@ -196,6 +202,29 @@ public class InspectionService {
             inspectionRules);
     return new InspectionStatusChanged(
         inspectionId, result.state().status(), result.action().replayed());
+  }
+
+  /**
+   * 퇴거 점검 마침(06 4-7 {@code finish}, INSP-3, 03 A "퇴거 점검 마침"). 기준 측(작성자)의 {@code FINISH_INSPECTION}
+   * 뒤에 같은 요청·트랜잭션으로 [이사했어요]·[이사함]과 같은 거주 종료 단계를 잇는다: 세입자 측이면 바로 거주 종료({@code MOVE_OUT}), 집주인 측이면 거주
+   * 종료 요청({@code REQUEST_END}, 물을 세입자가 없으면 바로 거주 종료). 점검은 잠그지 않는다(03 H "점검은 거주 종료와 따로 잠긴다").
+   *
+   * <p>오류: 없는 점검·당사자가 아니면 {@code NOT_FOUND}, 입주 점검이거나 기준 측이 아니거나 거주 중이 아니면 {@code INVALID_STATE},
+   * 집주인 측이 이미 거주 종료 요청을 보냈거나 세입자 자리가 거절·탈퇴면 거주 종료 단계의 {@code INVALID_STATE}, 공유를 그만둔 사람이면 {@code
+   * SHARING_STOPPED}(pipeline, 03 A "공유를 그만둔 사람은 점검을 마칠 수 없다"), 정산 완료·합류 전 기록이면 pipeline 거절이다. 응답은
+   * {@code move-out}과 같다.
+   */
+  public MoveOutResult.Result finish(UUID inspectionId, UUID memberId, String idempotencyKey) {
+    UUID roomRecordId = roomOf(inspectionId);
+    ActionTarget inspection = ActionTarget.inspection(inspectionId);
+    return roomEnds.moveOutAfter(
+        ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
+            .step(
+                ActionStep.of(
+                    ActionType.FINISH_INSPECTION,
+                    done -> inspection,
+                    inspectionStore.finishing(),
+                    inspectionRules)));
   }
 
   /**
@@ -306,7 +335,8 @@ public class InspectionService {
                 null,
                 Map.of()),
             itemStore.supplementing(description, request.uploadTickets()),
-            itemRules);
+            itemRules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new AnswerResult(
         itemId, result.state().versionNo(), result.state().status(), result.action().replayed());
   }

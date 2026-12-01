@@ -1,5 +1,7 @@
 package com.chilsuitjo.back.notification.service;
 
+import com.chilsuitjo.back.action.dto.Actor;
+import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.InAppNotificationView;
@@ -7,6 +9,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.UnreadCount;
 import com.chilsuitjo.back.notification.entity.InAppNotification;
 import com.chilsuitjo.back.notification.repository.InAppNotificationRepository;
+import com.chilsuitjo.back.notification.rule.InAppKind;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -17,13 +20,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 회원의 서비스 안 알림 목록·안 읽은 수·읽음(06 4-1 NOTI-7). 모두 로그인한 회원의 알림만 다룬다. 남의 알림·없는 알림·만료된 알림은 구분하지 않고 {@code
- * NOT_FOUND}다(있는지 드러내지 않음). 읽음은 응답이 아니라 응답 요청·통지·기다림을 바꾸지 않는다.
+ * NOT_FOUND}다(있는지 드러내지 않음). 읽음은 응답이 아니다: 응답 필요 알림을 처음 읽으면 그 통지가 열람이 되고 기다림이 시작될 뿐 요청은 기다림 그대로다(06
+ * NOTI-3c, {@link InAppResponseNotices#read}).
  */
 @Service
 @RequiredArgsConstructor
 public class InAppNotificationService {
 
   private final InAppNotificationRepository notifications;
+  private final InAppResponseNotices responses;
+  private final RoomGateReader rooms;
   private final Clock clock;
 
   @Transactional(readOnly = true)
@@ -38,13 +44,38 @@ public class InAppNotificationService {
     return new UnreadCount(notifications.countUnread(memberId, clock.instant()));
   }
 
-  /** 읽음 표시. 이미 읽었으면 그대로 성공한다(처음 읽은 시각 유지). */
+  /**
+   * 읽음 표시. 이미 읽었으면 그대로 성공한다(처음 읽은 시각 유지).
+   *
+   * <p>응답 필요 알림을 처음 읽으면 같은 트랜잭션에서 그 요청의 통지와 기다림을 바꾼다. 그래서 문자 전달·링크 열람·응답과 같은 순서로 호실 행을 먼저 잠근다(호실 →
+   * 알림 → 통지 → 요청, 09 3장 "잠금"). 잠그기 전 읽기는 남의 알림에 호실을 잠그지 않으려는 것이고, 주인·만료·읽음 여부는 잠근 뒤 읽음 표시의 조건으로 다시
+   * 본다. 그사이 지워졌으면(탈퇴·만료 정리) {@code NOT_FOUND}이고 아무것도 바꾸지 않는다.
+   */
   @Transactional
   public void read(UUID memberId, UUID notificationId) {
     Instant now = clock.instant();
-    if (notifications.markReadIfUnread(notificationId, memberId, now) == 0
-        && notifications.findVisible(notificationId, memberId, now).isEmpty()) {
-      throw new BusinessException(ErrorCode.NOT_FOUND);
+    InAppNotification seen =
+        notifications
+            .findVisible(notificationId, memberId, now)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    // 응답 필요 알림은 늘 호실과 요청을 가진다(InAppNotification.ofResponse). DB가 모두 막지는 않아 없으면 읽음만 남긴다
+    boolean response =
+        seen.getKind() == InAppKind.RESPONSE
+            && !seen.isRead()
+            && seen.getRoomRecordId() != null
+            && seen.getResponseRequestId() != null
+            && seen.getNoticeId() != null;
+    if (response) {
+      rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
+    }
+    if (notifications.markReadIfUnread(notificationId, memberId, now) == 0) {
+      if (notifications.findVisible(notificationId, memberId, now).isEmpty()) {
+        throw new BusinessException(ErrorCode.NOT_FOUND);
+      }
+      return;
+    }
+    if (response) {
+      responses.read(seen.getNoticeId(), seen.getResponseRequestId(), now);
     }
   }
 
@@ -52,10 +83,11 @@ public class InAppNotificationService {
     return new InAppNotificationView(
         n.getId(),
         n.getKind(),
-        n.getTopic(),
+        n.getTopicCode(),
         n.getRoomRecordId(),
         n.getTargetKind() == null ? null : RequestTarget.of(n.getTargetKind(), n.getTargetId()),
         n.getCreatedAt(),
-        n.isRead());
+        n.isRead(),
+        n.getGroupCount());
   }
 }

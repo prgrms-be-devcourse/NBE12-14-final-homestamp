@@ -24,12 +24,17 @@ import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.JpaSmsSendHold;
+import com.chilsuitjo.back.notification.service.LinkAddresses;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxPoller;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
+import com.chilsuitjo.back.notification.service.SmsSendGate;
+import com.chilsuitjo.back.notification.service.SmsSendHold;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -85,11 +90,13 @@ class OutboxWorkerTest {
     }
   }
 
+  @Autowired private SmsSendGate sendGate;
   @Autowired private NoticeOutbox noticeOutbox;
   @Autowired private OutboxWorker worker;
   @Autowired private FakeSmsGateway gateway;
   @Autowired private InMemoryRecipientDirectory recipients;
   @Autowired private InviteLinks inviteLinks;
+  @Autowired private LinkAddresses linkAddresses;
   @Autowired private TransactionTemplate transaction;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private ApplicationContext context;
@@ -100,12 +107,15 @@ class OutboxWorkerTest {
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
+  @Autowired private JpaSmsSendHold sendHold;
 
   private UUID room;
   private UUID party;
 
   @BeforeEach
   void setUp() {
+    // 설정 오류(HELD) 테스트가 시작한 전체 보류가 다른 테스트로 새지 않게
+    jdbc.update("DELETE FROM sms_send_hold");
     gateway.reset();
     recipients.reset();
     jdbc.update(
@@ -134,6 +144,65 @@ class OutboxWorkerTest {
         room,
         side);
     return id;
+  }
+
+  /** #677 1번: 요청·재통지 문자는 보내기 직전 요청이 기다림이 아니면 보내지 않고 보내기 전 취소로 끝낸다. */
+  @Test
+  void 요청이_이미_기다림이_아니면_요청_문자를_보내지_않고_보내기_전_취소로_끝낸다() {
+    for (String closed : new String[] {"ANSWERED", "WITHDRAWN", "UNCONFIRMED"}) {
+      for (NoticeKind kind : new NoticeKind[] {NoticeKind.REQUEST, NoticeKind.RENOTIFY}) {
+        UUID requestId = request("WAITING");
+        UUID noticeId = enqueue(kind, requestId);
+        jdbc.update("UPDATE response_request SET status = ? WHERE id = ?", closed, requestId);
+
+        worker.runOnce();
+
+        assertThat(gateway.sentBatchIds()).as(closed + "/" + kind).doesNotContain(noticeId);
+        assertThat(notice(noticeId).get("status")).as(closed + "/" + kind).isEqualTo("CANCELLED");
+        assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+        assertThat(notice(noticeId).get("sent_at")).isNull();
+      }
+    }
+  }
+
+  @Test
+  void 닫힌_요청의_문자도_보내기_전_취소이고_disabled에서도_같다() {
+    UUID requestId = request("WAITING");
+    UUID noticeId = enqueue(NoticeKind.REQUEST, requestId);
+    jdbc.update(
+        "UPDATE response_request SET status = 'CLOSED', closed_reason = 'SHARING_STOPPED',"
+            + " closed_at = CURRENT_TIMESTAMP WHERE id = ?",
+        requestId);
+    worker.runOnce();
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+
+    SmsGateway never = mock(SmsGateway.class);
+    UUID answered = request("WAITING", "CLOSE_CONFIRM");
+    UUID cancelledWhileDisabled = enqueue(NoticeKind.REQUEST, answered);
+    jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", answered);
+    UUID stillWaiting = enqueue(NoticeKind.REQUEST, request("WAITING", "AMOUNT_CONFIRM"));
+
+    workerWith(recipients, never, "disabled").runOnce();
+
+    verifyNoInteractions(never);
+    // 닫힌 요청은 꺼진 동안에도 취소, 기다리는 요청은 지금처럼 줄만 끝내고 통지는 발송 요청됨
+    assertThat(notice(cancelledWhileDisabled).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(stillWaiting).get("status")).isEqualTo("REQUESTED");
+    assertThat(outboxStatus(stillWaiting)).isEqualTo("FAILED");
+  }
+
+  @Test
+  void 기다리는_요청의_문자와_요청이_닫혀도_초대_문자는_보낸다() {
+    UUID waiting = enqueue(NoticeKind.REQUEST, request("WAITING"));
+    UUID closedRequest = request("WAITING", "CLOSE_CONFIRM");
+    UUID invite = enqueue(NoticeKind.INVITE, closedRequest);
+    jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", closedRequest);
+
+    worker.runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(waiting, invite);
+    assertThat(notice(waiting).get("status")).isEqualTo("SENT");
+    assertThat(notice(invite).get("status")).isEqualTo("SENT");
   }
 
   @Test
@@ -193,6 +262,138 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 전체_문자_보류_중에는_줄을_꺼내지_않고_풀면_보내기_직전_검사를_거쳐_보낸다() {
+    UUID noticeId = enqueue();
+    sendHold.start(JpaSmsSendHold.Reason.PROVIDER_CONFIG);
+    try {
+      assertThat(worker.runOnce()).isZero();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT attempts FROM outbox WHERE dedupe_key = ?",
+                  Integer.class,
+                  "sms:" + noticeId))
+          .isZero();
+      assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+      assertThat(gateway.sentBatchIds()).isEmpty();
+
+      jdbc.update(
+          "UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
+      worker.runOnce();
+
+      assertThat(notice(noticeId).get("status")).isEqualTo("SENT");
+      assertThat(gateway.sentBatchIds()).containsExactly(noticeId);
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+  }
+
+  @Test
+  void 사흘_넘는_보류가_풀린_뒤_한_번_닿지_못해도_보류_기간만큼_포기하지_않는다() {
+    // #639 A 리뷰: 보류 동안 꺼내지 않은 줄이 풀리자마자 RETRY 한 번으로 최종 실패(다시 보내기·혼자 진행)가 되지 않게
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '4 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    jdbc.update(
+        "INSERT INTO sms_send_hold (id, reason, started_at, released_at) VALUES"
+            + " (gen_random_uuid(), 'PROVIDER_CONFIG', CURRENT_TIMESTAMP - INTERVAL '4 days',"
+            + " CURRENT_TIMESTAMP - INTERVAL '1 minute')");
+    try {
+      worker.runOnce();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+      assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+
+    // 보류가 없던 줄은 지금처럼 기한이 지나면 포기한다
+    UUID other = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '4 days' WHERE dedupe_key = ?",
+        "sms:" + other);
+    worker.runOnce();
+    assertThat(outboxStatus(other)).isEqualTo("FAILED");
+  }
+
+  @Test
+  void 업체가_설정_오류로_받지_않으면_전체_보류를_시작하고_다음_판에는_꺼내지_않는다() {
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID first = enqueue();
+    try {
+      worker.runOnce();
+
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT reason FROM sms_send_hold WHERE released_at IS NULL", String.class))
+          .isEqualTo("PROVIDER_CONFIG");
+      UUID second = enqueue();
+      gateway.respondWith(SmsSendResult.Outcome.SENT);
+      jdbc.update("UPDATE outbox SET next_attempt_at = now() WHERE dedupe_key = ?", "sms:" + first);
+
+      assertThat(worker.runOnce()).isZero();
+      assertThat(gateway.sentBatchIds()).isEmpty();
+      assertThat(outboxStatus(second)).isEqualTo("PENDING");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+  }
+
+  @Test
+  void 설정_오류가_아닌_결과는_전체_보류를_시작하지_않는다() {
+    for (SmsSendResult.Outcome outcome :
+        List.of(
+            SmsSendResult.Outcome.RETRY,
+            SmsSendResult.Outcome.NOT_SENT,
+            SmsSendResult.Outcome.UNKNOWN,
+            SmsSendResult.Outcome.REJECTED,
+            // 업체 접점의 운영 문자 범위 밖 차단(#635)은 그 받는 사람만의 일이라 전체 보류가 아니다
+            SmsSendResult.Outcome.SUPPRESSED)) {
+      gateway.respondWith(outcome);
+      enqueue();
+      worker.runOnce();
+    }
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM sms_send_hold", Long.class)).isZero();
+  }
+
+  @Test
+  void 이번_판_안에서_보류가_시작되면_남은_줄은_꺼내지_않는다() {
+    UUID first = enqueue();
+    UUID second = enqueue();
+    int[] calls = {0};
+    SmsSendHold startsAfterFirst = () -> calls[0]++ >= 1;
+    OutboxWorker held =
+        new OutboxWorker(
+            outboxRepository,
+            noticeRepository,
+            inviteLinks,
+            linkAddresses,
+            recipients,
+            smsOptOuts,
+            gateway,
+            clock,
+            transactionManager,
+            50,
+            List.of(Duration.ofMinutes(1)),
+            Duration.ofDays(3),
+            deliveryPollSchedule,
+            sendGate,
+            "fake",
+            startsAfterFirst);
+    try {
+      assertThat(held.runOnce()).isEqualTo(1);
+      assertThat(gateway.sentBatchIds()).hasSize(1);
+      assertThat(List.of(outboxStatus(first), outboxStatus(second)))
+          .containsExactlyInAnyOrder("DONE", "PENDING");
+    } finally {
+      jdbc.update("DELETE FROM sms_send_hold");
+    }
+  }
+
+  @Test
   void 보낼_때의_기한_설정으로_전달_확인_기한과_첫_조회를_함께_정해_저장한다() {
     UUID shortDue = enqueue();
     sender(Duration.ofMinutes(5)).runOnce();
@@ -245,6 +446,7 @@ class OutboxWorkerTest {
             outboxRepository,
             noticeRepository,
             inviteLinks,
+            linkAddresses,
             recipients,
             smsOptOuts,
             gateway,
@@ -254,6 +456,7 @@ class OutboxWorkerTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             configured,
+            sendGate,
             "fake");
 
     sender.runOnce();
@@ -302,6 +505,98 @@ class OutboxWorkerTest {
   }
 
   @Test
+  void 앞_범위_검사를_지나고_업체_접점에서_막혀도_다시_시도하지_않고_보내기_전_취소로_끝낸다() {
+    // 다시 시도(NOT_SENT)로 두면 포기 때 최종 실패가 되어 다시 보내기·혼자 진행이 열린다(#635 리뷰)
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID noticeId = enqueue();
+
+    scopedWorker(phone -> true).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, cancelled_at IS NOT NULL AS cancelled, failed_at IS NULL AS not_failed,"
+                    + " channel FROM notice WHERE id = ?",
+                noticeId))
+        .containsEntry("status", "CANCELLED")
+        .containsEntry("cancelled", true)
+        .containsEntry("not_failed", true)
+        .containsEntry("channel", "SMS");
+
+    gateway.respondWith(SmsSendResult.Outcome.SENT);
+    scopedWorker(phone -> true).runOnce();
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+  }
+
+  @Test
+  void 업체_접점_범위_밖_차단은_설정_오류와_달리_이번_판을_멈추지_않는다() {
+    // SUPPRESSED는 그 받는 사람만의 일이라 HELD처럼 판을 멈추거나 다시 시도로 두지 않는다(#635·#623 교차)
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID first = enqueue();
+    UUID second = enqueue();
+
+    scopedWorker(phone -> true).runOnce();
+
+    assertThat(outboxStatus(first)).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(second)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM notice WHERE id IN (?, ?) AND failed_at IS NULL"
+                    + " AND status = 'CANCELLED'",
+                Long.class,
+                first,
+                second))
+        .isEqualTo(2);
+  }
+
+  @Test
+  void 운영_문자_범위_밖이면_업체를_부르지_않고_보내기_전_취소로_끝내며_범위를_넓혀도_나가지_않는다() {
+    UUID noticeId = enqueue();
+    List<String> asked = new java.util.ArrayList<>();
+
+    scopedWorker(
+            phone -> {
+              asked.add(phone);
+              return false;
+            })
+        .runOnce();
+
+    assertThat(asked).hasSize(1);
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, cancelled_at IS NOT NULL AS cancelled, failed_at IS NULL AS not_failed,"
+                    + " channel FROM notice WHERE id = ?",
+                noticeId))
+        .containsEntry("status", "CANCELLED")
+        .containsEntry("cancelled", true)
+        .containsEntry("not_failed", true)
+        .containsEntry("channel", "SMS");
+
+    // 범위를 넓힌(모두) 뒤에도 취소한 줄은 다시 꺼내지 않는다
+    scopedWorker(phone -> true).runOnce();
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+  }
+
+  @Test
+  void 운영_문자_범위_판정이_실패하면_보내지_않고_다시_시도한다() {
+    UUID noticeId = enqueue();
+
+    scopedWorker(
+            phone -> {
+              throw new IllegalStateException("키 없음");
+            })
+        .runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+  }
+
+  @Test
   void 업체에_닿지_않으면_나중에_다시_보내려고_PENDING으로_둔다() {
     gateway.respondWith(SmsSendResult.Outcome.RETRY);
     UUID noticeId = enqueue();
@@ -336,6 +631,76 @@ class OutboxWorkerTest {
 
     assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
     assertThat(notice(noticeId).get("status")).isEqualTo("FAILED");
+  }
+
+  @Test
+  void 업체가_우리_설정_탓으로_받지_않으면_다시_보내고_통지는_요청됨_그대로다() {
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID noticeId = enqueue();
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+  }
+
+  @Test
+  void 설정_오류는_3일이_지나도_포기하지_않고_고친_뒤_한_번_닿지_못해도_바로_실패하지_않는다() {
+    // #623 (가): 포기하면 첫 통지 없는 기다림이 남아 되살릴 길이 없다. 설정이 틀린 기간은 업체 장애 기한을 쓰지 않는다
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    jdbc.update(
+        "UPDATE notice SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days',"
+            + " scheduled_for = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE id = ?",
+        noticeId);
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT next_attempt_at > CURRENT_TIMESTAMP + INTERVAL '14 minutes' FROM outbox"
+                    + " WHERE dedupe_key = ?",
+                Boolean.class,
+                "sms:" + noticeId))
+        .as("마지막 간격(15분)으로 다시 시도")
+        .isTrue();
+
+    // 설정을 고치고 운영자가 보류를 푼 뒤 업체가 한 번 닿지 못해도(RETRY) 3일이 지난 줄이라고 바로 최종 실패가 되지 않는다
+    jdbc.update(
+        "UPDATE sms_send_hold SET released_at = greatest(now(), started_at) WHERE released_at IS NULL");
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("PENDING");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+  }
+
+  @Test
+  void 설정_오류를_받으면_이번_판의_남은_줄은_업체를_부르지_않고_대기로_둔다() {
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID first = enqueue();
+    UUID second = enqueue();
+
+    assertThat(worker.runOnce()).isEqualTo(1);
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT attempts FROM outbox WHERE dedupe_key IN (?, ?) ORDER BY attempts",
+                Integer.class,
+                "sms:" + first,
+                "sms:" + second))
+        .containsExactly(0, 1);
+    assertThat(outboxStatus(first)).isEqualTo("PENDING");
+    assertThat(outboxStatus(second)).isEqualTo("PENDING");
   }
 
   @Test
@@ -381,6 +746,26 @@ class OutboxWorkerTest {
 
     assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
     assertThat(notice(noticeId).get("status")).isEqualTo("FAILED");
+  }
+
+  @Test
+  void 문자가_꺼진_동안_앞_단계_장애로_포기해도_통지는_최종_실패가_아니다() {
+    // 업체를 부른 적이 없으니 업체 실패가 아니다. 최종 실패는 다시 보내기·문자가 가지 않음(혼자 진행, 03 1-1 ⑤)의 근거라 열면 안 된다(#539)
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    NoticeRepository failingOnce = mock(NoticeRepository.class, delegatesTo(noticeRepository));
+    doThrow(new IllegalStateException("일시적 조회 실패")).when(failingOnce).findById(noticeId);
+    SmsGateway never = mock(SmsGateway.class);
+
+    workerWith(recipients, failingOnce, never, "disabled").runOnce();
+
+    verifyNoInteractions(never);
+    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
+    assertThat(notice(noticeId).get("failed_at")).isNull();
+    assertThat(notice(noticeId).get("sent_at")).isNull();
   }
 
   @Test
@@ -476,11 +861,33 @@ class OutboxWorkerTest {
     assertThat(gateway.sentBatchIds()).isEmpty();
   }
 
+  /** 운영 문자 범위(#588)만 다른 작업자. */
+  private OutboxWorker scopedWorker(SmsRecipientScope scope) {
+    return new OutboxWorker(
+        outboxRepository,
+        noticeRepository,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        50,
+        List.of(Duration.ofMinutes(1)),
+        Duration.ofDays(3),
+        deliveryPollSchedule,
+        sendGate,
+        "fake",
+        scope);
+  }
+
   private OutboxWorker workerWith(RecipientDirectory directory, SmsGateway sender, String smsMode) {
     return new OutboxWorker(
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         directory,
         smsOptOuts,
         sender,
@@ -490,6 +897,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         smsMode);
   }
 
@@ -499,6 +907,7 @@ class OutboxWorkerTest {
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         directory,
         optOuts,
         sender,
@@ -508,7 +917,31 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
+  }
+
+  private OutboxWorker workerWith(
+      RecipientDirectory directory,
+      NoticeRepository repository,
+      SmsGateway sender,
+      String smsMode) {
+    return new OutboxWorker(
+        outboxRepository,
+        repository,
+        inviteLinks,
+        linkAddresses,
+        directory,
+        smsOptOuts,
+        sender,
+        clock,
+        transactionManager,
+        50,
+        List.of(Duration.ofMinutes(1)),
+        Duration.ofDays(3),
+        deliveryPollSchedule,
+        sendGate,
+        smsMode);
   }
 
   private OutboxWorker workerWith(RecipientDirectory directory, NoticeRepository repository) {
@@ -516,6 +949,7 @@ class OutboxWorkerTest {
         outboxRepository,
         repository,
         inviteLinks,
+        linkAddresses,
         directory,
         smsOptOuts,
         gateway,
@@ -525,17 +959,15 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         Duration.ofDays(3),
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 
-  /** 번호가 없는 세 결과는 phoneOfRecipient가 빈 값을 주던 때와 같다: 보내지 않고 줄만 끝내며, 업체 실패가 아니라 통지는 최종 실패가 아니다. */
+  /** 받을 회원이 없는 두 결과는 보내지 않고 줄만 끝내며, 업체 실패가 아니라 통지는 최종 실패가 아니다. */
   @Test
   void 보낼_번호가_없으면_보내지_않고_통지를_최종_실패로_두지_않는다() {
     List<Recipient> withoutPhone =
-        List.of(
-            new Recipient.UnverifiedMember(UUID.randomUUID()),
-            new Recipient.InviteeWithoutPhone(),
-            new Recipient.Unavailable());
+        List.of(new Recipient.InviteeWithoutPhone(), new Recipient.Unavailable());
     for (Recipient recipient : withoutPhone) {
       recipients.seedRecipient(party, recipient);
       UUID noticeId = enqueue();
@@ -546,6 +978,22 @@ class OutboxWorkerTest {
       assertThat(outboxStatus(noticeId)).as(recipient.toString()).isEqualTo("FAILED");
       assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
     }
+  }
+
+  /**
+   * 번호가 풀린 회원(#100)은 보내지 않고 통지를 보내기 전 취소로 끝낸다(줄도 취소). 서비스 안 알림 시각으로 세는 것은 {@code
+   * ConnectedRenotifyTest}가 실제 요청으로 본다.
+   */
+  @Test
+  void 번호가_풀린_회원에게는_보내지_않고_통지를_취소로_끝낸다() {
+    recipients.seedRecipient(party, new Recipient.UnverifiedMember(UUID.randomUUID()));
+    UUID noticeId = enqueue();
+
+    worker.runOnce();
+
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
   }
 
   /** 번호가 있는 두 결과만 보내고, 업체에는 resolve가 준 번호가 그대로 간다. */
@@ -587,7 +1035,7 @@ class OutboxWorkerTest {
     assertThat(notice(noticeId).get("sent_at")).isNull();
   }
 
-  /** 넣은 뒤 받는 번호가 수신 거부가 되면 업체를 부르지 않는다. 번호가 없을 때와 같은 끝이라 통지는 최종 실패가 아니다(실제 DB 조회). */
+  /** 가입 전 상대(초대 번호)가 넣은 뒤 수신 거부가 되면 업체를 부르지 않는다. 통지는 최종 실패가 아니고 발송 요청됨 그대로다(다시 초대 규칙 유지). */
   @Test
   void 받는_번호가_수신_거부면_보내지_않고_통지를_최종_실패로_두지_않는다() {
     UUID noticeId = enqueue();
@@ -603,6 +1051,26 @@ class OutboxWorkerTest {
     assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
     assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
     assertThat(notice(noticeId).get("sent_at")).isNull();
+  }
+
+  /** 연결된 회원의 번호가 수신 거부면 문자 통지와 줄을 보내기 전 취소로 끝낸다(한 줄이 "곧 보낼게요"에 멈추지 않음). 최종 실패가 아니다. */
+  @Test
+  void 회원의_번호가_수신_거부면_보내지_않고_보내기_전_취소로_끝낸다() {
+    recipients.seedRecipient(party, new Recipient.VerifiedMember(UUID.randomUUID(), "01012345678"));
+    UUID noticeId = enqueue();
+    String hmac = phoneHmacs.phoneHmac("010-1234-5678");
+    jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
+    try {
+      worker.runOnce();
+    } finally {
+      jdbc.update("DELETE FROM state.sms_opt_out WHERE phone_hmac = ?", hmac);
+    }
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(noticeId).get("sent_at")).isNull();
+    assertThat(notice(noticeId).get("failed_at")).isNull();
   }
 
   /** 수신 거부를 판정할 수 없으면(HMAC·DB 실패) 거부 없음으로 보지 않는다: 보내지 않고 다시 시도로 둔다. */
@@ -660,6 +1128,7 @@ class OutboxWorkerTest {
             outboxRepository,
             noticeRepository,
             inviteLinks,
+            linkAddresses,
             recipients,
             smsOptOuts,
             new SmsGateway() {
@@ -682,6 +1151,7 @@ class OutboxWorkerTest {
             List.of(Duration.ofMinutes(1)),
             Duration.ofDays(3),
             deliveryPollSchedule,
+            sendGate,
             "fake");
     CompletableFuture<Integer> result = CompletableFuture.supplyAsync(blockedWorker::runOnce);
     try {
@@ -721,6 +1191,31 @@ class OutboxWorkerTest {
     return new SmsNoticeCommand(room, party, NoticeKind.REQUEST, null, null);
   }
 
+  private UUID request(String status) {
+    return request(status, "END_REQUEST");
+  }
+
+  /** 대상 없는 종류의 요청. 같은 종류의 기다림은 호실마다 하나다(ux_response_request_waiting). */
+  private UUID request(String status, String kind) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO response_request (id, room_record_id, kind, requested_by_side, status,
+          created_at, version)
+        VALUES (?, ?, ?, 'TENANT', ?, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        kind,
+        status);
+    return id;
+  }
+
+  private UUID enqueue(NoticeKind kind, UUID requestId) {
+    return transaction.execute(status ->
+        noticeOutbox.enqueueSms(new SmsNoticeCommand(room, party, kind, requestId, null)));
+  }
+
   private UUID enqueue() {
     return transaction.execute(status -> noticeOutbox.enqueueSms(command()));
   }
@@ -731,6 +1226,7 @@ class OutboxWorkerTest {
         outboxRepository,
         noticeRepository,
         inviteLinks,
+        linkAddresses,
         recipients,
         smsOptOuts,
         gateway,
@@ -740,6 +1236,7 @@ class OutboxWorkerTest {
         List.of(Duration.ofMinutes(1)),
         giveUpAfter,
         deliveryPollSchedule,
+        sendGate,
         "fake");
   }
 

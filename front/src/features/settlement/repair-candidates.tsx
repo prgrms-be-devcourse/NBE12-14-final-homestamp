@@ -1,4 +1,4 @@
-import { post, settlementIdOf, type RecordRequest } from "@/api/records"
+import { post, type RecordRequest } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
@@ -9,7 +9,9 @@ import {
   type Repair,
   type Role,
   type Settlement,
+  type SettlementServerState,
 } from "@/data/demo"
+import { moneyLabel } from "@/lib/activity"
 import { moneyGap } from "@/lib/repair-rules"
 
 // 퇴거 정산(시나리오 4의 5·8단계): 열린 수리 건을 먼저 보여 주고, 합의된 부담과 순지출의 차이를 정산 후보로 넣습니다.
@@ -21,9 +23,15 @@ export function RepairCandidates({
   readOnly,
   onOpen,
   onAct,
+  serverCandidates,
+  settlementId,
 }: {
   repairs: Repair[]
   settlements: Settlement[]
+  // HTTP: 서버가 센 후보(06 4-8 candidates, SET-2a). 있으면 화면이 다시 계산하지 않아요
+  serverCandidates?: SettlementServerState["candidates"]
+  // 서버 정산 ID(room.settlement.id)
+  settlementId?: string
   role: Role
   readOnly: boolean
   onOpen: (id: string) => void
@@ -40,12 +48,18 @@ export function RepairCandidates({
       !r.proposal ||
       !["합의됨", "비용 없음"].includes(r.proposal.status),
   )
-  const candidates = repairs
-    .map((r) => ({ r, gap: moneyGap(r) }))
-    .filter(
-      (x): x is { r: Repair; gap: NonNullable<ReturnType<typeof moneyGap>> } =>
-        Boolean(x.gap),
-    )
+  type Gap = { amount: number; from: Role; owedTo: Role }
+  const candidates: { r: Repair; gap: Gap }[] = serverCandidates
+    ? serverCandidates.flatMap((c) => {
+        const r = repairs.find((x) => x.id === c.repairId)
+        return r ? [{ r, gap: c }] : []
+      })
+    : repairs.flatMap((r) => {
+        const gap = moneyGap(r)
+        return gap ? [{ r, gap }] : []
+      })
+  // 서버 정산 ID가 없으면 넣을 곳이 없어요
+  const addTo = readOnly ? undefined : settlementId
   if (!open.length && !candidates.length) return null
   return (
     <Panel className="mb-5" title="수리 건 · 정산 후보">
@@ -59,7 +73,7 @@ export function RepairCandidates({
             <div className="actions mb-2" key={r.id}>
               <strong>{r.title}</strong>
               <Status>{r.status}</Status>
-              <Status>돈 · {r.proposal?.status || "미정"}</Status>
+              <Status>돈 · {moneyLabel(r)}</Status>
               <Button size="sm" variant="ghost" onClick={() => onOpen(r.id)}>
                 보기
               </Button>
@@ -85,19 +99,16 @@ export function RepairCandidates({
                 {added ? (
                   <Status>{`정산 항목에 넣음 · ${added.status}`}</Status>
                 ) : (
-                  !readOnly && (
+                  addTo && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() =>
                         onAct(
-                          post(
-                            endpoints.settlementAction(
-                              settlementIdOf(r.roomId),
-                              "items",
-                            ),
-                            { repairCaseId: r.id },
-                          ),
+                          // 후보 넣기(06 4-8 items의 repairCaseId, #513). 금액·방향은 서버가 후보 계산으로 정해요
+                          post(endpoints.settlementAction(addTo, "items"), {
+                            repairCaseId: r.id,
+                          }),
                           `${r.title} · 수리 건 후보 정산 항목 넣기 제안`,
                           (d) => {
                             d.settlements.push({

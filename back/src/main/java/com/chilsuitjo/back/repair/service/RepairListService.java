@@ -9,6 +9,7 @@ import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.correction.service.CorrectionQueryService;
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -16,15 +17,21 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.payment.dto.PaymentsSeen;
+import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.chilsuitjo.back.photo.service.PhotoService;
+import com.chilsuitjo.back.proposal.dto.AgendaHead;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
+import com.chilsuitjo.back.proposal.dto.ProposalView;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.repair.dto.RepairCaseList;
 import com.chilsuitjo.back.repair.dto.RepairCaseSummary;
+import com.chilsuitjo.back.repair.dto.RepairMoneyFacts;
 import com.chilsuitjo.back.repair.dto.StaleRepairCase;
 import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.ProgressNote;
@@ -38,6 +45,7 @@ import com.chilsuitjo.back.repair.repository.RepairContentRepository;
 import com.chilsuitjo.back.repair.repository.RepairStateStore;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
+import com.chilsuitjo.back.repair.rule.RepairStatus;
 import com.chilsuitjo.back.repair.rule.RepairTransitions;
 import com.chilsuitjo.back.repair.rule.StaleRule;
 import com.chilsuitjo.back.room.service.RoomAccessService;
@@ -45,16 +53,20 @@ import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -85,6 +97,7 @@ public class RepairListService {
   private final ActionReader actionReader;
   private final CorrectionQueryService corrections;
   private final ProposalService proposalService;
+  private final PaymentDetailReader paymentDetails;
   private final PhotoService photos;
   private final RoomAccessService access;
   private final WaitQuery waits;
@@ -98,14 +111,16 @@ public class RepairListService {
    *
    * <p><b>보이는 범위는 상세와 같다</b>(03 6-6 9번, 불변식 18, {@link RepairSight}). 공유를 그만둔 뒤(어느 쪽이든, 제한이 살아 있을
    * 때)에는 그 시각을 {@code asOf}로 주고, 줄의 상태는 그 시각까지의 행동과 보는 사람 자신의 행동으로 다시 계산한다({@code Replay.fold}, 고친
-   * 내용 응답 포함). 부담 상태는 돈 안건 장치가 같은 범위로 다시 계산한다({@code ProposalService.statusAsSeen}), 부위 이름은 부위 목록과
-   * 같은 규칙이다({@code findPartAsSeenBy}). 상대가 탈퇴했으면 상세처럼 다시 계산하지 않고({@code asOf} null) 탈퇴자가 중단 동안 남긴
-   * 행동만 {@code lastActionAt}에서 뺀다. 상세가 {@code NOT_FOUND}인 건(공유 중단 뒤 상대가 등록)은 쿼리에서 빼서 쪽 크기가 줄지 않는다.
-   * 꺼 둔 설비·가전의 건은 그대로 보인다.
+   * 내용 응답 포함). 부담 상태는 돈 안건 장치가 같은 범위의 제안 행동과 지불 [맞아요]로 다시 계산한다({@code
+   * ProposalService.statusAsSeen}, 상세와 같음), 부위 이름은 부위 목록과 같은 규칙이다({@code findPartAsSeenBy}). 상대가
+   * 탈퇴했으면 상세처럼 다시 계산하지 않고({@code asOf} null) 탈퇴자가 자기가 그만둔 뒤 남긴 행동만 {@code lastActionAt}에서 뺀다(탈퇴 기준
+   * 시각 {@code RoomParties.departedCutoff()}, decisions 2026-11-30 (라)). 상세가 {@code NOT_FOUND}인 건(공유
+   * 중단 뒤 상대가 등록)은 쿼리에서 빼서 쪽 크기가 줄지 않는다. 꺼 둔 설비·가전의 건은 그대로 보인다.
    *
-   * <p>행동은 이 쪽의 수리 건과 그 진행 상황·원인 설명·고친 내용이 대상인 것만 한 번에 읽는다(#289 리뷰: 호실 전체를 읽지 않음).
+   * <p>행동은 이 쪽의 수리 건과 그 진행 상황·원인 설명·고친 내용이 대상인 것만 한 번에 읽는다(#289 리뷰: 호실 전체를 읽지 않음). 상세처럼 읽기 전용
+   * {@code REPEATABLE_READ}로 읽어 한 쪽의 줄들이 한 시점을 보인다.
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public RepairCaseList list(UUID roomRecordId, UUID memberId, String cursor, int size) {
     if (size < 1 || size > MAX_SIZE) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
@@ -125,7 +140,9 @@ public class RepairListService {
     boolean more = page.size() > size;
     List<RepairCase> shown = more ? page.subList(0, size) : page;
     List<RepairCaseList.Item> items =
-        lines(roomRecordId, memberId, sight, shown).stream().map(Line::item).toList();
+        lines(roomRecordId, memberId, sight, shown, gate.settled()).stream()
+            .map(Line::item)
+            .toList();
     return new RepairCaseList(
         asOf, viewer, items, more ? shown.getLast().getId().toString() : null);
   }
@@ -144,7 +161,7 @@ public class RepairListService {
         store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
     List<RepairCase> shown =
         cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited()).reversed();
-    List<Line> lines = lines(roomRecordId, memberId, sight, shown);
+    List<Line> lines = lines(roomRecordId, memberId, sight, shown, gate.settled());
     if (lines.isEmpty()) {
       return List.of();
     }
@@ -170,6 +187,200 @@ public class RepairListService {
                   new PhotoTarget.Ref(PhotoTargetType.REPAIR_CASE, item.id()), List.of()));
         })
         .toList();
+  }
+
+  /**
+   * 호실마다 이 회원에게 보이는 진행 중인 수리 건 수(탈퇴 전 안내 KEEP-4e의 "진행 중인 건", #461·#552). 다른 도메인이 부르는 창구다(09 3장
+   * "auth → repair"). 받은 호실은 모두 결과에 들어간다(0건 호실 포함, 같은 호실을 두 번 주면 한 번). 합계는 부르는 쪽이 더한다.
+   *
+   * <ul>
+   *   <li>"진행 중" = 목록 줄과 같은 보이는 상태가 {@code DONE}이 아닌 건. 한쪽만 확인한 종료({@code CLOSE_WAIT})도 센다. {@code
+   *       DONE}이지만 수리비가 남은 건은 돈 쪽 몫이라 세지 않는다
+   *   <li>보이는 범위·상태는 {@link #list}와 같은 계산이다: 공유 중단 뒤 상대가 등록한 건은 빠지고, 공유를 그만둔 뒤({@code asOf})에는 그
+   *       시각까지의 행동과 보는 사람 자신의 행동으로 상태를 다시 계산한다. 그래서 목록에 보이는 건과 수가 같다
+   *   <li>호실마다 당사자를 확인한다. 당사자가 아닌 호실이 섞이면 {@code NOT_FOUND}다(부르는 쪽 버그라 0으로 두지 않음)
+   *   <li>호실 단계({@code SETTLED}·상대 탈퇴)는 보지 않는다. 부르는 쪽이 거른 뒤 넘긴다. 줄(부위 이름·사진)은 만들지 않는다
+   * </ul>
+   */
+  @Transactional(readOnly = true)
+  public Map<UUID, Integer> openCounts(Collection<UUID> roomRecordIds, UUID memberId) {
+    Map<UUID, Integer> counts = new LinkedHashMap<>();
+    for (UUID roomRecordId : roomRecordIds) {
+      if (!counts.containsKey(roomRecordId)) {
+        counts.put(roomRecordId, openCount(roomRecordId, memberId));
+      }
+    }
+    return counts;
+  }
+
+  private int openCount(UUID roomRecordId, UUID memberId) {
+    RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
+    PartySide viewer = gate.side();
+    RepairSight sight = store.sightFor(roomRecordId, viewer);
+    Instant hiddenAfter =
+        store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
+    List<RepairCase> shown =
+        cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited());
+    if (sight.asOf() == null) {
+      // 고정되지 않았으면 상태 행이 원본이다(목록 줄과 같음). 행동을 읽지 않는다
+      return (int) shown.stream().filter(row -> row.getStatus() != RepairStatus.DONE).count();
+    }
+    if (shown.isEmpty()) {
+      return 0;
+    }
+    List<UUID> caseIds = shown.stream().map(RepairCase::getId).toList();
+    Map<UUID, List<ActionEntry>> historyByCase =
+        historyByCase(roomRecordId, caseIds, progressNotes.findByRepairCaseIdIn(caseIds));
+    int open = 0;
+    for (RepairCase row : shown) {
+      List<ActionEntry> visible = visibleHistory(historyByCase, row, sight);
+      if (replay(row, visible).status() != RepairStatus.DONE) {
+        open++;
+      }
+    }
+    return open;
+  }
+
+  /**
+   * 진행 기록이 속한 수리 건(홈 "내가 답할 것"의 바뀐 상황 확인 줄을 수리 상세로 보낼 때, #510). 바뀐 상황 확인 요청의 대상은 진행 기록이라 요청만으로는 수리
+   * 건을 알 수 없다. 그 호실 당사자만 부른다(아니면 {@code NOT_FOUND}). 그 호실의 진행 기록이 아니면 빈 값이다. 보이는 범위는 따로 보지 않는다: 수리
+   * 건 ID만 주고, 상세를 열 때 수리 상세 API가 그대로 거른다.
+   */
+  @Transactional(readOnly = true)
+  public Optional<UUID> repairCaseOfProgressNote(
+      UUID roomRecordId, UUID memberId, UUID progressNoteId) {
+    gates.read(roomRecordId, Actor.member(memberId));
+    return progressNotes
+        .findByIdAndRoomRecordId(progressNoteId, roomRecordId)
+        .map(ProgressNote::getRepairCaseId);
+  }
+
+  /**
+   * 이 호실들 가운데 {@link #stale}이 빈 목록이 아닐 수 있는 호실(홈, #679). 오래 멈춘 건의 후보 상태({@link
+   * StaleRule#reasonOf})인 수리 건이 하나라도 있는 호실이다. 보이는 범위·기간·공유 중단은 보지 않으므로 여기 든 호실도 {@link #stale}이 빈
+   * 목록일 수 있다. 여기 들지 않은 호실은 {@link #stale}이 늘 빈 목록이라 부르지 않아도 된다. 당사자 확인을 하지 않으니 부르는 쪽이 자기 호실만 넘긴다.
+   * 호실 수와 상관없이 한 번 읽는다.
+   */
+  @Transactional(readOnly = true)
+  public Set<UUID> roomsWithStaleCandidates(Collection<UUID> roomRecordIds) {
+    if (roomRecordIds.isEmpty()) {
+      return Set.of();
+    }
+    return Set.copyOf(
+        cases.findRoomsWithStaleCandidates(
+            roomRecordIds, RepairStatus.IN_PROGRESS, RepairStatus.NOT_STARTED, AckState.NEED_MORE));
+  }
+
+  /**
+   * 이 호실에서 돈이 남았는지 볼 수리 건의 돈 사실(홈 "수리비 정리가 남은 수리 건", 06 MONEY-5, #594). 다른 도메인이 부르는 창구다(정산의 {@code
+   * MoneyLeftQuery}, 09 3장 "settlement → repair"). 판단은 부르는 쪽이 한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
+   *
+   * <ul>
+   *   <li>후보는 목록 줄과 같은 보이는 상태가 처리 완료({@code DONE})이거나 종료 확인 대기({@code CLOSE_WAIT})인 건이다(06
+   *       MONEY-5a: 처리 완료, "종료 요청됨 · 상대 답 없음"). 종료 확인에 상대가 아직 안 됐어요로 답하면 처리 중으로 돌아가 빠진다
+   *   <li>보이는 범위·상태는 {@link #list}와 같은 계산이다. 공유를 그만둔 뒤({@code asOf})에는 합의한 안과 지불 응답도 상세의 돈 영역처럼 그
+   *       시각까지의 행동으로 다시 정한다({@code ProposalService.headAsSeen}, {@code PaymentDetailReader.asSeen})
+   *   <li>호실 단계(정산 완료 등)는 보지 않는다. 부르는 쪽(홈)이 고른 호실만 부른다
+   * </ul>
+   *
+   * @return 후보 수리 건마다 하나, 등록 순
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public List<RepairMoneyFacts> moneyFacts(UUID roomRecordId, UUID memberId) {
+    return moneyFactsOf(roomRecordId, memberId, true);
+  }
+
+  /**
+   * 정산 후보를 셀 수리 건의 돈 사실(06 SET-2a, 4-8 {@code candidates}, #487). 다른 도메인이 부르는 창구다(정산의 {@code
+   * SettlementQueryService}). {@link #moneyFacts}와 같은 보이는 범위·같은 시점이지만 수리 상태로 거르지 않는다: 거주 종료 뒤에는 수리
+   * 상태가 멈춰도 돈 행동은 되므로(03 "상태별로 할 수 있는 일"), 처리 중으로 멈춘 수리 건의 돈도 정산에 올라야 한다. 올릴지는 부르는 쪽이 돈 상태와 지불 기록으로
+   * 정한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
+   *
+   * @return 보이는 수리 건마다 하나, 등록 순
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public List<RepairMoneyFacts> settlementMoneyFacts(UUID roomRecordId, UUID memberId) {
+    return moneyFactsOf(roomRecordId, memberId, false);
+  }
+
+  /**
+   * 수리 건 하나의 지금 돈 사실(보이는 범위로 거르지 않음). 정산 항목을 수리 건 금액에 다시 맞출 때(06 SET-2c) settlement가 원인 행동의 트랜잭션
+   * 안에서 부른다. 누가 보는지와 상관없는 서버 값이라 지금 head의 합의한 줄과 같이 확인한 지불 모두를 쓴다. 다른 호실의 수리 건이면 비어 있다.
+   */
+  public Optional<RepairMoneyFacts> currentMoneyFacts(UUID roomRecordId, UUID repairCaseId) {
+    Optional<RepairCase> row = cases.findByIdAndRoomRecordId(repairCaseId, roomRecordId);
+    if (row.isEmpty()) {
+      return Optional.empty();
+    }
+    RepairCase repairCase = row.get();
+    AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, repairCaseId);
+    List<MoneyLine> agreed = List.of();
+    UUID agreedId = repairCase.getAgreedProposalId();
+    if (agreedId != null) {
+      agreed =
+          proposalService.views(roomRecordId, agenda).stream()
+              .filter(view -> view.id().equals(agreedId))
+              .findFirst()
+              .map(ProposalView::lines)
+              .orElseThrow(
+                  () -> new IllegalStateException("head가 가리키는 합의한 안이 없어요: " + repairCaseId));
+    }
+    PaymentsSeen paid =
+        paymentDetails.asSeen(
+            roomRecordId, repairCaseId, PartySide.TENANT, (side, at) -> true, false);
+    return Optional.of(
+        new RepairMoneyFacts(
+            repairCaseId,
+            repairCase.getMoneyStatus(),
+            agreed,
+            paid.confirmed(),
+            !paid.payments().isEmpty()));
+  }
+
+  private List<RepairMoneyFacts> moneyFactsOf(
+      UUID roomRecordId, UUID memberId, boolean finishedOnly) {
+    RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
+    PartySide viewer = gate.side();
+    RepairSight sight = store.sightFor(roomRecordId, viewer);
+    boolean recount = sight.asOf() != null;
+    Instant hiddenAfter =
+        store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
+    List<RepairCase> shown =
+        cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited()).reversed();
+    List<RepairMoneyFacts> facts = new ArrayList<>();
+    for (Line line : lines(roomRecordId, memberId, sight, shown, gate.settled())) {
+      RepairCaseList.Item item = line.item();
+      if (finishedOnly
+          && item.status() != RepairStatus.DONE
+          && item.status() != RepairStatus.CLOSE_WAIT) {
+        continue;
+      }
+      UUID id = item.id();
+      AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, id);
+      AgendaHead head =
+          recount
+              ? proposalService.headAsSeen(
+                  roomRecordId,
+                  agenda,
+                  sight::sees,
+                  RepairProposalTotals.fromPayments(
+                      paymentDetails.confirmedTotalsAsSeen(roomRecordId, id, sight::sees)))
+              : proposalService.currentHead(roomRecordId, agenda, sight::sees);
+      List<MoneyLine> agreed = List.of();
+      if (head.agreedProposalId() != null) {
+        agreed =
+            proposalService.views(roomRecordId, agenda).stream()
+                .filter(view -> view.id().equals(head.agreedProposalId()))
+                .findFirst()
+                .map(ProposalView::lines)
+                .orElseThrow(() -> new IllegalStateException("head가 가리키는 합의한 안이 없어요: " + id));
+      }
+      PaymentsSeen paid = paymentDetails.asSeen(roomRecordId, id, viewer, sight::sees, recount);
+      facts.add(
+          new RepairMoneyFacts(
+              id, item.money().status(), agreed, paid.confirmed(), !paid.payments().isEmpty()));
+    }
+    return List.copyOf(facts);
   }
 
   /**
@@ -202,7 +413,7 @@ public class RepairListService {
             .filter(row -> StaleRule.reasonOf(row.getStatus(), row.getDefectAck()).isPresent())
             .toList();
     Instant now = clock.instant();
-    return lines(roomRecordId, memberId, sight, candidates).stream()
+    return lines(roomRecordId, memberId, sight, candidates, gate.settled()).stream()
         .map(Line::item)
         .filter(item -> staleRule.isStale(item.lastActionAt(), now))
         .map(item ->
@@ -224,7 +435,11 @@ public class RepairListService {
 
   /** 보이는 수리 건들의 줄({@link #list}와 {@link #summaries}가 같이 쓴다). 행동·판은 이 건들 것만 한 번에 읽는다. */
   private List<Line> lines(
-      UUID roomRecordId, UUID memberId, RepairSight sight, List<RepairCase> shown) {
+      UUID roomRecordId,
+      UUID memberId,
+      RepairSight sight,
+      List<RepairCase> shown,
+      boolean settled) {
     if (shown.isEmpty()) {
       return List.of();
     }
@@ -245,10 +460,7 @@ public class RepairListService {
 
     List<Line> lines = new ArrayList<>();
     for (RepairCase row : shown) {
-      List<ActionEntry> visible =
-          historyByCase.getOrDefault(row.getId(), List.of()).stream()
-              .filter(entry -> sight.sees(entry.actorSide(), entry.createdAt()))
-              .toList();
+      List<ActionEntry> visible = visibleHistory(historyByCase, row, sight);
       lines.add(
           line(
               row,
@@ -257,7 +469,8 @@ public class RepairListService {
               memberId,
               contentsByCase.get(row.getId()),
               partNames,
-              waitingByCase.getOrDefault(row.getId(), List.of())));
+              waitingByCase.getOrDefault(row.getId(), List.of()),
+              settled));
     }
     return List.copyOf(lines);
   }
@@ -269,21 +482,12 @@ public class RepairListService {
       UUID memberId,
       Map<Integer, RepairContent> contentsOfCase,
       Map<UUID, String> partNames,
-      List<RepairCaseList.Waiting> waiting) {
+      List<RepairCaseList.Waiting> waiting,
+      boolean settled) {
     List<ActionEntry> caseActions =
         visible.stream().filter(entry -> isRepairCaseTarget(entry, row.getId())).toList();
-    // 고정되지 않았으면 상세처럼 상태 행이 원본이고, 고정됐으면 보이는 행동으로 다시 계산한다.
-    // 고친 내용 맞아요(대상이 고친 내용)가 내용의 새 판을 만들어서 함께 쌓는다(상세 visibleActions와 같음, #287·#289 리뷰)
-    RepairState replayed =
-        sight.asOf() == null
-            ? null
-            : Replay.fold(
-                rules,
-                visible.stream()
-                    .filter(entry ->
-                        isRepairCaseTarget(entry, row.getId())
-                            || entry.type() == ActionType.RESPOND_CORRECTION)
-                    .toList());
+    // 고정되지 않았으면 상세처럼 상태 행이 원본이고, 고정됐으면 보이는 행동으로 다시 계산한다
+    RepairState replayed = sight.asOf() == null ? null : replay(row, visible);
     int contentNo = replayed == null ? currentNo(row, contentsOfCase) : replayed.contentNo();
     RepairContent content = contentsOfCase == null ? null : contentsOfCase.get(contentNo);
     if (content == null) {
@@ -313,13 +517,17 @@ public class RepairListService {
             replayed == null ? row.getClosedBy() : replayed.closedBy(),
             new RepairCaseList.Defect(replayed == null ? row.getDefectAck() : replayed.defectAck()),
             new RepairCaseList.Money(
-                replayed == null
-                    ? row.getMoneyStatus()
-                    : RepairAgendaHeadStore.toMoneyStatus(
-                        proposalService.statusAsSeen(
-                            row.getRoomRecordId(),
-                            new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
-                            sight::sees))),
+                (replayed == null
+                        ? row.getMoneyStatus()
+                        : RepairAgendaHeadStore.toMoneyStatus(
+                            proposalService.statusAsSeen(
+                                row.getRoomRecordId(),
+                                new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
+                                sight::sees,
+                                RepairProposalTotals.fromPayments(
+                                    paymentDetails.confirmedTotalsAsSeen(
+                                        row.getRoomRecordId(), row.getId(), sight::sees)))))
+                    .forDisplay(settled)),
             waiting);
     return new Line(item, content.getRoomPartId());
   }
@@ -430,6 +638,28 @@ public class RepairListService {
             .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_FAILED));
     return cases.findVisibleAfter(
         roomRecordId, viewer, hiddenAfter, last.getCreatedAt(), last.getId(), limit);
+  }
+
+  /** 이 건의 행동 가운데 보는 사람에게 보이는 것({@code room_seq} 순 그대로). */
+  private static List<ActionEntry> visibleHistory(
+      Map<UUID, List<ActionEntry>> historyByCase, RepairCase row, RepairSight sight) {
+    return historyByCase.getOrDefault(row.getId(), List.of()).stream()
+        .filter(entry -> sight.sees(entry.actorSide(), entry.createdAt()))
+        .toList();
+  }
+
+  /**
+   * 보이는 행동으로 다시 계산한 이 건의 상태(공유를 그만둔 뒤 목록 줄과 {@link #openCounts}가 같이 쓴다). 고친 내용 맞아요(대상이 고친 내용)가 내용의
+   * 새 판을 만들어서 함께 쌓는다(상세 visibleActions와 같음, #287·#289 리뷰).
+   */
+  private RepairState replay(RepairCase row, List<ActionEntry> visible) {
+    return Replay.fold(
+        rules,
+        visible.stream()
+            .filter(entry ->
+                isRepairCaseTarget(entry, row.getId())
+                    || entry.type() == ActionType.RESPOND_CORRECTION)
+            .toList());
   }
 
   private static boolean isRepairCaseTarget(ActionEntry entry, UUID repairCaseId) {

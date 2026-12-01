@@ -40,6 +40,24 @@ export interface Transfer {
   direction: "반환" | "추가 송금"
   at: string
   confirmed: boolean
+  // HTTP: 서버가 준 송금 값(06 4-8 정산 상세의 transfers). 목업에는 없어요.
+  server?: TransferServerState
+}
+export interface TransferServerState {
+  // 이 송금의 판 번호. 응답할 때 본 번호(seenVersionNo)로 보내요
+  versionNo: number
+  // 기록하지 않은 측의 지금 응답
+  response: "PENDING" | "ACK" | "NEED_MORE" | "DISPUTE"
+  // 받은 측이 남긴 기록([받았어요(혼자)])인지. 반환은 세입자, 추가 송금은 집주인이 받은 측이에요
+  byReceiver: boolean
+  // 상대가 확인한 금액(확인 전이면 null)
+  confirmedAmount: number | null
+  // 같은 송금으로 묶인 보낸 쪽 기록(SET-4e: 금액이 달라 받은 금액을 따로 적음)
+  sameAsTransferId: string | null
+  // 이 송금에 지금 누를 수 있는 행동(respond·corrections)
+  availableActions: string[]
+  // 이 송금의 고친 내용(금액·날짜, 03 G). 고친 내용마다의 행동은 서버가 준 availableActions예요
+  corrections: FactCorrection<string>[]
 }
 export interface CauseClaim {
   id: string
@@ -97,6 +115,8 @@ export interface Proposal {
   lines?: BurdenLine[]
   at?: string
   withdrawn?: boolean
+  // HTTP: 서버가 마지막 안(last)으로 준 닫힌 안. 거둠·금액이 바뀌어 닫힘을 응답으로 가를 수 없어 "닫힘"으로만 보여요
+  closed?: boolean
   totalChanged?: boolean
   closedReason?: string
   // 제안 철회 시 되돌릴 직전 상태(없으면 미정)와 그때의 이력 길이
@@ -171,11 +191,25 @@ export interface Payment {
   photos?: string[]
   at?: string
   disputes?: PaymentDispute[]
-  corrections?: FactCorrection<number>[]
+  // 금액(숫자)·낸 날짜(글자) 고친 내용. HTTP는 서버 값을 글자로 받아요
+  corrections?: FactCorrection<string | number>[]
   // 마지막 [보충하고 다시 확인 요청] 시각(ISO). 한 기록에 7일에 한 번이에요.
   reaskedAt?: string
   // 보충하고 다시 요청할 때 더한 설명들(같은 설명을 다시 내는 반복 요청을 막는 데 써요)
   supplements?: { text: string; photos: number; at: string }[]
+  // HTTP: 서버가 준 이 지불의 행동(06 4-6 money.payments[].availableActions). 목업에는 없어요
+  availableActions?: string[]
+}
+// HTTP 수리비 칸(06 4-6 money)에서 화면이 버튼과 요청에 쓰는 값(http-repair-view가 채워요)
+export interface RepairMoneyServerState {
+  // 수리 건의 돈 행동: 지불 기록(payments)·부담 제안(proposals, 내 안이면 [바꾸기])
+  actions: ("payments" | "proposals")[]
+  // 답을 기다리는 안의 서버 ID(동의·이견·거두기 주소, 제안의 seenProposalId). 없으면 기다리는 안이 없어요
+  proposalId?: string
+  // 기다리는 안에 할 수 있는 행동: 상대 안이면 agree·dispute, 내 안이면 withdraw
+  proposalActions: ("agree" | "dispute" | "withdraw")[]
+  // 같이 확인된 지불 합(부담 제안 줄 합이 이 값이어야 해요. 0이면 비용 없음만)
+  confirmedTotal: number
 }
 // inspectionRefs는 과거 시연 연결 메타데이터의 이력 호환성용입니다. 현 MVP에서는 읽거나 새로 기록하지 않습니다.
 export type WaitStage = "재통지" | "미확인"
@@ -235,6 +269,11 @@ export interface Repair {
   corrections?: FactCorrection<string>[]
   // 사진별 '링크에서 숨김'. 키: b:<수리 전 순번>, a:<수리 후 기록 id>:<순번>, l:<이전 형식 수리 후 순번>
   hiddenPhotos?: string[]
+  // HTTP: 서버가 준 수리 전 사진(06 4-5 PhotoCard)을 화면 키(b:<순번>)로 찾게 둔 값. 지운 사진은 없어요. 목업에는 없어요.
+  // 숨김·잘못 올림 표시는 위 hiddenPhotos·wrongPhotos에 서버 값으로 채워요
+  serverPhotos?: Record<string, PhotoServerState>
+  // HTTP: 서버가 준 수리비 칸(06 4-6 money, #545)의 버튼과 기다리는 안 ID. 있으면 수리비·지불 버튼은 이 값으로만 그려요. 목업에는 없어요
+  moneyServer?: RepairMoneyServerState
   privacyMasks?: PhotoMask[]
   // 통지 상태(시나리오 5 · 목업): 발송 요청됨 → 발송 성공 → 링크 열람. 상대 연결 시 단독 종료 건의 종료 확인 요청 여부
   notifyLog?: { label: string; at: string }[]
@@ -264,6 +303,8 @@ export interface Repair {
   art: string
   date: string
   proposal?: Proposal
+  // 서버가 준 수리비 상태(목록·상세 money.status). 제안(proposal)이 없을 때 이 값으로 보여요
+  moneyStatus?: Money
   proposalHistory?: Proposal[]
   causes?: CauseClaim[]
   progressNotes?: ProgressNote[]
@@ -278,6 +319,14 @@ export interface Repair {
   hidden?: boolean
   notes?: { text: string; by: Role; kind: string; at?: string }[]
   payments?: Payment[]
+}
+export interface PhotoServerState {
+  // 사진 행동 주소(POST /api/photos/{id}/…)에 쓰는 서버 사진 ID
+  id: string
+  // 내가 올린 사진인지(서버 uploadedBy가 내 측). '내 사진 관리'에는 내 사진만 보여요
+  mine: boolean
+  // 지금 누를 수 있는 사진 행동(hide-on-link·show-on-link·mark-wrong·unmark-wrong·erase)
+  availableActions: string[]
 }
 // 점검 하자 항목의 이견 기록(누가·사유·시각). 원본 기록은 그대로 두고 덧붙입니다.
 // kind: 점검 항목 응답의 보류(더 필요한 게 있어요)·이견(사실과 달라요). 없으면 이전 방식의 이견이에요.
@@ -391,6 +440,10 @@ export interface Settlement {
   excludeProposal?: { by: Role; reason: string; at: string }
   excluded?: boolean
   excludeHistory?: { by: Role; reason: string; at: string; result: string }[]
+  // HTTP: 서버가 준 이 항목의 행동(06 4-8 items[].availableActions + 기다리는 안의 행동, http-settlement-view가 화면 이름으로 바꿔요)
+  availableActions?: string[]
+  // HTTP: 답을 기다리는 안의 서버 ID(동의·이견·거두기 주소와 바꾸기·빼기의 seenProposalId). 없으면 기다리는 안이 없어요. 목업에는 없어요
+  server?: { proposalId?: string }
 }
 export interface Room {
   id: string
@@ -453,6 +506,47 @@ export interface Room {
   server?: RoomServerState
   // HTTP: 받은 초대로 만든 호실 자리표(id = partyId). 아직 내 호실이 아니라 기록은 없어요. 목업에는 없어요
   invitation?: InvitationServerState
+  // HTTP: 서버가 준 정산 머리(06 4-8 GET /api/rooms/{id}/settlement). null이면 아직 열지 않은 정산(404),
+  // 없으면 아직 받지 못했어요(받는 중이거나 받기가 실패함). 목업에는 없어요.
+  settlement?: SettlementServerState | null
+}
+// 정산 머리·보증금·항목·송금(06 4-8 GET /api/settlements/{id})
+export interface SettlementServerState {
+  // 서버의 정산 ID(요청 주소에 써요)
+  id: string
+  // 보증금 확인 상태(05 settlement.deposit_status). 화면 말은 "보증금 확인 전"/"둘 다 확인"(08 10장)
+  depositStatus: "NOT_ENTERED" | "PENDING" | "AGREED" | "DISPUTE"
+  // 둘 다 확인한 보증금(없으면 null)과 답을 기다리는 금액(없으면 null, SET-1)
+  depositAgreed: number | null
+  depositWaiting: AmountOffer | null
+  // 정산 항목(SET-2). 넣은 순서예요. 화면은 이 목록을 정산 항목으로 써요(http-records가 state.settlements로 옮겨요)
+  items: Settlement[]
+  // 아직 넣지 않은 수리 건 후보(SET-2a). 서버가 순 지출로 센 두 당사자 사이 금액이에요(0원·이미 넣은 수리 건은 없음)
+  candidates: { repairId: string; amount: number; from: Role; owedTo: Role }[]
+  // 세 칸 계산(SET-3a). 세 칸 자체는 항목 상태로 나눠요. 옛 응답이면 null
+  sheet: {
+    // 확인 기다림 칸에 함께 보일, 돈이 정해지지 않았고 지불 기록이 있는 수리 건
+    undecidedRepairIds: string[]
+    // 합의된 항목으로 계산한 금액(보증금 확인 전이면 null)과 확인 전 참고값
+    calculatedAmount: number | null
+    referenceAmount: number | null
+    // 합의되지 않은 공제·추가의 합(계산에는 넣지 않아요)
+    openDeduct: number
+    openAdd: number
+  } | null
+  // 정산 모습 번호. 끝내기 확인 때 본 번호(seenVersionNo)로 보내요(SET-5e)
+  snapshotNo: number
+  createdAt: string
+  // 내가 아직 답하지 않은 확인 요청 수(SET-5g)
+  unansweredForMe: number
+  // 지금 열린(기다림·미확인) 정산 끝내기 요청을 보낸 측. 없으면 null(SET-5a)
+  finishRequestedBy: Role | null
+  // 정산에 지금 누를 수 있는 행동(transfers·finish·finish-confirm·finish-not-yet·finish-alone)
+  availableActions: string[]
+  // 송금 기록(SET-4). 송금 합계는 서버가 센 값(상대가 확인한 것만, 같은 송금으로 묶인 건 한 번)
+  transfers: Transfer[]
+  confirmedRefund: number
+  confirmedExtra: number
 }
 // 당사자 자리 상태(05 party.status). 서버 값 그대로예요.
 export type PartyStatus =
@@ -519,6 +613,17 @@ export interface InspectionServerState {
   counterpartCanRequestAt: string
   // 공유를 그만둬 보이는 범위를 고정한 시각. 고정되지 않았으면 null
   asOf: string | null
+  // 퇴거 점검의 나란히 보기(06 4-7 sideBySide, INSP-3b): 기록이 있는 부위마다 그 부위의 기록 ID와 표시. 입주 점검에는 없어요
+  sideBySide?: SideBySidePart[]
+}
+export interface SideBySidePart {
+  roomPartId: string
+  partName: string
+  // 입주 항목이 있으면 PREEXISTING("입주 기존 하자"), 없고 수리 건이 있으면 DURING_STAY("거주 중 하자"), 퇴거 항목만 있으면 null
+  mark: "PREEXISTING" | "DURING_STAY" | null
+  moveInItemIds: string[]
+  repairCaseIds: string[]
+  moveOutItemIds: string[]
 }
 export interface InspectionSession {
   author: Role
@@ -536,11 +641,18 @@ export interface InspectionSession {
 }
 export interface Notice {
   id: string
+  // 계정 알림(번호 인증 해제 등)은 빈 문자열
   roomId: string
   title: string
-  to: Role
+  // 받는 측. 목업만 채워요(서버는 이미 내 알림만 줘요)
+  to?: Role
   read: boolean
   repairId?: string
+  // 서버 알림(HTTP)만 채워요: 응답 필요·알려 줌·서비스 안내, 주제, 만든 시각, 누르면 갈 기록
+  kind?: "RESPONSE" | "INFO" | "SERVICE"
+  topic?: string
+  createdAt?: string
+  target?: { kind: string; id: string }
 }
 export interface DemoState {
   rooms: Room[]
@@ -563,7 +675,6 @@ export const uid = () => crypto.randomUUID()
 export const won = formatWon
 export const other = (role: Role): Role =>
   role === "임차인" ? "임대인" : "임차인"
-// API 연결 시 이 초기 데이터와 useDemo의 명령 함수를 서버 저장소로 교체합니다.
 // 실제 서비스 시작 상태: 아무 기록도 없어요. 가입한 회원이 호실을 만들거나 초대를 받아 연결하면서 채워져요.
 export const emptyState = (): DemoState => ({
   rooms: [],
@@ -574,264 +685,6 @@ export const emptyState = (): DemoState => ({
   events: [],
   notices: [],
 })
-export function createDemo(): DemoState {
-  return {
-    rooms: [
-      {
-        id: "302",
-        name: "연남하우스 302호",
-        address: "서울시 마포구 연남동 · A동",
-        since: "2026-03-01",
-        status: "거주 중",
-        connection: "연결됨",
-        deposit: 10000000,
-        received: false,
-        moveIn: {
-          author: "임차인",
-          status: "확인 요청",
-          startedAt: "2026. 3. 1.",
-          requestedAt: "2026. 3. 1.",
-        },
-      },
-      {
-        id: "201",
-        name: "망원빌라 201호",
-        address: "서울시 마포구 망원동 · B동",
-        since: "2024-05-01",
-        status: "거주 종료",
-        connection: "연결됨",
-        deposit: 10000000,
-        depositConfirmed: true,
-        received: false,
-        moveIn: {
-          author: "임차인",
-          status: "확인 요청",
-          startedAt: "2024. 5. 1.",
-          requestedAt: "2024. 5. 1.",
-        },
-        moveOut: {
-          author: "임차인",
-          status: "확인 요청",
-          startedAt: "2026. 10. 30.",
-          requestedAt: "2026. 10. 30.",
-        },
-      },
-    ],
-    repairs: [
-      {
-        id: "leak",
-        roomId: "302",
-        title: "욕실 천장 누수",
-        zone: "욕실 · 천장",
-        description:
-          "비가 온 뒤 천장에 물 자국이 생겼어요. 물방울이 떨어지는 부분과 주변 상태를 함께 기록했습니다.",
-        status: "처리 중",
-        ack: "확인됨",
-        author: "임차인",
-        photos: [],
-        art: "ceiling",
-        date: "2026.11.04",
-        proposal: {
-          by: "임대인",
-          amount: 65000,
-          payer: "임대인",
-          status: "합의 대기",
-        },
-      },
-      {
-        id: "window",
-        roomId: "302",
-        title: "창틀 실리콘 틈",
-        zone: "침실 · 창문",
-        description:
-          "창틀 틈새로 바람이 들어와 실리콘 보수를 진행했습니다. 수리는 종료했으며 비용 부담은 아직 정하지 않았습니다.",
-        status: "처리 완료",
-        ack: "확인됨",
-        author: "임차인",
-        photos: [],
-        art: "window",
-        date: "2026.10.22",
-      },
-      {
-        id: "wall",
-        roomId: "302",
-        title: "벽지 모서리 들뜸",
-        zone: "거실 · 벽",
-        description:
-          "책상 옆 벽지 모서리가 일부 들떠 있습니다. 현재 상태를 기록하고 확인을 요청합니다.",
-        status: "확인 전",
-        ack: "상대 미확인",
-        waits: { ack: "미확인" },
-        author: "임차인",
-        photos: [],
-        art: "wall",
-        date: "2026.11.06",
-      },
-      {
-        id: "old",
-        roomId: "201",
-        title: "욕실 천장 누수",
-        zone: "욕실 · 천장",
-        description: "퇴거 전 수리를 마쳤습니다.",
-        status: "처리 완료",
-        ack: "확인됨",
-        author: "임차인",
-        photos: [],
-        art: "ceiling",
-        date: "2026.08.12",
-        proposal: {
-          by: "임대인",
-          amount: 65000,
-          payer: "임대인",
-          status: "합의됨",
-        },
-      },
-    ],
-    inspections: [
-      {
-        id: "i1",
-        roomId: "302",
-        kind: "in",
-        title: "입주 당시 벽지 얼룩",
-        zone: "거실 · 벽",
-        description: "창가 옆 벽지에 작은 얼룩이 있어요.",
-        photos: [],
-        ack: "확인됨",
-        author: "임차인",
-        art: "wall",
-      },
-      {
-        id: "i2",
-        roomId: "302",
-        kind: "in",
-        title: "현관 바닥 스크래치",
-        zone: "현관 · 바닥",
-        description: "입주일에 촬영한 현관 바닥 상태입니다.",
-        photos: [],
-        ack: "확인 대기",
-        author: "임차인",
-        art: "floor",
-      },
-      {
-        id: "i3",
-        roomId: "201",
-        kind: "in",
-        title: "입주 당시 벽지 얼룩",
-        zone: "거실 · 벽",
-        description: "입주 첫날 촬영한 기존 얼룩입니다.",
-        photos: [],
-        ack: "확인됨",
-        author: "임차인",
-        art: "wall",
-      },
-      {
-        id: "i4",
-        roomId: "201",
-        kind: "out",
-        title: "퇴거 당시 벽지 상태",
-        zone: "거실 · 벽",
-        description: "입주 때와 같은 부위를 비교해 주세요.",
-        photos: [],
-        ack: "확인 대기",
-        author: "임차인",
-        art: "wall",
-      },
-    ],
-    partPhotos: [],
-    settlements: [
-      {
-        id: "s1",
-        roomId: "201",
-        title: "욕실 누수 수리비 환급",
-        amount: 65000,
-        direction: "가산",
-        status: "합의됨",
-        by: "임대인",
-        reason: "임대인 부담, 임차인이 업체에 먼저 지불",
-      },
-      {
-        id: "s2",
-        roomId: "201",
-        title: "관리비 미납",
-        amount: 70000,
-        direction: "차감",
-        status: "합의됨",
-        by: "임대인",
-        reason: "퇴거 월 관리비 정산",
-      },
-      {
-        id: "s3",
-        roomId: "201",
-        title: "벽지 도배",
-        amount: 150000,
-        direction: "차감",
-        status: "이견",
-        by: "임대인",
-        reason: "임차인 의견: 입주 당시에도 존재한 얼룩",
-      },
-    ],
-    events: [
-      {
-        id: "e1",
-        target: { kind: "repair", id: "leak" },
-        roomId: "302",
-        text: "욕실 천장 누수 · 비용 부담 65,000원 제안",
-        by: "임대인",
-        at: "2026.11.06 15:00",
-      },
-      {
-        id: "e2",
-        target: { kind: "repair", id: "wall" },
-        roomId: "302",
-        text: "벽지 모서리 들뜸 · 하자 등록",
-        by: "임차인",
-        at: "2026.11.06 11:00",
-      },
-      {
-        id: "e3",
-        target: { kind: "repair", id: "leak" },
-        roomId: "302",
-        text: "욕실 천장 누수 · 수리 시작",
-        by: "임대인",
-        at: "2026.11.05 10:00",
-      },
-      {
-        id: "e4",
-        target: { kind: "repair", id: "leak" },
-        roomId: "302",
-        text: "욕실 천장 누수 · 사실 기록 확인",
-        by: "임대인",
-        at: "2026.11.04 14:20",
-      },
-      {
-        id: "e5",
-        roomId: "201",
-        text: "벽지 도배 · 정산 항목에 이견 등록",
-        by: "임차인",
-        at: "2026.11.04 09:20",
-      },
-    ],
-    notices: [
-      {
-        id: "n1",
-        roomId: "302",
-        title: "욕실 천장 누수의 비용 부담 제안을 확인해 주세요.",
-        to: "임차인",
-        read: false,
-        repairId: "leak",
-      },
-      {
-        id: "n2",
-        roomId: "302",
-        title: "벽지 모서리 들뜸의 사실 기록 확인 요청이 도착했어요.",
-        to: "임대인",
-        read: false,
-        repairId: "wall",
-      },
-    ],
-  }
-}
-
 // 구역별 기본 부위 이름(V7 기본 목록). 호실마다 실제 부위는 부위 목록 API(roomPartId)로 받아요
 export const partGroups: Record<string, string[]> = PART_TEMPLATES.reduce<
   Record<string, string[]>

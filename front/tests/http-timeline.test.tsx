@@ -92,6 +92,38 @@ describe("경과 → 화면 줄", () => {
     ).toEqual(["서버 자동", "운영", "임차인"])
   })
 
+  test("혼자 잠근 점검은 누른 측이 남긴 '단독 기록'으로, 서버가 잠근 점검은 '서버 자동'의 점검 잠금으로 보인다(#505)", () => {
+    const inspection = { kind: "INSPECTION", id: "i1" }
+    expect(
+      of([
+        item({
+          type: "LOCK",
+          side: "LANDLORD",
+          target: inspection,
+          payload: { lockReason: "SOLO", soloReason: "UNCONFIRMED" },
+        }),
+        item({
+          id: "a2",
+          type: "LOCK",
+          side: null,
+          target: inspection,
+          payload: { lockReason: "ALL_RESOLVED" },
+        }),
+        item({
+          id: "a3",
+          type: "LOCK",
+          side: null,
+          target: inspection,
+          payload: { lockReason: "NO_ITEMS" },
+        }),
+      ]).map((e) => [e.text, e.by]),
+    ).toEqual([
+      ["점검 잠금 · 단독 기록(상대 확인 없음)", "임대인"],
+      ["점검 잠금", "서버 자동"],
+      ["점검 잠금", "서버 자동"],
+    ])
+  })
+
   test("모르는 행동은 '기록', 수리 건이 아닌 대상은 ref로만 남는다", () => {
     const [e] = of([
       item({ type: "SOMETHING_NEW", target: { kind: "CAUSE_NOTE", id: "n1" } }),

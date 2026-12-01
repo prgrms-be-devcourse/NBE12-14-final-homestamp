@@ -20,8 +20,7 @@ import type {
 } from "./actions"
 
 // 수리 건 밖 기록의 availableActions(06 4-0 '할 수 있는 행동'). 화면은 이 인터페이스만 불러요.
-// 목업(api/mock/available-actions.ts)은 서버 대신 계산하고,
-// HTTP(api/http-available-actions.ts)는 서버 응답에 담긴 값을 그대로 꺼내요.
+// HTTP(api/http-available-actions.ts)가 서버 응답에 담긴 값을 그대로 꺼내요.
 // guest·readOnly는 화면 쪽 사정(링크로 보는 중 등)이라 어느 쪽이든 빈 목록이에요.
 export interface Viewer {
   guest?: boolean

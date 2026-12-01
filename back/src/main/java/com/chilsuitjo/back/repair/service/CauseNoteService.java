@@ -12,6 +12,7 @@ import com.chilsuitjo.back.global.common.dto.AnswerResult;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.repair.dto.CauseNoteCreated;
 import com.chilsuitjo.back.repair.dto.CauseNoteRequest;
 import com.chilsuitjo.back.repair.repository.CauseNoteStateStore;
@@ -41,6 +42,7 @@ public class CauseNoteService {
   private final CauseNoteStateStore store;
   private final CauseNoteTransitions rules;
   private final RepairCaseRepository cases;
+  private final PhotoService photos;
 
   /**
    * 원인 설명 남기기·고치기(06 REP-8a·c·d). pipeline 전에 입력을 본다: 근거 종류가 없으면 {@code BASIS_REQUIRED}(REP-8a),
@@ -95,7 +97,8 @@ public class CauseNoteService {
                 request.expertName(),
                 request.previousId(),
                 request.uploadTickets()),
-            rules);
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new CauseNoteCreated(result.action().target().id(), result.action().replayed());
   }
 

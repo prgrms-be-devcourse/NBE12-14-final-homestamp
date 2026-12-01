@@ -332,7 +332,8 @@ class RepairProgressApiTest {
         .andExpect(jsonPath("$.closeRequestedBy").value("LANDLORD"));
     detail(caseId, tenant)
         .andExpect(jsonPath("$.closeRequestedBy").value("LANDLORD"))
-        .andExpect(jsonPath("$.availableActions.length()").value(5))
+        // 등록한 쪽이라 고치기(corrections)도 끝에 있다
+        .andExpect(jsonPath("$.availableActions.length()").value(6))
         .andExpect(jsonPath("$.availableActions[0]").value("confirm-close"))
         .andExpect(jsonPath("$.availableActions[1]").value("not-yet"))
         .andExpect(jsonPath("$.availableActions[2]").value("progress-notes"))

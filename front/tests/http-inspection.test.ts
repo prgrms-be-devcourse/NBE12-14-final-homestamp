@@ -121,6 +121,8 @@ const roomDetail = (availableActions: string[]) => ({
 // 호실 하나 + 경과 + 점검 상세를 주는 가짜 서버. POST는 적어 두고, fail이면 그 오류로 거절해요
 function fakeServer(opts: {
   started?: boolean
+  // 퇴거 점검도 시작했으면 그 상세(#660)
+  moveOut?: InspectionDetailBody
   roomActions?: string[]
   detail?: InspectionDetailBody
   fail?: ApiError
@@ -146,9 +148,14 @@ function fakeServer(opts: {
     if (path.startsWith(endpoints.repairCases(ROOM)))
       return { asOf: null, mySide: "TENANT", items: [], nextCursor: null }
     if (path === endpoints.timeline(ROOM))
-      return opts.started ? timeline(started("MOVE_IN")) : timeline()
+      return timeline(
+        ...(opts.started ? [started("MOVE_IN")] : []),
+        ...(opts.moveOut ? [started("MOVE_OUT", opts.moveOut.id)] : []),
+      )
     if (path === endpoints.inspection(INSPECTION))
       return opts.detail ?? inspection()
+    if (opts.moveOut && path === endpoints.inspection(opts.moveOut.id))
+      return opts.moveOut
     if (path === endpoints.notifications) return []
     if (path === endpoints.invitations) return []
     throw new Error(`모르는 주소: ${path}`)
@@ -511,6 +518,123 @@ test("점검이 없으면 호실 상세의 inspections가 시작 버튼이다(�
   ).toEqual([])
 })
 
+test("퇴거 점검도 경과에서 찾아 받고, 버튼은 서버가 준 것만 꺼낸다(#660)", async () => {
+  const { calls, request } = fakeServer({
+    started: true,
+    moveOut: inspection({
+      id: "out-id",
+      kind: "MOVE_OUT",
+      status: "DRAFT",
+      items: [item({ id: "out-item", addedBy: "TENANT" })],
+      availableActions: ["items", "request-confirm", "finish"],
+    }),
+  })
+  const records = createHttpRecords(request)
+  await records.load(s)
+
+  const room = roomOf(records)
+  expect(room.moveIn?.server?.id).toBe(INSPECTION)
+  expect(room.moveOut?.server?.id).toBe("out-id")
+  const db = records.getSnapshot()
+  expect(db.inspections.map((i) => [i.id, i.kind])).toEqual([
+    ["item-1", "in"],
+    ["out-item", "out"],
+  ])
+  expect(httpAvailableActions.inspection(db, room, "out", "임차인")).toEqual([
+    "items",
+    "request-confirm",
+    "finish",
+  ])
+  // 점검 마침은 서버 퇴거 점검 ID로 보내요
+  await records.send(
+    s,
+    change(
+      post(endpoints.inspectionAction(inspectionIdIn(room, "out"), "finish")),
+    ),
+  )
+  expect(calls.filter((c) => c.method === "POST")).toEqual([
+    { method: "POST", path: "/api/inspections/out-id/finish", body: undefined },
+  ])
+})
+
+test("퇴거 점검의 나란히 보기는 부위 묶음과 표시를 기록 ID로 꺼내고, 입주 점검에는 없다(INSP-3b, #660)", () => {
+  const out = inspectionFromDetail(
+    inspection({
+      id: "out-id",
+      kind: "MOVE_OUT",
+      sideBySide: {
+        parts: [
+          {
+            roomPartId: "wall",
+            partName: "욕실 벽",
+            mark: "PREEXISTING",
+            moveInItems: [{ id: "in-item" }],
+            repairCases: [{ id: "repair-1" }],
+            moveOutItemIds: ["out-item"],
+          },
+          {
+            roomPartId: "door",
+            partName: "현관문",
+            mark: null,
+            moveInItems: [],
+            repairCases: [],
+            moveOutItemIds: ["out-item-2"],
+          },
+        ],
+      },
+    }),
+  )
+  expect(out.session.server?.sideBySide).toEqual([
+    {
+      roomPartId: "wall",
+      partName: "욕실 벽",
+      mark: "PREEXISTING",
+      moveInItemIds: ["in-item"],
+      repairCaseIds: ["repair-1"],
+      moveOutItemIds: ["out-item"],
+    },
+    {
+      roomPartId: "door",
+      partName: "현관문",
+      mark: null,
+      moveInItemIds: [],
+      repairCaseIds: [],
+      moveOutItemIds: ["out-item-2"],
+    },
+  ])
+  const moveIn = inspectionFromDetail(inspection({ sideBySide: null }))
+  expect(moveIn.session.server?.sideBySide).toBeUndefined()
+})
+
+test("퇴거 점검이 없으면 호실 상세의 move-out-inspections가 시작 버튼이다(06 4-3, #660)", async () => {
+  const shown = createHttpRecords(
+    fakeServer({ roomActions: ["inspections", "move-out-inspections"] })
+      .request,
+  )
+  const hidden = createHttpRecords(
+    fakeServer({ roomActions: ["inspections"] }).request,
+  )
+  await shown.load(s)
+  await hidden.load(s)
+
+  expect(
+    httpAvailableActions.inspection(
+      shown.getSnapshot(),
+      roomOf(shown),
+      "out",
+      "임차인",
+    ),
+  ).toEqual(["start"])
+  expect(
+    httpAvailableActions.inspection(
+      hidden.getSnapshot(),
+      roomOf(hidden),
+      "out",
+      "임차인",
+    ),
+  ).toEqual([])
+})
+
 test("서버에서 받은 점검은 서버 점검 ID로 주소를 만든다", async () => {
   const { calls, request } = fakeServer({ started: true })
   const records = createHttpRecords(request)
@@ -554,7 +678,7 @@ test("점검을 아직 받지 못했으면 자리표 주소로 보내지 않는�
       ),
     ),
   ).rejects.toMatchObject({ code: "INSPECTION_NOT_LOADED" })
-  // 퇴거 점검은 아직 받지 않아 "연결 전"으로 안내해요
+  // 퇴거 점검도 같아요(#660)
   await expect(
     records.send(
       s,
@@ -567,7 +691,7 @@ test("점검을 아직 받지 못했으면 자리표 주소로 보내지 않는�
         ),
       ),
     ),
-  ).rejects.toMatchObject({ code: "NOT_CONNECTED" })
+  ).rejects.toMatchObject({ code: "INSPECTION_NOT_LOADED" })
   expect(calls.some((c) => c.method === "POST")).toBe(false)
 })
 
@@ -720,16 +844,12 @@ test("더한 하자에 답할 상대는 서버와 같은 기준이다: 연결됨
   expect(addedItemAnswerText("none")).not.toMatch(/않았어요/)
 })
 
-test("HTTP에서는 작성 중 기준 측만 기록 창을 쓰고, 작성 중 상대·확인 요청 뒤 양쪽은 빠뜨린 하자 창을 연다(INSP-1d)", () => {
-  // HTTP: 서버가 items를 주면 누구든 더해요
-  expect(addsMissingDefect("작성 중", true, true)).toBe(false)
-  expect(addsMissingDefect("작성 중", false, true)).toBe(true)
-  expect(addsMissingDefect("확인 요청", true, true)).toBe(true)
-  expect(addsMissingDefect("확인 요청", false, true)).toBe(true)
-  // 목업은 그대로: 확인 요청 뒤 상대만
-  expect(addsMissingDefect("작성 중", false, false)).toBe(false)
-  expect(addsMissingDefect("확인 요청", true, false)).toBe(false)
-  expect(addsMissingDefect("확인 요청", false, false)).toBe(true)
+test("작성 중 기준 측만 기록 창을 쓰고, 작성 중 상대·확인 요청 뒤 양쪽은 빠뜨린 하자 창을 연다(INSP-1d)", () => {
+  // 서버가 items를 주면 누구든 더해요
+  expect(addsMissingDefect("작성 중", true)).toBe(false)
+  expect(addsMissingDefect("작성 중", false)).toBe(true)
+  expect(addsMissingDefect("확인 요청", true)).toBe(true)
+  expect(addsMissingDefect("확인 요청", false)).toBe(true)
 })
 
 test("작성 중 상대에게도 서버가 준 items 버튼이 그대로 보인다", () => {
@@ -746,7 +866,7 @@ test("작성 중 상대에게도 서버가 준 items 버튼이 그대로 보인�
   ).toEqual(["items"])
 })
 
-test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침은 연결 전)", () => {
+test("연결한 점검 API만 서버로 보낸다(부위 사진은 연결 전)", () => {
   expect(isConnected("GET", endpoints.timeline(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.inspection(INSPECTION))).toBe(true)
   expect(isConnected("POST", endpoints.inspections(ROOM))).toBe(true)
@@ -755,6 +875,7 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침�
     "request-confirm",
     "confirm-all",
     "lock-alone",
+    "finish",
   ] as const)
     expect(isConnected("POST", endpoints.inspectionAction(INSPECTION, a))).toBe(
       true,
@@ -763,10 +884,9 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침�
     expect(isConnected("POST", endpoints.inspectionItemAction("i", a))).toBe(
       true,
     )
-  for (const a of ["part-photos", "finish"] as const)
-    expect(isConnected("POST", endpoints.inspectionAction(INSPECTION, a))).toBe(
-      false,
-    )
+  expect(
+    isConnected("POST", endpoints.inspectionAction(INSPECTION, "part-photos")),
+  ).toBe(false)
 })
 
 test("모두 확인 자리의 버튼은 기준 측과 상대 측에 맞게 나온다(#417 리뷰)", () => {
@@ -843,6 +963,17 @@ test("혼자 잠그기: 서버가 준 lock-alone만 버튼이 되고, 본문 없
       body: undefined,
     },
   ])
+})
+
+test("점검 마침: 서버가 준 finish만 버튼 목록에 남는다(06 4-7, INSP-3)", () => {
+  const detail = inspection({
+    mySide: "TENANT",
+    authorSide: "TENANT",
+    availableActions: ["items", "finish", "unknown-action"],
+  })
+  expect(inspectionFromDetail(detail).session.server?.availableActions).toEqual(
+    ["items", "finish"],
+  )
 })
 
 test("혼자 잠그기가 SOLO_NOT_ALLOWED로 거절되면 점검을 다시 받아 지금 버튼으로 그린다(#504)", async () => {

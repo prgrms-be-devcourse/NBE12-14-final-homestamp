@@ -63,6 +63,7 @@ export function RoomDownload({
       const { zip, ...result } = await buildRoomZip(download, {
         api: api.downloads,
         onProgress: (progress) => setStep({ kind: "running", progress }),
+        roomName,
       })
       const fileName = exportFileName(roomName, new Date())
       saveFile(zip, fileName)
@@ -76,8 +77,8 @@ export function RoomDownload({
   return (
     <Panel className="mt-5" title="기록 내려받기">
       <p className="muted">
-        서비스에 남긴 기록의 사본이에요. 내가 볼 수 있는 행동 기록(기록.json)과
-        원본 사진을 ZIP 파일 하나로 받아요.
+        내 기록과 원본 사진을 ZIP 하나로 받아요. 안의 읽어보기.html은 인터넷
+        없이 열려요.
       </p>
       {error && (
         <p role="alert" className="mt-3 text-[13px] text-destructive">
@@ -128,6 +129,9 @@ export function RoomDownload({
         {step.kind === "done" && (
           <div>
             <p>{`${step.fileName}을 저장했어요.`}</p>
+            <p className="muted">
+              압축을 풀고 읽어보기.html을 열면 기록과 사진을 볼 수 있어요.
+            </p>
             {step.result.erased.length > 0 && (
               <p className="muted">{`받는 도중 지워진 사진 ${step.result.erased.length}장은 파일 없이 기록에만 남아요.`}</p>
             )}

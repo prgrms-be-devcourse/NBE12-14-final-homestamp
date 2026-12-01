@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.notification.repository;
 
+import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
@@ -11,9 +12,15 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -46,7 +53,9 @@ import tools.jackson.databind.node.ObjectNode;
  *   <li>연결하지 못함(연결 거부·연결 시간 초과): 요청이 나가지 않았다 → {@link NotSent}
  *   <li>요청을 보낸 뒤 답이 없음(응답 시간 초과, 연결이 끊김), 5xx, 읽을 수 없는 2xx: 받았는지 모른다 → {@link Unknown}
  *   <li>429: 호출 한도로 요청 전체를 받지 않았다 → {@link Refused}({@link RefusalKind#RATE_LIMITED})
- *   <li>그 밖 4xx·3xx: 요청 전체 오류(인증·잔액·형식). 접수하지 않았다는 공식 근거가 없어 → {@link Unknown}(error 로그)
+ *   <li>403 가운데 공식 문서의 인증 오류 코드·권한·허용 IP 문구: 우리 설정 때문에 요청 전체를 받지 않았다 → {@link Refused}({@link
+ *       RefusalKind#CONFIG})
+ *   <li>그 밖 4xx·3xx: 요청 전체 오류(잔액·형식 등). 접수하지 않았다는 공식 근거가 없어 → {@link Unknown}(error 로그)
  *   <li>2xx의 {@code failedMessageList}: 그 문자를 접수하지 않았다. 코드가 계정·발신번호 문제면 {@link
  *       RefusalKind#ACCOUNT}, 아니면 {@link RefusalKind#MESSAGE}
  *   <li>2xx의 {@code messageList}에 메시지 ID가 있음 → {@link Accepted}(메시지 ID와 그룹 ID는 따로 둔다)
@@ -82,10 +91,36 @@ public class SolapiClient {
   static final int MAX_PAGES = 20;
 
   /**
+   * 날짜 범위 조회의 쿼리 이름(묶음 ID로 찾기, OPS-1). 이름과 형식(ISO 8601)은 공식 문서 msg-getList(2026-12-01)로 확인했다. 문서에
+   * 없는 것({@code endDate} 포함 여부, 밀리초·오프셋 허용, 한도를 세는 단위, 목록이 조회 API 한도에 드는지)은 켜기 전에 실제 업체로
+   * 확인한다({@code app.sms.solapi.batch-lookup.enabled}, 기본 꺼짐).
+   */
+  static final String START_DATE = "startDate";
+
+  static final String END_DATE = "endDate";
+
+  /**
    * 받는 번호 탓이라 그 문자만 실패로 둘 접수 거절 코드(공식 문서 msgstatus): 수신번호 형식 오류(3010), 080 수신 거부(1061). 이 밖의 코드는 받는
    * 사람의 실패로 단정하지 않고 {@link RefusalKind#ACCOUNT}로 둔다.
    */
   static final Set<String> RECIPIENT_CODES = Set.of("3010", "1061");
+
+  /**
+   * 요청 전체를 인증에서 거절하는 {@code 403} 오류 코드(공식 문서 authentication-api-key "오류 처리"): API Key 무효({@code
+   * InvalidAPIKey}), 서명 불일치({@code SignatureDoesNotMatch}), 시간 차 15분 초과({@code
+   * RequestTimeTooSkewed}). 공식 문서에 401은 없다.
+   *
+   * <p>서명 재사용({@code DuplicatedSignature})은 넣지 않는다: 같은 서명이 이미 쓰였다는 뜻이라 그 앞 요청이 접수됐을 수 있다. 결과 모름으로
+   * 두어 다시 보내지 않는다.
+   */
+  static final Set<String> CONFIG_ERROR_CODES =
+      Set.of("InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed");
+
+  /**
+   * 오류 코드 없이 문구로만 알리는 {@code 403}(공식 문서 authority): 권한 없음("이 API Key 에는 … 권한이 없습니다"), 허용 IP 밖("발송은
+   * API Key 에 직접 지정한 IP 에서만 할 수 있습니다"). 문구가 바뀌면 설정 오류로 알아보지 못하고 결과 모름으로 남는다(지금과 같음).
+   */
+  static final List<String> CONFIG_ERROR_PHRASES = List.of("권한이 없습니다", "직접 지정한 IP");
 
   private static final Pattern SAFE_CODE = Pattern.compile("[A-Za-z0-9_]{1,40}");
   private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -94,13 +129,28 @@ public class SolapiClient {
   private final HttpClient http;
   private final SolapiAuth auth;
   private final Clock clock;
+  private final SmsRecipientScope scope;
   private final JsonMapper json = JsonMapper.builder().build();
 
+  /** 운영 문자 범위 없이(모두 보냄) 만든다. 가짜 솔라피 서버로 보는 테스트가 쓴다. 앱은 {@link SolapiConfig}가 범위를 넘긴다. */
   public SolapiClient(SolapiSettings settings, Clock clock) {
-    this(settings, clock, new SolapiAuth());
+    this(settings, clock, phone -> true);
+  }
+
+  /**
+   * @param scope 운영 문자 범위(#588). 부르는 쪽(아웃박스 작업자·인증 문자)이 먼저 거르지만, 이 접점을 새로 부르는 코드가 생겨도 범위 밖 번호로 나가지
+   *     않게 보내기 직전에 한 번 더 본다
+   */
+  public SolapiClient(SolapiSettings settings, Clock clock, SmsRecipientScope scope) {
+    this(settings, clock, new SolapiAuth(), scope);
   }
 
   SolapiClient(SolapiSettings settings, Clock clock, SolapiAuth auth) {
+    this(settings, clock, auth, phone -> true);
+  }
+
+  SolapiClient(SolapiSettings settings, Clock clock, SolapiAuth auth, SmsRecipientScope scope) {
+    this.scope = Objects.requireNonNull(scope, "scope");
     this.settings = settings;
     this.clock = clock;
     this.auth = auth;
@@ -113,7 +163,7 @@ public class SolapiClient {
   }
 
   /** 보내기 결과. */
-  public sealed interface SendOutcome permits Accepted, Refused, NotSent, Unknown {}
+  public sealed interface SendOutcome permits Accepted, Refused, NotSent, OutOfScope, Unknown {}
 
   /** 업체가 접수했다. {@code messageId}는 결과 조회 키, {@code groupId}는 묶음(같지 않다). */
   public record Accepted(String messageId, String groupId) implements SendOutcome {}
@@ -124,6 +174,12 @@ public class SolapiClient {
   /** 요청이 업체에 나가지 않은 것이 확실하다. */
   public record NotSent() implements SendOutcome {}
 
+  /**
+   * 운영 문자 범위({@code SmsRecipientScope}) 밖 번호라 업체를 부르지 않았다. {@link NotSent}와 달리 다시 보내지 않는다: 범위를 넓혀도
+   * 그 문자는 나가지 않는다(#588). 다시 시도하면 포기 때 최종 실패가 되어 다시 보내기·혼자 진행의 근거가 생긴다.
+   */
+  public record OutOfScope() implements SendOutcome {}
+
   /** 업체가 받았는지 모른다. 다시 보내지 않는다. */
   public record Unknown() implements SendOutcome {}
 
@@ -133,14 +189,81 @@ public class SolapiClient {
     /** 계정·인증·잔액·발신번호처럼 우리 쪽 설정 문제. 받는 사람의 실패가 아니다. */
     ACCOUNT,
     /** 호출 한도(429). */
-    RATE_LIMITED
+    RATE_LIMITED,
+    /**
+     * 요청 전체를 우리 쪽 키·서명·시각·권한·IP 설정 때문에 받지 않았다({@code 403}, {@link #CONFIG_ERROR_CODES}·{@link
+     * #CONFIG_ERROR_PHRASES}). 인증·권한 단계에서 막혀 그 요청의 문자는 접수되지 않았다. 받는 사람의 실패가 아니다.
+     */
+    CONFIG
   }
 
   /** 조회한 문자 한 통. {@code batchLeadId}는 보낼 때 넣은 사용자 정의 칸(없으면 null). */
   public record ListedMessage(String messageId, String statusCode, String batchLeadId) {}
 
+  /**
+   * 조회가 호출 한도(429, 공식 문서 rateLimit "조회 API 5초당 20회")로 막혔다. {@code retryAfter}는 응답 머리 {@code
+   * x-retry-after}(제한이 풀릴 때까지 남은 초)이고 없거나 읽을 수 없으면 null이다. 다른 조회 실패와 같은 {@link
+   * IllegalStateException}이라 부르는 쪽이 따로 보지 않으면 지금처럼 조회 실패다.
+   */
+  public static final class RateLimited extends IllegalStateException {
+    private final transient Duration retryAfter;
+
+    RateLimited(Duration retryAfter) {
+      super("솔라피 결과 조회 실패: status=429, code=TooManyRequests");
+      this.retryAfter = retryAfter;
+    }
+
+    public Duration retryAfter() {
+      return retryAfter;
+    }
+  }
+
+  /** 정한 쪽 수 안에 목록이 끝나지 않아 다 보지 못했다(조회 실패가 아님: 그 문자만 이번에 못 찾은 것). */
+  public static final class Incomplete extends IllegalStateException {
+    Incomplete() {
+      super("정한 쪽 수 안에 목록을 다 보지 못함");
+    }
+  }
+
+  /** 한 번의 찾기에서 부를 수 있는 목록 쪽 수(여러 묶음 ID가 나눠 쓴다). */
+  public static final class PageBudget {
+    private int left;
+
+    public PageBudget(int pages) {
+      this.left = pages;
+    }
+
+    boolean take() {
+      if (left <= 0) {
+        return false;
+      }
+      left--;
+      return true;
+    }
+
+    public boolean exhausted() {
+      return left <= 0;
+    }
+  }
+
+  Clock clock() {
+    return clock;
+  }
+
   /** 문자 한 통을 보낸다. 예외를 던지지 않는다. */
   public SendOutcome send(String to, String text, Map<String, String> customFields) {
+    boolean inScope;
+    try {
+      inScope = scope.allows(to);
+    } catch (RuntimeException e) {
+      log.error("운영 문자 범위를 확인하지 못해 보내지 않음: error={}", e.getClass().getSimpleName());
+      return new NotSent();
+    }
+    if (!inScope) {
+      // 부르는 쪽이 먼저 걸러야 한다. 여기까지 왔으면 부르는 쪽 빈틈이라 error로 남긴다(번호 없음)
+      log.error("운영 문자 범위 밖 번호라 업체를 부르지 않음(부르는 쪽 확인 필요)");
+      return new OutOfScope();
+    }
     ObjectNode message = json.createObjectNode();
     message.put("to", to);
     message.put("from", settings.sender());
@@ -219,6 +342,60 @@ public class SolapiClient {
     return found;
   }
 
+  /**
+   * 메시지 ID 없이 보낸 문자를 찾는다(OPS-1): 만든 시각({@code dateType} 기본 {@code CREATED}) 범위 {@code [from, to]}의
+   * 목록을 쪽마다 따라가며 사용자 정의 칸의 묶음 ID가 {@code batchLeadId}와 <b>똑같은</b> 것만 담는다. 공식 문서(msg-getList)의 검색
+   * 조건에 사용자 정의 칸이 없어 범위 전체를 받아 여기서 거른다. 범위는 부르는 쪽이 좁게 정한다.
+   *
+   * <p>{@code maxPages}쪽(최대 {@link #MAX_PAGES})이나 {@code budget}을 다 써도 끝나지 않으면 다 보지 못한 것이라 {@link
+   * Incomplete}다(일부만 보고 "없음"이라 하지 않음). 조회가 실패하면 {@link IllegalStateException}, 호출 한도면 {@link
+   * RateLimited}다. 조회는 다시 해도 문자가 가지 않는다.
+   */
+  public List<ListedMessage> findByBatch(
+      String batchLeadId, Instant from, Instant to, PageBudget budget, int maxPages) {
+    List<ListedMessage> found = new ArrayList<>();
+    String startKey = null;
+    for (int page = 0; page < Math.min(maxPages, MAX_PAGES); page++) {
+      if (!budget.take()) {
+        throw new Incomplete();
+      }
+      StringBuilder query = new StringBuilder(LIST_PATH);
+      query.append("?limit=").append(LIST_LIMIT);
+      // 범위의 기준은 업체가 문자를 만든 시각이다(기본값이지만 바뀌어도 같게 적어 둔다, 공식 문서 msg-getList dateType)
+      query.append("&dateType=CREATED");
+      query.append("&").append(START_DATE).append("=").append(encode(dateOf(from, false)));
+      query.append("&").append(END_DATE).append("=").append(encode(dateOf(to, true)));
+      if (startKey != null) {
+        query.append("&startKey=").append(encode(startKey));
+      }
+      JsonNode root = get(query.toString());
+      for (var entry : root.path("messageList").properties()) {
+        JsonNode m = entry.getValue();
+        String batch = text(m.path("customFields"), BATCH_FIELD);
+        if (!batchLeadId.equals(batch)) {
+          continue;
+        }
+        String id = text(m, "messageId");
+        found.add(
+            new ListedMessage(id != null ? id : entry.getKey(), text(m, "statusCode"), batch));
+      }
+      startKey = text(root, "nextKey");
+      if (startKey == null) {
+        return found;
+      }
+    }
+    throw new Incomplete();
+  }
+
+  /** 초까지의 UTC 고정 형식({@code 2026-11-30T06:00:00Z}). 범위가 좁아지지 않게 시작은 내림, 끝은 올림이다. */
+  static String dateOf(Instant at, boolean roundUp) {
+    Instant second = at.truncatedTo(ChronoUnit.SECONDS);
+    if (roundUp && !second.equals(at)) {
+      second = second.plusSeconds(1);
+    }
+    return DateTimeFormatter.ISO_INSTANT.format(second);
+  }
+
   private JsonNode listPage(List<String> ids, String startKey) {
     StringBuilder query = new StringBuilder(LIST_PATH);
     query.append("?limit=").append(LIST_LIMIT);
@@ -226,14 +403,21 @@ public class SolapiClient {
     if (startKey != null) {
       query.append("&startKey=").append(encode(startKey));
     }
+    return get(query.toString());
+  }
+
+  private JsonNode get(String pathAndQuery) {
     HttpResponse<String> response;
     try {
-      response = exchange(request(query.toString()).GET().build());
+      response = exchange(request(pathAndQuery).GET().build());
     } catch (IOException e) {
       throw new IllegalStateException("솔라피 결과 조회 실패: " + e.getClass().getSimpleName());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("솔라피 결과 조회 중단");
+    }
+    if (response.statusCode() == 429) {
+      throw new RateLimited(retryAfter(response));
     }
     if (response.statusCode() / 100 != 2) {
       throw new IllegalStateException(
@@ -250,6 +434,24 @@ public class SolapiClient {
     }
   }
 
+  /** {@code x-retry-after}(초, 소수 가능, 공식 문서 rateLimit). 없거나 읽을 수 없거나 음수면 null. 아주 크면 한 시간으로 묶는다. */
+  static Duration retryAfter(HttpResponse<String> response) {
+    return response
+        .headers()
+        .firstValue("x-retry-after")
+        .flatMap(v -> {
+          try {
+            double seconds = Double.parseDouble(v.trim());
+            return seconds >= 0 && Double.isFinite(seconds)
+                ? Optional.of(Duration.ofMillis(Math.round(Math.min(seconds, 3600) * 1000)))
+                : Optional.empty();
+          } catch (NumberFormatException e) {
+            return Optional.empty();
+          }
+        })
+        .orElse(null);
+  }
+
   private SendOutcome classify(HttpResponse<String> response) {
     int status = response.statusCode();
     if (status == 429) {
@@ -259,6 +461,12 @@ public class SolapiClient {
     if (status >= 500) {
       log.warn("솔라피 서버 오류, 접수 여부 모름: status={}", status);
       return new Unknown();
+    }
+    if (status == 403 && configRejection(response.body())) {
+      // 공식 문서가 인증·권한·IP로 막는다고 적은 경우만이다. 그 밖의 403·4xx는 아래처럼 결과 모름이다
+      String code = errorCode(response.body());
+      log.error("솔라피가 키·서명·시각·권한·IP 설정 때문에 요청 전체를 받지 않음(설정 확인): code={}", code);
+      return new Refused(RefusalKind.CONFIG, code);
     }
     if (status / 100 != 2) {
       // 요청 전체 오류(인증·형식·잔액 등). 이 응답이 접수하지 않았다는 뜻인지는 공식 문서에 없어 HTTP 의미만으로 단정하지 않는다.
@@ -349,6 +557,29 @@ public class SolapiClient {
 
   private static HttpResponse.BodyHandler<String> utf8() {
     return HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8);
+  }
+
+  /** 공식 문서의 설정 오류 코드이거나, 코드 없이 그 문구로 답한 403인가. 본문은 남기지 않는다. */
+  private boolean configRejection(String body) {
+    try {
+      JsonNode root = json.readTree(body);
+      if (root == null || !root.isObject()) {
+        return false;
+      }
+      String code = text(root, "errorCode");
+      if (code != null && CONFIG_ERROR_CODES.contains(code)) {
+        return true;
+      }
+      for (String field : List.of("errorMessage", "message")) {
+        String message = text(root, field);
+        if (message != null && CONFIG_ERROR_PHRASES.stream().anyMatch(message::contains)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (JacksonException | IllegalArgumentException e) {
+      return false;
+    }
   }
 
   private String errorCode(String body) {

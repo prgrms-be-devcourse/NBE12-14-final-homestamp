@@ -267,6 +267,45 @@ describe("거주 종료 카드", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 
+  test("세입자가 탈퇴한 뒤 혼자 남긴 거주 종료면 탈퇴를 이유로 보인다", () => {
+    card(
+      body({
+        status: "ENDED",
+        mySide: "LANDLORD",
+        counterpartStatus: "WITHDRAWN",
+        endedAt: "2026-11-28T01:00:00Z",
+        endSoloReason: "COUNTERPART_WITHDRAWN",
+        availableActions: [],
+      }),
+      "임대인",
+    )
+    expect(
+      screen.getByText("11월 28일 거주 종료 · 세입자가 탈퇴했어요"),
+    ).toBeTruthy()
+  })
+
+  test("거주 종료 요청이 미확인이 되어 적용됐으면 양쪽에 확인 없이 적용을 이유로 보인다", () => {
+    for (const [mySide, role] of [
+      ["LANDLORD", "임대인"],
+      ["TENANT", "임차인"],
+    ] as const) {
+      const { unmount } = card(
+        body({
+          status: "ENDED",
+          mySide,
+          endedAt: "2026-11-28T01:00:00Z",
+          endSoloReason: "UNCONFIRMED",
+          availableActions: [],
+        }),
+        role,
+      )
+      expect(
+        screen.getByText("11월 28일 거주 종료 · 세입자 확인 없이 적용"),
+      ).toBeTruthy()
+      unmount()
+    }
+  })
+
   test("버튼 문구는 세입자 이사했어요, 집주인 이사함", () => {
     const onMoveOut = vi.fn()
     card(body({ availableActions: ["move-out"] }), "임차인", { onMoveOut })

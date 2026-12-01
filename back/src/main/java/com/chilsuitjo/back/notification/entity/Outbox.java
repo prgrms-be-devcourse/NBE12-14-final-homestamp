@@ -11,6 +11,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -85,6 +87,24 @@ public class Outbox {
         OutboxKind.SMS, "sms:" + noticeId, "{\"noticeId\":\"" + noticeId + "\"}", sendAt, now);
   }
 
+  /**
+   * 지운 사진의 파일 한 쌍을 S3에서 지울 줄(06 PHO-5b, 불변식 16). 사진 지우기 행동과 같은 트랜잭션에 저장한다. 같은 사진은 한 줄이다({@code
+   * dedupe_key = s3-delete:<원본 키>}). payload에는 지울 두 키만 둔다.
+   */
+  public static Outbox s3Delete(String originalKey, String thumbKey, Instant now) {
+    Objects.requireNonNull(originalKey, "originalKey");
+    Objects.requireNonNull(thumbKey, "thumbKey");
+    Map<String, String> payload = new LinkedHashMap<>();
+    payload.put("originalKey", originalKey);
+    payload.put("thumbKey", thumbKey);
+    return new Outbox(
+        OutboxKind.S3_DELETE,
+        "s3-delete:" + originalKey,
+        JSON.writeValueAsString(payload),
+        now,
+        now);
+  }
+
   /** 문자 줄이 가리키는 통지. */
   public Optional<UUID> noticeId() {
     try {
@@ -104,10 +124,20 @@ public class Outbox {
     }
   }
 
-  /** 업체에 보내기 직전. 이 상태를 먼저 커밋해서 앱이 멈춰도 자동으로 두 번 보내지 않는다(04 4-2). */
-  public void markSending() {
+  /**
+   * 업체에 보내기 직전. 이 상태를 먼저 커밋해서 앱이 멈춰도 자동으로 두 번 보내지 않는다(04 4-2). {@code SENDING} 동안 {@code
+   * next_attempt_at}은 가져간 시각이다: 가져간 작업자가 멈춰 줄이 남았는지({@code SendingRecovery}) 이 시각으로 판단한다. 밀린 줄을 늦게
+   * 가져가도 원래 보낼 시각이 아니라 가져간 시각이라서, 방금 가져간 줄을 멈춘 줄로 오해하지 않는다.
+   */
+  public void markSending(Instant takenAt) {
     this.status = OutboxStatus.SENDING;
     this.attempts++;
+    this.nextAttemptAt = Objects.requireNonNull(takenAt, "takenAt");
+  }
+
+  /** 작업자나 복구가 이 줄을 아직 맡고 있나. 끝난 줄(복구가 먼저 맞춘 줄 포함)은 다시 쓰지 않는다. */
+  public boolean isSending() {
+    return status == OutboxStatus.SENDING;
   }
 
   public void markDone() {
@@ -147,5 +177,19 @@ public class Outbox {
   public void retryAt(Instant at) {
     this.status = OutboxStatus.PENDING;
     this.nextAttemptAt = at;
+  }
+
+  /**
+   * 가져간 줄을 업체에 넘기지 않고 미룬다(밤 보류·하루 한도, 06 0-1). 시도가 아니므로 가져갈 때 올린 시도 횟수를 되돌린다(다시 시도 간격·포기 기준에 세지
+   * 않게). {@code SENDING}일 때만 바뀌고 바뀌었는지를 돌려준다.
+   */
+  public boolean holdUntil(Instant at) {
+    if (status != OutboxStatus.SENDING) {
+      return false;
+    }
+    this.status = OutboxStatus.PENDING;
+    this.nextAttemptAt = Objects.requireNonNull(at, "at");
+    this.attempts = Math.max(0, attempts - 1);
+    return true;
   }
 }

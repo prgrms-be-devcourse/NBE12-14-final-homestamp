@@ -6,13 +6,29 @@ import { EmptyState } from "@/components/common/states"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RepairListItem } from "@/components/common/home-dashboard"
 import type { Event, Repair, Role } from "@/data/demo"
-import { daysSince, lastActivity } from "@/lib/activity"
-import { myTurn } from "@/lib/turn"
+import { daysSince, lastActivity, moneyLabel } from "@/lib/activity"
+import {
+  nextForMe,
+  REPAIR_GROUP_TITLE,
+  repairGroup,
+  type RepairGroup,
+} from "@/lib/repair-stage"
 import { plainText } from "@/lib/plain-words"
 import { monthDay } from "@/lib/words"
 
 // 하자·수리 목록과 수리비(돈) 목록. 같은 목록을 탭과 검색으로 걸러 보여 줘요.
+// 마지막 기록 시각을 짧게: 오늘 / 어제 / N일 전
+const agoText = (days?: number) =>
+  days === undefined
+    ? undefined
+    : days <= 0
+      ? "오늘"
+      : days === 1
+        ? "어제"
+        : `${days}일 전`
+
 export function RepairsPage({
+  alone = false,
   page,
   role,
   repairs,
@@ -29,6 +45,8 @@ export function RepairsPage({
 }: {
   page: "repairs" | "money"
   role: Role
+  // 지금 호실에 아직 상대가 없나(확인 기다림을 숨겨요)
+  alone?: boolean
   repairs: Repair[]
   // 목업의 "N일째"는 경과 기록으로 세요(서버 모드는 수리 건의 lastActionAt)
   events: Event[]
@@ -129,45 +147,65 @@ export function RepairsPage({
               (!q || r.title.includes(q) || r.zone.includes(q)) &&
               (filter === "전체" ||
                 (filter === "내 차례"
-                  ? Boolean(myTurn(r, role))
+                  ? Boolean(nextForMe(r, role))
                   : page === "money"
                     ? filter === "돈이 남은 건"
                       ? moneyLeft.some((m) => m.id === r.id)
-                      : (r.proposal?.status || "미정") === filter
+                      : moneyLabel(r) === filter
                     : filter === "진행 중"
                       ? r.status !== "처리 완료"
                       : r.status === filter)),
           )
-          return items.length ? (
-            <div className="flex flex-col gap-2">
-              {items.map((r) => (
-                <RepairListItem
-                  key={r.id}
-                  r={r}
-                  role={role}
-                  thumb={
-                    <PhotoGallery
-                      title={r.title}
-                      photos={r.photos}
-                      art={r.art}
-                      layout="compact"
-                    />
-                  }
-                  onOpen={() => detail(r.id)}
-                  extra={
-                    page === "money" ? (
-                      r.payments?.length ? (
-                        <Status>{`지불 기록 ${r.payments.length}건`}</Status>
-                      ) : undefined
-                    ) : r.status !== "처리 완료" && !r.closeBy ? (
-                      // "N일째"는 시작 전·처리 중에서만, 마지막 당사자 행동부터 세요(03 G "멈춘 기간", 06 4-6 lastActionAt).
-                      // 종료 확인 대기도 화면 상태는 "처리 중"이라 요청한 측(closeBy)으로 빼요
-                      <Status>{`${daysSince(lastActivity(r, events))}일째`}</Status>
-                    ) : undefined
-                  }
+          const row = (r: Repair) => (
+            <RepairListItem
+              key={r.id}
+              r={r}
+              role={role}
+              alone={alone}
+              thumb={
+                <PhotoGallery
+                  title={r.title}
+                  photos={r.photos}
+                  art={r.art}
+                  layout="compact"
                 />
-              ))}
-            </div>
+              }
+              onOpen={() => detail(r.id)}
+              extra={
+                page === "money" && r.payments?.length ? (
+                  <Status>{`지불 기록 ${r.payments.length}건`}</Status>
+                ) : undefined
+              }
+              // 마지막 당사자 행동이 언제였나(03 G "멈춘 기간", 06 4-6 lastActionAt). 시작 전·처리 중에서만.
+              // "N일째"는 무엇의 N일째인지 알기 어려워 "오늘 / N일 전"으로 써요(테스트 피드백 17)
+              ago={
+                page !== "money" && r.status !== "처리 완료" && !r.closeBy
+                  ? agoText(daysSince(lastActivity(r, events)))
+                  : undefined
+              }
+            />
+          )
+          // 전체 보기는 "내가 할 일 → 상대 답 기다리는 중 → 진행 중 → 끝난 수리"로 묶어요(빈 묶음은 숨김)
+          const grouped = page === "repairs" && filter === "전체" && !q
+          const order: RepairGroup[] = ["mine", "theirs", "progress", "done"]
+          return items.length ? (
+            grouped ? (
+              <div className="flex flex-col gap-6">
+                {order.map((g) => {
+                  const list = items.filter((r) => repairGroup(r, role) === g)
+                  return list.length ? (
+                    <section key={g} className="flex flex-col gap-2">
+                      <h3 className="px-1 text-sm font-bold text-sub">
+                        {`${REPAIR_GROUP_TITLE[g]} ${list.length}`}
+                      </h3>
+                      {list.map(row)}
+                    </section>
+                  ) : null
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">{items.map(row)}</div>
+            )
           ) : (
             <EmptyState
               title={

@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { clearTakenAt } from "@/lib/photos"
 import { Plus, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,7 +24,11 @@ import {
   type Room,
   type PartPhoto,
   type RecordTarget,
+  type Notice as InAppNotice,
+  other,
 } from "@/data/demo"
+import { READY } from "@/api/connected"
+import { NotReady } from "@/components/common/not-ready"
 import { useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
 import {
@@ -38,11 +48,24 @@ import { RepairsPage } from "@/pages/repairs-page"
 import { SharePage, type SharedKind } from "@/pages/share-page"
 import { LinkViewPage } from "@/features/link/link-view-page"
 import { isLinkViewPath } from "@/api/link-view"
+import {
+  MemberSmsLinkPage,
+  type MemberLinkIntent,
+} from "@/features/link/member-sms-link-page"
+import {
+  clearShown,
+  dropShown,
+  leaveShown,
+  memberNoticeIdOf,
+} from "@/api/member-sms-link"
+import { markHeldShown } from "@/features/link/use-shown-on-display"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { clearAllDrafts } from "@/lib/answer-draft"
+import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
+import { recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
 import { rejectInvitation, withAccountPhone } from "@/api/http-invitations"
 import { errorMessage, shouldReload } from "@/api/errors"
@@ -54,6 +77,7 @@ import {
   post,
   type ActionOptions,
   type RecordRequest,
+  type RoomLoad,
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { RoomEndCard } from "@/features/room/room-end-card"
@@ -79,7 +103,7 @@ import {
   type RepairPrefill,
 } from "@/features/repair/repair-create-form"
 import { AccountPanel } from "@/features/member/account-panel"
-import { syncRepairSettlements } from "@/lib/repair-rules"
+import { syncRepairSettlements, isAlone } from "@/lib/repair-rules"
 import {
   inspectionStatus,
   sessionOf,
@@ -98,12 +122,20 @@ import {
   sideOf,
   inviteeSide,
 } from "@/lib/workflows"
-import { myTurn } from "@/lib/turn"
+import { moneyLabel } from "@/lib/activity"
+import { nextForMe } from "@/lib/repair-stage"
 import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
-import { sideText } from "@/lib/words"
+import { sideName, sideText } from "@/lib/words"
+import { statusText } from "@/lib/plain-words"
+import { connectionText } from "@/lib/workflows"
+
+// 상대 초대를 보낼 수 있나. 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
+const CAN_INVITE = READY.invite()
+// "집주인이"·"세입자가"처럼 받침에 맞는 조사
+const subjectOf = (who: string) => `${who}${who.endsWith("자") ? "가" : "이"}`
 import { Notice } from "@/components/common/notice"
 import { Welcome } from "@/features/room/welcome"
 import { RoomPartsCard } from "@/features/room/room-parts-card"
@@ -157,7 +189,7 @@ const isShareLink = () => {
 }
 
 // 앱 진입점: 로그인 전에는 로그인·가입, 로그인 뒤에는 내 호실. 공유 링크(?share= 등)는 가입 전에도 그 기록 한 건만 읽어요.
-// 기록은 api(목업 또는 서버, api/create-api가 고름)로, 계정·인증은 api/auth(VITE_API_MODE=http면 서버)로 처리해요.
+// 기록은 api(서버, api/create-api)로, 계정·인증은 api/auth(서버)로 처리해요.
 export default function App() {
   const [api] = useState(() => createApi())
   const [auth] = useState(() => createAuth())
@@ -170,6 +202,10 @@ export default function App() {
   // 문자 링크(/l#토큰, S-16)로 들어왔는지. 가입·로그인을 마치거나 [받은 초대 보기]를 누르면 링크 화면을 닫고 홈으로 가요
   const [linkOpen, setLinkOpen] = useState(isLinkViewPath)
   const [authMode, setAuthMode] = useState<"signup" | "login">("signup")
+  // 회원 문자 링크(/r/{통지 ID}, NOTI-3c)로 들어왔는지. 로그인 전에는 주소를 그대로 두어 로그인 뒤 같은 통지를 열어요.
+  // 돌아올 주소는 /r/{UUID} 모양만 받아요(memberNoticeIdOf). 화면을 떠나면 open 응답으로 만든 앱 주소로 바꿔요
+  const [memberNoticeId, setMemberNoticeId] = useState(() => memberNoticeIdOf())
+  const [memberIntent, setMemberIntent] = useState<MemberLinkIntent>()
   // 쓰는 중에 세션이 끝나 로그인 화면으로 보낼 때의 안내(LOGIN_REQUIRED·REFRESH_REUSED 문구)
   const [ended, setEnded] = useState<string>()
   useEffect(() => {
@@ -195,6 +231,8 @@ export default function App() {
         setAccount(null)
         setAuthOpen(true)
         setEnded(e.message)
+        // 회원 문자 링크에서 로그인 전에 고른 것은 다시 로그인하면 묻지 않고 링크 화면부터 보여요
+        setMemberIntent(undefined)
       }),
     [auth],
   )
@@ -204,6 +242,12 @@ export default function App() {
     replaceUrl(null, "", "/")
     setLinkOpen(false)
   }
+  // 회원 문자 링크 화면을 닫고 앱 주소로 가요. 뒤로 가기로 링크 화면에 돌아오지 않게 주소를 바꿔 써요
+  const leaveMemberLink = useCallback((path: string) => {
+    replaceUrl(null, "", path)
+    setMemberNoticeId(undefined)
+    setMemberIntent(undefined)
+  }, [])
   const retryRestore = () => {
     setRestoreError(undefined)
     setRestoreTry((n) => n + 1)
@@ -238,6 +282,48 @@ export default function App() {
         )}
       </div>
     )
+  // 회원 문자 링크(/r/)는 로그인해야 열려요. 로그인 전에는 내용 없이 로그인·문자 그만 받기만 보여요(#533)
+  if (memberNoticeId) {
+    if (!account && authOpen)
+      return (
+        <AuthScreen
+          key="member-link"
+          auth={auth}
+          initialMode="login"
+          backLabel="문자 링크 화면으로"
+          onDone={(a) => {
+            setAccount(a)
+            setAuthOpen(false)
+            setEnded(undefined)
+          }}
+          onBack={() => {
+            setAuthOpen(false)
+            setEnded(undefined)
+            setMemberIntent(undefined)
+          }}
+          notice={
+            ended ??
+            "문자로 받은 기록을 보려면 로그인해 주세요. 문자를 받은 번호로 가입한 계정이에요."
+          }
+        />
+      )
+    return (
+      <MemberSmsLinkPage
+        noticeId={memberNoticeId}
+        account={account}
+        api={api}
+        intent={memberIntent}
+        onLogin={(intent) => {
+          setMemberIntent(intent)
+          setAuthOpen(true)
+        }}
+        onUpdateAccount={async (patch) => {
+          setAccount(await auth.updateAccount(patch))
+        }}
+        onLeave={leaveMemberLink}
+      />
+    )
+  }
   if (!account && (!(link || linkOpen) || authOpen))
     return (
       <AuthScreen
@@ -283,10 +369,21 @@ export default function App() {
           auth.logout().then(() => {
             // 확인 카드에서 고르고 보내지 않은 것은 로그아웃하면 지워요(03 1-4 "로그아웃하면 지움")
             clearAllDrafts()
+            clearShown()
             replaceUrl(null, "", "/")
             setAccount(null)
             // 만료된 세션을 로그아웃하다 재발급이 401이면 세션 끝 안내가 함께 오지만, 사람이 고른 로그아웃이라 안내하지 않아요
             setEnded(undefined)
+          })
+        }
+        // 탈퇴(KEEP-4c)에 성공하면 서버가 모든 기기 토큰을 폐기해서, 로그아웃처럼 정리하고 로그인 전 화면에서 알려요
+        onWithdraw={(password) =>
+          auth.withdraw(password).then(() => {
+            clearAllDrafts()
+            clearShown()
+            replaceUrl(null, "", "/")
+            setAccount(null)
+            setEnded(WITHDRAWN_MESSAGE)
           })
         }
       />
@@ -300,12 +397,14 @@ function HomeStampApp({
   onAccountChange,
   onRequireAuth,
   onLogout,
+  onWithdraw,
 }: {
   account: Account | null
   auth: AuthApi
   onAccountChange: (a: Account) => void
   onRequireAuth: () => void
   onLogout: () => Promise<void>
+  onWithdraw: (password: string) => Promise<void>
 }) {
   const query = new URLSearchParams(window.location.search)
   const accountId = account?.id
@@ -340,6 +439,10 @@ function HomeStampApp({
     repairId: query.get("share") || "",
   })
   const { page, repairId } = route
+  // 모은 문자 링크의 남은 한 건을 맡긴 주소가 아닌 곳으로 옮겼으면 버려요(#678, 그 상세를 보지 않음)
+  useEffect(() => {
+    leaveShown()
+  }, [route])
   // 화면이 읽는 호실 기록은 기록 API에서 받아요(목업은 저장소, HTTP는 서버에서 받아 둔 것)
   const db = useSyncExternalStore(
     api.records.subscribe,
@@ -365,10 +468,64 @@ function HomeStampApp({
     const key = `${accountId}:${route.roomId}`
     if (loadedRoom.current === key && !listing) return
     loadedRoom.current = key
-    api.records
-      .loadRoom({ accountId }, route.roomId)
-      .catch((e) => toast(errorMessage(e)))
+    const roomId = route.roomId
+    // 다른 받기(행동 뒤 다시 받기 등)에 밀려 이번 결과가 없으면 한 번 더 받아 그 결과로 정해요(한 번만)
+    const settle = (loaded: RoomLoad | void, retried: boolean) => {
+      // 모은 문자 링크의 남은 한 건: 이번 받기로 그 화면의 데이터가 실제로 들어왔을 때만 그 요청을 열람(#678).
+      // 더 늦은 받기에 밀렸으면 그 받기가 정해요. 호실이 404면 아무 화면도 그리지 않아 버려요.
+      // 수리 건·정산은 그 화면이 자기 데이터를 받아 그린 뒤에 불러요(맡긴 화면이 달라 여기서는 꺼내지 않음)
+      if (!loaded) {
+        if (!retried)
+          api.records.loadRoom({ accountId }, roomId).then(
+            (l) => settle(l, true),
+            () => dropShown(roomId),
+          )
+        return
+      }
+      if (!loaded.room) {
+        dropShown(roomId)
+        return
+      }
+      markHeldShown(api, accountId, roomId, "room")
+      if (loaded.timeline) markHeldShown(api, accountId, roomId, "timeline")
+      else dropShown(roomId, "timeline")
+      // 점검이 없으면 점검 화면은 입주일 입력만 그려요(needMoveInDate). 그 호실의 점검을 이번에 받았을 때만
+      if (loaded.inspections)
+        markHeldShown(api, accountId, roomId, "inspection")
+      else dropShown(roomId, "inspection")
+    }
+    api.records.loadRoom({ accountId }, roomId).then(
+      (loaded) => settle(loaded, false),
+      (e) => {
+        dropShown(roomId)
+        toast(errorMessage(e))
+      },
+    )
   }, [api, accountId, route.roomId, listing, inRoom])
+  // 퇴거·정산 화면에 들어가면 그 호실의 정산만 받아요(GET /api/rooms/{id}/settlement, #509). 홈·호실 받기는 정산을 받지 않아요.
+  // 화면 안에서 행동한 뒤에는 기록 API가 그 호실의 정산을 다시 받아요
+  const inCheckout = page === "checkout"
+  useEffect(() => {
+    if (!accountId || !route.roomId || !inCheckout) return
+    const roomId = route.roomId
+    // 모은 문자 링크의 남은 한 건이 정산이면, 이번에 그 호실의 정산을 받아 그린 뒤에만 열람(#678).
+    // 앞서 받아 둔 정산으로는 적지 않아요. 받지 못했거나 아직 열지 않았으면 버리고, 다른 받기에 밀렸으면 한 번 더 받아 정해요
+    const settle = (
+      loaded: "loaded" | "none" | "failed" | void,
+      retried: boolean,
+    ) => {
+      if (loaded === "loaded")
+        markHeldShown(api, accountId, roomId, "settlement")
+      else if (loaded || retried) dropShown(roomId, "settlement")
+      else
+        void api.records
+          .loadSettlement({ accountId }, roomId)
+          .then((l) => settle(l, true))
+    }
+    void api.records
+      .loadSettlement({ accountId }, roomId)
+      .then((l) => settle(l, false))
+  }, [api, accountId, route.roomId, inCheckout])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
   const myRooms = db.rooms.filter((r) => {
     const s = sideOf(r, accountId)
@@ -397,6 +554,8 @@ function HomeStampApp({
   >()
   // 재발 등록: 양측 확인으로 끝난 수리 건을 참조하는 새 수리 건(상태와 규칙 D 재발)
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
+  // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
+  const [shareAskId, setShareAskId] = useState("")
   const [moneyPrefill, setMoneyPrefill] = useState<{
     from: Role
     to: Role
@@ -420,15 +579,11 @@ function HomeStampApp({
   const repairListed = db.repairs.some(
     (r) => r.id === repairId && r.roomId === roomId,
   )
-  // http 모드는 목록을 받기 전(주소로 바로 연 상세)이나 목록을 다시 받기 전(방금 등록한 건)에도 상세 주소로 열고,
+  // 목록을 받기 전(주소로 바로 연 상세)이나 목록을 다시 받기 전(방금 등록한 건)에도 상세 주소로 열고,
   // 상세 화면이 서버에서 받아요(#179, #290). 남의 수리 건·없는 건이면 상세 화면이 서버의 404를 받아 '찾을 수 없음'을 보여요.
   // 빼면 그 두 경우에 '찾을 수 없음'이 잠깐 떴다가 바뀌어서 남겨요(#364). 그동안 '내 차례'는 waiting 없이 상태로 셉니다(lib/turn)
   const serverOnlyRepair =
-    api.mode === "http" &&
-    page === "detail" &&
-    Boolean(routeRoom) &&
-    repairId !== "" &&
-    !repairListed
+    page === "detail" && Boolean(routeRoom) && repairId !== "" && !repairListed
   const routeMissing =
     Boolean(route.notFound) ||
     (route.roomId !== "" && !routeRoom) ||
@@ -522,11 +677,16 @@ function HomeStampApp({
         (e) => e.roomId === roomId && (!e.privateTo || e.privateTo === role),
       )
     : []
-  const notices = db.notices.filter((n) => {
+  // 알림을 보일지: 홈·배지·알림 목록이 같은 기준을 써요
+  const canSeeNotice = (n: InAppNotice) => {
+    // 계정 알림(호실 없음, 번호 인증 해제 등)은 서버가 내 것만 줘요
+    if (!n.roomId) return true
     const r = db.rooms.find((x) => x.id === n.roomId)
     const s = sideOf(r, accountId)
-    return Boolean(r && s && s === n.to && canAccessRoom(r, s))
-  })
+    // 서버 알림은 받는 측(to)이 없어요: 서버가 이미 내 알림만 줘요. 목업은 받는 측으로 걸러요
+    return Boolean(r && s && (!n.to || s === n.to) && canAccessRoom(r, s))
+  }
+  const notices = db.notices.filter(canSeeNotice)
   const unread = notices.filter((n) => !n.read).length
   const settlements = hasRoomAccess
     ? db.settlements.filter((s) => s.roomId === roomId)
@@ -540,7 +700,6 @@ function HomeStampApp({
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
   const joinedName = db.rooms.find((x) => x.id === room.preJoinOf)?.name
   // 호실 단위 버튼(초대·하자 등록·거주 종료)은 서버가 준 availableActions로만 그려요(GET /api/rooms/{id}).
-  // 서버가 연결되면 응답 값을 그대로 쓰고, 그 전에는 Mock이 서버 대신 계산해요.
   const roomActions = api.actions.room(room, role, { guest, readOnly })
   const roomHas = (a: RoomAction) => hasAction(roomActions, a)
   // 입주 점검 작성 중에는 상대에게 내용 대신 '작성 중'만 보입니다(부위 사진 포함).
@@ -572,9 +731,28 @@ function HomeStampApp({
   const inspectionLocked = moveIn === "잠김"
   // INSP-2b: 입주일이 비어 있는 호실은 입주 점검을 시작하기 전에 입주일부터 받아요(그 전에는 시작하는 버튼을 숨김)
   const needMoveInDate = page === "inspection" && !session && !room.since
-  // 확인 요청 뒤에는 하자를 정정으로만 덧붙이고, 부위 사진은 작성자가 계속 올릴 수 있어요.
-  const moveInDefectClosed = moveIn === "확인 요청"
   // 호실마다 다음에 할 일 한 줄(홈·호실 목록 공통)
+  // 홈 "다음 할 일" 카드의 버튼: 문장이 가리키는 화면으로 바로 가요
+  const nextAction = (r: Room) => {
+    const text = nextStep(r)
+    if (text.startsWith("상대를 초대"))
+      return CAN_INVITE
+        ? { label: "상대 연결", onClick: () => go("connection") }
+        : undefined
+    if (text.startsWith("입주 점검"))
+      return {
+        label: "입주 점검",
+        onClick: () => {
+          setKind("in")
+          go("inspection")
+        },
+      }
+    if (text.startsWith("퇴거 정산"))
+      return { label: "정산으로", onClick: () => go("checkout") }
+    if (text.startsWith("진행 중인 수리"))
+      return { label: "수리 보기", onClick: () => go("repairs") }
+    return undefined
+  }
   const nextStep = (r: Room) => {
     // HTTP: 서버가 고른 코드에 문구만 붙여요(06 4-3 nextStep). 초대·입주 점검·수리 건수 코드는 서버가 그 기능에서 더해요(#190)
     const code = r.server?.nextStep
@@ -606,11 +784,11 @@ function HomeStampApp({
     v === "전체"
       ? repairs.length
       : v === "내 차례"
-        ? repairs.filter((r) => myTurn(r, role)).length
+        ? repairs.filter((r) => nextForMe(r, role)).length
         : page === "money"
           ? v === "돈이 남은 건"
             ? moneyLeft.length
-            : repairs.filter((r) => (r.proposal?.status || "미정") === v).length
+            : repairs.filter((r) => moneyLabel(r) === v).length
           : v === "진행 중"
             ? repairs.filter((r) => r.status !== "처리 완료").length
             : repairs.filter((r) => r.status === v).length
@@ -621,6 +799,16 @@ function HomeStampApp({
     setSearch("")
     setFilter("전체")
     window.scrollTo({ top: 0 })
+  }
+  // 알림에서 그 기록으로 가요. 계정 알림은 내 계정, 수리 건이면 상세, 그 밖은 호실 경과에서 찾아요
+  function openNotice(n: InAppNotice) {
+    if (!n.roomId) {
+      open("account")
+      return
+    }
+    setRoomId(n.roomId)
+    if (n.repairId) detail(n.repairId)
+    else go("timeline")
   }
   // 입력 창 열기. 창마다 칸 상태를 따로 가져서, 열 때마다 처음 값으로 시작해요.
   function open(m: Modal) {
@@ -829,6 +1017,17 @@ function HomeStampApp({
       zone: prev.zone,
     })
   }
+  // 입주 점검 항목의 [이 하자 수리 남기기]: 입주 때 있던 하자도 같은 부위로 새 수리 건을 남겨요.
+  // 점검 항목은 그날 기록으로 그대로 두고, 둘은 부위로 이어져 퇴거 점검에서 나란히 보여요(06 INSP-3b)
+  function repairFromInspection(item: Inspection) {
+    open("repair")
+    setRepairPrefill({
+      roomPartId: item.roomPartId,
+      zone: item.zone,
+      title: item.title,
+      fromInspectionTitle: item.title,
+    })
+  }
   function patchRepair(
     request: RecordRequest,
     text: string,
@@ -909,8 +1108,6 @@ function HomeStampApp({
           kind={kind}
           room={room}
           role={role}
-          locked={inspectionLocked}
-          defectClosed={moveInDefectClosed}
           commit={commit}
           onCancel={closeModal}
         />
@@ -920,20 +1117,69 @@ function HomeStampApp({
           room={room}
           accountId={accountId}
           prefill={repairPrefill}
+          moveInItems={visibleInspections.filter(
+            (i) => i.roomId === room.id && i.kind === "in",
+          )}
+          onManageParts={() => {
+            closeModal()
+            go("home")
+            window.setTimeout(
+              () =>
+                document
+                  .getElementById("room-parts")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              50,
+            )
+          }}
           onCancel={closeModal}
-          onCreated={(id, share) => {
-            toast("기록했어요.")
+          onCreated={(id, causeError) => {
+            toast(causeError ?? "기록했어요.")
             setModal(null)
             setRepairPrefill(undefined)
             setRepairId(id)
             go("detail")
-            if (share === "now") {
-              setInviteTarget({ kind: "repair", id })
-              open("invite")
-            }
+            // 호실 탭·홈의 수리 목록에도 새 건이 보이게 호실 기록을 다시 받아요(상세는 따로 받아요)
+            if (accountId)
+              api.records
+                .loadRoom({ accountId }, room.id)
+                .catch((e) => toast(errorMessage(e)))
+            // 상대가 연결 전이면 등록한 뒤 알릴지 물어요(06 S-10). 초대가 아직 서버에 연결되지 않았으면 막다른 길이라 묻지 않아요
+            if (room.connection === "연결 전" && CAN_INVITE) setShareAskId(id)
           }}
         />
       )}
+      <Dialog
+        open={!!shareAskId}
+        onOpenChange={(o) => {
+          if (!o) setShareAskId("")
+        }}
+      >
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{`${sideName(other(role))}에게도 알릴까요?`}</DialogTitle>
+            <DialogDescription>
+              {`알리면 ${subjectOf(sideName(other(role)))} 이 기록을 보고 답할 수 있어요.`}
+              {room.phone ? ` ${room.phone}로 문자가 가요.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setInviteTarget({ kind: "repair", id: shareAskId })
+                setShareAskId("")
+                open("invite")
+              }}
+            >
+              알리기
+            </Button>
+            <Button variant="outline" onClick={() => setShareAskId("")}>
+              나중에
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {modal === "account" && account && (
         <AccountPanel
           account={account}
@@ -955,6 +1201,13 @@ function HomeStampApp({
           onChangePassword={(current, next) =>
             auth.changePassword(current, next)
           }
+          // 탈퇴 전 안내(KEEP-4e). auth는 바뀌지 않아 같은 함수를 넘겨, 창이 다시 그려져도 한 번만 불러요.
+          loadWithdrawPreview={auth.withdrawPreview}
+          onWithdraw={onWithdraw}
+          onOpenRooms={() => {
+            closeModal()
+            go("rooms")
+          }}
         />
       )}
       {modal === "room" && account && (
@@ -976,18 +1229,8 @@ function HomeStampApp({
       {modal === "settlement" && (
         <SettlementItemForm
           roomId={roomId}
+          settlementId={room.settlement?.id}
           role={role}
-          zones={Array.from(
-            new Set([
-              ...db.inspections
-                .filter((i) => i.roomId === roomId)
-                .map((i) => i.zone),
-              ...db.partPhotos
-                .filter((p) => p.roomId === roomId)
-                .map((p) => p.zone),
-              ...repairs.map((x) => x.zone),
-            ]),
-          )}
           commit={commit}
           onCancel={closeModal}
         />
@@ -1048,6 +1291,7 @@ function HomeStampApp({
       onInvite={
         // 처음 알리기: 아직 초대 전인 호실에서 이 기록을 보여 주며 초대해요
         !isGuest &&
+        CAN_INVITE &&
         roomHas("invite") &&
         room.status === "거주 중" &&
         room.connection === "연결 전"
@@ -1169,7 +1413,15 @@ function HomeStampApp({
                       greeting={page === "home"}
                       intro={
                         page === "home"
-                          ? `${room.name} · 답할 일과 진행 중인 기록을 모았어요.`
+                          ? // 지금 보는 호실은 머리말 한 줄로(테스트 피드백 9): 이름 · 사는 상태 · 상대 연결
+                            [
+                              room.name,
+                              statusText(room.status),
+                              statusText(connectionText(room)),
+                              room.address,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
                           : pageIntro[page]
                       }
                       action={
@@ -1216,7 +1468,9 @@ function HomeStampApp({
                         role={role}
                         moneyPage={page === "money" || page === "checkout"}
                         onInvite={
-                          roomHas("invite") ? () => open("invite") : undefined
+                          CAN_INVITE && roomHas("invite")
+                            ? () => open("invite")
+                            : undefined
                         }
                       />
                     )}
@@ -1286,17 +1540,16 @@ function HomeStampApp({
                           <HomeConfirmCard
                             accountId={accountId}
                             readOnly={readOnly}
+                            responseNotices={notices.filter(
+                              (n) => n.kind === "RESPONSE",
+                            )}
+                            onOpenNotice={openNotice}
                             onOpenRecord={(c) => {
                               setRoomId(c.roomId)
-                              if (
-                                c.kind === "DEFECT_CONFIRM" ||
-                                c.kind === "CLOSE_CONFIRM" ||
-                                c.kind === "PROGRESS_CHECK"
-                              )
-                                detail(c.targetId)
-                              else if (c.kind === "INSPECTION_CONFIRM")
-                                go("inspection")
-                              else go("timeline")
+                              // 그 요청에 답하는 기존 화면으로(lib/answer-cards recordRoute, #510)
+                              const to = recordRoute(c)
+                              if (to.page === "detail") detail(to.repairId)
+                              else go(to.page)
                             }}
                           />
                         )
@@ -1304,6 +1557,7 @@ function HomeStampApp({
                       moneyLeft={moneyLeft}
                       readOnly={readOnly}
                       nextStep={nextStep}
+                      nextAction={nextAction}
                       sideFor={(r) => sideOf(r, accountId)}
                       onOpenRepair={detail}
                       onOpenRoom={(id) => {
@@ -1316,11 +1570,7 @@ function HomeStampApp({
                       }}
                       onNewRepair={() => open("repair")}
                       onNewRoom={() => open("room")}
-                      onOpenNotice={(n) => {
-                        setRoomId(n.roomId)
-                        if (n.repairId) detail(n.repairId)
-                        else go("timeline")
-                      }}
+                      onOpenNotice={openNotice}
                       thumb={(r) => (
                         <PhotoGallery
                           title={r.title}
@@ -1330,31 +1580,34 @@ function HomeStampApp({
                         />
                       )}
                       moneyNotice={(r) => (
-                        <MoneyLeftNotice
-                          r={r}
-                          role={role}
-                          readOnly={readOnly}
-                          onRecord={(from, to, amount) => {
-                            setMoneyPrefill({ from, to, amount })
-                            detail(r.id)
-                          }}
-                        />
+                        <NotReady ready={READY.payments()}>
+                          <MoneyLeftNotice
+                            r={r}
+                            role={role}
+                            readOnly={readOnly}
+                            onRecord={(from, to, amount) => {
+                              setMoneyPrefill({ from, to, amount })
+                              detail(r.id)
+                            }}
+                          />
+                        </NotReady>
                       )}
                     />
                   )}
                   {page === "home" && hasRoomAccess && (
                     // 부위 관리(ROOM-3, #456). 바꾸는 버튼은 서버가 준 availableActions의 parts로만 그려요
-                    <RoomPartsCard
-                      key={room.id}
-                      roomId={room.id}
-                      canEdit={roomHas("parts")}
-                      lockedReason={partsLockedReason(room)}
-                    />
+                    <div id="room-parts" className="scroll-mt-4">
+                      <RoomPartsCard
+                        key={room.id}
+                        roomId={room.id}
+                        canEdit={roomHas("parts")}
+                        lockedReason={partsLockedReason(room)}
+                      />
+                    </div>
                   )}
                   {page === "rooms" && (
                     <RoomsPage
                       db={db}
-                      role={role}
                       roomId={roomId}
                       accountId={accountId}
                       accessibleRooms={accessibleRooms}
@@ -1368,6 +1621,7 @@ function HomeStampApp({
                     <RepairsPage
                       page={page}
                       role={role}
+                      alone={isAlone(room)}
                       repairs={repairs}
                       moneyLeft={moneyLeft}
                       openCount={openCount}
@@ -1412,6 +1666,7 @@ function HomeStampApp({
                       inspectionAct={inspectionAct}
                       itemMasks={itemMasks}
                       photoContent={photoContent}
+                      onRepairFrom={repairFromInspection}
                     />
                   )}
                   {page === "connection" && (
@@ -1424,15 +1679,13 @@ function HomeStampApp({
                         roomHas={roomHas}
                         open={open}
                       />
-                      {/* 내려받기(S-19)는 읽기만 하는 호실도 돼요. 목업은 서버 기록이 없어 HTTP에서만 보여요.
+                      {/* 내려받기(S-19)는 읽기만 하는 호실도 돼요.
                           호실을 바꾸면 앞 호실의 준비 상태(받은 목록)가 남지 않게 새로 그려요(#323 리뷰) */}
-                      {api.mode === "http" && (
-                        <RoomDownload
-                          key={room.id}
-                          roomId={room.id}
-                          roomName={room.name}
-                        />
-                      )}
+                      <RoomDownload
+                        key={room.id}
+                        roomId={room.id}
+                        roomName={room.name}
+                      />
                     </>
                   )}
                   {page === "timeline" && (
@@ -1446,11 +1699,14 @@ function HomeStampApp({
                       accountId={accountId ?? ""}
                       rooms={db.rooms}
                       version={db.notices}
-                      onOpen={(n) => {
-                        setRoomId(n.roomId)
-                        if (n.repairId) detail(n.repairId)
-                        else go("timeline")
-                      }}
+                      visible={canSeeNotice}
+                      // 읽음을 보낸 뒤 배지·홈도 서버 값으로 맞춰요(HTTP는 다시 받아야 바뀜, 목업은 이미 바뀜)
+                      onRead={() =>
+                        api.records
+                          .load({ accountId: accountId ?? "" })
+                          .catch(() => {})
+                      }
+                      onOpen={openNotice}
                     />
                   )}
                   <footer className="main-footer">
@@ -1586,9 +1842,7 @@ function HomeStampApp({
             <DialogDescription>{pending?.text}</DialogDescription>
           </DialogHeader>
           <p className="muted">
-            거주 종료 뒤에는 새 수리 건을 추가할 수 없어요. 정산 완료 뒤에는
-            모든 기록이 읽기 전용으로 보존됩니다. 이견과 이전 기록은 그대로
-            남아요.
+            정산이 끝나면 모든 기록은 읽기만 할 수 있어요.
           </p>
           <div className="actions">
             <Button variant="outline" onClick={() => setPending(null)}>

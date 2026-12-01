@@ -51,6 +51,10 @@ export interface AnswerCard {
   answers: readonly Answer[]
   // 점검·여러 칸 고친 기록처럼 카드 안에서 고르지 않고 그 기록 화면을 여는 건(03 1-4 "한 건씩")
   openInRecord?: boolean
+  // 답할 기록의 종류(서버 TargetKind: REPAIR_CASE·PAYMENT·PROGRESS_NOTE·INSPECTION·SETTLEMENT 등). 어느 화면에서 답할지를 이 값으로 정해요(lib/answer-cards recordRoute)
+  targetKind?: string
+  // [기록 화면에서 고르기]로 열 수리 건. 대상이 진행 기록(바뀐 상황 확인)이나 지불(금액 확인·지불 고친 내용)이면 그 수리 건이고, 대상 ID를 수리 건 ID로 쓰지 않아요(#510)
+  recordId?: string
 }
 
 // 고른 것 하나. 멱등 키는 고를 때 정해 기기에 함께 남겨요(다시 보내도 서버가 같은 요청으로 알아봐요, 06 4-0)
@@ -125,7 +129,7 @@ export function answerRequest(
   }
 }
 
-// 요청 하나를 보내는 함수(HTTP는 정해 둔 멱등 키를 붙여 POST, 목업은 카드 종류를 보고 저장소를 바로 바꿔요)
+// 요청 하나를 보내는 함수(정해 둔 멱등 키를 붙여 POST)
 export type PostAnswer = (
   req: AnswerRequest,
   idempotencyKey: string,
@@ -199,7 +203,7 @@ export async function sendAnswers(
   return results
 }
 
-// 확인 카드 API. 뒤에는 목업(api/mock/answers.ts) 또는 HTTP(api/http-answers.ts)가 들어가요
+// 확인 카드 API. 뒤에는 HTTP(api/http-answers.ts)가 들어가요
 export interface AnswersApi {
   // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요
   list(s: Session): Promise<{ cards: AnswerCard[]; connected: boolean }>

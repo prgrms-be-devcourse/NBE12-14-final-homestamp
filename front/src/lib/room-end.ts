@@ -92,6 +92,10 @@ export const timeLeft = (dueAt: string, now: Date = new Date()) => {
 const SOLO_TEXT: Record<string, string> = {
   NO_COUNTERPART: "세입자 없이 남긴 거주 종료",
   NOT_CONNECTED: "세입자가 아직 연결하지 않았어요",
+  // 세입자가 탈퇴한 뒤 집주인이 혼자 남긴 거주 종료(03 6-4 혼자 진행 ③, 08 "탈퇴했어요")
+  COUNTERPART_WITHDRAWN: "세입자가 탈퇴했어요",
+  // 거주 종료 요청에 세입자 답이 없어 미확인 뒤 적용된 거주 종료(ROOM-9d, 06 GET /api/rooms/{id} endSoloReason, #370 A-10)
+  UNCONFIRMED: "세입자 확인 없이 적용",
 }
 export const endSoloText = (reason?: string | null) =>
   reason ? SOLO_TEXT[reason] : undefined

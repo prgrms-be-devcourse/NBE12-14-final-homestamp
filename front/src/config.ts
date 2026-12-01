@@ -1,14 +1,4 @@
 // 실행 환경 설정. 실제 값은 .env의 VITE_ 변수로 바꿉니다.
-// - VITE_API_MODE: 'http'(백엔드 연결) | 'mock'(서버 없이 개발: 브라우저 메모리)
-//   지정하지 않으면 배포 빌드는 'http', 개발 서버·테스트는 'mock'이에요. 배포 화면이 가짜 인증·발송으로 동작하지 않게 합니다.
-// - VITE_API_BASE_URL: http 모드의 API 주소(기본 '' = 같은 출처의 /api)
-const mode = import.meta.env.VITE_API_MODE
-export const API_MODE: "mock" | "http" =
-  mode === "http"
-    ? "http"
-    : mode === "mock"
-      ? "mock"
-      : import.meta.env.PROD
-        ? "http"
-        : "mock"
+// 화면은 늘 서버(HTTP)로 동작해요. 개발 화면도 bootRun을 띄우고 확인해요(#711, docs/setup.md 7장).
+// - VITE_API_BASE_URL: API 주소(기본 '' = 같은 출처의 /api, 개발 서버는 vite.config의 proxy가 8080으로 넘겨요)
 export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? ""

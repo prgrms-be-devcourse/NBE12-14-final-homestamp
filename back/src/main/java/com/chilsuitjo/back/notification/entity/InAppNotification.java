@@ -45,19 +45,34 @@ public class InAppNotification {
   @Column(nullable = false, updatable = false)
   private InAppKind kind;
 
-  @Enumerated(EnumType.STRING)
-  @Column(updatable = false)
-  private InAppTopic topic;
+  /**
+   * 주제의 원본 글자. 이 앱이 모르는 값(뒤 버전이 더한 주제를 되돌린 앱이 읽는 경우)도 그대로 읽어 목록 전체가 실패하지 않게 문자열로 둔다. 쓰기는 {@link
+   * #ofTopic}의 {@link InAppTopic}과 DB CHECK로만 하고 고치지 않는다({@code updatable = false}).
+   */
+  @Column(name = "topic", updatable = false)
+  private String topicCode;
 
   @Column(name = "response_request_id", updatable = false)
   private UUID responseRequestId;
 
-  @Enumerated(EnumType.STRING)
+  /** 응답 필요 알림이 증거가 되는 통지({@code notice}, {@code IN_APP}). 응답 필요면 늘 있고 그 밖에는 없다(V18). */
+  @Column(name = "notice_id", updatable = false)
+  private UUID noticeId;
+
+  /** 이동할 대상 종류의 원본 글자. 주제와 같은 까닭으로 문자열로 읽는다({@link #topicCode}). */
   @Column(name = "target_kind", updatable = false)
-  private TargetKind targetKind;
+  private String targetKindCode;
 
   @Column(name = "target_id", updatable = false)
   private UUID targetId;
+
+  /** 하루 묶음 알림이면 그 키({@code <주제>:<호실>:<날짜>}), 아니면 null. 묶음 줄은 저장소의 upsert로만 만든다(NOTI-7b). */
+  @Column(name = "group_key", updatable = false)
+  private String groupKey;
+
+  /** 하루 묶음 알림이면 그날 모인 수(1 이상), 아니면 null. 늘리는 것은 저장소의 upsert다. */
+  @Column(name = "group_count", updatable = false)
+  private Integer groupCount;
 
   @Column(name = "read_at")
   private Instant readAt;
@@ -73,16 +88,21 @@ public class InAppNotification {
   private InAppNotification(
       UUID memberId,
       UUID roomRecordId,
+      InAppKind kind,
       InAppTopic topic,
+      UUID responseRequestId,
+      UUID noticeId,
       TargetKind targetKind,
       UUID targetId,
       Instant createdAt,
       Instant expiresAt) {
+    this.noticeId = noticeId;
     this.memberId = Objects.requireNonNull(memberId, "memberId");
     this.roomRecordId = roomRecordId;
-    this.topic = Objects.requireNonNull(topic, "topic");
-    this.kind = topic.kind();
-    this.targetKind = targetKind;
+    this.kind = Objects.requireNonNull(kind, "kind");
+    this.topicCode = topic == null ? null : topic.name();
+    this.responseRequestId = responseRequestId;
+    this.targetKindCode = targetKind == null ? null : targetKind.name();
     this.targetId = targetId;
     this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
     this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt");
@@ -91,7 +111,7 @@ public class InAppNotification {
     }
   }
 
-  /** 주제가 있는 알림(알려 줌·서비스 안내). 응답 필요 알림은 요청 → 통지 연결(NOTI-1)에서 더한다. */
+  /** 주제가 있는 알림(알려 줌·서비스 안내). */
   public static InAppNotification ofTopic(
       UUID memberId,
       UUID roomRecordId,
@@ -100,11 +120,73 @@ public class InAppNotification {
       UUID targetId,
       Instant createdAt,
       Instant expiresAt) {
+    Objects.requireNonNull(topic, "topic");
     return new InAppNotification(
-        memberId, roomRecordId, topic, targetKind, targetId, createdAt, expiresAt);
+        memberId,
+        roomRecordId,
+        topic.kind(),
+        topic,
+        null,
+        null,
+        targetKind,
+        targetId,
+        createdAt,
+        expiresAt);
+  }
+
+  /**
+   * 응답 필요 알림(03 K "응답 필요", NOTI-1). 주제 없이 응답 요청이 무슨 알림인지 정한다(V16 {@code ck_in_app_topic_kind}). 이동할
+   * 대상은 그 요청의 대상이다(호실 기록 자체가 대상이면 그 호실 기록). 알림을 읽으면 {@code noticeId}의 통지 하나만 열람이 된다(같은 요청의 첫
+   * 통지·재통지를 섞지 않음, V18).
+   */
+  public static InAppNotification ofResponse(
+      UUID memberId,
+      UUID roomRecordId,
+      UUID responseRequestId,
+      UUID noticeId,
+      TargetKind targetKind,
+      UUID targetId,
+      Instant createdAt,
+      Instant expiresAt) {
+    Objects.requireNonNull(roomRecordId, "roomRecordId");
+    Objects.requireNonNull(responseRequestId, "responseRequestId");
+    Objects.requireNonNull(noticeId, "noticeId");
+    return new InAppNotification(
+        memberId,
+        roomRecordId,
+        InAppKind.RESPONSE,
+        null,
+        responseRequestId,
+        noticeId,
+        targetKind,
+        targetId,
+        createdAt,
+        expiresAt);
   }
 
   public boolean isRead() {
     return readAt != null;
+  }
+
+  /** 이 앱이 아는 주제. 주제가 없거나(응답 필요) 이 앱이 모르는 값이면 null. */
+  public InAppTopic getTopic() {
+    return known(InAppTopic.class, topicCode);
+  }
+
+  /** 이 앱이 아는 이동할 대상 종류. 대상이 없거나 이 앱이 모르는 값이면 null(이동을 열지 않음). */
+  public TargetKind getTargetKind() {
+    return known(TargetKind.class, targetKindCode);
+  }
+
+  private static <E extends Enum<E>> E known(Class<E> type, String code) {
+    if (code == null) {
+      return null;
+    }
+    for (E value : type.getEnumConstants()) {
+      if (value.name().equals(code)) {
+        return value;
+      }
+    }
+    return null;
   }
 }

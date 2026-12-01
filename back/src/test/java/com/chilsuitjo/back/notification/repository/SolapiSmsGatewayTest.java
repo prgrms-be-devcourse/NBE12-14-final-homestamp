@@ -8,6 +8,7 @@ import com.chilsuitjo.back.notification.dto.SmsMessage;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.dto.SmsSendResult.Outcome;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -144,6 +145,55 @@ class SolapiSmsGatewayTest {
   }
 
   @Test
+  void 공식_문서의_403_인증_오류_코드는_우리_설정_탓이라_HELD다(CapturedOutput output) {
+    for (String code : List.of("InvalidAPIKey", "SignatureDoesNotMatch", "RequestTimeTooSkewed")) {
+      solapi.reply(
+          SEND, 403, "{\"errorCode\":\"" + code + "\",\"errorMessage\":\"" + PHONE + "\"}");
+      assertThat(gateway().send(message(UUID.randomUUID())).outcome())
+          .as(code)
+          .isEqualTo(Outcome.HELD);
+    }
+    assertThat(output).contains("설정 때문에 요청 전체를 받지 않음").doesNotContain(PHONE);
+  }
+
+  @Test
+  void 서명_재사용_403은_앞_요청이_접수됐을_수_있어_UNKNOWN이고_다시_보내지_않는다() {
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+
+    assertThat(gateway().send(message(UUID.randomUUID())).outcome()).isEqualTo(Outcome.UNKNOWN);
+    assertThat(solapi.received()).hasSize(1);
+  }
+
+  @Test
+  void 코드_없이_권한_없음이나_허용_IP_밖_문구로_답한_403도_HELD다() {
+    for (String message :
+        List.of(
+            "이 API Key 에는 `message:send-sms` 권한이 없습니다.", "발송은 API Key 에 직접 지정한 IP 에서만 할 수 있습니다.")) {
+      for (String field : List.of("errorMessage", "message")) {
+        solapi.reply(SEND, 403, "{\"" + field + "\":\"" + message + "\"}");
+        assertThat(gateway().send(message(UUID.randomUUID())).outcome())
+            .as(field + " " + message)
+            .isEqualTo(Outcome.HELD);
+      }
+    }
+  }
+
+  @Test
+  void 공식_문서에_없는_403이나_401_400은_모두_설정_오류로_단정하지_않고_UNKNOWN이다() {
+    for (Object[] reply :
+        List.of(
+            new Object[] {403, "{\"errorCode\":\"Forbidden\",\"errorMessage\":\"거절\"}"},
+            new Object[] {403, "읽을 수 없는 본문"},
+            new Object[] {401, "{\"errorCode\":\"SignatureDoesNotMatch\"}"},
+            new Object[] {400, "{\"errorCode\":\"InvalidAPIKey\"}"})) {
+      solapi.reply(SEND, (int) reply[0], (String) reply[1]);
+      assertThat(gateway().send(message(UUID.randomUUID())).outcome())
+          .as(reply[0] + " " + reply[1])
+          .isEqualTo(Outcome.UNKNOWN);
+    }
+  }
+
+  @Test
   void 인증_실패처럼_요청_전체가_4xx면_접수_여부를_몰라_UNKNOWN이고_다시_보내지_않는다(CapturedOutput output) {
     solapi.reply(
         SEND, 401, "{\"errorCode\":\"InvalidAPIKey\",\"errorMessage\":\"" + PHONE + " 키 오류\"}");
@@ -275,9 +325,9 @@ class SolapiSmsGatewayTest {
                         new DeliveryQuery(unlisted, "M5"),
                         new DeliveryQuery(acceptFailed, "M6"))))
         .containsExactly(
-            Map.entry(unregistered, DeliveryOutcome.FAILED),
+            Map.entry(unregistered, DeliveryOutcome.FAILED_OPERATIONAL),
             Map.entry(optedOut, DeliveryOutcome.FAILED),
-            Map.entry(noBalance, DeliveryOutcome.FAILED),
+            Map.entry(noBalance, DeliveryOutcome.FAILED_OPERATIONAL),
             Map.entry(held, DeliveryOutcome.NONE),
             Map.entry(unlisted, DeliveryOutcome.NONE),
             Map.entry(acceptFailed, DeliveryOutcome.NONE));
@@ -287,7 +337,74 @@ class SolapiSmsGatewayTest {
   }
 
   @Test
-  void 연결하지_못하면_나가지_않은_것이_확실해_RETRY다() throws IOException {
+  void 실패_코드를_운영_원인_확인됨_확인_안됨_그_밖으로_나누고_운영_원인만_묶음으로_센다() {
+    // #588 코드 표(7273398225, A 확인 7276769316): 안 갔다는 묶음 문장과 우리 탓인 뜻이 둘 다 있을 때만 운영 원인
+    for (String code :
+        List.of("3012", "3013", "3024", "3059", "3112", "2024", "2025", "2062", "2230")) {
+      assertThat(SolapiSmsGateway.failed(code))
+          .as(code)
+          .isEqualTo(DeliveryOutcome.FAILED_OPERATIONAL);
+    }
+    for (String code : List.of("2064", "2254", "2065")) {
+      assertThat(SolapiSmsGateway.failed(code))
+          .as(code)
+          .isEqualTo(DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED);
+    }
+    // 받는 사람 거부(2061), 상태를 모름(3014·3048), 뜻이 정해지지 않은 2011·2012와 그 밖의 3xxx는 지금대로
+    for (String code : List.of("2061", "3014", "3048", "2011", "2012", "3010", "3040")) {
+      assertThat(SolapiSmsGateway.failed(code)).as(code).isEqualTo(DeliveryOutcome.FAILED);
+    }
+
+    UUID operational = UUID.randomUUID();
+    UUID suspected = UUID.randomUUID();
+    UUID recipient = UUID.randomUUID();
+    solapi.reply(
+        LIST,
+        200,
+        """
+        {"messageList":{
+          "M1":{"messageId":"M1","statusCode":"2062","customFields":{"batchLeadId":"%s"}},
+          "M2":{"messageId":"M2","statusCode":"2065","customFields":{"batchLeadId":"%s"}},
+          "M3":{"messageId":"M3","statusCode":"2061","customFields":{"batchLeadId":"%s"}}}}
+        """
+            .formatted(operational, suspected, recipient));
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    SolapiSmsGateway counting =
+        new SolapiSmsGateway(
+            new SolapiClient(
+                new SolapiSettings(
+                    solapi.baseUrl(),
+                    "k",
+                    "s",
+                    "0212345678",
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(2)),
+                CLOCK),
+            meters);
+
+    assertThat(
+            counting.queryResults(
+                List.of(
+                    new DeliveryQuery(operational, "M1"),
+                    new DeliveryQuery(suspected, "M2"),
+                    new DeliveryQuery(recipient, "M3"))))
+        .containsEntry(operational, DeliveryOutcome.FAILED_OPERATIONAL)
+        .containsEntry(suspected, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED)
+        .containsEntry(recipient, DeliveryOutcome.FAILED);
+    assertThat(
+            meters
+                .counter("homestamp.sms.delivery.operational_failed", "cause", "operational")
+                .count())
+        .isEqualTo(1);
+    assertThat(
+            meters
+                .counter("homestamp.sms.delivery.operational_failed", "cause", "suspected")
+                .count())
+        .isEqualTo(1);
+  }
+
+  @Test
+  void 연결하지_못하면_나가지_않은_것이_확실해_NOT_SENT다() throws IOException {
     int closedPort;
     try (ServerSocket socket = new ServerSocket(0)) {
       closedPort = socket.getLocalPort();
@@ -297,7 +414,7 @@ class SolapiSmsGatewayTest {
         gateway(URI.create("http://127.0.0.1:" + closedPort), Duration.ofSeconds(1))
             .send(message(UUID.randomUUID()));
 
-    assertThat(result.outcome()).isEqualTo(Outcome.RETRY);
+    assertThat(result.outcome()).isEqualTo(Outcome.NOT_SENT);
   }
 
   // ---- 결과 조회 ----
@@ -334,7 +451,7 @@ class SolapiSmsGatewayTest {
     assertThat(results)
         .containsExactly(
             Map.entry(delivered, DeliveryOutcome.DELIVERED),
-            Map.entry(failed, DeliveryOutcome.FAILED),
+            Map.entry(failed, DeliveryOutcome.FAILED_OPERATIONAL),
             Map.entry(carrier, DeliveryOutcome.NONE),
             Map.entry(accepted, DeliveryOutcome.NONE),
             Map.entry(missing, DeliveryOutcome.NONE));
@@ -363,8 +480,8 @@ class SolapiSmsGatewayTest {
             gateway()
                 .queryResults(
                     List.of(new DeliveryQuery(server, "M1"), new DeliveryQuery(sender, "M2"))))
-        .containsEntry(server, DeliveryOutcome.FAILED)
-        .containsEntry(sender, DeliveryOutcome.FAILED);
+        .containsEntry(server, DeliveryOutcome.FAILED_OPERATIONAL)
+        .containsEntry(sender, DeliveryOutcome.FAILED_OPERATIONAL);
     assertThat(output).contains("code=3024").contains("code=3013");
   }
 

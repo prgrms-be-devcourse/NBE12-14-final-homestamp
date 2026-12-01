@@ -1,13 +1,13 @@
 import { expect, test } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
-import { createDemo, type Repair, type Room } from "../src/data/demo"
+import { type Repair, type Room } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import {
   AFTER_PHOTO_REQUIRED,
   requestClose,
   soloClose,
 } from "../src/lib/repair-rules"
 import { RepairPayments } from "../src/features/payment/repair-payments"
-import { paymentAvailableActions } from "../src/api/mock/repair-actions"
 
 const doing = (afterPhotos?: string[]): Repair => ({
   ...structuredClone(createDemo().repairs[0]),
@@ -47,7 +47,7 @@ test("지불 기록: 증빙 종류(영수증)는 선택이지만 증빙 사진�
       room={room}
       role="임차인"
       readOnly={false}
-      actionsOf={(p) => paymentAvailableActions(p, "임차인")}
+      actionsOf={() => []}
       onAction={() => {
         saved++
       }}

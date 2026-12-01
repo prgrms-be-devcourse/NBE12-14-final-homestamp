@@ -3,6 +3,7 @@ package com.chilsuitjo.back.notification.service;
 import com.chilsuitjo.back.notification.rule.SmsMode;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -63,7 +64,39 @@ public class SmsModeGuard {
   /** prod에서 받는 업체 주소. 키로 서명한 요청이 다른 곳으로 가지 않게 정해 둔다(공식 문서 start: 고정 IP용 주소 포함). */
   static final Set<String> PROD_SOLAPI_HOSTS = Set.of("api.solapi.com", "api-static.solapi.com");
 
+  static final String DELIVERY_POLLER = "app.delivery.poller.enabled";
+
   private static final Pattern SENDER = Pattern.compile("[0-9]{8,11}");
+
+  /** 운영 문자 범위(#588, {@link SmsRecipientScope}). */
+  static final String RECIPIENTS = "app.sms.solapi.recipients";
+
+  static final String RECIPIENTS_TEAM_ONLY = "team-only";
+  static final String RECIPIENTS_ALL = "all";
+
+  /** {@code team-only}의 허용 번호 HMAC 목록(쉼표로 나눔, SSM SecureString). */
+  static final String ALLOWLIST = "app.sms.solapi.allowlist";
+
+  private static final Pattern HMAC = Pattern.compile("[0-9a-f]{64}");
+
+  /** 허용 목록 값을 나눈다. 형식이 틀린 칸이 하나라도 있으면 예외(값은 문구에 넣지 않음). */
+  static Set<String> allowlist(String raw) {
+    Set<String> values = new HashSet<>();
+    if (raw == null) {
+      return values;
+    }
+    for (String part : raw.split(",")) {
+      String value = part.trim();
+      if (value.isEmpty()) {
+        continue;
+      }
+      if (!HMAC.matcher(value).matches()) {
+        throw new IllegalStateException("운영 문자 허용 목록은 번호 HMAC(소문자 hex 64자)만 받는다: " + ALLOWLIST);
+      }
+      values.add(value);
+    }
+    return values;
+  }
 
   /** 값은 문구에 넣지 않고 설정 이름만 넣는다. */
   private static void checkSolapi(Environment environment) {
@@ -96,6 +129,29 @@ public class SmsModeGuard {
     }
     if (prod && (uri.getPort() != -1 || !PROD_SOLAPI_HOSTS.contains(uri.getHost()))) {
       throw new IllegalStateException("prod 솔라피 주소는 공식 주소만 받는다: " + SOLAPI_BASE_URL);
+    }
+    // prod에서 솔라피면 아웃박스 작업자와 상관없이 전달 결과 조회가 꼭 돌아야 한다(#653 A 답). 꺼져 있으면 이미 업체에 넘긴(SENT) 통지가 전달됨도,
+    // 결과 없이 기한 지남도 되지 않아 요청이 기다림·실패 어느 쪽으로도 끝나지 않는다. 아웃박스를 켰다 끈 판에도 SENT 줄은 남는다. 업무 문자를 멈추는
+    // 길은 결과 조회를 끄는 것이 아니라 전체 신규 문자 보류(#639)이고, 보류 중에도 결과 조회는 돈다. 조회할 SENT 줄이 없으면(인증 문자만 쓰는 단계)
+    // 켜 두는 비용은 거의 없다. 값은 정확히 true만 받는다
+    if (prod && !"true".equals(environment.getProperty(DELIVERY_POLLER))) {
+      throw new IllegalStateException("prod에서 솔라피를 쓰려면 전달 결과 조회가 켜져 있어야 시작한다: " + DELIVERY_POLLER);
+    }
+    checkRecipients(environment);
+  }
+
+  /**
+   * 범위가 없거나 모르는 값이면, {@code team-only}인데 목록이 비었거나 형식이 틀리면 시작하지 않는다(#588). 잘못된 설정이 모두에게 보내기로 바뀌지 않게
+   * 기본값을 두지 않는다. {@code all}은 일반 사용자 발송이라 운영 승인 뒤에만 넣는다.
+   */
+  private static void checkRecipients(Environment environment) {
+    String recipients = environment.getProperty(RECIPIENTS);
+    if (!RECIPIENTS_TEAM_ONLY.equals(recipients) && !RECIPIENTS_ALL.equals(recipients)) {
+      throw new IllegalStateException("운영 문자 범위는 team-only 또는 all이어야 시작한다(소문자): " + RECIPIENTS);
+    }
+    Set<String> allowlist = allowlist(environment.getProperty(ALLOWLIST));
+    if (RECIPIENTS_TEAM_ONLY.equals(recipients) && allowlist.isEmpty()) {
+      throw new IllegalStateException("team-only인데 허용 목록이 비어 시작하지 않는다: " + ALLOWLIST);
     }
   }
 }

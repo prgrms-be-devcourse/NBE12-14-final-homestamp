@@ -316,8 +316,8 @@ class CauseNoteApiTest {
   }
 
   @Test
-  void 내가_공유를_그만둔_동안_상대가_고친_설명은_탈퇴_뒤에도_안_보이고_보이는_옛_판은_닫혀_있다() throws Exception {
-    // 03 6-4 "중단 동안 탈퇴자가 남긴 기록"은 고친 설명도 숨긴다. 보이는 옛 판은 지금 설명이 아니라 답할 수 없다(#294 리뷰)
+  void 내가_공유를_그만둔_동안_상대가_고친_설명은_상대가_탈퇴하면_지금_설명으로_보인다() throws Exception {
+    // decisions 2026-11-30 (라): 내가 그만둔 동안 탈퇴자가 남긴 기록은 공동 기록이라 고친 설명이 보이고, 옛 판은 대신됐다
     UUID first = created(note(landlord, "n1", "{\"text\":\"배관 노후\",\"basis\":\"GUESS\"}"));
     stopSharing(PartySide.TENANT, Instant.now());
     UUID second =
@@ -332,11 +332,9 @@ class CauseNoteApiTest {
 
     detail(tenant)
         .andExpect(jsonPath("$.causeNotes", hasSize(1)))
-        .andExpect(jsonPath("$.causeNotes[0].id").value(first.toString()))
-        .andExpect(jsonPath("$.causeNotes[0].text").value("배관 노후"))
-        .andExpect(jsonPath("$.causeNotes[0].canRespond").value(false));
+        .andExpect(jsonPath("$.causeNotes[0].id").value(second.toString()))
+        .andExpect(jsonPath("$.causeNotes[0].text").value("윗집 배관"));
     respond(first, tenant, "r1", "ACK", null).andExpect(status().is4xxClientError());
-    respond(second, tenant, "r2", "ACK", null).andExpect(status().isNotFound());
   }
 
   @Test

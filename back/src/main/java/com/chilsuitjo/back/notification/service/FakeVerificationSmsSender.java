@@ -1,9 +1,11 @@
 package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.notification.rule.VerificationSendResult;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +35,7 @@ public class FakeVerificationSmsSender implements VerificationSmsSender {
   static final String CODE_LOG_PROFILES = "local & !test & !prod";
 
   private final Map<String, String> lastCodes = new ConcurrentHashMap<>();
+  private final List<String> accountSecurityPhones = new CopyOnWriteArrayList<>();
   private final boolean logCode;
   private volatile VerificationSendResult nextResult = VerificationSendResult.SENT;
 
@@ -48,13 +51,29 @@ public class FakeVerificationSmsSender implements VerificationSmsSender {
   @Override
   public VerificationSendResult send(String phone, String code) {
     VerificationSendResult result = nextResult;
-    if (result != VerificationSendResult.FAILED) {
+    // 실패와 나가지 않음은 상대에게 닿지 않았으니 기억하지 않는다
+    if (result == VerificationSendResult.SENT || result == VerificationSendResult.UNKNOWN) {
       lastCodes.put(phone, code);
       if (logCode) {
         log.info("[로컬 전용] 인증번호 {} (받는 번호 {})", code, maskPhone(phone));
       }
     }
     return result;
+  }
+
+  /** 계정 보안 문자: 다음 결과를 돌려주고, 닿았을 수 있으면(보냄·결과 모름) 받은 번호를 기억한다(테스트). */
+  @Override
+  public VerificationSendResult sendAccountSecurity(String phone) {
+    VerificationSendResult result = nextResult;
+    if (result == VerificationSendResult.SENT || result == VerificationSendResult.UNKNOWN) {
+      accountSecurityPhones.add(phone);
+    }
+    return result;
+  }
+
+  /** 계정 보안 문자를 "보낸" 번호(보낸 순서). 테스트에서 쓴다. */
+  public List<String> accountSecurityPhones() {
+    return List.copyOf(accountSecurityPhones);
   }
 
   /** 앞 3자리와 끝 4자리만 남긴다. 예) 01012345678 → 010-****-5678. 너무 짧으면 모두 가린다. */

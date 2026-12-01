@@ -117,6 +117,22 @@ class InvitationAnswerApiTest {
   }
 
   @Test
+  void LINK_1g_연결하면_초대한_쪽에만_알림이_하나_생기고_다시_보내도_늘지_않는다() throws Exception {
+    // 실제 포트(ConnectionFollowUp, #614)까지 부른다. 부른 순서·되돌림은 InvitationConnectFollowUpTest
+    UUID room = room("LIVING");
+    UUID seat = invitedSeat(room, phone);
+    String key = key();
+
+    connect(seat, me, key, "v1").andExpect(status().isOk());
+    connect(seat, me, key, "v1").andExpect(header().string("Idempotent-Replayed", "true"));
+    connect(seat, me, key(), "v1")
+        .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
+
+    assertThat(connectedNotices(inviter, room)).isEqualTo(1);
+    assertThat(connectedNotices(me, room)).isZero();
+  }
+
+  @Test
   void 이미_연결했으면_다른_키로는_INVALID_STATE다() throws Exception {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
@@ -281,7 +297,7 @@ class InvitationAnswerApiTest {
   }
 
   @Test
-  void 제_집이_아니에요를_누르면_거절됨이고_번호와_링크는_그대로다() throws Exception {
+  void 제_집이_아니에요를_누르면_거절됨이고_번호는_남기고_링크는_닫는다() throws Exception {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
     UUID link = inviteLink(room, seat);
@@ -298,11 +314,11 @@ class InvitationAnswerApiTest {
     assertThat(party.get("member_id")).isNull();
     // 번호를 고쳐 다시 초대할 수 있는 자리라 초대 번호는 남긴다(03 B)
     assertThat(party.get("invite_phone")).isEqualTo(phone);
-    // 거절할 때 링크를 무효로 할지는 D 확인 전이라 그대로 둔다(#163)
+    // 거절된 자리의 초대 링크는 같은 트랜잭션에서 닫는다(03 C, #436). 요청·고친 내용·문자는 InvitationRejectApiTest
     assertThat(
             jdbc.queryForObject(
-                "SELECT invalidated_at FROM state.link WHERE id = ?", Object.class, link))
-        .isNull();
+                "SELECT invalidated_reason FROM state.link WHERE id = ?", String.class, link))
+        .isEqualTo("INVITE_REJECTED");
     assertThat(actions(room)).extracting(row -> row.get("type")).containsExactly("REJECT_INVITE");
   }
 
@@ -565,6 +581,15 @@ class InvitationAnswerApiTest {
                 Object.class,
                 room))
         .isNull();
+  }
+
+  private int connectedNotices(UUID memberId, UUID room) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.in_app_notification"
+            + " WHERE member_id = ? AND room_record_id = ? AND topic = 'COUNTERPART_CONNECTED'",
+        Integer.class,
+        memberId,
+        room);
   }
 
   private List<Map<String, Object>> actions(UUID room) {

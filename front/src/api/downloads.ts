@@ -1,4 +1,3 @@
-import { notConnected } from "./connected"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 
@@ -18,6 +17,31 @@ export interface RecordPhotoBody {
   createdAt: string
   erased: { side: Side | null; at: string } | null
 }
+// 기록.json의 행동 한 줄(RoomDownload.RecordAction). 사진 지문은 payload가 아니라 photos에 있어요
+export interface RecordActionBody {
+  id: string
+  at: string
+  type: string
+  side: Side | null
+  target: Target | null
+  reason: string | null
+  payload: Record<string, unknown> | null
+  photos: { photoId: string; sha256: string; file: string | null }[]
+}
+// 같이 확인하기 전인 고친 내용(RoomDownload.PendingCorrection, 03 G)
+export interface PendingCorrectionBody {
+  id: string
+  target: Target | null
+  field: string
+  newValue: unknown
+  requestedBy: Side
+  reason: string | null
+  createdAt: string
+  status: "WAITING" | "REJECTED" | "UNCONFIRMED"
+  answer: string | null
+  answerReason: string | null
+  answeredAt: string | null
+}
 // 기록.json 내용 그대로. 화면은 고치지 않고 그대로 파일로 써요
 export interface RecordFileBody {
   format: string
@@ -25,8 +49,9 @@ export interface RecordFileBody {
   notice: string
   mySide: Side
   roomStatus: string
-  actions: unknown[]
+  actions: RecordActionBody[]
   photos: RecordPhotoBody[]
+  pendingCorrections: PendingCorrectionBody[]
 }
 // GET /api/rooms/{id}/download
 export interface RoomDownloadBody {
@@ -64,10 +89,4 @@ export function createHttpDownloads(request: HttpRequest): DownloadsApi {
         )
       ).items,
   }
-}
-
-// 목업에는 서버 기록이 없어 내려받기를 만들지 않아요(화면 확인은 HTTP 모드로)
-export const mockDownloads: DownloadsApi = {
-  get: () => Promise.reject(notConnected()),
-  originalUrls: () => Promise.reject(notConnected()),
 }

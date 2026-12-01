@@ -42,9 +42,12 @@ resource "aws_db_parameter_group" "postgres18" {
     value = "terse"
   }
 
+  # PostgreSQL 18 기본값이 1이라 RDS는 이 값을 system 출처·pending-reboot로 돌려준다. apply_method를 적지 않으면
+  # provider 기본값 immediate와 달라 plan마다 바뀜이 나온다(#201부터, #655·#664, 2026-11-30 읽기 전용 조사). 값은 그대로 1
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
   }
 
   tags = {

@@ -1,5 +1,3 @@
-import { ApiError } from "@/api/errors"
-
 // 호실 부위(06 4-3 GET /api/rooms/{id}/parts 한 줄, 05 room_part). 칸 이름은 백엔드 RoomPartView와 같아요.
 // 수리 건·점검 항목·부위 사진은 이 id(roomPartId)로 부위를 가리켜요. 화면 글자("구역 · 부위")는 id로 찾아 만들어요.
 export interface RoomPart {
@@ -103,16 +101,5 @@ export const partLabelOf = (
   return p ? partLabel(p) : fallback
 }
 
-// 부위 더하기 검사(06 4-3, ROOM-3c): 구역은 6구역과 글자까지 같고, 이름은 앞뒤 공백을 자르고 1~50자, NUL 문자 불가
+// 부위 이름 최대 길이(06 4-3, ROOM-3c: 앞뒤 공백을 자르고 1~50자). 검사는 서버가 해요
 export const PART_NAME_MAX = 50
-export function checkNewPart(b: NewRoomPart): NewRoomPart {
-  const name = b.name.trim()
-  const fail = (detail: string) =>
-    new ApiError({ status: 400, code: "VALIDATION_FAILED", detail })
-  if (!(PART_ZONES as readonly string[]).includes(b.zone))
-    throw fail("구역을 골라 주세요.")
-  if (!name || name.includes("\u0000")) throw fail("부위 이름을 입력해 주세요.")
-  if (name.length > PART_NAME_MAX)
-    throw fail(`부위 이름은 ${PART_NAME_MAX}자까지 쓸 수 있어요.`)
-  return { zone: b.zone, name }
-}

@@ -99,6 +99,62 @@ class RepairTransitionsTest {
         () -> rules.apply(RepairState.NONE, entry(ActionType.REGISTER, null)));
   }
 
+  // ---- 하자 확인 미확인(#689, 03 D "상대 미확인") ----
+
+  @Test
+  void 하자_확인이_미확인이_되면_확인_기다림인_하자_인정이_상대_미확인이_된다() {
+    RepairState next = rules.apply(registered(AckState.PENDING), unconfirmed("DEFECT_CONFIRM"));
+
+    assertThat(next.defectAck()).isEqualTo(AckState.UNCONFIRMED);
+    assertThat(next.status()).isEqualTo(RepairStatus.NOT_STARTED);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = AckState.class,
+      names = {"ACK", "NEED_MORE", "DISPUTE", "UNCONFIRMED"})
+  void 확인_기다림이_아니면_미확인_처리는_하자_인정을_바꾸지_않는다(AckState ack) {
+    RepairState now = registered(ack);
+
+    assertThat(rules.apply(now, unconfirmed("DEFECT_CONFIRM"))).isEqualTo(now);
+  }
+
+  @Test
+  void 수리_건을_대상으로_한_미확인은_하자_확인뿐이다() {
+    // 종료 확인 미확인은 대상이 응답 요청이라(#370) 수리 건 재계산에 들어오면 기록이 어긋난 것이다
+    assertError(
+        ErrorCode.INVALID_STATE,
+        () -> rules.apply(registered(AckState.PENDING), unconfirmed("CLOSE_CONFIRM")));
+    assertError(
+        ErrorCode.INVALID_STATE,
+        () -> rules.apply(RepairState.NONE, unconfirmed("DEFECT_CONFIRM")));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Answer.class)
+  void 미확인_뒤_늦은_답은_무엇이든_받는다(Answer answer) {
+    RepairState next =
+        rules.apply(
+            registered(AckState.UNCONFIRMED),
+            respond(PartySide.LANDLORD, answer, answer == Answer.ACK ? null : "늦게 봤어요", 1));
+
+    assertThat(next.defectAck()).isEqualTo(AckState.valueOf(answer.name()));
+    assertThat(rules.available(registered(AckState.UNCONFIRMED), PartySide.LANDLORD, NOW))
+        .contains(ActionType.RESPOND_DEFECT);
+  }
+
+  @Test
+  void REP_10_미확인과_늦은_답을_처음부터_다시_계산해도_같다() {
+    List<ActionEntry> history =
+        List.of(entry(ActionType.REGISTER, PartySide.TENANT), unconfirmed("DEFECT_CONFIRM"));
+
+    assertThat(Replay.fold(rules, history).defectAck()).isEqualTo(AckState.UNCONFIRMED);
+
+    List<ActionEntry> answered = new ArrayList<>(history);
+    answered.add(respond(PartySide.LANDLORD, Answer.ACK, null, 1));
+    assertThat(Replay.fold(rules, answered).defectAck()).isEqualTo(AckState.ACK);
+  }
+
   // ---- 하자 응답(REP-2a~d·f, REP-9a) ----
 
   @Test
@@ -436,8 +492,58 @@ class RepairTransitionsTest {
         ErrorCode.SOLO_NOT_ALLOWED,
         () ->
             rules.apply(
-                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(false),
                 entry(ActionType.CLOSE_ALONE, PartySide.TENANT)));
+  }
+
+  @Test
+  void 종료_확인_대기에서_답할_상대가_탈퇴했으면_요청한_측이_혼자_종료한다() {
+    // #551: 상대 탈퇴는 저장소가 canCloseAlone(true)로 알려 준다(종료 확인 대기에서는 그 이유로만 참)
+    RepairState next =
+        rules.apply(
+            closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+            entry(ActionType.CLOSE_ALONE, PartySide.TENANT));
+
+    assertThat(next.status()).isEqualTo(RepairStatus.DONE);
+    assertThat(next.closedBy()).isEqualTo(ClosedBy.TENANT);
+    assertThat(next.closedAlone()).isTrue();
+    assertThat(
+            rules.available(
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true), PartySide.TENANT, NOW))
+        .contains(ActionType.CLOSE_ALONE);
+  }
+
+  @Test
+  void 종료_확인_대기에서_요청받은_측은_혼자_종료하지_않고_종료_확인으로_답한다() {
+    // 요청한 측이 탈퇴해 요청받은 측만 남은 경우: 지금처럼 종료 확인·아직 안 됐어요로 끝낸다(#551)
+    assertError(
+        ErrorCode.SOLO_NOT_ALLOWED,
+        () ->
+            rules.apply(
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+                entry(ActionType.CLOSE_ALONE, PartySide.LANDLORD)));
+    assertThat(
+            rules.available(
+                closeRequestedBy(PartySide.TENANT).withCanCloseAlone(true),
+                PartySide.LANDLORD,
+                NOW))
+        .contains(ActionType.CONFIRM_CLOSE, ActionType.NOT_YET)
+        .doesNotContain(ActionType.CLOSE_ALONE);
+  }
+
+  @Test
+  void REP_10_종료_확인_대기에서_혼자_끝낸_건도_처음부터_다시_계산할_수_있다() {
+    List<ActionEntry> history =
+        List.of(
+            entry(ActionType.REGISTER, PartySide.TENANT),
+            entry(ActionType.START_REPAIR, PartySide.TENANT),
+            entry(ActionType.REQUEST_CLOSE, PartySide.TENANT),
+            entry(ActionType.CLOSE_ALONE, PartySide.TENANT));
+
+    RepairState folded = Replay.fold(rules, history);
+
+    assertThat(folded.status()).isEqualTo(RepairStatus.DONE);
+    assertThat(folded.closedBy()).isEqualTo(ClosedBy.TENANT);
   }
 
   @Test
@@ -1031,6 +1137,23 @@ class RepairTransitionsTest {
   private static ActionEntry respond(PartySide side, Answer answer, String reason, Integer seen) {
     return entry(
         ActionType.RESPOND_DEFECT, side, seen, reason, Map.of("answer", answer.name()), NOW);
+  }
+
+  /** D 미확인 작업자가 남기는 서버 행동(payload는 {@code UnconfirmedPayload.toMap} 모양). 요청한 측은 등록한 세입자다. */
+  private static ActionEntry unconfirmed(String kind) {
+    return entry(
+        ActionType.MARK_UNCONFIRMED,
+        null,
+        null,
+        null,
+        Map.of(
+            "responseRequestId",
+            UUID.randomUUID().toString(),
+            "kind",
+            kind,
+            "requestedBySide",
+            "TENANT"),
+        NOW);
   }
 
   private static ActionEntry supplement(PartySide side, Instant at) {

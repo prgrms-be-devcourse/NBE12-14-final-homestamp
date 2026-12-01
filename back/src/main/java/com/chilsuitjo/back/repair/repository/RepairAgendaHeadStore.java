@@ -11,8 +11,11 @@ import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import com.chilsuitjo.back.proposal.service.AgendaHeadStore;
 import com.chilsuitjo.back.repair.entity.RepairCase;
 import com.chilsuitjo.back.repair.rule.MoneyStatus;
+import com.chilsuitjo.back.repair.rule.RepairAgreementChanged;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,6 +32,7 @@ public class RepairAgendaHeadStore implements AgendaHeadStore {
 
   private final RepairCaseRepository repairCaseRepository;
   private final PaymentService paymentService;
+  private final ApplicationEventPublisher events;
 
   @Override
   public AgendaKind kind() {
@@ -57,6 +61,8 @@ public class RepairAgendaHeadStore implements AgendaHeadStore {
    * <p>같은 트랜잭션에서 {@link #load}가 읽은 행이라 {@code findById}로 1차 캐시에서 꺼낸다(SQL 없음). 호실 확인은 {@code load}가
    * 이미 했으므로 여기서 어긋나면 코드 버그다. 관리 중인 엔티티라 {@code save()}를 부르지 않아도 commit 때 dirty checking이 UPDATE를
    * 보낸다. {@code requiredTotal}은 읽기 전용 값이라 쓰지 않는다.
+   *
+   * <p>합의한 안이 바뀌면(새 합의, 바탕 금액이 바뀌어 풀림) head를 옮긴 뒤 {@link RepairAgreementChanged}를 낸다(06 SET-2c).
    */
   @Override
   public void save(AgendaState next) {
@@ -71,8 +77,13 @@ public class RepairAgendaHeadStore implements AgendaHeadStore {
             .filter(row -> row.getRoomRecordId().equals(roomRecordId))
             .orElseThrow(() ->
                 new IllegalStateException("이 호실의 수리 건이 아니에요: " + roomRecordId + "/" + targetId));
+    boolean agreementChanged =
+        !Objects.equals(repairCase.getAgreedProposalId(), next.agreedProposalId());
     repairCase.moveMoneyHead(
         toMoneyStatus(next.status()), next.currentProposalId(), next.agreedProposalId());
+    if (agreementChanged) {
+      events.publishEvent(new RepairAgreementChanged(roomRecordId, targetId));
+    }
   }
 
   /** {@code MoneyStatus} → {@code AgendaStatus}. 표는 {@link AgendaStatus} 주석과 같다. */

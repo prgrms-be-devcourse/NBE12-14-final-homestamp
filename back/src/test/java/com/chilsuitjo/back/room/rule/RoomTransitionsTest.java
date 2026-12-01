@@ -5,10 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -84,7 +86,7 @@ class RoomTransitionsTest {
 
   @Test
   void 답할_수_없는_세입자_자리에는_거주_종료_요청을_보내지_않는다() {
-    // 거절·탈퇴(연결 전은 바로 거주 종료라 요청까지 오지 않음)
+    // 거절(연결 전·탈퇴는 바로 거주 종료라 요청까지 오지 않음)
     assertInvalid(
         living(LANDLORD, false, false, false), entry(ActionType.REQUEST_END, LANDLORD, null));
   }
@@ -137,6 +139,68 @@ class RoomTransitionsTest {
     assertThat(rules.apply(replayed, moveOut(LANDLORD)).status()).isEqualTo(RoomStatus.ENDED);
     assertThat(rules.apply(replayed, entry(ActionType.CONFIRM_END, TENANT, null)).status())
         .isEqualTo(RoomStatus.ENDED);
+  }
+
+  @Test
+  void A_10_열린_거주_종료_요청이_미확인이면_서버_MOVE_OUT이_거주_종료다() {
+    RoomState next = rules.apply(living(null, true, true, null), serverMoveOut(unconfirmed()));
+
+    assertThat(next.status()).isEqualTo(RoomStatus.ENDED);
+    assertThat(next.endRequestOpen()).isFalse();
+  }
+
+  @Test
+  void 미확인_적용이_아닌_서버_MOVE_OUT은_거절한다() {
+    RoomState open = living(null, true, true, null);
+    UUID request = UUID.randomUUID();
+
+    assertInvalid(open, serverMoveOut(Map.of())); // 조건 없이 거주 종료가 되면 안 된다
+    assertInvalid(
+        open,
+        serverMoveOut(
+            Map.of(
+                RoomTransitions.SOLO_REASON,
+                "NO_COUNTERPART",
+                RoomTransitions.RESPONSE_REQUEST_ID,
+                request.toString())));
+    assertInvalid(open, serverMoveOut(Map.of(RoomTransitions.SOLO_REASON, "UNCONFIRMED")));
+  }
+
+  @Test
+  void 열린_요청이_없거나_거주_중이_아니면_미확인_적용도_거절한다() {
+    assertInvalid(living(null, false, true, null), serverMoveOut(unconfirmed()));
+    for (RoomStatus status : new RoomStatus[] {RoomStatus.ENDED, RoomStatus.SETTLED}) {
+      assertInvalid(new RoomState(status, null, true, true, null), serverMoveOut(unconfirmed()));
+    }
+  }
+
+  /** 딸린 서버 MOVE_OUT도 행동 기록을 다시 접으면 행과 같은 거주 종료가 나온다(decisions 2026-11-17 보완, #363). */
+  @Test
+  void 다시_계산하면_요청_뒤_서버_MOVE_OUT으로_거주_종료다() {
+    List<ActionEntry> log =
+        List.of(
+            entry(ActionType.CREATE_ROOM, LANDLORD, null),
+            entry(ActionType.REQUEST_END, LANDLORD, null),
+            entry(ActionType.MARK_UNCONFIRMED, null, null), // 호실 상태를 바꾸지 않아 CHANGES로 빠진다
+            serverMoveOut(unconfirmed()));
+
+    RoomState replayed =
+        Replay.fold(
+            rules, log.stream().filter(e -> RoomTransitions.CHANGES.contains(e.type())).toList());
+
+    assertThat(replayed.status()).isEqualTo(RoomStatus.ENDED);
+  }
+
+  @Test
+  void 다시_계산해도_거절로_닫힌_요청_뒤의_서버_MOVE_OUT은_거절한다() {
+    List<ActionEntry> log =
+        List.of(
+            entry(ActionType.CREATE_ROOM, LANDLORD, null),
+            entry(ActionType.REQUEST_END, LANDLORD, null),
+            entry(ActionType.REJECT_END, TENANT, "아직 살아요"),
+            serverMoveOut(unconfirmed()));
+
+    assertThatThrownBy(() -> Replay.fold(rules, log)).isInstanceOf(BusinessException.class);
   }
 
   @Test
@@ -203,21 +267,42 @@ class RoomTransitionsTest {
   }
 
   private static ActionEntry entry(ActionType type, PartySide side, String reason) {
-    UUID memberId = UUID.randomUUID();
+    return entry(
+        type, side, side == null ? "server" : UUID.randomUUID().toString(), reason, Map.of());
+  }
+
+  private static ActionEntry serverMoveOut(Map<String, Object> payload) {
+    return entry(ActionType.MOVE_OUT, null, "server", null, payload);
+  }
+
+  private static Map<String, Object> unconfirmed() {
+    return Map.of(
+        RoomTransitions.SOLO_REASON,
+        RoomTransitions.UNCONFIRMED,
+        RoomTransitions.RESPONSE_REQUEST_ID,
+        UUID.randomUUID().toString());
+  }
+
+  private static ActionEntry entry(
+      ActionType type,
+      PartySide side,
+      String actorKey,
+      String reason,
+      Map<String, Object> payload) {
     return new ActionEntry(
         null,
         null,
         0,
         type,
         side,
-        memberId.toString(),
+        actorKey,
         "k1",
         null,
         null,
         null,
         null,
         reason,
-        Map.of(),
+        payload,
         Instant.parse("2026-11-23T00:00:00Z"));
   }
 }

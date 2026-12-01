@@ -6,7 +6,7 @@ import {
   type ComponentType,
 } from "react"
 import { DetailMoreContext } from "@/features/repair/detail-more"
-import { Camera, Clock, RotateCcw, Wrench } from "lucide-react"
+import { Camera, Clock, RotateCcw, StickyNote, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Status } from "@/components/common/blocks"
@@ -63,9 +63,10 @@ export function RepairBadges({
               : "처리 완료(둘 다 확인)"}
           </Status>
         )}
-        {(!compact || r.ackDispute) && (
-          <Status>{`하자 · ${ackText(r.ack)}`}</Status>
-        )}
+        {(!compact || r.ackDispute) &&
+          !(solo === "상대 없음" && r.ack === "확인 대기") && (
+            <Status>{`하자 · ${ackText(r.ack)}`}</Status>
+          )}
         {r.waits?.ack === "재통지" && <Status>하자 확인 재통지됨</Status>}
         {!compact && r.startFlag && <Status>{r.startFlag}</Status>}
         {r.closeBy && (
@@ -74,10 +75,9 @@ export function RepairBadges({
             {r.waits?.close ? ` · ${waitLabel(r.waits.close)}` : ""}
           </Status>
         )}
-        {r.soloReason && (
-          <Status>
-            {r.soloReason === "상대 없음" ? "혼자 남긴 기록" : r.soloReason}
-          </Status>
+        {/* 상대 없음은 상세 맨 위 "혼자 기록 중" 표시 하나로 알려요(테스트 피드백 6) */}
+        {r.soloReason && r.soloReason !== "상대 없음" && (
+          <Status>{r.soloReason}</Status>
         )}
         {r.confirmRequested && (
           <Status>{`종료 확인 요청됨 · 상대 연결 뒤${r.waits?.soloclose ? ` · ${waitLabel(r.waits.soloclose)}` : ""}`}</Status>
@@ -165,6 +165,10 @@ interface ActionsProps {
   onCommand: (call: RepairCommand) => Promise<string | undefined>
   onOpen: (m: "after") => void
   onRecur: (r: Repair) => void
+  // 진행 상황 남기기 창을 열어요(진행 상황 칸을 찾아가지 않고 지금 할 일 버튼에서 바로, 테스트 피드백 12)
+  onProgress?: () => void
+  // 수리를 시작한 뒤 다음 할 일(진행 상황 남기기)을 이어서 물어요
+  onStarted?: () => void
 }
 export function RepairActions({
   r,
@@ -174,13 +178,15 @@ export function RepairActions({
   onCommand,
   onOpen,
   onRecur,
+  onProgress,
+  onStarted,
 }: ActionsProps) {
   const [mode, setMode] = useState<"notyet" | "reopen" | "close-ack" | null>(
     null,
   )
   const [closeAck, setCloseAck] = useState(CLOSE_WITH_ACK)
   const [error, setError] = useState("")
-  // 판단은 서버(지금은 목업 API)가 해요. 화면은 보내고, 돌아온 오류 문구만 보여 줘요.
+  // 판단은 서버가 해요. 화면은 보내고, 돌아온 오류 문구만 보여 줘요.
   const exec = async (call: RepairCommand) => {
     const e = await onCommand(call)
     setError(e ?? "")
@@ -188,8 +194,9 @@ export function RepairActions({
   }
   const solo = roomSoloReason(room)
   const ackPending = ["확인 대기", "상대 미확인"].includes(r.ack)
+  // 상대 없음(초대 전)은 상세 맨 위 "혼자 기록 중" 표시로 이미 알려서, 여기서는 같이 하다 혼자가 된 이유만 보여요
   const reasons = [
-    solo,
+    solo === "상대 없음" ? undefined : solo,
     r.waits?.ack === "미확인" ? "상대 미확인" : undefined,
     r.waits?.close === "미확인" ? "상대 미확인" : undefined,
   ].filter(Boolean)
@@ -208,12 +215,16 @@ export function RepairActions({
       key: "start",
       label: "수리 시작",
       icon: Wrench,
-      onClick: () => exec((api, s) => api.start(s, r.id)),
+      onClick: () =>
+        exec((api, s) => api.start(s, r.id)).then((e) => {
+          if (!e) onStarted?.()
+        }),
     })
   if (has("close-alone") && !r.closeBy && solo)
     acts.push({
       key: "solo-close",
-      label: "혼자 끝내기",
+      // 상대가 없으면 맨 위 "혼자 기록 중"으로 이미 알려서 "혼자"를 붙이지 않아요
+      label: solo === "상대 없음" ? "끝내기" : "혼자 끝내기",
       onClick: () => exec((api, s) => api.closeAlone(s, r.id)),
     })
   if (has("request-close"))
@@ -275,6 +286,15 @@ export function RepairActions({
       icon: Camera,
       outline: true,
       onClick: () => onOpen("after"),
+    })
+  // 고치는 중에는 [진행 상황 남기기]를 두 번째 큰 버튼으로(첫째는 끝내기·다 고쳤어요)
+  if (has("progress-notes") && onProgress && r.status === "처리 중")
+    acts.splice(Math.min(1, acts.length), 0, {
+      key: "note",
+      label: "진행 상황 남기기",
+      icon: StickyNote,
+      outline: true,
+      onClick: onProgress,
     })
   const register = useContext(DetailMoreContext)
   const big = register ? acts.slice(0, 2) : acts
@@ -430,9 +450,8 @@ export function RepairActions({
         </div>
         {closeAck === CLOSE_WITHOUT_ACK && (
           <p className="muted">
-            수리 종료만 확인해요. 하자에 더 필요한 게 있거나 사실과 다르면 하자
-            줄의 [아니에요]로 따로 남겨 주세요. 정산이 끝나기 전까지 남길 수
-            있어요.
+            수리 끝만 확인해요. 하자가 사실과 다르면 하자 줄의 [아니에요]로
+            남겨요.
           </p>
         )}
       </ActionDialog>

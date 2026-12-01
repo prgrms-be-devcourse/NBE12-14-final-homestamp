@@ -12,6 +12,16 @@ import App from "../src/App"
 import { LinkViewPage } from "../src/features/link/link-view-page"
 import type { LinkView } from "../src/api/link-view"
 
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+vi.mock("../src/api/auth", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
+  return { ...m, createAuth: fake.createLocalAuth }
+})
+
 // S-16 링크 열람(06 LINK-1·2, #303 응답 모양). 서버 응답을 그대로 보여 주고, 문구·상태를 화면이 다시 만들지 않아요.
 
 const INSPECTION: LinkView = {

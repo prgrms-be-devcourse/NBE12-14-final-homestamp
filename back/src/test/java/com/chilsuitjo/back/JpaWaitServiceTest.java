@@ -328,8 +328,14 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     UUID room = room();
 
     assertThatThrownBy(
-            () -> closeAll(room, ClosedReason.SHARING_STOPPED, Set.of(RequestKind.DEFECT_CONFIRM)))
+            () -> closeAll(room, ClosedReason.CLOSED_BY_BOTH, Set.of(RequestKind.DEFECT_CONFIRM)))
         .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(
+            () -> closeAll(room, ClosedReason.SHARING_STOPPED, Set.of(RequestKind.DEFECT_CONFIRM)))
+        .isInstanceOf(IllegalArgumentException.class); // 공유 중단은 거주 종료 요청을 뺀 전부를 함께
+    assertThatThrownBy(
+            () -> closeAll(room, ClosedReason.SHARING_STOPPED, EnumSet.allOf(RequestKind.class)))
+        .isInstanceOf(IllegalArgumentException.class); // 거주 종료 요청은 닫지 않는다
     assertThatThrownBy(
             () -> closeAll(room, ClosedReason.ROOM_ENDED, Set.of(RequestKind.CLOSE_CONFIRM)))
         .isInstanceOf(IllegalArgumentException.class); // 거주 종료는 넷을 함께
@@ -399,6 +405,61 @@ class JpaWaitServiceTest extends SchemaTestSupport {
   }
 
   @Test
+  void 공유_중단은_양방향의_기다리던_요청과_열린_진행_상황_묻기를_닫고_거주_종료_요청과_미확인은_남긴다() {
+    UUID room = room();
+    UUID otherRoom = room();
+    RequestHandle defect =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.TENANT);
+    RequestHandle defectOther =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    RequestHandle defectUnconfirmed =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    setStatus(defectUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle progressUnconfirmed =
+        open(room, RequestKind.PROGRESS_CHECK, repairCase(room), PartySide.TENANT);
+    setStatus(progressUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle progress =
+        open(room, RequestKind.PROGRESS_CHECK, repairCase(room), PartySide.LANDLORD);
+    RequestHandle correction =
+        open(room, RequestKind.CORRECTION_CONFIRM, repairCase(room), PartySide.TENANT);
+    RequestHandle closeUnconfirmed =
+        open(room, RequestKind.CLOSE_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    setStatus(closeUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle situation =
+        open(room, RequestKind.SITUATION_CHECK, progressNote(room), PartySide.LANDLORD);
+    RequestHandle situationUnconfirmed =
+        open(room, RequestKind.SITUATION_CHECK, progressNote(room), PartySide.TENANT);
+    setStatus(situationUnconfirmed.requestId(), "UNCONFIRMED");
+    RequestHandle endRequest =
+        open(room, RequestKind.END_REQUEST, RequestTarget.roomRecord(room), PartySide.TENANT);
+    RequestHandle answered =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.TENANT);
+    setStatus(answered.requestId(), "ANSWERED");
+    RequestHandle elsewhere =
+        open(otherRoom, RequestKind.DEFECT_CONFIRM, repairCase(otherRoom), PartySide.TENANT);
+
+    int closed = closeAll(room, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
+
+    assertThat(closed).isEqualTo(6);
+    for (RequestHandle h :
+        java.util.List.of(
+            defect, defectOther, progressUnconfirmed, progress, correction, situation)) {
+      assertThat(row(h.requestId()))
+          .containsEntry("status", "CLOSED")
+          .containsEntry("closed_reason", "SHARING_STOPPED");
+      assertThat(((java.sql.Timestamp) row(h.requestId()).get("closed_at")).toInstant())
+          .isEqualTo(LATER);
+    }
+    assertThat(status(situationUnconfirmed)).isEqualTo("UNCONFIRMED");
+    // 미확인은 늦은 답으로 남고, 유효한 거주 종료 요청은 계속 답할 수 있다(03 B 예외)
+    assertThat(status(defectUnconfirmed)).isEqualTo("UNCONFIRMED");
+    assertThat(status(closeUnconfirmed)).isEqualTo("UNCONFIRMED");
+    assertThat(status(endRequest)).isEqualTo("WAITING");
+    assertThat(status(answered)).isEqualTo("ANSWERED");
+    assertThat(status(elsewhere)).isEqualTo("WAITING");
+  }
+
+  @Test
   void 거주_종료로_닫힌_요청은_늦은_답에도_닫힌_그대로다() {
     UUID room = room();
     RequestTarget repair = repairCase(room);
@@ -464,6 +525,81 @@ class JpaWaitServiceTest extends SchemaTestSupport {
     assertThat(status(theirs)).isEqualTo("CLOSED");
     assertThat(status(answered)).isEqualTo("ANSWERED");
     assertThat(status(elsewhere)).isEqualTo("WAITING");
+  }
+
+  @Test
+  void 초대_거절은_초대한_측이_요청한_열린_요청만_모든_종류_닫는다() {
+    UUID room = room();
+    UUID otherRoom = room();
+    // 초대한 측(세입자)이 요청한 것: 기다림·미확인은 닫고, 이미 답한 것은 그대로
+    RequestTarget defectTarget = repairCase(room);
+    RequestHandle defect = open(room, RequestKind.DEFECT_CONFIRM, defectTarget, PartySide.TENANT);
+    RequestHandle inspectionConfirm =
+        open(
+            room,
+            RequestKind.INSPECTION_CONFIRM,
+            RequestTarget.of(TargetKind.INSPECTION, inspection(room)),
+            PartySide.TENANT);
+    setStatus(inspectionConfirm.requestId(), "UNCONFIRMED");
+    RequestTarget done = repairCase(room);
+    RequestHandle answered = open(room, RequestKind.DEFECT_CONFIRM, done, PartySide.TENANT);
+    answered(done, RequestKind.DEFECT_CONFIRM, PartySide.LANDLORD);
+    // 반대 방향(거절한 측이 요청한 것)과 다른 호실은 그대로
+    RequestHandle theirs =
+        open(room, RequestKind.CLOSE_CONFIRM, repairCase(room), PartySide.LANDLORD);
+    RequestHandle elsewhere =
+        open(otherRoom, RequestKind.DEFECT_CONFIRM, repairCase(otherRoom), PartySide.TENANT);
+
+    int closed =
+        at(
+            LATER,
+            () -> waits.closeRequestedBy(room, PartySide.TENANT, ClosedReason.INVITE_REJECTED));
+
+    assertThat(closed).isEqualTo(2);
+    for (RequestHandle h : java.util.List.of(defect, inspectionConfirm)) {
+      // V19 CHECK가 새 이유를 받는다
+      assertThat(row(h.requestId()))
+          .containsEntry("status", "CLOSED")
+          .containsEntry("closed_reason", "INVITE_REJECTED");
+      assertThat(((java.sql.Timestamp) row(h.requestId()).get("closed_at")).toInstant())
+          .isEqualTo(LATER);
+    }
+    assertThat(status(answered)).isEqualTo("ANSWERED");
+    assertThat(status(theirs)).isEqualTo("WAITING");
+    assertThat(status(elsewhere)).isEqualTo("WAITING");
+
+    // 같은 거절을 다시 처리해도 이미 닫힌 것은 세지 않고 시각도 그대로
+    assertThat(
+            at(
+                LATER.plusSeconds(60),
+                () -> waits.closeRequestedBy(room, PartySide.TENANT, ClosedReason.INVITE_REJECTED)))
+        .isZero();
+
+    // 닫은 뒤 늦게 온 답·전달 증거도 다시 열지 않는다
+    answered(defectTarget, RequestKind.DEFECT_CONFIRM, PartySide.LANDLORD);
+    started(defect.requestId(), LATER.minusSeconds(30));
+    assertThat(row(defect.requestId()))
+        .containsEntry("status", "CLOSED")
+        .containsEntry("closed_reason", "INVITE_REJECTED");
+    assertThat(((java.sql.Timestamp) row(defect.requestId()).get("closed_at")).toInstant())
+        .isEqualTo(LATER);
+  }
+
+  @Test
+  void 초대_거절은_방향_없는_closeAll로_닫지_않고_한_방향_닫기는_거절_이유만_받는다() {
+    UUID room = room();
+    RequestHandle request =
+        open(room, RequestKind.DEFECT_CONFIRM, repairCase(room), PartySide.LANDLORD);
+
+    assertThatThrownBy(
+            () -> closeAll(room, ClosedReason.INVITE_REJECTED, EnumSet.allOf(RequestKind.class)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() ->
+            at(
+                LATER,
+                () -> waits.closeRequestedBy(room, PartySide.LANDLORD, ClosedReason.ROOM_ENDED)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status(request)).isEqualTo("WAITING");
   }
 
   @Test
@@ -547,6 +683,211 @@ class JpaWaitServiceTest extends SchemaTestSupport {
   }
 
   // ---- 도우미 ----
+
+  @Test
+  void 다시_보낸_문자도_최종_실패하면_기다림_그대로_문자가_가지_않음으로_혼자_진행이_열린다() {
+    UUID room = room();
+    UUID landlord = landlordParty(room);
+    RequestTarget repair = repairCase(room);
+    SoloQuery query = new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    RequestHandle request = open(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    UUID first = sms(room, request.requestId(), landlord, "FAILED", null, AT);
+
+    // 처음 실패만으로는 열리지 않는다(번호를 고치거나 다시 보낼 수 있음)
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+
+    UUID resent = sms(room, request.requestId(), landlord, "REQUESTED", first, LATER);
+    assertThat(waits.canGoSolo(query).allowed()).isFalse(); // 다시 보낸 것이 아직 가는 중
+
+    Instant failedAt = LATER.plusSeconds(60);
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', failed_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(failedAt),
+        resent);
+    entityManager.clear(); // 테스트 트랜잭션 안이라 앞서 읽은 통지를 버린다
+    SoloCheck check = waits.canGoSolo(query);
+    assertThat(check.allowed()).isTrue();
+    assertThat(check.reason()).isEqualTo(SoloReason.SMS_UNDELIVERED);
+    assertThat(check.since()).isEqualTo(failedAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+    // 상대 미확인으로 바꾸지 않는다(NOTI-6a)
+    assertThat(requests.findById(request.requestId()).orElseThrow().getStatus())
+        .isEqualTo(RequestStatus.WAITING);
+    // 운영 원인(확인됐든 아니든)의 실패는 근거가 아니다(#588). 요청은 기다림 그대로
+    for (String cause : java.util.List.of("OPERATIONAL", "OPERATIONAL_SUSPECTED")) {
+      jdbc.update("UPDATE state.notice SET failure_cause = ? WHERE id = ?", cause, resent);
+      entityManager.clear();
+      assertThat(waits.canGoSolo(query).allowed()).as(cause).isFalse();
+    }
+    jdbc.update("UPDATE state.notice SET failure_cause = NULL WHERE id = ?", resent);
+    entityManager.clear();
+    // 요청하지 않은 측에는 열리지 않는다
+    assertThat(
+            waits
+                .canGoSolo(
+                    new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.LANDLORD))
+                .allowed())
+        .isFalse();
+    // 이미 답했거나 닫힌 요청은 실패 이력이 남아도 열리지 않는다
+    setStatus(request.requestId(), "ANSWERED");
+    entityManager.clear();
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+  }
+
+  @Test
+  void 문자가_가지_않음은_뒤에_새로_보낸_문자가_있거나_기다림이_시작됐으면_열리지_않는다() {
+    UUID room = room();
+    UUID landlord = landlordParty(room);
+    RequestTarget repair = repairCase(room);
+    SoloQuery query = new SoloQuery(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    RequestHandle request = open(room, RequestKind.DEFECT_CONFIRM, repair, PartySide.TENANT);
+    UUID first = sms(room, request.requestId(), landlord, "FAILED", null, AT);
+    sms(room, request.requestId(), landlord, "FAILED", first, LATER);
+
+    // 번호를 고쳐 새로 보낸 문자가 마지막이면 그 통지를 따른다
+    UUID fresh =
+        sms(room, request.requestId(), landlord, "REQUESTED", null, LATER.plusSeconds(120));
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+    // 그 문자가 보내기 전 취소됐으면 다시 앞의 실패가 마지막이다
+    jdbc.update("UPDATE state.notice SET status = 'CANCELLED' WHERE id = ?", fresh);
+    entityManager.clear();
+    assertThat(waits.canGoSolo(query).allowed()).isTrue();
+
+    // 서비스 안 알림 열람 등으로 기다림이 시작됐으면 받은 것이라 미확인 타이머를 따른다
+    started(request.requestId(), LATER.plusSeconds(300));
+    entityManager.clear();
+    assertThat(waits.canGoSolo(query).allowed()).isFalse();
+  }
+
+  @Test
+  void 상대가_탈퇴했으면_요청을_만들지_않고_행동은_막지_않는다() {
+    UUID room = room();
+    withdrawnLandlord(room);
+    RequestTarget repair = repairCase(room);
+
+    RequestHandle handle = open(room, RequestKind.CLOSE_CONFIRM, repair, PartySide.TENANT);
+    RequestHandle restarted =
+        restart(room, RequestKind.CORRECTION_CONFIRM, repairCase(room), PartySide.TENANT);
+
+    assertThat(handle).isEqualTo(RequestHandle.notOpened());
+    assertThat(handle.opened()).isFalse();
+    assertThat(restarted.opened()).isFalse();
+    assertThat(count(room)).isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.notice WHERE room_record_id = ?", Integer.class, room))
+        .isZero();
+  }
+
+  @Test
+  void canAsk는_종류마다_받을_자리를_본다() {
+    UUID room = room();
+    landlordParty(room); // 초대됨(연결 전)
+    entityManager.flush();
+
+    assertThat(waits.canAsk(room, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)).isTrue();
+    assertThat(waits.canAsk(room, RequestKind.INSPECTION_CONFIRM, PartySide.TENANT)).isTrue();
+    assertThat(waits.canAsk(room, RequestKind.AMOUNT_CONFIRM, PartySide.TENANT)).isFalse();
+    assertThat(waits.canAsk(room, RequestKind.PROPOSAL, PartySide.TENANT)).isFalse();
+
+    UUID withdrawnRoom = room();
+    withdrawnLandlord(withdrawnRoom);
+    assertThat(waits.canAsk(withdrawnRoom, RequestKind.DEFECT_CONFIRM, PartySide.TENANT)).isFalse();
+  }
+
+  private void withdrawnLandlord(UUID room) {
+    jdbc.update(
+        "INSERT INTO state.party (id, room_record_id, side, status, created_at, version)"
+            + " VALUES (?, ?, 'LANDLORD', 'WITHDRAWN', now(), 0)",
+        UUID.randomUUID(),
+        room);
+  }
+
+  @Test
+  void 기다리는_요청도_상대가_번호를_비운_초대됨이면_수신_거부로_혼자_진행한다() {
+    UUID room = room();
+    UUID party = landlordParty(room);
+    // 문자를 그만 받아 번호를 비운 초대됨 자리(03 K, #568)
+    jdbc.update("UPDATE state.party SET invite_phone = NULL WHERE id = ?", party);
+    RequestTarget defect = repairCase(room);
+    open(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.TENANT);
+    RequestTarget close = repairCase(room);
+    open(room, RequestKind.CLOSE_CONFIRM, close, PartySide.TENANT);
+    entityManager.flush();
+
+    // #83 (가): 요청 상태는 기다림 그대로이고 성립 시각이 없다
+    assertThat(
+            waits.canGoSolo(
+                new SoloQuery(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.TENANT)))
+        .isEqualTo(SoloCheck.allowedBecause(SoloReason.OPTED_OUT));
+    assertThat(statusOf(room, RequestKind.DEFECT_CONFIRM)).isEqualTo("WAITING");
+    // 수리 종료는 수신 거부로 혼자 하지 않는다(#113 ③')
+    assertThat(
+            waits
+                .canGoSolo(new SoloQuery(room, RequestKind.CLOSE_CONFIRM, close, PartySide.TENANT))
+                .allowed())
+        .isFalse();
+    // 요청한 측이 아니면 그 요청이 없다
+    assertThat(
+            waits
+                .canGoSolo(
+                    new SoloQuery(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.LANDLORD))
+                .allowed())
+        .isFalse();
+
+    // 다시 초대해 번호가 생기면 풀린다
+    jdbc.update("UPDATE state.party SET invite_phone = '01012345678' WHERE id = ?", party);
+    entityManager.clear();
+    assertThat(
+            waits
+                .canGoSolo(
+                    new SoloQuery(room, RequestKind.DEFECT_CONFIRM, defect, PartySide.TENANT))
+                .allowed())
+        .isFalse();
+  }
+
+  private String statusOf(UUID room, RequestKind kind) {
+    return jdbc.queryForObject(
+        "SELECT status FROM state.response_request WHERE room_record_id = ? AND kind = ?",
+        String.class,
+        room,
+        kind.name());
+  }
+
+  private UUID landlordParty(UUID room) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        // 초대 번호가 있는 초대됨 자리. 번호가 비면 문자를 그만 받은 자리(optedOut, #568)라 따로 비운다
+        "INSERT INTO state.party (id, room_record_id, side, invite_phone, status, created_at, version)"
+            + " VALUES (?, ?, 'LANDLORD', '01000000000', 'INVITED', now(), 0)",
+        id,
+        room);
+    return id;
+  }
+
+  private UUID sms(
+      UUID room, UUID request, UUID party, String status, UUID resendOf, Instant createdAt) {
+    UUID id = UUID.randomUUID();
+    boolean failed = status.equals("FAILED");
+    boolean sent = status.equals("SENT");
+    jdbc.update(
+        "INSERT INTO state.notice (id, room_record_id, response_request_id, recipient_party_id,"
+            + " kind, channel, status, resend_of_notice_id, scheduled_for, sent_at, failed_at,"
+            + " next_poll_at, delivery_check_due_at, created_at, version)"
+            + " VALUES (?, ?, ?, ?, 'REQUEST', 'SMS', ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        id,
+        room,
+        request,
+        party,
+        status,
+        resendOf,
+        java.sql.Timestamp.from(createdAt),
+        sent ? java.sql.Timestamp.from(createdAt) : null,
+        failed ? java.sql.Timestamp.from(createdAt.plusSeconds(30)) : null,
+        sent ? java.sql.Timestamp.from(createdAt.plusSeconds(60)) : null,
+        sent ? java.sql.Timestamp.from(createdAt.plusSeconds(3 * 24 * 3600)) : null,
+        java.sql.Timestamp.from(createdAt));
+    return id;
+  }
 
   private RequestHandle open(UUID room, RequestKind kind, RequestTarget target, PartySide side) {
     return at(AT, () -> waits.open(command(room, kind, target, side)));

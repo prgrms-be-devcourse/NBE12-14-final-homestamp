@@ -28,6 +28,14 @@ springdoc:
 app:
   # 한국 시간으로 정해진 규칙(문자 보류 21~08시, 하루 한도의 "하루")만 이 위치로 계산한다
   zone: Asia/Seoul
+  # 앱 연결 풀의 PostgreSQL 제한(#570, DbTimeouts). 걸리면 503 TRY_AGAIN(Retry-After). 마이그레이션 연결(MigrationMode)에는 걸지 않는다.
+  # spring.datasource.hikari.*로 두면 prod SsmProdSettingsGuard가 기동을 막아 app.db로 둔다. 잠금 대기는 문장 실행보다 길 수 없다
+  db:
+    # 호실 잠금(SELECT … FOR UPDATE)을 기다리는 상한. 사람 요청의 트랜잭션은 1초 안쪽이라 3초를 넘게 기다리면 앞 요청이 멈춘 것으로 본다.
+    # 사진 붙이기의 S3 검사·복사는 잠그기 전(pipeline 트랜잭션 전 준비)에 끝내서 잠금 시간에 들지 않는다(#275). 준비를 빠뜨린 길만 예전처럼 잠금을 쥔 채 S3를 불러 같은 호실의 다른 요청이 TRY_AGAIN을 받을 수 있다(다시 하면 됨)
+    lock-timeout: 3s
+    # 문장 하나의 상한. 작업자 한 묶음(page-size 100)의 문장도 이 안에 끝난다. 문자 업체·S3 호출은 각자 시간 제한이 따로 있다(NOTI-11)
+    statement-timeout: 15s
   link:
     # 같은 링크 열람을 한 줄로 남기는 구간(06 0-1 link.view.dedupe)
     view-dedupe: 10m
@@ -51,11 +59,45 @@ app:
       enabled: true
       interval-ms: 5000
       batch-size: 50
+  # 개인정보로 지운 사진의 파일 삭제(06 PHO-5b, outbox S3_DELETE). 기본은 꺼 둔다(local·test). prod는 아래 prod 구역에서 켠다. 사진 버킷이 없으면 켜도 아무것도 하지 않는다
+  photo-erase:
+    worker:
+      enabled: false
+      interval-ms: 60000
+      batch-size: 50
+      # 다시 시도 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지(제안값, #554). 포기하지 않는다
+      retry: 1m
+      retry-max: 1h
+      # 한 판이 새 줄을 꺼내는 시간 예산(최대 실행 시간 아님: 꺼낸 줄은 S3 호출·결과 저장까지 마침). 공용 스케줄러를 오래 붙잡지 않게
+      run-budget: 10s
+    # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.erase.overdue로 센다(제안값, #554)
+    overdue-after: 24h
+  # 고아 사진 파일 확인(OPS-2, outbox ORPHAN_CHECK, #554). 기본은 꺼 둔다. 사진 저장소 구현(C)이 없으면 local·test는 켜도 아무것도 하지 않고, prod는 시작하지 않는다(OrphanCheckWorkerGuard)
+  orphan-check:
+    worker:
+      enabled: false
+      interval-ms: 60000
+      batch-size: 50
+      # 저장소 실패가 이어지면 이 앱의 판을 건너뛰는 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지
+      retry: 1m
+      retry-max: 1h
+      run-budget: 10s
+    # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.orphan.check.overdue로 센다(제안값, #699). 계속 실패해도 줄은 끝내지 않는다
+    overdue-after: 24h
   # 06 0-1 설정값
   # 서비스 안 알림 보관(06 0-1 notification.ttl). 만들 때 만료 시각으로 저장해서 값을 바꿔도 이미 만든 알림은 그대로다
   notification:
     ttl: 30d
     # 만료된 알림을 실제로 지우는 작업(04 "켜질 때 따라잡기"). 켜진 뒤 1분, 그 뒤 1시간마다. 한 번에 500줄씩 최대 20묶음
+    cleanup:
+      enabled: true
+      initial-delay-ms: 60000
+      interval-ms: 3600000
+      batch-size: 500
+      max-batches: 20
+  # 만료된 인증 행·리프레시 토큰을 지우는 정리(#587). 묶음마다 따로 커밋하고, 한 번에 500줄씩 최대 20묶음.
+  # 켜진 뒤 1분, 그 뒤 1시간마다 돈다(AuthCleanupPoller, 04 "켜질 때 + 일정 간격")
+  auth:
     cleanup:
       enabled: true
       initial-delay-ms: 60000
@@ -92,6 +134,14 @@ app:
       initial-delay-ms: 5000
       interval-ms: 60000
       page-size: 100
+    # 미확인 작업자(K-11). 운영 꺼짐. 켤 수 있는 종류는 하자 확인·종료 확인(#370 K-11 1차), 점검 확인(#460, 자동 잠금),
+    # 거주 종료 요청(A-10, 거주 종료 적용)이고 기본값은 앞의 둘. 거주 종료 요청은 실제 알림(#341)·요청 문자·기다림 시작 연결 뒤에 넣는다
+    unconfirmed-worker:
+      enabled: false
+      kinds: DEFECT_CONFIRM,CLOSE_CONFIRM
+      initial-delay-ms: 5000
+      interval-ms: 60000
+      page-size: 100
   delivery:
     unknown-after: 3d
     # 전달 결과 조회 일정: 보내고 첫 조회, 보내고 두 번째 조회, 그 뒤 조회 간격(06 0-1)
@@ -102,6 +152,8 @@ app:
     poller:
       # 초기 제안값(#124 리뷰). 실제 업체 연동 때 업체 호출부터 DB 결과 저장까지 포함해 다시 검증한다. 실제 SMS 조회 클라이언트의 타임아웃은 이 값보다 짧아야 한다(04 4-2).
       protect-for: 2m
+      # 보낸 통지의 다음 조회 시각이 이만큼 더 지나면 밀림으로 센다(homestamp.delivery.poll.overdue, #370 Q10)
+      overdue-after: 10m
       enabled: false
       initial-delay-ms: 5000
       interval-ms: 30000
@@ -133,6 +185,8 @@ auth:
 verify:
   code:
     ttl: 5m
+    # 만료 뒤 이만큼 지나고 오늘(app.zone) 하루 횟수 창 밖인 인증 행을 지운다(05 "하루 뒤 정리", #587)
+    retention: 1d
   attempts:
     max: 5
   daily:
@@ -142,6 +196,13 @@ verify:
   resend:
     interval: 60s
 
+# 현재 비밀번호 확인 횟수(06 0-1 password.check.daily.member, #269). 비밀번호 변경·탈퇴를 합쳐 회원마다 하루(app.zone)에 센다.
+# 맞았든 틀렸든 확인 시도를 모두 센다. 1 이상
+password:
+  check:
+    daily:
+      member: 10
+
 # 지금 유효한 문구 판(06 0-1 terms.version.*, CONS-4). 정식 약관 전문이 준비되기 전까지는 v1, 실제 문구가 바뀌면 새 판(YYYY-MM-DD)으로 바꾼다.
 # 판을 바꾸면 그 판으로 확인하지 않은 회원은 다시 확인하기 전까지 보기만 한다(03 6-2). 화면의 정적 페이지와 같은 배포에서 바꾼다
 terms:
@@ -150,10 +211,27 @@ terms:
     terms: v1
     privacy-notice: v1
     share-consent: v1
+    # 처리방침(CONS-4c). 확인 대상이 아니라 다시 확인을 받지 않고, 판이 바뀌면 로그인·재발급 뒤 서비스 안 알림으로 알리기만 한다(member.privacy_policy_notified_version)
+    privacy-policy: v1
 
 sms:
   daily:
     total: 40
+    # 한 번호가 하루에 받는 문자(06 0-1). 아웃박스 문자만 센다(인증 문자는 total만)
+    recipient: 5
+    # 한 계정이 하루에 보내는 문자(06 0-1). 사람이 한 행동이 만든 문자만 센다(서버 재통지·안내는 빼고, 03 K "한도")
+    member: 20
+    # 인증 문자 몫(06 0-1). 아웃박스 문자는 total에서 이만큼 뺀 데까지만 쓴다(인증 문자는 total까지). 0 이상 total 미만
+    verify-reserve: 10
+
+# 문자를 보내지 않는 밤 시간(06 0-1 notice.quiet-hours, app.zone 기준). 인증 문자는 예외
+notice:
+  quiet-hours:
+    start: "21:00"
+    end: "08:00"
+  # 문자 모으기(06 0-1 notice.collect, NOTI-1): 회원 요청 문자는 이만큼 뒤에 보내고, 첫 줄을 보낼 때 그 보낼 시각 + 이만큼 안의 같은 사람·같은 호실 줄을
+  # 함께 묶는다(첫 줄 기준, 연장 없음)
+  collect: 2m
 
 # 대상별 사진 한도(06 0-1). 이름은 06 표와 같다. 정산 항목 한도는 그 기능을 만들 때 더한다
 photo:
@@ -166,6 +244,9 @@ photo:
   s3:
     bucket: ${PHOTO_S3_BUCKET:}
     region: ${PHOTO_S3_REGION:ap-northeast-2}
+    # S3 호출 시간 제한. 호출 하나는 app.outbox.recovery.stale-after(10분)의 절반보다 짧아야 앱이 시작한다(고아 사진 지우기, #541)
+    api-call-timeout: 30s
+    api-call-attempt-timeout: 10s
 
 # 고아 파일 확인(04 5-1, 06 0-1 orphan.check-after): 복사 전에 남긴 확인 줄이 이 시간 뒤 돈다
 orphan:
@@ -243,12 +324,23 @@ spring:
 # SSM은 이 키들을 받지 않고(SsmAppParameterMapper가 무시) 배포 스크립트도 환경 변수로 넘기지 않으므로, 바꾸려면 이 파일을 고친 새 이미지로
 # 다시 배포한다(실행 중 바뀌지 않음). 솔라피 비밀값만 SSM이다
 app:
+  # 사진 파일 삭제 작업자(#618·#622): prod는 켜진 채로만 시작한다(S3DeleteWorkerGuard). 긴급 중단은 paused: true로 다시 배포
+  photo-erase:
+    worker:
+      enabled: true
+      paused: false
   sms:
     mode: disabled
+    # solapi로 바꾸는 판에는 app.delivery.poller.enabled: true도 이 구역에 같이 넣는다(SmsModeGuard가 prod 솔라피에서 결과 조회 꺼짐을 막음, #653)
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
       base-url: https://api.solapi.com
+      # 운영 문자 범위(#588): solapi일 때만 본다. team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만
+      recipients: team-only
+# 사진 창구는 실제 구현만(PhotoServiceGuard가 prod에서 jpa가 아니면 시작을 막음). 값이 없으면 가짜(메모리)가 떠 붙인 사진이 남지 않는다
+photo:
+  service: jpa
 
 ---
 # local 전용: 가짜 인증 문자의 인증번호를 로그에 남겨 화면에서 가입을 이어 간다(#248). test·prod가 함께 켜지면 남기지 않는다.

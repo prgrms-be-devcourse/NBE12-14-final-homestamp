@@ -11,8 +11,16 @@ app:
   delivery:
     poller:
       enabled: false
+  # 멈춘 문자 줄 맞추기(OPS-1)도 끈다. 다른 테스트가 일부러 남긴 SENDING 줄을 바꾸지 않게. SendingRecoveryTest가 직접 부른다
+  outbox:
+    recovery:
+      enabled: false
   # 다른 테스트가 넣은 만료 알림을 예약 정리가 지우지 않게 끈다(정리 테스트는 직접 부름)
   notification:
+    cleanup:
+      enabled: false
+  # 만료된 인증 행·리프레시 토큰 정리(#587)도 끈다. 다른 테스트가 넣은 지난 인증 행·토큰을 지우지 않게(정리 테스트는 직접 부름)
+  auth:
     cleanup:
       enabled: false
   # 회원 번호 HMAC 채우기(#462)는 테스트에서 끈다. 다른 테스트가 커밋한 빈 행을 바꾸거나 "채우지 않은 행" 단언과 겹치지 않게. 채우기는 테스트가 직접 부른다
@@ -29,3 +37,13 @@ spring:
 terms:
   gate:
     enabled: false
+# 밤 보류·하루 문자 한도(SmsSendGate)도 끈다. 테스트는 실제 시계와 같은 번호·같은 DB를 함께 써서 밤에 돌리거나 한 번호로 여러 통 보내면 다른 테스트가 미뤄진다.
+# 문 자체는 SmsSendGateTest가 켜고 시각을 정해 본다. prod 프로필에서는 끈 채로 시작하지 않는다(SmsSendGate)
+app:
+  sms:
+    send-gate:
+      enabled: false
+# 문자 모으기(NOTI-1, notice.collect)도 0으로 둔다. 요청 문자를 넣고 바로 작업자를 부르는 테스트가 2분을 기다리지 않게. 모으기는 OutboxCollectTest가
+# 2분으로 만든 부품으로 시각을 정해 본다
+notice:
+  collect: 0s

@@ -35,11 +35,15 @@ class PhotoUploadServiceTest {
       new UploadFileRequest(SIZE_LIMIT.toBytes(), 1, CHECKSUM, CHECKSUM, null);
 
   @ParameterizedTest
-  @EnumSource(
-      value = RoomStatus.class,
-      names = {"LIVING", "ENDED"})
-  void allowsEligibleRoomStates(RoomStatus status) {
+  @EnumSource(RoomStatus.class)
+  void allowsEveryRoomState(RoomStatus status) {
     service(status, PartyStatus.CONNECTED, null)
+        .validateIssueRequest(ROOM_ID, MEMBER_ID, request(FILE));
+  }
+
+  @Test
+  void allowsJoinedAwayRecordForRedactedCopy() {
+    service(RoomStatus.LIVING, PartyStatus.CONNECTED, UUID.randomUUID())
         .validateIssueRequest(ROOM_ID, MEMBER_ID, request(FILE));
   }
 
@@ -57,17 +61,6 @@ class PhotoUploadServiceTest {
   void rejectsWithdrawnParty() {
     assertRejected(
         service(RoomStatus.LIVING, PartyStatus.WITHDRAWN, null), FILE, ErrorCode.NOT_FOUND);
-  }
-
-  @Test
-  void rejectsSettledAndJoinedAwayRooms() {
-    UUID joinedInto = UUID.randomUUID();
-    assertRejected(
-        service(RoomStatus.SETTLED, PartyStatus.CONNECTED, joinedInto), FILE, ErrorCode.SETTLED);
-    assertRejected(
-        service(RoomStatus.LIVING, PartyStatus.CONNECTED, joinedInto),
-        FILE,
-        ErrorCode.JOINED_RECORD);
   }
 
   @Test

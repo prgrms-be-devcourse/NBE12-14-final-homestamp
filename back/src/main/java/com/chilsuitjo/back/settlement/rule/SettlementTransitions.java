@@ -52,6 +52,13 @@ public class SettlementTransitions implements Transitions<SettlementState> {
   public SettlementState apply(SettlementState now, ActionEntry action) {
     return switch (action.type()) {
       case OPEN_SETTLEMENT -> open(now);
+      // 항목 넣기: 정산이 열려 있으면 된다(정산 완료·공유 중단은 호실 단위 거절이 먼저 막음). 금액 규칙은 같은 요청의 PROPOSE 단계
+      case ADD_SETTLEMENT_ITEM, INCLUDE_CANDIDATE -> {
+        if (!now.opened() || now.settled()) {
+          throw new BusinessException(ErrorCode.INVALID_STATE);
+        }
+        yield now;
+      }
       case PROPOSE_FINISH -> propose(now, action);
       case CONFIRM_FINISH -> confirm(now, action);
       case NOT_YET_FINISH -> notYet(now, action);

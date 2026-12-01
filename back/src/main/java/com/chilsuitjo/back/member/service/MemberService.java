@@ -33,6 +33,7 @@ public class MemberService {
   private final MemberAcknowledgementRepository acknowledgements;
   private final TermsVersions termsVersions;
   private final InAppNotifier inAppNotifier;
+  private final PrivacyPolicyNotices privacyPolicyNotices;
 
   /**
    * 이 이메일로 가입할 수 있는지 본다(06 ACC-1c). 대소문자만 다른 이메일도 같은 이메일이다.
@@ -103,6 +104,7 @@ public class MemberService {
       throw e;
     }
     recordSignupAcknowledgements(member.getId(), confirmed, now);
+    privacyPolicyNotices.recordSeenAtSignup(member.getId());
     return member.getId();
   }
 

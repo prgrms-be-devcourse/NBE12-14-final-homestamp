@@ -15,7 +15,7 @@ import java.util.UUID;
  * @param sharingStopped 공유 중단 제한이 살아 있는지. **누가 그만뒀든** 참이고, 상대가 탈퇴했으면 제한이 풀려 거짓이다(03 B, 06 CONS-3p).
  *     {@code asOf != null}과 같다. 내가 그만뒀는지만 보는 {@code RoomGate.mySharingStopped}와 다르다
  * @param asOf 이 회원에게 보이는 범위를 고정하는 시각(두 측 중 이른 공유 중단 시각, 불변식 18). 호실 상세의 {@code asOf}와 같다. 제한이 없으면
- *     null. 탈퇴를 보지 않는 {@code RoomAccess.sharingStoppedAt}과 달리 상대가 탈퇴했으면 null이다
+ *     null. 상대가 탈퇴했으면 null이다(탈퇴 기준 시각을 담는 {@code RoomAccess.counterpartCutoff}와 다름)
  */
 public record MemberRoom(
     UUID roomRecordId,

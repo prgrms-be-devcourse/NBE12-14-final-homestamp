@@ -230,7 +230,7 @@ class FakePhotoServiceTest {
 
     assertThat(service.cards(tenant, List.of(repairCase)).get(repairCase)).containsExactly(card);
     assertThat(service.linkPhotos(tenant.roomRecordId(), List.of(repairCase)).get(repairCase))
-        .containsExactly(new LinkPhoto(card.id(), repairCase, 0, null, null, null, erased));
+        .containsExactly(new LinkPhoto(card.id(), repairCase, 0, null, null, null, erased, null));
   }
 
   @Test
@@ -325,7 +325,7 @@ class FakePhotoServiceTest {
         null);
   }
 
-  private RoomAccess viewer(PartySide side, Instant stoppedAt) {
+  private RoomAccess viewer(PartySide side, Instant counterpartCutoff) {
     return new RoomAccess(
         tenant.roomRecordId(),
         UUID.randomUUID(),
@@ -335,7 +335,7 @@ class FakePhotoServiceTest {
         tenant.roomStatus(),
         null,
         tenant.counterpartStatus(),
-        stoppedAt);
+        counterpartCutoff);
   }
 
   private PhotoAttachCommand command(List<String> tickets) {

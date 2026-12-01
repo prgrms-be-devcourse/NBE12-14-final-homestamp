@@ -207,4 +207,65 @@ public class Party {
     }
     this.status = PartyStatus.REJECTED;
   }
+
+  /**
+   * 이 자리의 회원이 공유를 그만둔다(03 B "공유 그만두기", 06 CONS-3): 연결됨 → 공유 중단, 그만둔 시각을 남긴다. 시각은 행동 기록과 같은 값이다
+   * ({@code ActionRequestContext.at()}, #370 ①). 규칙은 {@code PartyTransitions}가 먼저 본다. 연결됨이 아니면 부르는
+   * 쪽 버그라 {@code IllegalStateException}이다.
+   */
+  public void stopSharing(Instant at) {
+    if (status != PartyStatus.CONNECTED) {
+      throw new IllegalStateException("공유를 그만둘 수 없는 자리예요: " + id);
+    }
+    this.sharingStoppedAt = Objects.requireNonNull(at, "at");
+    this.status = PartyStatus.SHARING_STOPPED;
+  }
+
+  /**
+   * 공유를 그만둔 회원이 다시 공유한다(03 B "다시 공유하기", 06 CONS-3c): 공유 중단 → 연결됨, 그만둔 시각을 비운다(06 4장 ⑤ "S 비움"). 그만둔
+   * 동안의 기록이 상대에게 보이는 것은 보이는 범위가 이 칸이 비었음을 보고 정한다. 규칙은 {@code PartyTransitions}가 먼저 본다. 공유 중단이 아니면
+   * 부르는 쪽 버그라 {@code IllegalStateException}이다.
+   */
+  public void resumeSharing() {
+    if (status != PartyStatus.SHARING_STOPPED || sharingStoppedAt == null) {
+      throw new IllegalStateException("다시 공유할 수 없는 자리예요: " + id);
+    }
+    this.sharingStoppedAt = null;
+    this.status = PartyStatus.CONNECTED;
+  }
+
+  /** 이 자리의 회원이 탈퇴할 수 있는 상태인가: 연결됨·공유 중단(03 B "탈퇴"). */
+  public boolean isOccupied() {
+    return status == PartyStatus.CONNECTED || status == PartyStatus.SHARING_STOPPED;
+  }
+
+  /**
+   * 이 자리의 회원이 탈퇴했다(03 B "탈퇴", 06 KEEP-4): 연결됨·공유 중단 → 탈퇴함. 회원 ID는 남긴다(가린 이름 "탈퇴한 임차인"을 읽고, 같은 번호로
+   * 새로 가입한 계정이 이 자리에 붙지 않게, KEEP-4d). 공유를 그만둔 시각({@code sharing_stopped_at})도 지우지 않는다: 중단 동안 탈퇴자가
+   * 남긴 기록을 계속 가리는 기준이다(decisions 2026-11-26). 초대 번호는 지운다(05 {@code party} "탈퇴 때 NULL"). 그 밖의 상태면
+   * 부르는 쪽 버그라 {@code IllegalStateException}이다.
+   */
+  public void withdraw() {
+    if (!isOccupied()) {
+      throw new IllegalStateException("탈퇴할 수 없는 자리예요: " + id);
+    }
+    this.invitePhone = null;
+    this.status = PartyStatus.WITHDRAWN;
+  }
+
+  /**
+   * 초대받은 번호의 주인이 문자를 그만 받기로 해 초대 번호를 지운다(03 K "수신 중단", 05 {@code party}, #83). <b>자리 상태는 바꾸지
+   * 않는다</b>: 초대됨은 초대됨(번호만 NULL), 거절됨은 거절됨으로 남는다(decisions 2026-11-25). 초대 회차도 그대로다. 번호가 남은 초대됨·거절됨
+   * 자리가 아니면 부르는 쪽 버그라 {@code IllegalStateException}이다(어느 자리를 비울지는 {@code JpaInvitePhoneOptOuts}가 먼저
+   * 본다).
+   */
+  public void clearInvitePhoneForOptOut() {
+    if (status != PartyStatus.INVITED && status != PartyStatus.REJECTED) {
+      throw new IllegalStateException("초대 번호를 비울 수 없는 자리예요: " + id);
+    }
+    if (invitePhoneForSending().isEmpty()) {
+      throw new IllegalStateException("이미 초대 번호를 비운 자리예요: " + id);
+    }
+    this.invitePhone = null;
+  }
 }

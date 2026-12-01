@@ -13,6 +13,7 @@ import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
+import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import java.sql.Timestamp;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  *
  * <p>pipeline이 바깥 트랜잭션을 거절해서 {@code @Transactional}로 되돌리지 않는다. 테스트마다 새 호실을 만들어 섞이지 않게 한다.
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PaymentFixtures.class})
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -43,6 +44,7 @@ class RepairListApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
+  @Autowired private PaymentFixtures payments;
 
   private UUID room;
   private UUID tenant;
@@ -306,6 +308,38 @@ class RepairListApiTest {
   }
 
   @Test
+  void 공유_중단_전에_금액이_바뀌어_풀린_합의는_목록에서도_풀린_채다() throws Exception {
+    // 다시 계산이 지불 맞아요도 함께 쌓는다(decisions 2026-11-30, 상세와 같음)
+    UUID caseId = register(tenant, "천장 누수");
+    payments.confirmed(room, caseId, tenant, landlord, 82_000);
+    UUID proposal =
+        proposalIdOf(
+            propose(caseId, tenant, "{\"lines\":[{\"kind\":\"TENANT\",\"amount\":82000}]}"));
+    mvc.perform(withKey(post("/api/proposals/{id}/agree", proposal), landlord))
+        .andExpect(status().isOk());
+    payments.confirmed(room, caseId, tenant, landlord, 10_000);
+    stopSharing(PartySide.TENANT);
+
+    list(tenant)
+        .andExpect(jsonPath("$.asOf").isNotEmpty())
+        .andExpect(jsonPath("$.items[0].money.status").value("UNDECIDED"));
+  }
+
+  @Test
+  void 정산이_끝나_닫힌_합의_대기는_목록에서_미정이다() throws Exception {
+    // 정산 완료는 기다리던 안만 비우고 상태 칸은 남긴다(ProposalService.closeAllInRoom). 상세와 같이 미정으로 보인다
+    UUID caseId = register(tenant, "천장 누수");
+    propose(caseId, tenant, "{\"lines\":[],\"noCost\":true}").andExpect(status().isCreated());
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    jdbc.update("UPDATE state.repair_case SET current_proposal_id = NULL WHERE id = ?", caseId);
+
+    list(tenant).andExpect(jsonPath("$.items[0].money.status").value("UNDECIDED"));
+  }
+
+  @Test
   void 보이지_않는_수리_건을_커서로_주면_틀린_커서와_같다() throws Exception {
     // 공유를 그만둔 뒤 상대가 등록한 건은 상세가 404라 커서로도 쓸 수 없다(cheeerry0 2번)
     register(tenant, "천장 누수");
@@ -320,8 +354,9 @@ class RepairListApiTest {
   }
 
   @Test
-  void 공유를_그만둔_동안_상대가_시작하고_탈퇴하면_asOf는_없고_그_행동은_멈춘_기간에_세지_않는다() throws Exception {
-    // 상세와 같은 탈퇴 기준(decisions 2026-11-27): 상태는 지금 값, 탈퇴자가 중단 동안 남긴 행동은 보이지 않는다(#294)
+  void 내가_공유를_그만둔_동안_상대가_시작하고_탈퇴하면_asOf는_없고_그_행동이_마지막_행동이다() throws Exception {
+    // 상세와 같은 탈퇴 기준: 상태는 지금 값(decisions 2026-11-27). 내가 그만둔 동안 탈퇴자가 남긴 행동은 공동 기록이다(decisions
+    // 2026-11-30 (라)). 탈퇴자 자신이 그만둔 뒤 남긴 행동만 빠진다(RepairSightTest)
     UUID caseId = register(tenant, "천장 누수");
     stopSharing(PartySide.TENANT);
     action(caseId, landlord, "start").andExpect(status().isOk());
@@ -332,7 +367,22 @@ class RepairListApiTest {
     list(tenant)
         .andExpect(jsonPath("$.asOf").doesNotExist())
         .andExpect(jsonPath("$.items[0].status").value("IN_PROGRESS"))
-        .andExpect(jsonPath("$.items[0].lastActionAt").value(createdAt(caseId)));
+        .andExpect(jsonPath("$.items[0].lastActionAt").value(lastCaseActionAt(caseId)));
+  }
+
+  @Test
+  void 내가_공유를_그만둔_동안_상대가_등록한_건은_상대가_탈퇴하면_목록에_보인다() throws Exception {
+    // decisions 2026-11-30 (라): 등록한 측이 탈퇴했으면 그 측 자신의 중단 시각만 본다. 그 측은 그만두지 않았으니 숨는 건이 없다
+    stopSharing(PartySide.TENANT);
+    UUID caseId = register(landlord, "천장 누수");
+    list(tenant).andExpect(jsonPath("$.items.length()").value(0));
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    list(tenant)
+        .andExpect(jsonPath("$.items.length()").value(1))
+        .andExpect(jsonPath("$.items[0].id").value(caseId.toString()));
   }
 
   // ---- waiting(#339) ----

@@ -225,6 +225,9 @@ describe("HTTP 기록 API의 호실 받기", () => {
         return { items: [summary()], nextCursor: null }
       if (isRepairPage(path)) return emptyRepairs
       if (path.endsWith("/timeline")) return emptyTimeline
+      // 호실의 정산(#442): 아직 열지 않음
+      if (path.endsWith("/settlement"))
+        throw new ApiError({ status: 404, code: "NOT_FOUND" })
       if (path.startsWith(`${endpoints.rooms}/`))
         return detailOf(decodeURIComponent(path.split("/").pop()!))
       return []
@@ -344,7 +347,10 @@ describe("HTTP 기록 API의 호실 받기", () => {
         throw new ApiError({ status: 404, code: "NOT_FOUND" })
       }),
     )
-    await records.loadRoom({ accountId: "me" }, "someone-else")
+    // 반영한 것이 없다고 알려 모은 문자 링크의 한 건을 열람으로 적지 않게 한다(#678)
+    expect(
+      await records.loadRoom({ accountId: "me" }, "someone-else"),
+    ).toMatchObject({ room: false })
     expect(records.getSnapshot().rooms).toEqual([])
   })
 
@@ -494,7 +500,7 @@ describe("호실의 수리 건 목록(06 4-6, #290)", () => {
     actions = []
     await expect(
       records.loadRoom({ accountId: "me" }, "r1"),
-    ).resolves.toBeUndefined()
+    ).resolves.toMatchObject({ room: true })
     await expect(records.load({ accountId: "me" })).resolves.toBeUndefined()
     const snap = records.getSnapshot()
     expect(snap.rooms[0].server?.availableActions).toEqual([])

@@ -8,8 +8,11 @@ import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Period;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -34,6 +37,12 @@ public class PaymentTransitions implements Transitions<PaymentState> {
    */
   public static final Period SIMILAR_WINDOW = Period.ofDays(30);
 
+  private final Duration rerequestInterval;
+
+  public PaymentTransitions(@Value("${app.rerequest.interval:7d}") Duration rerequestInterval) {
+    this.rerequestInterval = rerequestInterval;
+  }
+
   @Override
   public PaymentState initial() {
     return PaymentState.NONE;
@@ -44,6 +53,7 @@ public class PaymentTransitions implements Transitions<PaymentState> {
     return switch (action.type()) {
       case RECORD_PAYMENT -> record(now, action);
       case RESPOND_AMOUNT -> respond(now, action);
+      case SUPPLEMENT_PAYMENT -> supplement(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
   }
@@ -85,6 +95,32 @@ public class PaymentTransitions implements Transitions<PaymentState> {
   private static boolean within(LocalDate other, LocalDate paidOn) {
     return !other.isBefore(paidOn.minus(SIMILAR_WINDOW))
         && !other.isAfter(paidOn.plus(SIMILAR_WINDOW));
+  }
+
+  private PaymentState supplement(PaymentState now, ActionEntry action) {
+    requireSide(action);
+    if (now.recordedBy() == null) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    AnswerSupport.rerequest(
+        now.answerable(),
+        action.actorSide(),
+        true,
+        now.canAskAmount(),
+        action.createdAt(),
+        rerequestInterval);
+    return now.withResponse(PaymentResponse.PENDING);
+  }
+
+  /** 보충 버튼에도 실제 요청의 조건과 간격을 사용한다. */
+  public boolean canSupplement(PaymentState state, PartySide side, Instant now) {
+    return AnswerSupport.canRerequest(
+        state.answerable(), side, state.canAskAmount(), now, rerequestInterval);
+  }
+
+  /** 다음에 보충·다시 요청할 수 있는 시각("○월 ○일부터 다시 요청할 수 있어요"). 둘 다 한 적이 없으면 null. */
+  public Instant nextRerequestAt(Instant lastRerequestAt) {
+    return lastRerequestAt == null ? null : lastRerequestAt.plus(rerequestInterval);
   }
 
   /** 측이 있는 주체(회원)만. 서버·운영 주체는 지불을 남기거나 답하지 않는다. */

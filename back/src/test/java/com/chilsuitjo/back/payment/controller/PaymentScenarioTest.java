@@ -8,10 +8,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.payment.dto.PaymentsSeen;
 import com.chilsuitjo.back.payment.rule.PaymentAmountConfirmed;
+import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.payment.service.PaymentService;
 import com.jayway.jsonpath.JsonPath;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,10 +52,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 class PaymentScenarioTest {
 
   private static final String PAID_ON = "2026-11-27";
+  private static final BiPredicate<PartySide, Instant> ALL = (side, at) -> true;
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PaymentService payments;
+  @Autowired private PaymentDetailReader details;
   @Autowired private ApplicationEvents events;
   @Autowired private PlatformTransactionManager transactionManager;
 
@@ -192,19 +199,40 @@ class PaymentScenarioTest {
   }
 
   /**
-   * 공유를 그만둔 동안 상대가 남기고 탈퇴했으면 그 지불은 나에게 보이지 않는다(03 6-4, 불변식 18). 탈퇴로 내 공유 중단 제한이 풀려 내가 다시 기록할 수
-   * 있어도(06 CONS-3p) 그 지불은 중복 후보에 들지 않고, 답하려 하면 없는 기록과 같은 404다(ROOM-2a).
+   * 내가 공유를 그만둔 동안 상대가 남기고 탈퇴했으면 그 지불은 공동 기록이라 나에게 보이고, 같은 지불을 다시 남기면 중복으로 안내한다(decisions 2026-11-30
+   * (라)).
    */
   @Test
-  void 공유를_그만둔_동안_탈퇴한_상대가_남긴_지불은_중복으로_세지_않고_답할_수도_없다() throws Exception {
+  void 내가_공유를_그만둔_동안_탈퇴한_상대가_남긴_지불은_보여서_중복으로_센다() throws Exception {
     jdbc.update(
         "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = clock_timestamp()"
             + " WHERE room_record_id = ? AND side = 'TENANT'",
         room);
-    UUID hidden = idOf(record(landlord, "l1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
+    UUID theirs = idOf(record(landlord, "l1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
     jdbc.update(
         "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL"
             + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("DUPLICATE_PAYMENT"))
+        .andExpect(jsonPath("$.duplicateOf").value(theirs.toString()));
+    assertThat(countPayments()).isEqualTo(1);
+  }
+
+  /**
+   * 탈퇴한 상대가 자기가 공유를 그만둔 뒤 남긴 지불은 나에게 보이지 않는다(03 6-4, 불변식 18). 그 지불은 중복 후보에 들지 않고, 답하려 하면 없는 기록과 같은
+   * 404다(ROOM-2a). 그만둔 사람은 지불을 남길 수 없으므로 중단 시각을 지불 앞으로 옮겨 만든다.
+   */
+  @Test
+  void 탈퇴한_상대가_자기가_그만둔_뒤_남긴_지불은_중복으로_세지_않고_답할_수도_없다() throws Exception {
+    UUID hidden = idOf(record(landlord, "l1", "TENANT", "VENDOR", 82_000, PAID_ON, false));
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL, sharing_stopped_at ="
+            + " (SELECT created_at - interval '1 second' FROM state.payment WHERE id = ?)"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        hidden,
         room);
 
     record(tenant, "t1", "TENANT", "VENDOR", 82_000, PAID_ON, false)
@@ -213,6 +241,90 @@ class PaymentScenarioTest {
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     assertThat(countPayments()).isEqualTo(2);
+  }
+
+  // ---- 공유 중단 뒤 다시 계산에 넣는 맞아요 지점(PaymentDetailReader.confirmedTotalsAsSeen) ----
+
+  @Test
+  void 맞아요_지점은_지불_기록이_아닌_응답_순서로_쌓고_상대_당사자에게_준_돈은_더하지_않는다() throws Exception {
+    UUID earlier = idOf(record(tenant, "earlier", "TENANT", "VENDOR", 15_000, PAID_ON, false));
+    UUID later = idOf(record(tenant, "later", "TENANT", "VENDOR", 20_000, PAID_ON, false));
+    UUID counterpart =
+        idOf(record(tenant, "counterpart", "TENANT", "COUNTERPART", 5_000, PAID_ON, false));
+
+    respond(landlord, later, "ack-later", "ACK", null).andExpect(status().isOk());
+    respond(landlord, counterpart, "ack-counterpart", "ACK", null).andExpect(status().isOk());
+    respond(landlord, earlier, "ack-earlier", "ACK", null).andExpect(status().isOk());
+
+    List<PaymentDetailReader.ConfirmedTotal> totals = confirmedTotals();
+    assertThat(totals)
+        .extracting(PaymentDetailReader.ConfirmedTotal::total)
+        .containsExactly(20_000L, 20_000L, 35_000L);
+    assertThat(totals)
+        .extracting(PaymentDetailReader.ConfirmedTotal::roomSeq)
+        .isSorted()
+        .doesNotHaveDuplicates();
+    assertThat(totals.getLast().total()).isEqualTo(payments.confirmedTotal(room, repair));
+  }
+
+  @Test
+  void 맞아요_지점과_다시_계산한_확인_금액은_그_응답이_본_판의_금액이다() throws Exception {
+    UUID payment = idOf(record(tenant, "record", "TENANT", "VENDOR", 50_000, PAID_ON, false));
+    respond(landlord, payment, "ack-v1", "ACK", null).andExpect(status().isOk());
+
+    // 고친 판(2)이 생겨 아직 확인 전이다(지불 고치기는 #595 전이라 행으로 만든다)
+    advanceVersion(payment, 70_000);
+
+    assertThat(confirmedTotals())
+        .extracting(PaymentDetailReader.ConfirmedTotal::total)
+        .containsExactly(50_000L);
+    assertThat(recounted().confirmedTotal()).isEqualTo(50_000);
+    assertThat(recounted().payments().getFirst().confirmedAmount()).isEqualTo(50_000L);
+
+    respond(landlord, payment, "ack-v2", "ACK", null, 2).andExpect(status().isOk());
+
+    assertThat(confirmedTotals())
+        .extracting(PaymentDetailReader.ConfirmedTotal::total)
+        .containsExactly(50_000L, 70_000L);
+    assertThat(recounted().confirmedTotal()).isEqualTo(70_000);
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(70_000);
+  }
+
+  /** 모든 행동이 보이는 범위의 맞아요 지점(읽기 트랜잭션 안). */
+  private List<PaymentDetailReader.ConfirmedTotal> confirmedTotals() {
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    tx.setReadOnly(true);
+    return tx.execute(status -> details.confirmedTotalsAsSeen(room, repair, ALL));
+  }
+
+  /** 모든 행동이 보이는 범위로 응답까지 다시 정한 지불(공유 중단 뒤 상세가 쓰는 경로). */
+  private PaymentsSeen recounted() {
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    tx.setReadOnly(true);
+    return tx.execute(status -> details.asSeen(room, repair, PartySide.LANDLORD, ALL, true));
+  }
+
+  /** 지금 판을 고친 판(2)으로 바꾼 것처럼 행을 넣는다: 같이 확인한 판은 비우고 응답은 확인 전으로. */
+  private void advanceVersion(UUID payment, long amount) {
+    UUID versionId = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO record.payment_version
+          (id, room_record_id, payment_id, no, payer_kind, payer_label, payee_kind, payee_label,
+           amount, paid_on, recorded_by_side, evidence_kind, previous_id, created_at)
+        SELECT ?, room_record_id, payment_id, 2, payer_kind, payer_label, payee_kind, payee_label,
+               ?, paid_on, recorded_by_side, evidence_kind, id, CURRENT_TIMESTAMP
+        FROM record.payment_version WHERE payment_id = ? AND no = 1
+        """,
+        versionId,
+        amount,
+        payment);
+    jdbc.update(
+        "UPDATE state.payment SET current_version_id = ?, confirmed_version_id = NULL,"
+            + " response = 'PENDING', confirm_strength = 'ONE_SIDE', version = version + 1"
+            + " WHERE id = ?",
+        versionId,
+        payment);
   }
 
   /** 지불 기록 요청. 낸 사람이나 받는 사람이 제3자면 관계 설명 "윗집"을 넣는다. */
@@ -254,12 +366,21 @@ class PaymentScenarioTest {
   /** 지금 판(1)에 대한 금액 응답. */
   private ResultActions respond(
       UUID memberId, UUID payment, String key, String answer, String reason) throws Exception {
+    return respond(memberId, payment, key, answer, reason, 1);
+  }
+
+  /** 본 판 번호를 정한 금액 응답. */
+  private ResultActions respond(
+      UUID memberId, UUID payment, String key, String answer, String reason, int seenVersionNo)
+      throws Exception {
     String body =
         "{\"answer\":\""
             + answer
             + "\""
             + (reason == null ? "" : ",\"reason\":\"" + reason + "\"")
-            + ",\"seenVersionNo\":1}";
+            + ",\"seenVersionNo\":"
+            + seenVersionNo
+            + "}";
     return mvc.perform(
         post("/api/payments/{id}/respond", payment)
             .with(loginAs(memberId))
