@@ -1203,6 +1203,8 @@ function HomeStampApp({
           }
           // 탈퇴 전 안내(KEEP-4e). auth는 바뀌지 않아 같은 함수를 넘겨, 창이 다시 그려져도 한 번만 불러요.
           loadWithdrawPreview={auth.withdrawPreview}
+          // 공유 내역(S-18, #747). 같은 함수를 넘겨 창이 다시 그려져도 한 번만 불러요
+          loadSharingHistory={auth.sharingHistory}
           onWithdraw={onWithdraw}
           onOpenRooms={() => {
             closeModal()
