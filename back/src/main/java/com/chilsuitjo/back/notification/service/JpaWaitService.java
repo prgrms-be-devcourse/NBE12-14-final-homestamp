@@ -377,7 +377,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
               last.map(Notice::isResend).orElse(false),
               last.filter(n -> n.getStatus() == NoticeStatus.FAILED)
                   .map(Notice::getFailedAt)
-                  .orElse(null));
+                  .orElse(null),
+              last.map(Notice::getFailureCause).orElse(null));
       if (undelivered.allowed()) {
         return undelivered;
       }
