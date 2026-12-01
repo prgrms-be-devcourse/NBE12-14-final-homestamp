@@ -45,6 +45,9 @@ public interface CorrectionRequestRepository extends JpaRepository<CorrectionReq
   @Query("SELECT c.id FROM CorrectionRequest c WHERE c.targetKey = :targetKey")
   List<UUID> findIdsByTargetKey(@Param("targetKey") String targetKey);
 
+  /** 이 지불들을 고친 행. 행동 기록의 고친 내용 ID를 지불 ID와 연결할 때 읽는다. */
+  List<CorrectionRequest> findByPaymentIdIn(Collection<UUID> paymentIds);
+
   /** 그 기록에서 고친 내용을 마지막으로 다시 보낸 시각({@code retry_of_id}가 있는 행의 만든 시각 중 가장 늦은 것). 없으면 null. */
   @Query(
       "SELECT MAX(c.createdAt) FROM CorrectionRequest c"

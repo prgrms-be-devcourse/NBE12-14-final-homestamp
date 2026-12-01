@@ -32,7 +32,7 @@ import { readPhotos } from "@/lib/photos"
 import { pendingValue } from "@/lib/corrections"
 import {
   acceptAllItem,
-  addedItemAnswerText,
+  addedItemShortText,
   addItemPhotos,
   answer,
   confirmAll,
@@ -504,10 +504,7 @@ export function InspectionItemCorrections({
           </div>
         )}
         {!direct && i.corrections?.some((c) => c.status === "확인 대기") && (
-          <p className="fix-note">
-            확인을 기다리는 고친 내용이 채워져 있어요. 다시 고친 칸은 이전 고친
-            내용이 ‘새로 고쳐서 바뀜’으로 닫히고, 확인 요청은 하나로 묶여요.
-          </p>
+          <p className="fix-note">확인을 기다리는 고친 내용이 채워져 있어요.</p>
         )}
         <p className="fix-notice">
           {draft
@@ -520,7 +517,7 @@ export function InspectionItemCorrections({
       <ActionDialog
         open={mode === "photos"}
         title="사진 추가"
-        description="사진은 바꾸지 않고 더하기만 해요. 기존 사진은 그대로 남고, 같이 확인한 뒤라면 ‘확인 뒤 추가’로 표시돼요."
+        description="사진은 더하기만 해요."
         submitLabel="사진 추가"
         onClose={() => setMode(null)}
         onSubmit={() =>
@@ -564,6 +561,7 @@ export function MissingDefectDialog({
   role,
   onClose,
   onAct,
+  onRepair,
 }: {
   open: boolean
   kind: "in" | "out"
@@ -572,6 +570,8 @@ export function MissingDefectDialog({
   role: Role
   onClose: () => void
   onAct: OnInspectionAct
+  // 살면서 생긴 하자면 하자 등록 창으로(입주 점검·거주 중일 때만)
+  onRepair?: () => void
 }) {
   const [part, setPart] = useState<RoomPart>()
   const [photos, setPhotos] = useState<string[]>([])
@@ -585,7 +585,7 @@ export function MissingDefectDialog({
       description={
         http
           ? // 서버: 더하면 바로 항목이 되고, 받을 상대가 있을 때만 상대(더하지 않은 쪽)에게 확인 요청이 가요. 점검 상태·잠금은 그대로예요(06 4-7 INSP-1d·1e)
-            `빠뜨린 하자를 새 항목으로 더해요. ${addedItemAnswerText(confirmReach(room))} 점검이 잠긴 뒤에 더해도 잠금은 그대로예요.`
+            `그날 있었던 하자만 더해요. ${addedItemShortText(confirmReach(room))}`.trim()
           : "점검을 고치는 일이라 기준 기록을 쓴 쪽이 확인해야 반영돼요. 빠진 하자 추가도 상대 쪽이 확인해야 항목이 돼요(응답이 없어도 혼자 반영되지 않아요). 기존 항목의 고치기·사진 추가는 각 항목 카드에서 할 수 있어요."
       }
       submitLabel={http ? "하자 더하기" : "추가 요청"}
@@ -631,6 +631,24 @@ export function MissingDefectDialog({
         if (saved === false) return MISSING_DEFECT_FAILED
       }}
     >
+      {/* 그날 있었던 하자만 여기에 더해요. 고르는 바로 이 자리에서 수리 건으로 갈 길을 알려요(테스트 피드백 15, 08 9장 ④) */}
+      {onRepair && (
+        <p className="m-0 text-[13px] leading-[1.6] text-sub">
+          살면서 생긴 하자라면{" "}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="inline-flex min-h-0 p-0 align-baseline text-[13px]"
+            onClick={() => {
+              onClose()
+              onRepair()
+            }}
+          >
+            하자 등록으로
+          </Button>
+        </p>
+      )}
       <PartField
         roomId={room.id}
         value={part?.id ?? ""}

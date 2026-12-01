@@ -48,7 +48,7 @@ export function SupplementRequest({
       <ActionDialog
         open={open}
         title={label}
-        description="사진이나 설명을 하나 이상 더해야 보낼 수 있어요. 상대에게 새 확인 요청이 가고, 한 기록에 7일에 한 번만 보낼 수 있어요."
+        description="사진이나 설명을 하나 이상 더해 주세요. 한 기록에 7일에 한 번 보낼 수 있어요."
         submitLabel="다시 확인 요청"
         onClose={() => setOpen(false)}
         onSubmit={(f) => {

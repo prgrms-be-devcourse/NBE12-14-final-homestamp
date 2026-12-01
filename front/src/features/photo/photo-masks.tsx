@@ -150,7 +150,7 @@ export function PhotoManageList({
       <ActionDialog
         open={confirm}
         title={`사진 ${sel.length}장을 개인정보 이유로 가릴까요?`}
-        description="사진은 지우지 않고 흐리게 가려요. 사진 자리와 ‘개인정보 이유로 가림’ 표시·가린 시각이 남고, 상대에게 알림이 가요."
+        description="사진을 흐리게 가려요. 가린 표시와 시각이 남아요."
         submitLabel={`${sel.length}장 가리기`}
         onClose={() => setConfirm(false)}
         onSubmit={() => done(onMask(sel.map((it) => it.key)))}
