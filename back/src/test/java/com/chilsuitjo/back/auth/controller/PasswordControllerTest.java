@@ -23,6 +23,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.security.AccessTokens;
 import com.chilsuitjo.back.member.dto.LoginCheck;
 import com.chilsuitjo.back.member.service.MemberLoginService;
+import com.chilsuitjo.back.notification.service.FakeVerificationSmsSender;
 import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -82,6 +83,7 @@ class PasswordControllerTest {
   @Autowired private MemberLoginService memberLogins;
   @Autowired private TransactionTemplate transaction;
   @Autowired private AccessTokens accessTokens;
+  @Autowired private FakeVerificationSmsSender sms;
 
   private final List<UUID> created = new ArrayList<>();
   private final ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -176,6 +178,63 @@ class PasswordControllerTest {
   }
 
   // ACC-4a 비밀번호를 바꾸면 다른 기기는 로그아웃된다
+
+  // #261 계정 보안 문자: 커밋된 뒤에만 그 계정의 인증된 번호로 간다(가짜 발송기가 받은 번호로 본다). AccountSecuritySms는 트랜잭션 안에서
+  // 불리면 보내지 않으므로, 부르는 자리가 트랜잭션 안으로 옮겨지면 아래 "간다" 시험이 실패한다
+
+  @Test
+  void 비밀번호를_바꾸면_커밋_뒤_인증된_번호로_계정_보안_문자가_간다() throws Exception {
+    String phone = newPhone();
+    IssuedTokens here = tokens.issue(member(newEmail(), phone));
+
+    change(here, OLD_PASSWORD, NEW_PASSWORD).andExpect(status().isNoContent());
+
+    assertThat(sms.accountSecurityPhones()).containsOnlyOnce(phone);
+  }
+
+  @Test
+  void 바뀌지_않으면_계정_보안_문자를_보내지_않는다() throws Exception {
+    String phone = newPhone();
+    IssuedTokens here = tokens.issue(member(newEmail(), phone));
+
+    expectProblem(change(here, "wrong12345", NEW_PASSWORD), ErrorCode.PASSWORD_MISMATCH);
+
+    assertThat(sms.accountSecurityPhones()).doesNotContain(phone);
+  }
+
+  @Test
+  void 인증이_풀린_계정은_문자_없이_바뀌고_서비스_안_알림은_남는다() throws Exception {
+    String phone = newPhone();
+    UUID memberId = member(newEmail(), phone);
+    jdbc.update(
+        "UPDATE state.member SET phone = NULL, phone_hmac = NULL, phone_verified_at = NULL"
+            + " WHERE id = ?",
+        memberId);
+    IssuedTokens here = tokens.issue(memberId);
+
+    change(here, OLD_PASSWORD, NEW_PASSWORD).andExpect(status().isNoContent());
+
+    assertThat(sms.accountSecurityPhones()).doesNotContain(phone);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.in_app_notification WHERE member_id = ? AND topic ="
+                    + " 'PASSWORD_CHANGED'",
+                Integer.class,
+                memberId))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void 재설정하면_커밋_뒤_그_번호로_계정_보안_문자가_가고_회원이_없는_번호면_보내지_않는다() throws Exception {
+    String phone = newPhone();
+    member(newEmail(), phone);
+    String stranger = newPhone();
+
+    reset(ticket(phone, RESET), NEW_PASSWORD).andExpect(status().isNoContent());
+    expectProblem(reset(ticket(stranger, RESET), NEW_PASSWORD), ErrorCode.CODE_EXPIRED);
+
+    assertThat(sms.accountSecurityPhones()).containsOnlyOnce(phone).doesNotContain(stranger);
+  }
 
   @Test
   void ACC_4a_바꾸면_새_비밀번호로만_로그인되고_지금_기기는_남고_다른_기기는_로그아웃된다() throws Exception {
