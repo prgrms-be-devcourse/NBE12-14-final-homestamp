@@ -133,15 +133,15 @@ class RepairCorrectionApiTest {
     // 사유가 2,000자를 넘음
     correct(tenant, "v4", "{\"field\":\"title\",\"newValue\":\"가\"}", "가".repeat(2001))
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    // 대상 종류가 없거나 아직 고칠 수 없는 기록 종류(지불은 C가 구현)
+    // 대상 종류가 없거나 아직 고칠 수 없는 기록 종류
     postCorrection(tenant, "v5", "{\"targetId\":\"" + caseId + "\",\"changes\":[]}")
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     postCorrection(
             tenant,
             "v6",
-            "{\"targetKind\":\"PAYMENT\",\"targetId\":\""
+            "{\"targetKind\":\"INSPECTION_ITEM\",\"targetId\":\""
                 + caseId
-                + "\",\"changes\":[{\"field\":\"amount\",\"newValue\":1}]}")
+                + "\",\"changes\":[{\"field\":\"description\",\"newValue\":\"가\"}]}")
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     // 응답에 답이 없음, 없는 고친 내용
     mvc.perform(
