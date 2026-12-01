@@ -52,8 +52,7 @@ export function SharePage({
             {sharedKind === "invite" ? "호실 연결 초대" : "퇴거 정산 확인 요청"}
           </h1>
           <p>
-            이 링크에 지정된 기록 한 건만 표시합니다. 다른 점검·수리 기록과 호실
-            전체 기록은 공개되지 않아요.
+            호실의 기록은 가입하고 초대받은 번호로 연결한 뒤에 볼 수 있어요.
           </p>
         </div>
       </div>
@@ -100,11 +99,9 @@ export function SharePage({
           </Card>
         </>
       ) : (
-        <Empty text="공유되지 않았거나 유효하지 않은 기록입니다." />
+        <Empty text="유효하지 않은 초대예요." />
       )}
-      <p className="guest-foot">
-        이 기록 한 건만 보여요. 열어 봐도 확인이나 합의가 아니에요.{" "}
-      </p>
+      <p className="guest-foot">열어 봐도 확인이나 합의가 아니에요.</p>
     </div>
   )
 }

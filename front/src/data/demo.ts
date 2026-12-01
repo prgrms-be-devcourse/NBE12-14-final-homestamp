@@ -391,7 +391,6 @@ export interface InspectionItemServerState {
 // ERD photo.inspection_id + room_part_id + MOVE_IN/MOVE_OUT에 대응하는 목업.
 // 하자 항목과 달리 확인 상태를 갖지 않습니다. zone은 기존 화면의 부위 키입니다.
 export interface PartPhoto {
-  sharedOnLink?: boolean
   id: string
   roomId: string
   kind: "in" | "out"
