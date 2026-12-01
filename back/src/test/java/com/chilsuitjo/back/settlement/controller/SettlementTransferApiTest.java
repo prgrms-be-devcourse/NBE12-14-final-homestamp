@@ -393,7 +393,7 @@ class SettlementTransferApiTest {
         .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions[0]").value("respond"))
         .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions.length()").value(1));
 
-    // 다시 요청하면 새 고친 내용이 기다리고, 간격(7일) 안에는 또 다시 요청할 수 없다
+    // 다시 요청하면 새 고친 내용이 기다린다. 거절된 옛 것은 마지막 것이 아니라 행동이 없다
     mvc.perform(
             post("/api/corrections/{id}/resubmit", correction)
                 .with(loginAs(landlord))
@@ -405,6 +405,24 @@ class SettlementTransferApiTest {
         .andExpect(jsonPath("$.transfers[0].corrections[0].availableActions").isEmpty())
         .andExpect(jsonPath("$.transfers[0].corrections[1].status").value("WAITING"))
         .andExpect(jsonPath("$.transfers[0].corrections[1].availableActions[0]").value("withdraw"));
+
+    // 새 고친 내용에 세입자가 다시 이견을 달면, 집주인은 다시 요청 간격(7일) 안이라 resubmit이 없다(송금만의 판단: lastResubmitAt)
+    UUID retried =
+        jdbc.queryForObject(
+            "SELECT id FROM state.correction_request WHERE retry_of_id = ?",
+            UUID.class,
+            correction);
+    mvc.perform(
+            post("/api/corrections/{id}/respond", retried)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "reject-again")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"answer\":\"DISPUTE\",\"reason\":\"여전히 받은 건 맞아요\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    detail(landlord)
+        .andExpect(jsonPath("$.transfers[0].corrections[1].status").value("REJECTED"))
+        .andExpect(jsonPath("$.transfers[0].corrections[1].availableActions").isEmpty());
   }
 
   @Test
