@@ -5,13 +5,11 @@ import { useImperativeHandle, useState, type Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Choice } from "@/components/common/blocks"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
 import { CorrectionPanel } from "@/components/common/correction-box"
 import {
   other,
-  partGroups,
   type FactCorrection,
   type PhotoMask,
   type Repair,
@@ -36,7 +34,6 @@ import {
   respondRequest,
   resubmitRequest,
 } from "@/features/repair/correction-requests"
-import { API_MODE } from "@/config"
 import { versionOf } from "@/lib/versions"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import type { CorrectionAction } from "@/api/actions"
@@ -52,8 +49,7 @@ import {
 import { Image as ImageIcon } from "lucide-react"
 
 // 부위 고치기는 서버가 부위 ID(roomPartId)를 받는데, 고치기 창은 아직 호실 부위 목록(ID)에서 고르지 않아요.
-// 저장된 것처럼 보였다 사라지지 않게 HTTP 모드에서는 부위 칸을 숨기고 제목·설명만 고쳐요(#345)
-const EDIT_ZONE = API_MODE !== "http"
+// 저장된 것처럼 보였다 사라지지 않게 부위 칸을 두지 않고 제목·설명만 고쳐요(#345)
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -93,8 +89,6 @@ export function RepairCorrections({
   ref?: Ref<RepairCorrectionsHandle>
 }) {
   const [mode, setMode] = useState<"edit" | "photos" | null>(null)
-  const [zone, setZone] = useState("욕실")
-  const [part, setPart] = useState("천장")
   const [photos, setPhotos] = useState<string[]>([])
   const [error, setError] = useState("")
   const run = (
@@ -113,9 +107,6 @@ export function RepairCorrections({
   const list = r.corrections || []
   const shownZone = String(pendingValue(list, "부위") ?? r.zone)
   const openEdit = () => {
-    const [z, p] = String(pendingValue(list, "부위") ?? r.zone).split(" · ")
-    setZone(partGroups[z] ? z : "기타")
-    setPart(p || "기타")
     setError("")
     setMode("edit")
   }
@@ -197,15 +188,10 @@ export function RepairCorrections({
         submitLabel={stamped ? "확인 요청" : "고치기"}
         onClose={() => setMode(null)}
         onSubmit={(f) => {
-          const z =
-            zone === "기타" ? String(f.get("customZone") || "").trim() : zone
-          const p =
-            part === "기타" ? String(f.get("customPart") || "").trim() : part
-          if (EDIT_ZONE && (!z || !p)) return "구역과 부위를 입력해 주세요."
           const next = {
             title: String(f.get("title") || ""),
             description: String(f.get("description") || ""),
-            zone: EDIT_ZONE ? `${z} · ${p}` : shownZone,
+            zone: shownZone,
           }
           const reason = String(f.get("reason") || "")
           return run(
@@ -236,45 +222,6 @@ export function RepairCorrections({
             maxLength={2000}
           />
         </div>
-        {EDIT_ZONE && (
-          <div className="form-grid">
-            <div className="field">
-              <label>구역</label>
-              <Choice
-                label="구역"
-                value={zone}
-                values={Object.keys(partGroups)}
-                onChange={(v) => {
-                  setZone(v)
-                  setPart(partGroups[v][0])
-                }}
-              />
-            </div>
-            <div className="field">
-              <label>부위</label>
-              <Choice
-                label="부위"
-                value={part}
-                values={Array.from(
-                  new Set([...(partGroups[zone] || []), "기타"]),
-                )}
-                onChange={setPart}
-              />
-            </div>
-          </div>
-        )}
-        {EDIT_ZONE && zone === "기타" && (
-          <div className="field">
-            <label htmlFor="fix-zone">구역 이름 · 필수</label>
-            <Input id="fix-zone" name="customZone" required />
-          </div>
-        )}
-        {EDIT_ZONE && part === "기타" && (
-          <div className="field">
-            <label htmlFor="fix-part">부위 이름 · 필수</label>
-            <Input id="fix-part" name="customPart" required />
-          </div>
-        )}
         <div className="field">
           <label htmlFor="fix-reason">
             왜 바꾸나요{stamped ? " · 필수" : " · 선택"}

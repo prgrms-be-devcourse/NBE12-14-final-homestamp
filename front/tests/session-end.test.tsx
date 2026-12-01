@@ -3,6 +3,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react"
 import { ApiError } from "../src/api/errors"
 import App from "../src/App"
 
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+
 // 화면 쪽(#191): 쓰는 중에 세션이 끝나면 로그인 화면으로 보내 안내하고,
 // 새로고침 뒤 복원이 연결 오류로 실패하면 로그아웃하지 않고 다시 시도하게 해요.
 const ctl = vi.hoisted(() => ({
@@ -11,10 +16,11 @@ const ctl = vi.hoisted(() => ({
 }))
 vi.mock("../src/api/auth", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
   return {
     ...m,
     createAuth: () => {
-      const auth = m.createLocalAuth()
+      const auth = fake.createLocalAuth()
       const restore = auth.restore.bind(auth)
       auth.restore = async () => {
         if (ctl.restoreFailures > 0) {

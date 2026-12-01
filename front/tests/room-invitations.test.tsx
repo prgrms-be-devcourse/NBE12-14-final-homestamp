@@ -1,10 +1,11 @@
 import type { ReactNode } from "react"
-import { describe, expect, test, vi } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { Dialog, DialogContent } from "../src/components/ui/dialog"
-import { createDemo, type Room } from "../src/data/demo"
+import { type Room } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import type { Account } from "../src/api/auth"
-import { isConnected } from "../src/api/connected"
+import { isConnected, READY } from "../src/api/connected"
 import { endpoints } from "../src/api/endpoints"
 import { ApiError } from "../src/api/errors"
 import type { HttpRequest } from "../src/api/http-client"
@@ -336,6 +337,10 @@ const rejectCommand = () => ({
 })
 
 describe("서버 호실의 상대 초대", () => {
+  // 상대 초대(ROOM-4)는 아직 연결 목록에 없어요(#370). 연결된 뒤의 폼 동작을 미리 봐요
+  beforeEach(() => {
+    vi.spyOn(READY, "invite").mockReturnValue(true)
+  })
   const show = (
     room: Room,
     patch: { target?: { kind: "inspection" | "repair"; id: string } } = {},

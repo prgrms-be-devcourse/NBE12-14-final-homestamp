@@ -8,6 +8,60 @@ import {
 } from "../src/components/common/app-nav"
 import { parsePath, toPath, type Route } from "../src/lib/router"
 
+// 가입한 새 계정은 호실이 없어요(ctl.fresh). 호실을 만들면(POST /api/rooms) 서버가 그 호실을 집주인 쪽으로 돌려줘요
+const ctl = vi.hoisted(() => ({ fresh: false, made: false }))
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  const region = {
+    code: "1144012400",
+    sido: "서울특별시",
+    sigungu: "마포구",
+    dong: "연남동",
+  }
+  const made = {
+    id: "new-room",
+    alias: "302호",
+    region,
+    status: "LIVING",
+    mySide: "LANDLORD",
+    counterpartStatus: "EMPTY",
+    joinedAway: false,
+    nextStep: "NONE",
+    createdAt: "2026-12-01T00:00:00Z",
+  }
+  const fresh: import("./support/fake-server").Route = (method, path) => {
+    if (!ctl.fresh) return f.room302(method, path, undefined)
+    const bare = path.split("?")[0]
+    if (method === "POST" && bare === "/api/rooms") {
+      ctl.made = true
+      return { id: made.id }
+    }
+    if (method === "GET" && bare === "/api/regions/search") return [region]
+    if (method === "GET" && bare === "/api/rooms")
+      return { items: ctl.made ? [made] : [], nextCursor: null }
+    if (method === "GET" && bare === "/api/rooms/new-room")
+      return {
+        ...made,
+        moveInDate: null,
+        createdBySide: "LANDLORD",
+        myStatus: "CONNECTED",
+        asOf: null,
+        availableActions: [],
+        counterpartMaskedPhone: null,
+        endRequest: null,
+        endedAt: null,
+        endSoloReason: null,
+      }
+    return undefined
+  }
+  return { createApi: () => f.fakeApi(fresh) }
+})
+vi.mock("../src/api/auth", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
+  return { ...m, createAuth: fake.createLocalAuth }
+})
+
 const base: Route = { page: "home", roomId: "302", repairId: "leak" }
 
 test("주소와 화면 상태를 서로 바꿀 수 있다", () => {
@@ -34,6 +88,7 @@ test("로그인 전에는 로그인 화면만 보이고 호실 메뉴는 없다"
 })
 
 test("휴대폰 인증 → 계정 → 확인 항목으로 가입하고, 호실을 만들면 그 호실의 내 측으로 대시보드가 열린다", async () => {
+  ctl.fresh = true
   const info = vi.spyOn(console, "info").mockImplementation(() => {})
   render(<App />)
   fireEvent.click(await screen.findByRole("tab", { name: "회원가입" }))
@@ -41,7 +96,7 @@ test("휴대폰 인증 → 계정 → 확인 항목으로 가입하고, 호실�
     target: { value: "01012345678" },
   })
   fireEvent.click(screen.getByRole("button", { name: "인증번호 받기" }))
-  // 서버 없이 개발할 때는 문자를 보내지 않았다고 알리고, 인증번호는 콘솔에만 남겨요.
+  // 테스트용 계정 대역은 문자를 보내지 않았다고 알리고, 인증번호는 콘솔에만 남겨요.
   expect(await screen.findByText(/문자를 보내지 않았어요/)).toBeTruthy()
   const code = String(info.mock.calls.at(-1)?.[0]).match(/(\d{6})$/)![1]
   fireEvent.change(screen.getByLabelText(/인증번호 6자리/), {
@@ -98,6 +153,7 @@ test("휴대폰 인증 → 계정 → 확인 항목으로 가입하고, 호실�
   expect(await screen.findByText("정서윤님, 안녕하세요")).toBeTruthy()
   expect(screen.getAllByText(/이 호실에서 집주인 쪽/).length).toBeGreaterThan(0)
   info.mockRestore()
+  ctl.fresh = false
 })
 
 test("주 메뉴는 4개 핵심 탭으로 통합되고 세부 화면은 서브탭으로 전환된다", async () => {

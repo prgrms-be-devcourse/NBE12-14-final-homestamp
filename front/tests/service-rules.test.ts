@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { test } from "vitest"
-import { createDemo } from "../src/data/demo.ts"
+import { createDemo } from "./support/demo"
 import { plainText } from "../src/lib/plain-words.ts"
 import {
   settlementTotal,

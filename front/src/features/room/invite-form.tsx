@@ -7,7 +7,6 @@ import { ConsentList } from "@/components/common/consent-list"
 import { post } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { SHARE_CONSENT_VERSION, type InviteBody } from "@/api/http-invitations"
-import { API_MODE } from "@/config"
 import { READY } from "@/api/connected"
 import { ReadyTag } from "@/components/common/not-ready"
 import { other, type Role, type Room } from "@/data/demo"
@@ -257,9 +256,7 @@ function DemoInviteForm({
           },
         )
         toast(
-          API_MODE === "mock"
-            ? "초대를 만들었어요. 서버가 연결되지 않아 문자는 보내지 않았어요. 상대가 이 번호로 가입하면 받은 초대에 보여요."
-            : "초대 문자를 곧 보낼게요. 상대가 이 번호로 가입하고 연결하면 함께 볼 수 있어요.",
+          "초대 문자를 곧 보낼게요. 상대가 이 번호로 가입하고 연결하면 함께 볼 수 있어요.",
         )
       }}
     >
@@ -312,11 +309,6 @@ function DemoInviteForm({
         )}
       />
       <p className="muted">언제든 공유를 그만둘 수 있어요.</p>
-      {API_MODE === "mock" && (
-        <Notice tone="amber">
-          개발 환경 · 서버가 연결되지 않아 초대 문자는 보내지 않아요.
-        </Notice>
-      )}
     </FormDialog>
   )
 }

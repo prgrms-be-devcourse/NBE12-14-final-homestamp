@@ -7,7 +7,6 @@ import {
   type RecordRequest,
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
-import { useApi } from "@/api/hooks"
 import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -556,7 +555,6 @@ export function InspectionItemCorrections({
 export function MissingDefectDialog({
   open,
   kind,
-  db,
   room,
   role,
   onClose,
@@ -565,7 +563,6 @@ export function MissingDefectDialog({
 }: {
   open: boolean
   kind: "in" | "out"
-  db: DemoState
   room: Room
   role: Role
   onClose: () => void
@@ -576,19 +573,14 @@ export function MissingDefectDialog({
   const [part, setPart] = useState<RoomPart>()
   const [photos, setPhotos] = useState<string[]>([])
   const [error, setError] = useState("")
-  // HTTP는 서버가 받는 칸(부위 + 설명 + 사진, 06 4-7)만 보여요. 제목·추가 이유 칸이 없고, 규칙은 서버가 정해요(목업 규칙 확인은 하지 않아요)
-  const http = useApi().mode === "http"
+  // 서버가 받는 칸(부위 + 설명 + 사진, 06 4-7)만 보여요. 제목·추가 이유 칸이 없고, 규칙은 서버가 정해요
   return (
     <ActionDialog
       open={open}
       title="빠진 하자 추가"
-      description={
-        http
-          ? // 서버: 더하면 바로 항목이 되고, 받을 상대가 있을 때만 상대(더하지 않은 쪽)에게 확인 요청이 가요. 점검 상태·잠금은 그대로예요(06 4-7 INSP-1d·1e)
-            `그날 있었던 하자만 더해요. ${addedItemShortText(confirmReach(room))}`.trim()
-          : "점검을 고치는 일이라 기준 기록을 쓴 쪽이 확인해야 반영돼요. 빠진 하자 추가도 상대 쪽이 확인해야 항목이 돼요(응답이 없어도 혼자 반영되지 않아요). 기존 항목의 고치기·사진 추가는 각 항목 카드에서 할 수 있어요."
-      }
-      submitLabel={http ? "하자 더하기" : "추가 요청"}
+      // 더하면 바로 항목이 되고, 받을 상대가 있을 때만 상대(더하지 않은 쪽)에게 확인 요청이 가요. 점검 상태·잠금은 그대로예요(06 4-7 INSP-1d·1e)
+      description={`그날 있었던 하자만 더해요. ${addedItemShortText(confirmReach(room))}`.trim()}
+      submitLabel="하자 더하기"
       onClose={() => {
         setPhotos([])
         setError("")
@@ -614,8 +606,6 @@ export function MissingDefectDialog({
             reason,
           )
         }
-        const e = http ? "" : check(db, update)
-        if (e) return e
         // 사진 올리기와 항목 저장을 기다려요(ActionDialog가 그동안 버튼을 막아요). 성공이면 창이 닫히며 onClose가 사진을 비우고,
         // 실패면 문구를 돌려줘 창·설명·사진을 그대로 둬요(#405 리뷰)
         const saved = await onAct(
@@ -655,12 +645,6 @@ export function MissingDefectDialog({
         onChange={setPart}
         defaultPart={{ zone: "욕실", name: "천장" }}
       />
-      {!http && (
-        <div className="field">
-          <label htmlFor="im-title">하자 제목</label>
-          <Input id="im-title" name="title" maxLength={80} required />
-        </div>
-      )}
       <div className="field">
         <label htmlFor="im-desc">상태 설명</label>
         <Textarea id="im-desc" name="description" maxLength={2000} required />
@@ -682,17 +666,6 @@ export function MissingDefectDialog({
           <small className="muted">{photos.length}장 선택됨</small>
         )}
       </div>
-      {!http && (
-        <div className="field">
-          <label htmlFor="im-reason">추가하는 이유 · 필수</label>
-          <Textarea
-            id="im-reason"
-            name="reason"
-            required
-            placeholder="예: 입주 점검 때 빠뜨린 하자예요"
-          />
-        </div>
-      )}
       {error && (
         <p role="alert" className="form-error">
           {error}

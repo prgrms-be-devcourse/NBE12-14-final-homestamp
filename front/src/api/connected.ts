@@ -1,7 +1,6 @@
 import { ApiError } from "./errors"
-import { API_MODE } from "@/config"
 
-// HTTP 모드에서 실제 서버로 보내도 되는 API 목록. 06 4장 주소와 요청·응답 모양을 서버와 맞춰 연결을 마친 것만 적어요.
+// 실제 서버로 보내도 되는 API 목록. 06 4장 주소와 요청·응답 모양을 서버와 맞춰 연결을 마친 것만 적어요.
 // 목록에 없는 요청은 서버로 보내지 않고 "아직 서버에 연결되지 않은 기능"으로 안내해요.
 // 모양이 다른 요청이 서버에 가서 400·404가 나거나 잘못 기록되는 일을 막으려는 것이에요.
 // 연결 작업(API 연동 PR)에서 기능을 하나 연결할 때마다 여기에 한 줄씩 더해요. 예: { method: "POST", path: /^\/api\/auth\/login$/ }
@@ -159,14 +158,11 @@ export function isConnected(method: "GET" | "POST", path: string) {
   return CONNECTED_APIS.some((a) => a.method === method && a.path.test(bare))
 }
 
-// 이 행동을 지금 쓸 수 있나. 목업은 늘 쓸 수 있고, HTTP는 위 목록에 있을 때만. 버튼을 누르기 전에 "준비 중"으로 보여 줄 때 써요
-export const isReady = (method: "GET" | "POST", path: string) =>
-  API_MODE !== "http" || isConnected(method, path)
-// 아직 연결 전인 행동의 대표 주소(06 4장). 화면이 "준비 중"을 고를 때 써요
+// 아직 연결 전인 행동의 대표 주소(06 4장). 위 목록에 있을 때만 쓸 수 있어요. 화면이 버튼을 누르기 전에 "준비 중"을 고를 때 써요
 export const READY = {
-  invite: () => isReady("POST", "/api/rooms/_/invite"),
-  payments: () => isReady("POST", "/api/repair-cases/_/payments"),
-  proposals: () => isReady("POST", "/api/repair-cases/_/proposals"),
+  invite: () => isConnected("POST", "/api/rooms/_/invite"),
+  payments: () => isConnected("POST", "/api/repair-cases/_/payments"),
+  proposals: () => isConnected("POST", "/api/repair-cases/_/proposals"),
 }
 
 export const notConnected = () =>

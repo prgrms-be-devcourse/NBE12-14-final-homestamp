@@ -8,7 +8,7 @@ import type { PhotoUploadsApi } from "./photo-uploads"
 import type { AnswersApi } from "./answers"
 import type { NoticeOpened } from "./member-sms-link"
 
-// 화면이 쓰는 API 모양. Mock과 HTTP가 같은 모양을 구현합니다.
+// 화면이 쓰는 API 모양. HTTP(api/http-api)가 구현하고, 테스트는 요청 함수만 바꿔 끼워요.
 // 명세에 응답 본문 형식이 아직 정해지지 않은 곳은 화면 모델(data/demo의 타입)을 그대로 쓰고, 백엔드 연결 때 변환 함수만 바꿉니다.
 // 로그인한 계정. 호실마다 어느 측인지는 호실 연결(room.members)로 정해져요.
 export interface Session {
@@ -29,7 +29,6 @@ export interface RegionOption {
   name: string | null
 }
 export interface HomeStampApi {
-  mode: "mock" | "http"
   // GET /api/rooms
   listRooms(session: Session): Promise<Room[]>
   // GET /api/me/notifications(응답 필요 먼저)

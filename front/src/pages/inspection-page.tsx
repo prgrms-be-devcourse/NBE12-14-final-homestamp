@@ -159,14 +159,13 @@ export function InspectionPage({
   const [settlePhone, setSettlePhone] = useState("")
   const [finishing, setFinishing] = useState(false)
   // 버튼은 서버가 준 availableActions로만 그려요(08 0장 원칙 6). 값은 api.actions가 줘요(GET /api/inspections/{id}).
-  const { actions: available, mode } = useApi()
+  const { actions: available } = useApi()
   const actions = available.inspection(db, room, sessKind, role, {
     readOnly,
   })
   const has = (a: InspectionAction) => hasAction(actions, a)
-  const http = mode === "http"
   // 잠기기 전 [+] 버튼이 '빠뜨린 하자 더하기' 창을 여는지(아니면 기록 창). 잠긴 뒤는 늘 그 창이에요
-  const addsMissing = addsMissingDefect(moveIn, moveInMine, http)
+  const addsMissing = addsMissingDefect(moveIn, moveInMine)
   // 더한 하자·확인 요청에 답할 상대가 있는지(서버와 같은 기준). HTTP 안내 문구가 오지 않을 답을 기다리게 하지 않게 써요
   const reach = confirmReach(room)
   // 입주 점검 시작 때 입주일을 물을지: 호실 입주일이 비어 있을 때만(INSP-2b). 목업은 이때만 시작 버튼을 줘요
@@ -646,11 +645,9 @@ export function InspectionPage({
             {moveIn === "확인 요청" && !session?.noDefects && (
               <small className="muted">
                 {moveInMine
-                  ? http
-                    ? reach === "none"
-                      ? `빠진 하자는 [+ 빠뜨린 하자 더하기]로 더할 수 있어요. ${addedItemAnswerText(reach)}`
-                      : `상대가 항목마다 확인·이견을 남기면 점검이 잠겨요. 빠진 하자는 [+ 빠뜨린 하자 더하기]로 더해요. ${addedItemAnswerText(reach)}`
-                    : "상대가 항목마다 답하면 점검이 잠겨요."
+                  ? reach === "none"
+                    ? `빠진 하자는 [+ 빠뜨린 하자 더하기]로 더할 수 있어요. ${addedItemAnswerText(reach)}`
+                    : `상대가 항목마다 확인·이견을 남기면 점검이 잠겨요. 빠진 하자는 [+ 빠뜨린 하자 더하기]로 더해요. ${addedItemAnswerText(reach)}`
                   : "항목마다 답하거나 ‘남은 항목 모두 확인’을 눌러 주세요."}
               </small>
             )}
@@ -842,7 +839,6 @@ export function InspectionPage({
               ? () => open("repair")
               : undefined
           }
-          db={db}
           room={room}
           role={role}
           onClose={() => setMissingOpen(false)}
@@ -978,8 +974,8 @@ export function InspectionPage({
           거주 종료 · 세입자 답이 없어 집주인이 혼자 남겼어요.
         </Notice>
       )}
-      {/* HTTP: 정산은 서버에서 받은 것만 보여요(06 4-8, #442). 아직 열지 않았으면(404) [정산 열기] */}
-      {page === "checkout" && mode === "http" && !room.settlement && (
+      {/* 정산은 서버에서 받은 것만 보여요(06 4-8, #442). 아직 열지 않았으면(404) [정산 열기] */}
+      {page === "checkout" && !room.settlement && (
         <Panel title="정산" className="my-[22px]">
           {room.settlement === null ? (
             <>
@@ -1008,7 +1004,7 @@ export function InspectionPage({
           )}
         </Panel>
       )}
-      {page === "checkout" && (mode !== "http" || room.settlement) && (
+      {page === "checkout" && room.settlement && (
         <RoomFinancials
           server={room.settlement ?? undefined}
           room={room}

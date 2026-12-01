@@ -1,7 +1,4 @@
 import { expect, test } from "vitest"
-import { createMockStore } from "../src/api/mock/store"
-import { createSampleSeed } from "../src/api/mock/dev-seed"
-import { createMockRecords } from "../src/api/mock/records"
 import { createHttpRecords } from "../src/api/http-records"
 import type { HttpRequest } from "../src/api/http-client"
 import { endpoints } from "../src/api/endpoints"
@@ -12,7 +9,7 @@ import {
   type RecordChange,
 } from "../src/api/records"
 
-// 기록 API 경계: 화면은 기록을 이 API로만 읽고 바꿔요. 목업은 저장소를, HTTP는 06 4장 주소를 써요.
+// 기록 API 경계: 화면은 기록을 이 API로만 읽고 바꿔요. HTTP는 06 4장 주소를 써요.
 const s = { accountId: "dev-tenant" }
 const change = (request: RecordChange["request"]): RecordChange => ({
   request,
@@ -68,31 +65,6 @@ function fakeHttp(made?: { id: string }) {
   }) as HttpRequest
   return { calls, request }
 }
-
-test("목업: 요청을 보내면 저장소가 바로 바뀌고 경과에 남는다", async () => {
-  const store = createMockStore(createSampleSeed)
-  const records = createMockRecords(store)
-  const p = records.send(s, change(post(endpoints.payments("leak"))))
-  // 화면이 기다리지 않아도 바로 바뀌어요
-  expect(records.getSnapshot().repairs[0].title).toBe("바뀜")
-  await p
-  expect(records.getSnapshot().events[0].text).toBe("지불 기록 · 시험")
-})
-
-test("목업: 규칙 위반은 거절로 돌려주고 기록은 그대로다", async () => {
-  const store = createMockStore(createSampleSeed)
-  const records = createMockRecords(store)
-  const before = store.getState()
-  await expect(
-    records.send(s, {
-      ...change(post(endpoints.payments("leak"))),
-      update: () => {
-        throw new Error("규칙 위반")
-      },
-    }),
-  ).rejects.toThrow("규칙 위반")
-  expect(store.getState()).toBe(before)
-})
 
 test("HTTP: 06 주소로 POST를 보내고, 만든 ID를 돌려주며, 기록을 다시 받는다", async () => {
   const { calls, request } = fakeHttp({ id: "new-room" })

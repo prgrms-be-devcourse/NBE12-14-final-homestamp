@@ -2,7 +2,7 @@ import type { DemoState, RecordTarget, Repair, Role, Room } from "@/data/demo"
 import type { Session } from "./types"
 
 // 호실 기록 API: 화면이 읽는 기록과, 기록을 바꾸는 요청이 모두 이곳을 지나요.
-// 뒤에는 목업(api/mock/records.ts) 또는 HTTP(api/http-records.ts)가 들어가요.
+// 뒤에는 HTTP(api/http-records.ts)가 들어가요.
 
 // 상태를 바꾸는 요청(06 4-0: 모두 POST). 주소는 api/endpoints.ts에서 만들어요.
 export interface ApiRequest {

@@ -19,7 +19,6 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
   const parts = createHttpRoomParts(request)
   const photoUploads = createHttpPhotoUploads(request)
   return {
-    mode: "http",
     repairCases: createHttpRepairCases(request, photoUploads, parts.partsOf),
     parts,
     records: createHttpRecords(request, photoUploads),
