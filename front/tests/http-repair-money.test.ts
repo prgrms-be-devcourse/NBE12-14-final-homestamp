@@ -93,12 +93,14 @@ describe("수리비 칸을 화면 모델로 바꿔요", () => {
       payee: "업체",
       version: 2,
       confirmed: false,
-      // 화면에 버튼이 없는 행동(corrections)은 빼요
-      availableActions: ["respond"],
+      // 고치기(corrections)도 서버 행동 그대로 옮겨요(#668)
+      availableActions: ["respond", "corrections"],
+      corrections: [],
     })
     expect(a.disputes).toBeUndefined()
     // 상대 당사자(COUNTERPART)는 낸 사람의 상대예요
     expect(b).toMatchObject({ payer: "임대인", payee: "임차인" })
+    // 서버가 사유·시각을 주지 않으면 종류만 남겨요
     expect(b.disputes).toEqual([
       { by: "임차인", reason: "", at: "", kind: "이견" },
     ])
@@ -114,6 +116,128 @@ describe("수리비 칸을 화면 모델로 바꿔요", () => {
       proposalActions: [],
       confirmedTotal: 0,
     })
+  })
+
+  test("지불의 보류 사유·보충 버튼과 고친 내용을 수리 건 고친 내용과 같은 모양으로 옮겨요(#668)", () => {
+    const fix = (patch: object) => ({
+      newPartName: null,
+      requestedBy: "TENANT" as const,
+      reason: "영수증 다시 봤어요",
+      answer: "PENDING" as const,
+      answerReason: null,
+      answeredAt: null,
+      closedReason: null,
+      createdAt: "2026-11-27T01:00:00Z",
+      photos: [],
+      availableActions: [],
+      ...patch,
+    })
+    const { repair } = repairFromDetail(
+      body({
+        status: "UNDECIDED",
+        confirmedTotal: 0,
+        payments: [
+          payment({
+            response: "NEED_MORE",
+            responseReason: "영수증이 흐려요",
+            respondedAt: "2026-11-26T16:00:00Z",
+            availableActions: ["supplement", "corrections", "accept-all"],
+            corrections: [
+              fix({
+                id: "f1",
+                field: "amount",
+                newValue: 45000,
+                status: "ACCEPTED",
+                answer: "ACK",
+                answeredAt: "2026-11-27T02:00:00Z",
+              }),
+              fix({
+                id: "f2",
+                field: "paidOn",
+                newValue: "2026-11-25",
+                status: "WAITING",
+                availableActions: ["withdraw"],
+              }),
+            ],
+          }),
+        ],
+        availableActions: ["payments"],
+      }),
+    )
+    const [p] = repair.payments!
+    // 화면에 버튼이 없는 행동(accept-all은 고친 내용 상자가 그려요)은 빼요
+    expect(p.availableActions).toEqual(["supplement", "corrections"])
+    // 한국 날짜로 보여요
+    expect(p.disputes).toEqual([
+      {
+        by: "임대인",
+        reason: "영수증이 흐려요",
+        at: "2026-11-27",
+        kind: "보류",
+      },
+    ])
+    expect(p.corrections).toMatchObject([
+      {
+        id: "f1",
+        field: "금액",
+        from: "처음 확인한 모습",
+        to: "45000",
+        status: "반영",
+        decidedBy: "임대인",
+      },
+      {
+        id: "f2",
+        field: "낸 날짜",
+        from: "2026-11-26",
+        to: "2026-11-25",
+        status: "확인 대기",
+        availableActions: ["withdraw"],
+      },
+    ])
+  })
+
+  test("지불 고친 내용의 근거 사진도 주소를 받아요", () => {
+    const card = (id: string) => ({
+      id,
+      stage: "EVIDENCE",
+      sortOrder: 0,
+      uploadedBy: "TENANT" as const,
+      hiddenOnLink: false,
+      markedWrongAt: null,
+      erased: null,
+      createdAt: "2026-11-27T01:00:00Z",
+      availableActions: [],
+    })
+    const ids = photoIdsOf(
+      body({
+        status: "UNDECIDED",
+        payments: [
+          payment({
+            photos: [card("ph1")],
+            corrections: [
+              {
+                id: "f1",
+                field: "amount",
+                newValue: 1,
+                newPartName: null,
+                requestedBy: "TENANT",
+                reason: null,
+                status: "WAITING",
+                answer: "PENDING",
+                answerReason: null,
+                answeredAt: null,
+                closedReason: null,
+                createdAt: "2026-11-27T01:00:00Z",
+                photos: [card("ph2")],
+                availableActions: [],
+              },
+            ],
+          }),
+        ],
+        availableActions: [],
+      }),
+    )
+    expect(ids).toEqual(["ph1", "ph2"])
   })
 
   test("상대 안이 기다리면 지금 안 + 기다리는 안 ID와 동의·이견", () => {

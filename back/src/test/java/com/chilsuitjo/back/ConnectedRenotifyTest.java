@@ -13,6 +13,7 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.RenotifyKey;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotificationService;
@@ -96,6 +97,7 @@ class ConnectedRenotifyTest {
   @Autowired private SmsGateway gateway;
   @Autowired private DeliveryPollSchedule deliveryPollSchedule;
   @Autowired private SmsSendGate sendGate;
+  @Autowired private OutboxWorker outboxWorker;
 
   private Instant now;
   private UUID room;
@@ -589,6 +591,146 @@ class ConnectedRenotifyTest {
         noticeId,
         Timestamp.from(now.minus(Duration.ofHours(50))),
         Timestamp.from(now.plus(Duration.ofDays(20))));
+    return id;
+  }
+
+  // #100: 같은 번호로 다른 사람이 가입해 번호가 풀린 회원(Member.releasePhone). 이 테스트의 회원은 번호가 없어 실제 번호 조회가
+  // UnverifiedMember로 판정한다(문자 설정은 켬)
+
+  @Test
+  void 번호가_풀린_회원에게_갈_요청_문자는_취소하고_응답_필요_알림을_만든_시각부터_기다린다() {
+    UUID request = waitingRequest();
+    Instant shown = now.minus(Duration.ofMinutes(3));
+    UUID alert = inAppNoticeAt(request, landlord, "REQUEST", shown);
+    UUID sms = enqueue(request, NoticeKind.REQUEST);
+
+    drain(sms);
+
+    assertThat(status(sms)).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(sms)).isEqualTo("CANCELLED");
+    // 문자를 끈 회원과 같은 시작점(03 1-1): 알림을 만든 시각. 알림은 읽은 것이 아니라 열람으로 바꾸지 않는다
+    assertThat(time(request, "first_notified_at")).isEqualTo(shown);
+    assertThat(time(request, "renotify_due_at")).isEqualTo(shown.plus(Duration.ofHours(48)));
+    assertThat(status(alert)).isEqualTo("REQUESTED");
+  }
+
+  @Test
+  void 번호가_풀린_회원에게_갈_재통지_문자는_취소하고_재통지_알림을_만든_시각을_닿은_시각으로_본다() {
+    UUID request = dueRequest();
+    smsNotice(request, landlord, "REQUEST", "DELIVERED");
+    worker.runOnce(50);
+    UUID sms = renotice(request, "SMS");
+    Instant created =
+        ((Timestamp)
+                renotices(request).stream()
+                    .filter(n -> "IN_APP".equals(n.get("channel")))
+                    .findFirst()
+                    .orElseThrow()
+                    .get("created_at"))
+            .toInstant();
+    assertThat(unconfirmedDue(request)).isNull();
+
+    drain(sms);
+
+    assertThat(status(sms)).isEqualTo("CANCELLED");
+    assertThat(unconfirmedDue(request)).isEqualTo(created.plus(UNCONFIRMED));
+  }
+
+  @Test
+  void 번호가_풀린_회원이라도_요청이_이미_닫혔으면_취소만_하고_기다림을_시작하지_않는다() {
+    UUID request = waitingRequest();
+    inAppNoticeAt(request, landlord, "REQUEST", now.minus(Duration.ofMinutes(3)));
+    UUID sms = enqueue(request, NoticeKind.REQUEST);
+    jdbc.update(
+        "UPDATE response_request SET status = 'CLOSED', closed_reason = 'SHARING_STOPPED',"
+            + " closed_at = ? WHERE id = ?",
+        Timestamp.from(now),
+        request);
+
+    drain(sms);
+
+    assertThat(status(sms)).isEqualTo("CANCELLED");
+    assertThat(time(request, "first_notified_at")).isNull();
+  }
+
+  @Test
+  void 짝은_문자를_만든_때까지의_알림이고_뒤에_만든_알림의_시각을_끌어오지_않는다() {
+    UUID request = waitingRequest();
+    Instant shown = now.minus(Duration.ofMinutes(3));
+    inAppNoticeAt(request, landlord, "REQUEST", shown);
+    UUID sms = enqueue(request, NoticeKind.REQUEST);
+    inAppNoticeAt(request, landlord, "REQUEST", Instant.now().plus(Duration.ofMinutes(5)));
+
+    drain(sms);
+
+    assertThat(time(request, "first_notified_at")).isEqualTo(shown);
+  }
+
+  @Test
+  void 응답_필요_알림이_없는_요청_문자는_취소만_하고_시각을_꾸며내지_않는다() {
+    UUID request = waitingRequest();
+    UUID sms = enqueue(request, NoticeKind.REQUEST);
+
+    drain(sms);
+
+    assertThat(status(sms)).isEqualTo("CANCELLED");
+    assertThat(time(request, "first_notified_at")).isNull();
+  }
+
+  private UUID enqueue(UUID request, NoticeKind kind) {
+    return new TransactionTemplate(transactionManager)
+        .execute(status ->
+            noticeOutbox.enqueueSms(new SmsNoticeCommand(room, landlord, kind, request, null)));
+  }
+
+  /** 다른 테스트가 남긴 줄이 있어도 이 통지의 줄이 처리될 때까지 돌린다. */
+  private void drain(UUID notice) {
+    for (int i = 0; i < 20 && "PENDING".equals(outboxStatus(notice)); i++) {
+      outboxWorker.runOnce();
+    }
+  }
+
+  private String outboxStatus(UUID notice) {
+    return jdbc.queryForObject(
+        "SELECT status FROM outbox WHERE dedupe_key = ?", String.class, "sms:" + notice);
+  }
+
+  private Instant time(UUID request, String column) {
+    Timestamp at =
+        jdbc.queryForObject(
+            "SELECT " + column + " FROM response_request WHERE id = ?", Timestamp.class, request);
+    return at == null ? null : at.toInstant();
+  }
+
+  /** 아직 첫 통지가 닿지 않은 기다리는 요청. */
+  private UUID waitingRequest() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO response_request (id, room_record_id, kind, requested_by_side, status,
+          created_at, version)
+        VALUES (?, ?, 'CORRECTION_CONFIRM', 'TENANT', 'WAITING', ?, 0)
+        """,
+        id,
+        room,
+        Timestamp.from(now.minus(Duration.ofMinutes(3))));
+    return id;
+  }
+
+  private UUID inAppNoticeAt(UUID request, UUID party, String kind, Instant at) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO notice (id, room_record_id, response_request_id, recipient_party_id, kind,
+          channel, status, created_at, version)
+        SELECT ?, r.room_record_id, r.id, ?, ?, 'IN_APP', 'REQUESTED', ?, 0
+        FROM response_request r WHERE r.id = ?
+        """,
+        id,
+        party,
+        kind,
+        Timestamp.from(at),
+        request);
     return id;
   }
 

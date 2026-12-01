@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -1183,6 +1184,130 @@ class DeliveryResultPollerTest {
 
     assertThatThrownBy(() -> linkedNotice(otherRequest, "REQUEST"))
         .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  void 메시지_ID_없는_통지는_찾은_ID를_먼저_적고_그_ID로_지금의_결과_조회를_쓴다() {
+    UUID id = notice(DEADLINE.minusSeconds(1));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", id);
+    List<List<DeliveryQuery>> asked = new ArrayList<>();
+    SmsGateway recovering =
+        recovering(
+            missing -> {
+              assertThat(missing).extracting(DeliveryQuery::batchLeadId).containsExactly(id);
+              // 찾는 동안 트랜잭션·잠금 없이 부른다: 다른 연결이 그 통지를 바로 읽고 고칠 수 있다
+              assertThat(column(id, "provider_message_id")).isNull();
+              return Map.of(id, "M-found");
+            },
+            queries -> {
+              asked.add(queries);
+              // 결과를 묻기 전에 이미 적혀 있다(다음 주기부터는 찾지 않고 이 ID로 묻는다)
+              assertThat(column(id, "provider_message_id")).isEqualTo("M-found");
+              return Map.of(id, DeliveryOutcome.DELIVERED);
+            });
+
+    poller(DEADLINE.minusSeconds(1), DEADLINE.plusSeconds(1), recovering).runOnce(50);
+
+    assertThat(asked).hasSize(1);
+    assertThat(asked.getFirst())
+        .extracting(DeliveryQuery::providerMessageId)
+        .containsExactly("M-found");
+    assertThat(column(id, "status")).isEqualTo("DELIVERED");
+    assertThat(time(id, "sent_at")).isEqualTo(SENT);
+    assertThat(time(id, "delivery_check_due_at")).isEqualTo(DEADLINE);
+  }
+
+  @Test
+  void 찾지_못하거나_찾기가_실패하면_지금처럼_ID_없이_묻고_다시_보내거나_끝내지_않는다() {
+    UUID none = notice(DEADLINE.minus(Duration.ofHours(1)));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", none);
+    SmsGateway notFound =
+        recovering(
+            missing -> Map.of(),
+            queries -> {
+              assertThat(queries).extracting(DeliveryQuery::providerMessageId).containsOnlyNulls();
+              return Map.of(none, DeliveryOutcome.NONE);
+            });
+    poller(DEADLINE.minus(Duration.ofHours(1)), DEADLINE.minus(Duration.ofMinutes(59)), notFound)
+        .runOnce(50);
+    assertThat(column(none, "status")).isEqualTo("SENT");
+    assertThat(column(none, "provider_message_id")).isNull();
+
+    UUID broken = notice(DEADLINE.minus(Duration.ofHours(1)));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", broken);
+    SmsGateway throwing =
+        recovering(
+            missing -> {
+              throw new IllegalStateException("찾기 실패");
+            },
+            queries -> Map.of(broken, DeliveryOutcome.NONE));
+    poller(DEADLINE.minus(Duration.ofHours(1)), DEADLINE.minus(Duration.ofMinutes(59)), throwing)
+        .runOnce(50);
+    assertThat(column(broken, "status")).isEqualTo("SENT");
+    assertThat(column(broken, "provider_message_id")).isNull();
+  }
+
+  @Test
+  void 이미_메시지_ID가_있는_통지는_찾지_않고_적힌_ID를_바꾸지_않는다() {
+    UUID id = notice(DEADLINE.minusSeconds(1));
+    SmsGateway recovering =
+        recovering(
+            missing -> {
+              throw new AssertionError("ID가 있는 통지는 찾지 않음");
+            },
+            queries -> Map.of(id, DeliveryOutcome.DELIVERED));
+
+    poller(DEADLINE.minusSeconds(1), DEADLINE.plusSeconds(1), recovering).runOnce(50);
+
+    assertThat(column(id, "provider_message_id")).isEqualTo("fake-" + id);
+    assertThat(column(id, "status")).isEqualTo("DELIVERED");
+  }
+
+  @Test
+  void 찾는_사이_다른_쪽이_끝낸_통지에는_찾은_ID를_적지_않고_그_ID로_묻지_않는다() {
+    UUID id = notice(DEADLINE.minus(Duration.ofHours(1)));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", id);
+    List<List<DeliveryQuery>> asked = new ArrayList<>();
+    SmsGateway recovering =
+        recovering(
+            missing -> {
+              // 업체에 찾는 동안 다른 연결이 통지를 끝냈다(잠금이 없어 바로 된다)
+              finish(id, "DELIVERED", "delivered_at", DEADLINE.minus(Duration.ofMinutes(61)));
+              return Map.of(id, "M-found");
+            },
+            queries -> {
+              asked.add(queries);
+              return Map.of(id, DeliveryOutcome.FAILED);
+            });
+
+    // 저장 트랜잭션은 시계를 한 번 더 읽는다(advancingClock 두 번째 읽기부터 저장 시각)
+    poller(DEADLINE.minus(Duration.ofHours(1)), DEADLINE.minus(Duration.ofMinutes(59)), recovering)
+        .runOnce(50);
+
+    assertThat(column(id, "provider_message_id")).isNull();
+    assertThat(asked.getFirst()).extracting(DeliveryQuery::providerMessageId).containsOnlyNulls();
+    assertThat(column(id, "status")).isEqualTo("DELIVERED");
+  }
+
+  private static SmsGateway recovering(
+      Function<List<DeliveryQuery>, Map<UUID, String>> find,
+      Function<List<DeliveryQuery>, Map<UUID, DeliveryOutcome>> answer) {
+    return new SmsGateway() {
+      @Override
+      public SmsSendResult send(SmsMessage message) {
+        throw new UnsupportedOperationException("전달 결과 작업자는 문자를 보내지 않음");
+      }
+
+      @Override
+      public Map<UUID, DeliveryOutcome> queryResults(List<DeliveryQuery> queries) {
+        return answer.apply(queries);
+      }
+
+      @Override
+      public Map<UUID, String> findMessageIds(List<DeliveryQuery> queries) {
+        return find.apply(queries);
+      }
+    };
   }
 
   // #370 Q10: 결과 조회가 밀리거나 계속 실패하면 운영자가 알게 한다(기한에 한꺼번에 실패 → ⑤가 한꺼번에 열리기 전에)

@@ -963,14 +963,11 @@ class OutboxWorkerTest {
         "fake");
   }
 
-  /** 번호가 없는 세 결과는 phoneOfRecipient가 빈 값을 주던 때와 같다: 보내지 않고 줄만 끝내며, 업체 실패가 아니라 통지는 최종 실패가 아니다. */
+  /** 받을 회원이 없는 두 결과는 보내지 않고 줄만 끝내며, 업체 실패가 아니라 통지는 최종 실패가 아니다. */
   @Test
   void 보낼_번호가_없으면_보내지_않고_통지를_최종_실패로_두지_않는다() {
     List<Recipient> withoutPhone =
-        List.of(
-            new Recipient.UnverifiedMember(UUID.randomUUID()),
-            new Recipient.InviteeWithoutPhone(),
-            new Recipient.Unavailable());
+        List.of(new Recipient.InviteeWithoutPhone(), new Recipient.Unavailable());
     for (Recipient recipient : withoutPhone) {
       recipients.seedRecipient(party, recipient);
       UUID noticeId = enqueue();
@@ -981,6 +978,22 @@ class OutboxWorkerTest {
       assertThat(outboxStatus(noticeId)).as(recipient.toString()).isEqualTo("FAILED");
       assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
     }
+  }
+
+  /**
+   * 번호가 풀린 회원(#100)은 보내지 않고 통지를 보내기 전 취소로 끝낸다(줄도 취소). 서비스 안 알림 시각으로 세는 것은 {@code
+   * ConnectedRenotifyTest}가 실제 요청으로 본다.
+   */
+  @Test
+  void 번호가_풀린_회원에게는_보내지_않고_통지를_취소로_끝낸다() {
+    recipients.seedRecipient(party, new Recipient.UnverifiedMember(UUID.randomUUID()));
+    UUID noticeId = enqueue();
+
+    worker.runOnce();
+
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
   }
 
   /** 번호가 있는 두 결과만 보내고, 업체에는 resolve가 준 번호가 그대로 간다. */
