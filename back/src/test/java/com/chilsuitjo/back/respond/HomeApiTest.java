@@ -3,6 +3,7 @@ package com.chilsuitjo.back.respond;
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -18,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.hibernate.SessionFactory;
@@ -101,8 +103,8 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].openedAt").exists())
         .andExpect(jsonPath("$.stale", hasSize(0)))
         .andExpect(jsonPath("$.rooms.items[0].id").value(room.toString()))
-        // 2단계 칸은 내보내지 않는다(null도 빈 배열도 아님)
-        .andExpect(jsonPath("$.moneyLeft").doesNotExist());
+        // 처리 완료·종료 확인 대기 수리 건이 없으면 돈이 남은 건은 빈 배열이다
+        .andExpect(jsonPath("$.moneyLeft", hasSize(0)));
     home(tenant).andExpect(jsonPath("$.toAnswer", hasSize(0)));
   }
 
@@ -293,9 +295,66 @@ class HomeApiTest {
 
   // ---- 돕는 것 ----
 
+  @Test
+  void 처리_완료된_수리_건의_수리비가_미정이면_양쪽_홈의_돈이_남은_건에_금액_없이_나온다() throws Exception {
+    UUID caseId = register();
+    repairStatus(caseId, "DONE");
+
+    for (UUID who : List.of(tenant, landlord)) {
+      home(who)
+          .andExpect(jsonPath("$.moneyLeft", hasSize(1)))
+          .andExpect(jsonPath("$.moneyLeft[0].roomRecordId").value(room.toString()))
+          .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(caseId.toString()))
+          .andExpect(jsonPath("$.moneyLeft[0].reason").value("UNDECIDED"))
+          .andExpect(jsonPath("$.moneyLeft[0].transfer").value(nullValue()));
+    }
+  }
+
+  @Test
+  void 종료_확인_대기인_건도_담고_시작_전_건은_담지_않는다() throws Exception {
+    UUID closing = register();
+    repairStatus(closing, "CLOSE_WAIT");
+    register();
+
+    home(landlord)
+        .andExpect(jsonPath("$.moneyLeft", hasSize(1)))
+        .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(closing.toString()));
+  }
+
+  @Test
+  void 거주_종료_호실은_담고_정산_완료_호실은_빼며_호실은_새것부터다() throws Exception {
+    UUID first = register();
+    repairStatus(first, "DONE");
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    clock.advance(Duration.ofMinutes(5));
+    UUID newer = room("LIVING", tenant, landlord);
+    UUID newerCase = register(newer);
+    repairStatus(newerCase, "DONE");
+    UUID settled = room("LIVING", tenant, landlord);
+    repairStatus(register(settled), "DONE");
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        settled);
+
+    home(landlord)
+        .andExpect(jsonPath("$.moneyLeft", hasSize(2)))
+        .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(newerCase.toString()))
+        .andExpect(jsonPath("$.moneyLeft[1].repairCaseId").value(first.toString()));
+  }
+
+  @Test
+  void 당사자가_아닌_호실의_돈이_남은_건은_보이지_않는다() throws Exception {
+    repairStatus(register(), "DONE");
+
+    home(member()).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
+  }
+
   /**
    * #679: 호실이 늘어도 요청·오래 멈춘 건 후보는 한 번씩 읽는다. 후보 상태 수리 건이 없는 호실은 repair를 부르지 않는다. 후보가 있는 호실은 지금도 호실마다
-   * {@code stale}을 부르고(수리 쪽 묶어 읽기는 다음 일), Hibernate 경유 문장만 센다.
+   * {@code stale}·{@code moneyLeft}를 부르고(수리 쪽 묶어 읽기는 다음 일), Hibernate 경유 문장만 센다.
    */
   @Test
   void 호실이_늘어도_오래_멈춘_건_후보가_없으면_홈의_조회_수는_늘지_않는다() throws Exception {
@@ -314,7 +373,9 @@ class HomeApiTest {
       }
       home(owner);
       statistics.clear();
-      home(owner).andExpect(jsonPath("$.toAnswer", hasSize(sizes[s])));
+      home(owner)
+          .andExpect(jsonPath("$.toAnswer", hasSize(sizes[s])))
+          .andExpect(jsonPath("$.moneyLeft", hasSize(0)));
       perRequest[s] = statistics.getPrepareStatementCount();
     }
     assertThat(perRequest[1]).isEqualTo(perRequest[0]);
@@ -392,6 +453,16 @@ class HomeApiTest {
             .header("Idempotency-Key", action + "-" + UUID.randomUUID())
             .contentType(MediaType.APPLICATION_JSON)
             .content("{}"));
+  }
+
+  private void repairStatus(UUID caseId, String status) {
+    // 처리 완료는 누가 닫았는지(closed_by)가 함께 있어야 한다(V1 CHECK)
+    jdbc.update(
+        "UPDATE state.repair_case SET status = ?,"
+            + " closed_by = CASE WHEN ? = 'DONE' THEN 'BOTH' END WHERE id = ?",
+        status,
+        status,
+        caseId);
   }
 
   private UUID room(String status, UUID tenantMember, UUID landlordMember) {
