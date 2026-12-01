@@ -298,6 +298,11 @@ export function createLocalAuth(): AuthApi {
       signedIn()
       return { ...DEV_WITHDRAW_PREVIEW }
     },
+    // 서버 없이는 동의 기록이 없어 빈 공유 내역을 줘요(06 4-2, #747)
+    async sharingHistory() {
+      signedIn()
+      return []
+    },
   }
 }
 // 임시(개발용) 탈퇴 전 안내 값(06 KEEP-4e: 3호실 중 2호실에 세입자 연결)

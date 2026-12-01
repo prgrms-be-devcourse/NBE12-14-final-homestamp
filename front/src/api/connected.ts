@@ -141,6 +141,8 @@ export const CONNECTED_APIS: readonly {
   // 탈퇴·탈퇴 전 안내(06 4-1, KEEP-4c·4e, #432·#461·#464)
   { method: "POST", path: /^\/api\/me\/withdraw$/ },
   { method: "GET", path: /^\/api\/me\/withdraw-preview$/ },
+  // 설정 공유 내역(06 4-2 `GET /api/me/sharing`, CONS-2·3, #747). 읽기 전용, 버튼은 #314에서 더해요
+  { method: "GET", path: /^\/api\/me\/sharing$/ },
   // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
   // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
   { method: "GET", path: /^\/api\/me\/notifications$/ },
