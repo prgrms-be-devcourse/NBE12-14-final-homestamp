@@ -94,7 +94,7 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/settlements\/[^/]+$/ },
-  // 보증금 금액 적기·정산 항목 직접 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607). 수리 건 후보 넣기는 후보 계산(#487) 뒤에 보내요
+  // 보증금 금액 적기·정산 항목 직접 넣기·수리 건 후보 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607·#513)
   {
     method: "POST",
     path: /^\/api\/settlements\/[^/]+\/(deposit-proposals|items)$/,

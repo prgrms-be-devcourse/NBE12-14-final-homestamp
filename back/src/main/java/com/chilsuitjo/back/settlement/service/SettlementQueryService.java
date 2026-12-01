@@ -23,7 +23,6 @@ import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
-import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.entity.Settlement;
 import com.chilsuitjo.back.settlement.entity.SettlementItem;
@@ -78,7 +77,7 @@ public class SettlementQueryService {
   private final ActionReader actions;
   private final ProposalService proposals;
   private final SettlementItemRepository items;
-  private final RepairListService repairs;
+  private final SettlementCandidateReader candidateReader;
 
   /**
    * 정산 화면(06 4-8 {@code GET /api/settlements/{id}}). 없는 정산·당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a).
@@ -149,13 +148,20 @@ public class SettlementQueryService {
     for (SettlementItem item : items.findBySettlementIdOrderByCreatedAtAscIdAsc(row.getId())) {
       itemViews.add(itemOf(item, gate, cutoff));
     }
+    List<RepairCandidates.Candidate> candidates =
+        candidateReader.all(row.getRoomRecordId(), memberId);
+    Set<UUID> undecidedRepairs =
+        candidates.stream()
+            .filter(RepairCandidates.Undecided.class::isInstance)
+            .map(RepairCandidates.Candidate::repairCaseId)
+            .collect(Collectors.toSet());
     SettlementSheet.Sheet sheet =
         SettlementSheet.of(
             new SettlementSheet.Deposit(
                 deposit.agreedAmount(),
                 deposit.waiting() == null ? null : deposit.waiting().amount()),
-            itemViews.stream().map(SettlementQueryService::sheetItem).toList(),
-            candidatesOf(row.getRoomRecordId(), memberId));
+            itemViews.stream().map(v -> sheetItem(v, undecidedRepairs)).toList(),
+            candidates);
     // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions
     SettlementState state = settlementStore.current(row, viewer);
     if (gate.rejection(ActionType.PROPOSE_FINISH).isEmpty()
@@ -202,22 +208,12 @@ public class SettlementQueryService {
   }
 
   /**
-   * 수리 건 후보(SET-2a). 보이는 돈 사실(합의한 줄, 같이 확인한 지불 {@code PaymentsSeen.confirmed})은 홈의 돈이 남은 건과 같은 계산으로
-   * repair가 준다({@code RepairListService.settlementMoneyFacts}). 홈과 달리 수리 상태로 거르지 않는다: 거주 종료 뒤 처리
-   * 중으로 멈춘 수리 건의 돈도 정산에 오른다. 공유를 그만둔 뒤에도 수리 건 상세 돈 칸과 같은 시점이다.
-   */
-  private List<RepairCandidates.Candidate> candidatesOf(UUID roomRecordId, UUID memberId) {
-    return RepairCandidates.of(
-        repairs.settlementMoneyFacts(roomRecordId, memberId).stream()
-            .map(MoneyLeftQuery::money)
-            .toList());
-  }
-
-  /**
    * 화면 항목을 세 칸 계산의 입력으로. 정해지지 않은 금액은 기다리는 금액 안, 없으면 마지막 금액 안이다(이견 뒤 "무엇에 이견인지"와 같은 안). 빼기 안은 금액이 없어
-   * 세지 않는다.
+   * 세지 않는다. 수리 건 돈이 다시 정해지지 않아 합의가 풀린 수리 건 출처 항목(기다리는 안 없음, SET-2c)은 금액 미정이라 마지막 안의 금액을 세지 않는다.
+   *
+   * @param undecidedRepairs 돈이 정해지지 않은 수리 건
    */
-  static SettlementSheet.Item sheetItem(SettlementDetail.Item view) {
+  static SettlementSheet.Item sheetItem(SettlementDetail.Item view, Set<UUID> undecidedRepairs) {
     if (view.status() == SettlementItemStatus.EXCLUDED) {
       // 제외된 항목의 합의는 빼기 안이라 금액 줄이 없다. 어느 칸에도 들지 않는다
       return new SettlementSheet.Item(view.id(), view.repairCaseId(), view.status(), null, null);
@@ -225,7 +221,10 @@ public class SettlementQueryService {
     SettlementDetail.ItemTerms open = null;
     if (view.waiting() != null && !view.waiting().exclude()) {
       open = view.waiting().terms();
-    } else if (view.waiting() == null && view.last() != null && !view.last().exclude()) {
+    } else if (view.waiting() == null
+        && view.last() != null
+        && !view.last().exclude()
+        && !undecidedRepairs.contains(view.repairCaseId())) {
       open = view.last().terms();
     }
     return new SettlementSheet.Item(
