@@ -75,13 +75,13 @@ aws s3api head-bucket --bucket homestamp-photos-test-<run_id>   # 404면 끝
 기본값으로 띄우면 시험이 S3를 타지 않는다: `photo.service`가 없으면 `FakePhotoService`(메모리, `matchIfMissing`)이고, `app.photo-erase.worker.enabled`는 기본 `false`(prod 구역만 `true`). 그러면 3의 "두 키 404"가 작업자가 아니라 애초에 올라가지 않아서 나올 수 있다. 그래서 로컬 앱(격리 PostgreSQL, 가짜 문자)을 **운영 사진 설정과 같게** 명시해 띄운다.
 
 ```sh
-# 시험 역할 세션(위 순서)과 PHOTO_S3_BUCKET·PHOTO_S3_REGION을 넣은 셸에서. 앱 jar는 1차 후보 SHA(#275·#622 포함)로 빌드
+# 시험 역할 세션(위 순서)과 PHOTO_S3_BUCKET·PHOTO_S3_REGION을 넣은 셸에서. 앱 jar는 시험 SHA로 빌드(2026-12-01: `c9437131` = dev `c7ecf697`(#687 포함) + #681 Draft)
 java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enabled=false \
   --spring.datasource.url=<격리 PostgreSQL> \
   --photo.service=jpa --app.photo-erase.worker.enabled=true --app.photo-erase.worker.paused=false
 ```
 
-- **시작 확인(1 앞)**: 시작 로그에 "사진 파일 삭제 작업자가 꺼져 있음"·"멈춰 있음"(`S3DeleteWorkerOffWarning`)이 **없고**, Flyway가 격리 DB에 V33까지 적용했는지 본다. `photo.service=jpa`가 아니면 아래 2의 DB 확인이 실패한다(가짜는 DB에 쓰지 않음)
+- **시작 확인(1 앞)**: 시작 로그에 "사진 파일 삭제 작업자가 꺼져 있음"·"멈춰 있음"(`S3DeleteWorkerOffWarning`)이 **없고**, Flyway가 격리 DB에 V36까지 적용했는지 본다. `photo.service=jpa`가 아니면 아래 2의 DB 확인이 실패한다(가짜는 DB에 쓰지 않음)
 - **가짜로 통과하지 않게**: 결과는 앱 응답만 보지 않고 **DB 줄과 S3 객체**로 본다. 사진은 격리 DB `record.photo` 줄, 지우기는 `state.outbox`의 `S3_DELETE` 줄(`DONE`·시도 수), 파일은 시험 역할로 `aws s3api head-object`(있으면 200, 지워지면 404). 같은 셸의 자격 증명이 시험 역할인지는 `aws sts get-caller-identity`의 역할 이름으로 본다(계정 번호는 적지 않음)
 - 운영 버킷·운영 DB·운영 SSM은 쓰지 않는다. 버킷은 `PHOTO_S3_BUCKET`(이 시험 버킷)뿐이다
 
@@ -92,6 +92,7 @@ java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enable
 | 0 | 위 "시작 확인": 작업자 꺼짐·멈춤 로그 없음, 자격 증명이 시험 역할 | 둘 다 맞아야 1부터 |
 | 1 | 건너뛰던 실제 S3 시험 4개: `cd back && ./gradlew test --tests '*S3UploadPostSignerS3Test' --tests '*PhotoObjectRepositoryS3Test'` | 4개 통과(건너뜀 0) |
 | 2 | 스크립트로 올리기: 로컬 앱 API로 업로드 표를 받아 그 presigned POST 필드를 **바꾸지 않고** `curl --form-string`으로 보냄 → 사진 등록 API로 제출 | `photos/`에 원본·썸네일 두 키(`head-object` 200), presigned GET으로 받아짐, 격리 DB `record.photo`에 줄 |
+| 2c | **겹친 제출**(#687): 같은 업로드 표를 두 요청이 동시에 제출(같은 멱등 키 둘, 다른 행동 둘) | 사진 카드는 하나(`record.photo.upload_original_key` 하나). 진 시도의 복사본(`photos/…/attempt-<시도>/…`)과 그 시도의 확인 줄(`ORPHAN_CHECK`, 대기)은 **남아 있음**(`head-object` 200). 고아 정리 작업자(#710)는 꺼져 있고 #554 sweep도 없으므로 지워지지 않는 것이 기대값이다 |
 | 2b | **앱 재시작 뒤 보존**: 앱을 멈췄다 같은 설정으로 다시 띄우고 같은 사진을 API로 조회 | 사진·메타데이터 그대로, 새 presigned GET으로 받아짐(가짜 서비스면 여기서 사라짐) |
 | 3 | 개인정보 사진 지우기 → 작업자 한 번(1일 만료 전, 2와 같은 날 끝냄) | 두 키 `HEAD` 404, 줄 `DONE`, 사진 카드·지문값은 남음(PHO-5b) |
 | 4 | 지우기 전에 받아 둔 **기존 주소**로 다시 받기, API로 다시 조회 | 403/404, 응답에 주소 없음·`erased` |
@@ -101,6 +102,9 @@ java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enable
 | 8 | **두 앱 동시 실행**(블루/그린 겹침): 같은 DB·버킷에 앱 둘, 지우기 20건 | 줄마다 `DONE` 한 번, `FAILED` 0, 두 앱 로그의 처리 줄 ID가 겹치지 않음(`SKIP LOCKED`). 겹쳐도 지우기는 같은 결과(이미 없는 키는 성공) |
 | 9 | 멈춤: 한쪽 앱만 `paused=true` | 그 앱은 줄을 가져가지 않고 `worker.off = 1`, 다른 앱이 처리 |
 | 10 | 개인정보: 시험 뒤 버킷 목록 | 만든 이미지 말고 다른 객체가 없음. destroy 뒤 버킷 없음 |
+
+- **#554와 구분**: 2c에서 남은 복사본은 시험 버킷을 통째로 지우는 destroy로 사라진다. 이것은 시험 정리일 뿐 **제품의 고아 사진 정리(#554, 작업자 #710)가 된 것으로 보지 않는다**. 그 기능은 #710이 C sweep과 함께 켜진 뒤 따로 시험한다
+- **실제 개인정보 사진을 쓰지 않는다**: 이미지는 시험 스크립트가 만든 1×1 JPEG 변형뿐이다
 
 ### 시험 5의 자격 증명
 
