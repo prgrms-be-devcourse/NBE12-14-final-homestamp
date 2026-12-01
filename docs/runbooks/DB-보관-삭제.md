@@ -155,7 +155,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 - `withdrawal_purge_target`의 `PENDING` 줄을 ID 순으로 읽어 줄마다 트랜잭션 하나로 `purge_withdrawn_room`(`ROOM_RECORD`) 또는 `purge_withdrawal_draft`를 부르고, 돌려준 값으로 줄을 `DONE`으로 바꾼다. 호실 잠금(함수 안) → 목록 줄 순서라 탈퇴(호실 잠금 → 목록 INSERT)와 같은 방향이다. 함수가 거절하면 그 줄만 되돌려 `PENDING`으로 두고 다음 실행이 다시 한다. 기한 넘긴 줄도 지운다.
 - 기한: `withdrawn_at`을 Asia/Seoul 날짜로 바꿔 +5일 그날 끝까지(달력 기준, decisions 2026-11-15). V38 전에 탈퇴한 자리는 V38이 같은 기준으로 목록에 소급해 넣고, 기한은 회원의 실제 탈퇴 시각부터 센다.
 - 마지막 한 줄(수만): `purge-withdrawals deleted= not_found= kept_shown= kept_referenced= kept_occupied= kept_not_withdrawn= kept_joined= failed= remaining= due_soon= overdue=`(앞은 두 함수의 반환값별 개수, #775 D 7311073035). 종료 코드: 0 모두 처리, 4 일부 실패, 5 기한 초과 있음(4보다 먼저), 3 DB 연결 실패(타이머가 다시 시도), 2 인자 오류, 1 그 밖의 DB 오류(권한 포함).
-- 타이머(하루 2회)·비밀 파일 `/run/secrets/homestamp-purge/`·마지막 성공 시각 점검은 운영 연결(#775 7번, D)에서 정한다. 이 명령은 `AUDIT_WRITE` 작업자(#775 8번)를 기다리지 않는다. 작업자를 실제 삭제를 켜는 조건으로 둘지는 #775 Q4에서 정한다.
+- 타이머(하루 2회)·비밀 파일 `/run/secrets/homestamp-purge/`·마지막 성공 시각 점검은 운영 연결(#775 7번, D)에서 정한다. 이 명령은 `AUDIT_WRITE` 작업자(#775 8번)를 기다리지 않는다. 작업자는 실제 삭제를 켜는 조건도 v0.2 릴리스의 선행 조건도 아니다(#775 Q4, decisions 2026-12-01).
 
 호실 직접 소유 FK는 CASCADE지만 `joined_into_id`는 NO ACTION이다. 다른 호실이 합치기 대상으로 참조하면 삭제를 거절하며 참조 정리 정책을 먼저 적용해야 한다. 삭제 감사·아웃박스·계정·지역·템플릿은 호실과 함께 지워지지 않는다.
 
