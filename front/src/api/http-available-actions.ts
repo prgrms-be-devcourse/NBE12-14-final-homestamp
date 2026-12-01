@@ -14,14 +14,14 @@ const fromServer = <T>(record: unknown, v?: Viewer): T[] => {
 export const httpAvailableActions: AvailableActionsApi = {
   // 호실은 상세(GET /api/rooms/{id})의 값을 room.server에 둬요(http-rooms)
   room: (room, _role, v) => fromServer(room.server, v),
-  // 점검은 상세(GET /api/inspections/{id})의 값을 room.moveIn.server에 둬요(http-inspection-view). 지금은 입주 점검만 받아요.
-  // 점검이 아직 없으면 호실 상세의 inspections(입주 점검 시작만, 06 4-3)가 시작 버튼이에요
+  // 점검은 상세(GET /api/inspections/{id})의 값을 room.moveIn·moveOut.server에 둬요(http-inspection-view, #660).
+  // 점검이 아직 없으면 호실 상세의 inspections(입주 점검 시작)·move-out-inspections(퇴거 점검 시작, 06 4-3)가 시작 버튼이에요
   inspection: (_db, room, kind, _role, v) => {
-    if (kind !== "in" || blocked(v)) return []
-    if (room.moveIn) return fromServer<InspectionAction>(room.moveIn.server, v)
-    return fromServer<string>(room.server, v).includes("inspections")
-      ? ["start"]
-      : []
+    if (blocked(v)) return []
+    const session = kind === "in" ? room.moveIn : room.moveOut
+    if (session) return fromServer<InspectionAction>(session.server, v)
+    const start = kind === "in" ? "inspections" : "move-out-inspections"
+    return fromServer<string>(room.server, v).includes(start) ? ["start"] : []
   },
   inspectionItem: (item, _role, v) => fromServer(item.server, v),
   // 정산은 호실의 정산(GET /api/rooms/{id}/settlement)의 값을 room.settlement에 둬요(http-settlement-view, #442)

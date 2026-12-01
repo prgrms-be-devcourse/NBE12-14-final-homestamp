@@ -8,6 +8,8 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.security.ConditionalOnLoginTokenKeys;
 import com.chilsuitjo.back.member.service.MemberPasswordService;
+import com.chilsuitjo.back.notification.service.AccountSecuritySms;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -18,8 +20,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 비밀번호 변경(06 ACC-4a, 4-1 {@code POST /api/me/password})과 재설정(ACC-5b, {@code POST
  * /api/auth/reset-password}). 비밀번호는 member가 바꾸고, 리프레시 토큰은 {@link AuthTokenService}가 같은 트랜잭션에서 폐기한다.
  *
- * <p>"비밀번호가 바뀌었어요" 서비스 안 알림은 member가 같은 트랜잭션에 남긴다(03 L, #606). 아직 하지 않는 것: 같은 내용의 계정 보안 문자(06
- * ACC-4a·5b). D의 발송기가 생기면 커밋 뒤에 부르고, 실패해도 변경은 성공이다(#261).
+ * <p>"비밀번호가 바뀌었어요" 서비스 안 알림은 member가 같은 트랜잭션에 남긴다(03 L, #606). 같은 내용의 계정 보안 문자(06 ACC-4a·5b)는 트랜잭션이
+ * <b>커밋된 뒤</b> 그 계정의 인증된 번호로 보낸다({@link AccountSecuritySms}, #261). 변경이 되돌려지면 보내지 않고, 문자가 실패해도 변경은
+ * 성공이다.
  */
 @Service
 @ConditionalOnLoginTokenKeys
@@ -34,6 +37,7 @@ public class PasswordService {
   private final PasswordEncoder passwordEncoder;
   private final TransactionTemplate transaction;
   private final PasswordCheckLimit checkLimit;
+  private final AccountSecuritySms accountSecuritySms;
 
   /**
    * 현재 비밀번호를 확인하고 바꾼 뒤, 지금 기기(액세스 토큰의 묶음)를 뺀 리프레시 토큰을 모두 폐기한다(ACC-4a). 실패하면 아무것도 바뀌지 않는다. 확인 전에 현재
@@ -45,10 +49,15 @@ public class PasswordService {
    */
   public void change(UUID memberId, UUID currentFamilyId, PasswordChangeRequest request) {
     checkLimit.consume(memberId);
-    transaction.executeWithoutResult(status -> {
-      members.change(memberId, request.currentPassword(), request.newPassword());
-      tokens.revokeOthers(memberId, currentFamilyId);
-    });
+    String phone =
+        transaction.execute(status -> {
+          Optional<String> verified =
+              members.change(memberId, request.currentPassword(), request.newPassword());
+          tokens.revokeOthers(memberId, currentFamilyId);
+          return verified.orElse(null);
+        });
+    // 커밋된 뒤다. 인증된 번호가 없으면(null) 보내지 않는다. 예외를 던지지 않는다(#261)
+    accountSecuritySms.passwordChanged(phone);
   }
 
   /**
@@ -65,16 +74,20 @@ public class PasswordService {
     verifications.checkTicket(request.verificationTicket(), VerificationPurpose.RESET);
     String passwordHash = passwordEncoder.encode(request.newPassword());
 
-    transaction.executeWithoutResult(status -> {
-      String phone =
-          verifications.useTicket(request.verificationTicket(), VerificationPurpose.RESET);
-      // 같은 번호로 가입(ACC-3a 번호 가져가기)이 동시에 와도 회원을 한 번만 정한다(가입과 같은 번호 잠금, 05)
-      verificationRows.lockPhone(keys.phoneLockKey(phone));
-      UUID memberId =
-          members
-              .reset(phone, passwordHash)
-              .orElseThrow(() -> new BusinessException(ErrorCode.CODE_EXPIRED));
-      tokens.revokeAll(memberId);
-    });
+    String phone =
+        transaction.execute(status -> {
+          String verified =
+              verifications.useTicket(request.verificationTicket(), VerificationPurpose.RESET);
+          // 같은 번호로 가입(ACC-3a 번호 가져가기)이 동시에 와도 회원을 한 번만 정한다(가입과 같은 번호 잠금, 05)
+          verificationRows.lockPhone(keys.phoneLockKey(verified));
+          UUID memberId =
+              members
+                  .reset(verified, passwordHash)
+                  .orElseThrow(() -> new BusinessException(ErrorCode.CODE_EXPIRED));
+          tokens.revokeAll(memberId);
+          return verified;
+        });
+    // 커밋된 뒤다. 재설정 번호는 그 회원의 인증된 번호다(회원이 없으면 위에서 CODE_EXPIRED)
+    accountSecuritySms.passwordChanged(phone);
   }
 }
