@@ -81,8 +81,9 @@ public class WithdrawService {
 
   private boolean once(LoginCheck checked, TransactionStatus status) {
     UUID memberId = checked.memberId();
-    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
     List<UUID> locked = rooms.lockRoomsOf(memberId);
+    // 잠금을 기다리는 동안 먼저 커밋된 사진보다 탈퇴 시각이 앞서지 않게 한다(KEEP-4b).
+    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
     members.withdraw(checked, at);
     notifications.deleteAllOf(memberId);
     if (!rooms.leave(memberId, locked, at)) {
