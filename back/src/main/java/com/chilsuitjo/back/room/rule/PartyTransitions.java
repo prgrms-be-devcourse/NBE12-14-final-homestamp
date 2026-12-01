@@ -29,6 +29,18 @@ import org.springframework.stereotype.Component;
  *       사람만이라(권한 표 "△ 초대받은 사람") 연결과 같이 번호가 다르면 {@code PHONE_MISMATCH}, 초대됨이 아니거나 이 호실의 다른 자리에 이미 있는
  *       회원이면 {@code INVALID_STATE}다(06 4-3 {@code reject} 오류 칸, #252·#265 리뷰. 호실을 만든 사람의 번호가 나중에 초대
  *       번호와 같아져도 상대 자리를 거절하지 못하게)
+ *   <li>{@code STOP_SHARING}(공유 그만두기, 03 B, 06 CONS-3): <b>행동하는 회원 자신의 자리</b>가 연결됨 → 공유 중단. 그 밖이면
+ *       {@code INVALID_STATE}. 이미 그만둔 사람은 pipeline이 {@code SHARING_STOPPED}로 먼저 막고, 상대가 탈퇴해 제한이 풀린
+ *       뒤(CONS-3p)에는 여기서 {@code INVALID_STATE}다. <b>상대 자리</b>가 보여 줄 상대가 있는 자리(연결됨·공유 중단·초대됨, {@link
+ *       #stoppable})일 때만 된다. 초대됨이면 초대할 때 준 동의를 연결 전에 거두고 그 초대 링크는 저장이 닫는다(06 LINK-4a). 비어
+ *       있음·번호만·거절됨·탈퇴는 {@code INVALID_STATE}다: 보여 줄 상대가 없어 거둘 동의가 없고, 그만둔 상태는 초대만 막아(03 B) 다시 공유해야
+ *       풀리는 뜻 없는 상태가 된다(#698 D 리뷰 6124485747 2번, B 리뷰 6123632099)
+ *   <li>{@code RESUME_SHARING}(다시 공유하기, 03 B, 06 CONS-3c·3d): <b>행동하는 회원 자신의 자리</b>가 공유 중단 → 연결됨. 그
+ *       밖이면 {@code INVALID_STATE}다. 그래서 상대가 그만뒀고 나는 연결됨인 사람이 부르면 {@code INVALID_STATE}다(CONS-3d).
+ *       정산 완료 뒤·내가 그만둔 상태에서도 pipeline이 막지 않는다({@code ActionType}의 {@code AFTER_SETTLED}·{@code
+ *       WHILE_SHARING_STOPPED}, CONS-3i). 상대가 탈퇴했어도 {@code INVALID_STATE}다: 함께 볼 상대가 없어 제한이 이미
+ *       풀렸고(03 B, CONS-3p), 공유할 상대가 없는 동의({@code SHARE_CONSENT})를 남기지 않는다. 탈퇴한 상대가 있으면 보이는 범위는 내 공유
+ *       중단 시각을 보지 않으므로({@code RoomSeats.counterpartCutoffFor}) 막아도 잃는 것이 없다
  * </ul>
  */
 @Component
@@ -53,8 +65,34 @@ public class PartyTransitions implements Transitions<PartyState> {
         requireInvitee(now);
         yield withStatus(now, PartyStatus.REJECTED);
       }
+      case STOP_SHARING -> {
+        if (!stoppable(now)) {
+          throw invalidState();
+        }
+        yield withStatus(now, PartyStatus.SHARING_STOPPED);
+      }
+      case RESUME_SHARING -> {
+        if (now.status() != PartyStatus.SHARING_STOPPED
+            || now.counterpartStatus() == PartyStatus.WITHDRAWN) {
+          throw invalidState();
+        }
+        yield withStatus(now, PartyStatus.CONNECTED);
+      }
       default -> throw invalidState();
     };
+  }
+
+  /**
+   * 공유를 그만둘 수 있나: 내 자리가 연결됨이고, 상대 자리가 보여 줄 상대가 있는 자리(연결됨·공유 중단·초대됨)다. 다시 계산(상대 자리 상태를 모름)이면 상대 자리는
+   * 보지 않는다.
+   */
+  private static boolean stoppable(PartyState now) {
+    PartyStatus counterpart = now.counterpartStatus();
+    return now.status() == PartyStatus.CONNECTED
+        && (counterpart == null
+            || counterpart == PartyStatus.CONNECTED
+            || counterpart == PartyStatus.SHARING_STOPPED
+            || counterpart == PartyStatus.INVITED);
   }
 
   /** 초대와 번호 고쳐 다시 초대: 만든 측·거주 중·대상 자리 → 내 번호 → 수신 거부 순서로 본다. */
@@ -104,7 +142,8 @@ public class PartyTransitions implements Transitions<PartyState> {
         now.phoneMatches(),
         now.alreadyInRoom(),
         now.optedOut(),
-        now.currentInvite());
+        now.currentInvite(),
+        now.counterpartStatus());
   }
 
   private static BusinessException invalidState() {
