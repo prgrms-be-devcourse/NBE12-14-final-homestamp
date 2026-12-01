@@ -5,8 +5,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.chilsuitjo.back.notification.dto.Recipient;
 import com.chilsuitjo.back.notification.dto.SmsMessage;
@@ -630,6 +632,40 @@ class OutboxCollectTest {
     }
   }
 
+  /** 이 시험만 쓰는 수신 거부 조회(나머지는 실제 빈). */
+  private SmsOptOuts optOutsOverride;
+
+  @Test
+  void 받을_회원의_번호가_수신_거부면_모으지_않고_줄마다_보내기_전_취소이며_한도와_기다림을_건드리지_않는다() {
+    // #717 × #678: 수신 거부 검사가 모으기보다 앞이라 모인 줄도 묶음 없이 하나씩 취소된다
+    UUID endRequest = request(room, "END_REQUEST");
+    UUID closeConfirm = request(room, "CLOSE_CONFIRM");
+    UUID first = enqueue(room, member, NoticeKind.REQUEST, endRequest);
+    UUID second = enqueue(room, member, NoticeKind.REQUEST, closeConfirm);
+    optOutsOverride = mock(SmsOptOuts.class);
+    when(optOutsOverride.isOptedOut("01055556666")).thenReturn(true);
+    long totalBefore = counted("sms-total");
+
+    worker().runOnce();
+
+    verify(gateway, never()).send(any());
+    for (UUID id : List.of(first, second)) {
+      assertThat(notice(id).get("status")).as(id.toString()).isEqualTo("CANCELLED");
+      assertThat(notice(id).get("batch_lead_id")).isNull();
+      assertThat(outboxStatus(id)).isEqualTo("CANCELLED");
+    }
+    assertThat(counted("sms-total")).isEqualTo(totalBefore);
+    for (UUID request : List.of(endRequest, closeConfirm)) {
+      // 기다림은 서비스 안 알림을 열람할 때부터 센다(#492). 취소로 시작하지 않는다
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT first_notified_at FROM response_request WHERE id = ?",
+                  java.sql.Timestamp.class,
+                  request))
+          .isNull();
+    }
+  }
+
   private OutboxWorker worker() {
     return worker(50);
   }
@@ -641,7 +677,7 @@ class OutboxCollectTest {
         inviteLinks,
         linkAddresses,
         recipients,
-        smsOptOuts,
+        optOutsOverride != null ? optOutsOverride : smsOptOuts,
         gateway,
         clock,
         transactionManager,

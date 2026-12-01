@@ -1035,7 +1035,7 @@ class OutboxWorkerTest {
     assertThat(notice(noticeId).get("sent_at")).isNull();
   }
 
-  /** 넣은 뒤 받는 번호가 수신 거부가 되면 업체를 부르지 않는다. 번호가 없을 때와 같은 끝이라 통지는 최종 실패가 아니다(실제 DB 조회). */
+  /** 가입 전 상대(초대 번호)가 넣은 뒤 수신 거부가 되면 업체를 부르지 않는다. 통지는 최종 실패가 아니고 발송 요청됨 그대로다(다시 초대 규칙 유지). */
   @Test
   void 받는_번호가_수신_거부면_보내지_않고_통지를_최종_실패로_두지_않는다() {
     UUID noticeId = enqueue();
@@ -1051,6 +1051,26 @@ class OutboxWorkerTest {
     assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
     assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
     assertThat(notice(noticeId).get("sent_at")).isNull();
+  }
+
+  /** 연결된 회원의 번호가 수신 거부면 문자 통지와 줄을 보내기 전 취소로 끝낸다(한 줄이 "곧 보낼게요"에 멈추지 않음). 최종 실패가 아니다. */
+  @Test
+  void 회원의_번호가_수신_거부면_보내지_않고_보내기_전_취소로_끝낸다() {
+    recipients.seedRecipient(party, new Recipient.VerifiedMember(UUID.randomUUID(), "01012345678"));
+    UUID noticeId = enqueue();
+    String hmac = phoneHmacs.phoneHmac("010-1234-5678");
+    jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
+    try {
+      worker.runOnce();
+    } finally {
+      jdbc.update("DELETE FROM state.sms_opt_out WHERE phone_hmac = ?", hmac);
+    }
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(noticeId).get("sent_at")).isNull();
+    assertThat(notice(noticeId).get("failed_at")).isNull();
   }
 
   /** 수신 거부를 판정할 수 없으면(HMAC·DB 실패) 거부 없음으로 보지 않는다: 보내지 않고 다시 시도로 둔다. */

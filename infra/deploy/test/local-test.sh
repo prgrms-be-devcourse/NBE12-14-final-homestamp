@@ -133,6 +133,8 @@ chmod 0755 "$W/bin/switch"
 mkdir -p "$W/shim"
 cat >"$W/shim/docker" <<EOF
 #!/bin/bash
+# 호출 순서 기록(계획된 점검 배포: 이전 앱 멈춤 확인 → Migration 순서를 본다)
+printf '%s\n' "\$*" >>$W/calls.log
 after() { [[ -e \$1 && -e $W/state/maintenance.json && $W/state/maintenance.json -nt \$1 ]]; }
 if [[ \$1 == stop ]]; then for a in "\$@"; do after "$W/flags/stop-fail-\$a" && { echo "mock: docker stop 실패" >&2; exit 1; }; done; fi
 # stop-fail-always-: 점검과 상관없이 docker stop만 실패(앱은 계속 돈다)
@@ -478,7 +480,7 @@ expect "nginx 경유 /api/ = 503(앱이 아니라 nginx)" "$(edge_code) $(edge_v
 expect "실패한 새 blue와 이전 판 green 모두 멈춤(지우지 않음)" "$(state blue) $(state green)" "exited exited"
 expect "이전 판 green은 같은 컨테이너" "$(docker container inspect -f '{{.Id}}' $T-app-green)" "$green_id"
 expect "두 앱 재시작 정책 unless-stopped(손으로 멈춘 것이라 재부팅해도 뜨지 않음)" "$(docker container inspect -f '{{.HostConfig.RestartPolicy.Name}}' $T-app-blue $T-app-green | tr '\n' ' ')" "unless-stopped unless-stopped "
-check_last "기록: 18, 되돌리지 않음, 점검" '"exit_code":18,"failed_step":"verify","prev_slot":"green","prev_running":true,"active_slot":"maintenance","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":true}'
+check_last "기록: 18, 되돌리지 않음, 점검" '"exit_code":18,"failed_step":"verify","prev_slot":"green","prev_running":true,"active_slot":"maintenance","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":true,"planned_maintenance":false}'
 expect "점검 기록: 이전 판 green, 실패 슬롯 blue" "$(grep -oE '"prev_slot":"[a-z]+","failed_slot":"[a-z]+"' "$W/state/maintenance.json")" '"prev_slot":"green","failed_slot":"blue"'
 if grep -q 'API 점검(503)으로 바꿨습니다' "$(lastout)"; then ok "출력: 점검으로 바꾼 이유와 다음 할 일"; else bad "출력: 점검 안내"; fi
 status_out="$(runner bash "$DIR/deploy.sh" --config "$W/deploy.env" --status 2>&1)"
@@ -503,7 +505,7 @@ expect "점검 중 새 앱 docker stop 실패 → 17" "$(ROLLBACK=unsafe deploy 
 rm -f "$W/flags/stop-fail-$T-app-blue"
 expect "17 뒤: 점검 그대로 503, 남은 새 blue 실행 중" "$(active) $(edge_code) $(state blue)" "127.0.0.1:18089 503 running"
 if grep -q "멈춘 것을 확인하지 못한 앱이 있습니다: $T-app-blue\." "$(lastout)"; then ok "출력: 남은 앱 이름"; else bad "출력: 남은 앱 이름 ($(tail -3 "$(lastout)"))"; fi
-check_last "기록: 17, 점검" '"exit_code":17,"failed_step":"verify","prev_slot":"maintenance","prev_running":false,"active_slot":"maintenance","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":true}'
+check_last "기록: 17, 점검" '"exit_code":17,"failed_step":"verify","prev_slot":"maintenance","prev_running":false,"active_slot":"maintenance","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":true,"planned_maintenance":false}'
 expect "점검 기록: 이전 판 green 그대로" "$(grep -oE '"prev_slot":"[a-z]+","failed_slot":"[a-z]+"' "$W/state/maintenance.json")" '"prev_slot":"green","failed_slot":"blue"'
 docker stop $T-app-blue >/dev/null
 touch "$W/flags/inspect-fail-$T-app-green"
@@ -526,7 +528,7 @@ if grep -q "점검 중인데 이전 판 앱($T-app-green)이 돌고 있어 멈�
 expect "upstream = 실패했던 슬롯 blue, nginx 경유 v3" "$(active) $(edge_version)" "127.0.0.1:18081 v3"
 expect "점검 기록 지움" "$([ -e "$W/state/maintenance.json" ] && echo yes || echo no)" no
 expect "이전 판 green은 멈춘 채 같은 컨테이너(손 되돌리기용)" "$(state green) $(docker container inspect -f '{{.Id}}' $T-app-green)" "exited $green_id"
-check_last "기록: 점검에서 성공" '"result":"success","exit_code":0,"failed_step":null,"prev_slot":"maintenance","prev_running":false,"active_slot":"blue","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":false}'
+check_last "기록: 점검에서 성공" '"result":"success","exit_code":0,"failed_step":null,"prev_slot":"maintenance","prev_running":false,"active_slot":"blue","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":false,"planned_maintenance":false}'
 
 echo "== 17c2. 점검을 끝낸 뒤 이전 판 앱이 멈춘 것을 다시 확인하지 못하면 17(새 판은 정상)"
 expect "unsafe + 404 이미지 → 점검(18)" "$(ROLLBACK=unsafe deploy "$IMG_api404")" 18
@@ -579,7 +581,80 @@ expect "기준 복구: green v1 활성·실행" "$(active) $(state green)" "127.
 
 echo "== 17f. safe는 지금처럼 되돌림(16)"
 expect "safe + 503 이미지 → 16" "$(ROLLBACK=safe deploy "$IMG_api503")" 16
-check_last "기록: safe, 되돌림" '"exit_code":16,"failed_step":"verify","prev_slot":"green","prev_running":true,"active_slot":"green","rolled_back":true,"db_changes_rolled_back":false,"previous_rollback":"safe","maintenance":false}'
+check_last "기록: safe, 되돌림" '"exit_code":16,"failed_step":"verify","prev_slot":"green","prev_running":true,"active_slot":"green","rolled_back":true,"db_changes_rolled_back":false,"previous_rollback":"safe","maintenance":false,"planned_maintenance":false}'
+
+echo "== 19. 계획된 점검 배포(--maintenance): 503 → 이전 앱 멈춤 확인 → Migration"
+# 기준: green(v1) 활성·실행, blue 멈춤
+mdeploy() { deploy --maintenance "$@"; }
+: >"$W/calls.log"
+nomaint() { [ -e "$W/state/maintenance.json" ] && echo yes || echo no; }
+expect "--status에 --maintenance는 거절" "$(runner bash "$DIR/deploy.sh" --config "$W/deploy.env" --status --maintenance >/dev/null 2>&1; echo $?)" 2
+expect "같은 이미지(v1)·확인 통과 → 2, 점검으로 들어가지 않고 noop도 아님" "$(ROLLBACK=unsafe mdeploy "$IMG_v1")" 2
+check_last "기록: 2, noop-check 뒤, 점검 아님" '"exit_code":2,"failed_step":"noop-check"'
+expect "아무것도 바꾸지 않음(green v1 실행, 점검 기록 없음)" "$(active) $(state green) $(nomaint)" "127.0.0.1:18082 running no"
+docker run -d --name $T-squat -p 127.0.0.1:18089:8080 "$IMG_v1" >/dev/null
+wait_up 18089
+expect "점검 포트에서 무언가 답함 → 4, 아무것도 바꾸지 않음" "$(ROLLBACK=unsafe mdeploy "$IMG_v2") $(active) $(state green) $(nomaint)" "4 127.0.0.1:18082 running no"
+docker rm -f $T-squat >/dev/null
+echo 127.0.0.1:18089 >"$W/flags/switch-fail-to"
+expect "점검 주소로 전환 실패 → 15, 이전 앱 그대로" "$(ROLLBACK=unsafe mdeploy "$IMG_v2") $(active) $(state green) $(nomaint)" "15 127.0.0.1:18082 running no"
+rm -f "$W/flags/switch-fail-to"
+if grep -q -- '--migrate' "$W/calls.log"; then bad "앞 거절들에서 Migration이 돌았음"; else ok "앞 거절들에서 Migration 없음"; fi
+
+: >"$W/calls.log"
+touch "$W/flags/stop-fail-always-$T-app-green"
+expect "이전 앱 멈춤 실패 → 17(Migration 안 함)" "$(ROLLBACK=unsafe mdeploy "$IMG_v2")" 17
+check_last "기록: 17, 계획된 점검 진입 단계" '"exit_code":17,"failed_step":"maintenance"'
+check_last "기록: 점검으로 들어감(maintenance true)" '"maintenance":true,"planned_maintenance":true}'
+rm -f "$W/flags/stop-fail-always-$T-app-green"
+expect "점검(503)에 남음, 이전 앱은 돌고 있음, 점검 기록 있음" "$(active) $(edge_code) $(state green) $(nomaint)" "127.0.0.1:18089 503 running yes"
+if grep -q -- '--migrate' "$W/calls.log"; then bad "멈춤 확인 실패인데 Migration이 돌았음"; else ok "멈춤 확인 실패 → Migration 컨테이너 없음"; fi
+if grep -q '이전 앱(.*)이 멈춘 것을 확인하지 못했습니다. Migration하지 않았습니다' "$(lastout)"; then ok "출력: 멈춤 실패와 다음 할 일"; else bad "출력: 멈춤 실패 ($(tail -2 "$(lastout)"))"; fi
+expect "점검 기록: 이전 판 green, 실패 슬롯 blue, 계획됨" "$(grep -oE '"prev_slot":"[a-z]+","failed_slot":"[a-z]+"' "$W/state/maintenance.json") $(grep -c '"planned":true' "$W/state/maintenance.json")" '"prev_slot":"green","failed_slot":"blue" 1'
+
+: >"$W/calls.log"
+seen="$W/seen503"; : >"$seen"
+( for _ in $(seq 1 40); do edge_code >>"$seen"; echo >>"$seen"; sleep 0.5; done ) &
+poll=$!
+expect "같은 명령 다시(점검 중 배포): 남은 이전 앱을 멈추고 확인 → slow 이미지 Migration → 0" "$(ROLLBACK=unsafe mdeploy "$IMG_slow")" 0
+kill $poll 2>/dev/null; wait $poll 2>/dev/null
+if grep -qx 503 "$seen"; then ok "배포 중 nginx 경유 /api/ = 503(Migration 동안)"; else bad "배포 중 503을 보지 못함 ($(sort "$seen" | uniq -c | tr '\n' ' '))"; fi
+stop_line="$(grep -n "^stop .*$T-app-green" "$W/calls.log" | head -1 | cut -d: -f1)"
+run_line="$(grep -n -- "--migrate" "$W/calls.log" | head -1 | cut -d: -f1)"
+insp_line="$(awk -v s="${stop_line:-0}" 'NR>s && /container inspect -f \{\{\.State\.Running\}\}/ && /'"$T"'-app-green/ {print NR; exit}' "$W/calls.log")"
+if [ -n "$stop_line" ] && [ -n "$insp_line" ] && [ -n "$run_line" ] && [ "$stop_line" -lt "$insp_line" ] && [ "$insp_line" -lt "$run_line" ]; then ok "순서: 이전 앱 stop → Running 확인 → Migration"; else bad "순서 (stop=$stop_line inspect=$insp_line migrate=$run_line)"; fi
+expect "새 판 blue(slow) 활성, 이전 판 green 멈춤, 점검 기록 지움" "$(active) $(edge_version) $(state green) $(nomaint)" "127.0.0.1:18081 slow exited no"
+check_last "기록: 성공, 계획된 점검" '"result":"success","exit_code":0,"failed_step":null,"prev_slot":"maintenance","prev_running":false,"active_slot":"blue","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":false,"planned_maintenance":true}'
+
+: >"$W/calls.log"
+docker start $T-app-green >/dev/null
+expect "다른 슬롯 green이 (끊긴 배포처럼) 떠 있음" "$(state green) $(active)" "running 127.0.0.1:18081"
+expect "한 번에 성공하는 계획된 점검 배포(v2) → 0" "$(ROLLBACK=unsafe mdeploy "$IMG_v2")" 0
+stop_line="$(grep -n "^stop .*$T-app-blue" "$W/calls.log" | head -1 | cut -d: -f1)"
+run_line="$(grep -n -- "--migrate" "$W/calls.log" | head -1 | cut -d: -f1)"
+if [ -n "$stop_line" ] && [ -n "$run_line" ] && [ "$stop_line" -lt "$run_line" ]; then ok "순서: 이전 앱 blue stop → Migration"; else bad "순서 (stop=$stop_line migrate=$run_line)"; fi
+gstop="$(grep -n "^stop .*$T-app-green" "$W/calls.log" | head -1 | cut -d: -f1)"
+if [ -n "$gstop" ] && [ -n "$run_line" ] && [ "$gstop" -lt "$run_line" ]; then ok "순서: 떠 있던 다른 슬롯 green도 stop → Migration"; else bad "다른 슬롯 순서 (stop=$gstop migrate=$run_line)"; fi
+expect "새 판 green(v2) 활성, 이전 blue 멈춤, 점검 기록 없음" "$(active) $(edge_version) $(state blue) $(nomaint)" "127.0.0.1:18082 v2 exited no"
+check_last "기록: 성공, 이번에 점검으로 들어감(maintenance true), 계획됨" '"prev_slot":"blue","prev_running":true,"active_slot":"green","rolled_back":false,"db_changes_rolled_back":false,"previous_rollback":"unsafe","maintenance":true,"planned_maintenance":true}'
+
+expect "새 앱 헬스 실패 → 14, 점검(503) 유지" "$(ROLLBACK=safe mdeploy "$IMG_unhealthy") $(active) $(edge_code)" "14 127.0.0.1:18089 503"
+expect "safe여도 이전 판 green을 다시 띄우지 않음(멈춤·unless-stopped)" "$(state green) $(docker container inspect -f '{{.HostConfig.RestartPolicy.Name}}' $T-app-green)" "exited unless-stopped"
+expect "점검 중 전환 뒤 확인 실패(404) → 18, 두 앱 멈춤" "$(ROLLBACK=safe mdeploy "$IMG_api404") $(active) $(state blue) $(state green)" "18 127.0.0.1:18089 exited exited"
+expect "재부팅 흉내: 잠금 파일이 없어도 upstream 점검 그대로·두 앱 멈춤(손으로 멈춘 unless-stopped는 뜨지 않음)" "$(rm -f "$W/lock/deploy.lock"; active) $(state blue) $(state green)" "127.0.0.1:18089 exited exited"
+docker start $T-app-blue >/dev/null
+touch "$W/flags/stop-fail-always-$T-app-blue"
+expect "점검 중 배포: 실패했던 슬롯 blue가 떠 있고 멈추지 못함 → 4, 아무것도 바꾸지 않음" "$(ROLLBACK=unsafe mdeploy "$IMG_v3") $(active) $(state blue)" "4 127.0.0.1:18089 running"
+rm -f "$W/flags/stop-fail-always-$T-app-blue"
+expect "고친 이미지(v3) → 0, 점검 끝" "$(ROLLBACK=unsafe mdeploy "$IMG_v3") $(active) $(edge_version) $(nomaint)" "0 127.0.0.1:18081 v3 no"
+
+deploy "$IMG_slow2" >"$W/first.rc" &
+first=$!
+sleep 4
+expect "다른 배포 중 계획된 점검 배포 → 3(잠금), 점검으로 들어가지 않음" "$(ROLLBACK=unsafe mdeploy "$IMG_v1") $(nomaint)" "3 no"
+wait $first
+expect "먼저 시작한 배포는 성공" "$(cat "$W/first.rc")" 0
+expect "기준: green(slow2) 활성" "$(active) $(state green)" "127.0.0.1:18082 running"
 
 echo "== 16. 비밀값이 출력·기록·컨테이너 설정에 없는지"
 leak=0

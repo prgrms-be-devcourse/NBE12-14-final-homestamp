@@ -41,12 +41,7 @@ import type { CorrectionAction } from "@/api/actions"
 import { sideText } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
-import {
-  maskOf,
-  maskPhoto,
-  objectToMask,
-  uploaderOf,
-} from "@/lib/photo-privacy"
+import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
 
 // 부위 고치기는 서버가 부위 ID(roomPartId)를 받는데, 고치기 창은 아직 호실 부위 목록(ID)에서 고르지 않아요.
@@ -455,6 +450,7 @@ export function PhotoVisibility({
               return {
                 ...it,
                 canWrong: b >= 0 && can(it.key, "mark-wrong", "unmark-wrong"),
+                canErase: b >= 0 && can(it.key, "erase"),
                 wrong: b >= 0 && Boolean(r.wrongPhotos?.includes(b)),
                 masked: Boolean(maskOf(r, it.key)),
                 note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
@@ -506,19 +502,17 @@ export function PhotoVisibility({
                   ),
               )
             }}
-            onMask={(keys) => {
-              const update = (x: Repair) =>
-                keys.forEach((k) => maskPhoto(x, k, role, uploaderOf(x, k)))
-              const e = tryOn(r, update)
-              if (e) return e
+            // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
+            // 지운 뒤에는 호실·상세를 다시 받아 서버의 흔적(측·시각)으로 그려요. 명세에 없는 [개인정보로 가리기]는 그리지 않아요
+            onErase={(keys) =>
               onAction(
-                notInSpec(
-                  "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
+                keys.map((k) =>
+                  post(endpoints.photoAction(photoIdIn(r, k), "erase")),
                 ),
-                `개인정보 이유로 사진 가림 · ${labelOf(keys)}`,
-                update,
+                `개인정보 사진 지우기 · ${labelOf(keys)}`,
+                () => {},
               )
-            }}
+            }
           />
         </div>
       ) : (

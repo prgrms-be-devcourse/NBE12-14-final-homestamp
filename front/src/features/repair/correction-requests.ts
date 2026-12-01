@@ -15,6 +15,7 @@ type C = FactCorrection<string | number>
 
 const REPAIR_CASE = "REPAIR_CASE"
 const PAYMENT = "PAYMENT"
+type SettlementTransferKind = "SETTLEMENT_TRANSFER"
 
 // 응답: 맞아요·보류·이견 모두 본 앞모습 번호를 보내요(REP-7d·7j). 사유는 보류·이견일 때만
 export function respondRequest(
@@ -103,6 +104,8 @@ export function paymentEditRequest(
   list: readonly C[],
   next: { amount: number; paidOn: string },
   reason: string,
+  // 정산 송금도 칸이 같아요(amount·paidOn, 06 4-6 고치기 줄)
+  targetKind: typeof PAYMENT | SettlementTransferKind = PAYMENT,
 ): RecordRequest {
   const changes = [
     {
@@ -125,7 +128,7 @@ export function paymentEditRequest(
     )
     .map((x) => ({ field: x.field, newValue: x.newValue }))
   return post(endpoints.corrections, {
-    targetKind: PAYMENT,
+    targetKind,
     targetId: payment.id,
     changes,
     reason: reason.trim() || null,
