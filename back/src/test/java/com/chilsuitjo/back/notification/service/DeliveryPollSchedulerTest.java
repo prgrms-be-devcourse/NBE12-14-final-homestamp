@@ -10,6 +10,8 @@ import static org.mockito.Mockito.when;
 import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -116,6 +118,7 @@ class DeliveryPollSchedulerTest {
             .withBean(SmsGateway.class, () -> mock(SmsGateway.class))
             .withBean(NoticeWaitStart.class, () -> mock(NoticeWaitStart.class))
             .withBean(Clock.class, () -> Clock.fixed(Instant.EPOCH, ZoneOffset.UTC))
+            .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
             .withBean(
                 PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
             .withUserConfiguration(

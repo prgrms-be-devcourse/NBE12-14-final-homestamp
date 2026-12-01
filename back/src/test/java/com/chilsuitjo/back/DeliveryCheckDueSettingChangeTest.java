@@ -196,7 +196,8 @@ class DeliveryCheckDueSettingChangeTest {
             clock,
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart)
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry())
         .runOnce(50);
   }
 
