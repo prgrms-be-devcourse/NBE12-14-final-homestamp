@@ -76,7 +76,8 @@ class PaymentRepositoryTest {
             2,
             PayeeKind.VENDOR,
             70_000,
-            payment.getCurrentVersionId()));
+            payment.getCurrentVersionId(),
+            NOW));
     jdbc.update("UPDATE payment SET current_version_id = ? WHERE id = ?", second, payment.getId());
 
     assertThat(payments.sumConfirmed(room, repair)).isEqualTo(50_000);
@@ -116,7 +117,8 @@ class PaymentRepositoryTest {
     Payment first = record(room, repair, PayeeKind.VENDOR, 82_000);
     record(room, repair, PayeeKind.COUNTERPART, 82_000);
     record(room, repair, PayeeKind.VENDOR, 80_000);
-    Payment second = record(room, repair, PayeeKind.VENDOR, 82_000);
+    Instant later = NOW.plusSeconds(1);
+    Payment second = record(room, repair, PayeeKind.VENDOR, 82_000, later);
     second.confirmCurrent();
     payments.flush();
 
@@ -127,7 +129,7 @@ class PaymentRepositoryTest {
             new SimilarPayment(
                 first.getId(), PartySide.TENANT, PaymentResponse.PENDING, PAID_ON, NOW),
             new SimilarPayment(
-                second.getId(), PartySide.TENANT, PaymentResponse.ACK, PAID_ON, NOW));
+                second.getId(), PartySide.TENANT, PaymentResponse.ACK, PAID_ON, later));
   }
 
   @Test
@@ -138,7 +140,7 @@ class PaymentRepositoryTest {
     UUID another = repair(room);
     Payment first = record(room, repair, PayeeKind.VENDOR, 82_000);
     record(room, another, PayeeKind.VENDOR, 10_000);
-    Payment second = record(room, repair, PayeeKind.COUNTERPART, 30_000);
+    Payment second = record(room, repair, PayeeKind.COUNTERPART, 30_000, NOW.plusSeconds(1));
     second.changeResponse(PaymentResponse.DISPUTE);
     payments.flush();
 
@@ -146,17 +148,29 @@ class PaymentRepositoryTest {
     assertThat(payments.findIds(other, repair)).isEmpty();
   }
 
-  /** 세입자가 남긴 첫 판 지불. 머리를 먼저 내보내야 판의 FK(즉시 검사)가 통과한다. 지금 판 FK는 지연이라 판보다 먼저 들어가도 된다. */
   private Payment record(UUID room, UUID repair, PayeeKind payee, long amount) {
+    return record(room, repair, payee, amount, NOW);
+  }
+
+  /** 세입자가 남긴 첫 판 지불. 머리를 먼저 내보내야 판의 FK(즉시 검사)가 통과한다. 지금 판 FK는 지연이라 판보다 먼저 들어가도 된다. */
+  private Payment record(UUID room, UUID repair, PayeeKind payee, long amount, Instant createdAt) {
     UUID id = Uuids.v7();
     UUID versionId = Uuids.v7();
-    Payment payment = payments.saveAndFlush(new Payment(id, room, repair, versionId, false, NOW));
-    versions.saveAndFlush(version(versionId, room, id, 1, payee, amount, null));
+    Payment payment =
+        payments.saveAndFlush(new Payment(id, room, repair, versionId, false, createdAt));
+    versions.saveAndFlush(version(versionId, room, id, 1, payee, amount, null, createdAt));
     return payment;
   }
 
   private static PaymentVersion version(
-      UUID id, UUID room, UUID paymentId, int no, PayeeKind payee, long amount, UUID previousId) {
+      UUID id,
+      UUID room,
+      UUID paymentId,
+      int no,
+      PayeeKind payee,
+      long amount,
+      UUID previousId,
+      Instant createdAt) {
     return new PaymentVersion(
         id,
         room,
@@ -171,7 +185,7 @@ class PaymentRepositoryTest {
         PartySide.TENANT,
         null,
         previousId,
-        NOW);
+        createdAt);
   }
 
   private UUID room() {

@@ -46,16 +46,24 @@ public class RoomEndService {
 
   /** 세입자 측 [이사했어요](바로 거주 종료), 집주인 측 [이사함](거주 종료 요청, 물을 세입자가 없으면 바로 거주 종료). */
   public MoveOutResult.Result moveOut(UUID roomRecordId, UUID memberId, String idempotencyKey) {
+    return moveOutAfter(ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey));
+  }
+
+  /**
+   * 앞 단계를 담은 요청 뒤에 [이사했어요]·[이사함]과 같은 거주 종료 단계를 이어 실행한다(퇴거 점검 마침, 06 INSP-3, 03 A "퇴거 점검 마침"). 한
+   * 요청·한 트랜잭션이라 앞 단계든 거주 종료든 거절되면 아무것도 남지 않는다. 응답은 {@link #moveOut}과 같다.
+   */
+  public MoveOutResult.Result moveOutAfter(ActionBatch batch) {
     BatchResult result =
         pipeline.executeAll(
-            ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
+            batch
                 .step(
                     ActionStep.of(ActionType.MOVE_OUT, done -> null, store, rules)
                         .when(RoomState::movesOutNow))
                 .step(
                     ActionStep.of(ActionType.REQUEST_END, done -> null, store, rules)
                         .when(state -> !state.movesOutNow())));
-    return result(roomRecordId, result);
+    return result(batch.roomRecordId(), result);
   }
 
   /** 세입자 측이 거주 종료 요청에 "맞아요". */

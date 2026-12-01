@@ -35,8 +35,8 @@ import org.springframework.test.web.servlet.ResultActions;
 @ActiveProfiles("test")
 class InspectionSoloReinviteApiTest {
 
-  /** 이 테스트의 법정동(시·도 96). */
-  private static final String REGION = "9699999901";
+  /** 이 테스트의 법정동(시·도 94). */
+  private static final String REGION = "9499999901";
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
