@@ -126,7 +126,9 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
 
   /**
    * 그 판에 묻지 않은 것만 연다(03 1-4 "그 판에 요청이 없었으면 만든다", #314 A 답 3번): 그 건·종류의 요청이 한 번도 없었거나, 마지막 요청이 사실이
-   * 생긴 시각({@code factAt}) 전에 닫혔을 때. 마지막 요청이 열려 있거나 그 뒤에 닫혔으면(공유 중단으로 닫힌 것 포함) 열지 않는다.
+   * 생긴 시각({@code factAt}) 전에 닫혔을 때. 마지막 요청이 열려 있거나 그 뒤에 닫혔으면(공유 중단으로 닫힌 것 포함) 열지 않는다. 초대 거절({@code
+   * INVITE_REJECTED})로 닫힌 요청도 시각으로만 가른다(포트 계약. 거절 뒤에는 다시 초대·연결이 그 요청을 연다, {@link
+   * InviteRequestLinker}). {@code canOpen}은 {@code canAsk}에도 들어 있지만 포트 계약대로 부르는 쪽이 먼저 본다.
    */
   private boolean openIfUnasked(
       RoomParties parties,
