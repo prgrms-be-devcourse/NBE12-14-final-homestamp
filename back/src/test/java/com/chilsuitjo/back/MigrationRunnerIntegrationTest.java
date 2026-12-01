@@ -177,7 +177,7 @@ class MigrationRunnerIntegrationTest {
         .allSatisfy(s ->
             assertThat(s)
                 .matches(
-                    "(?is)\\s*(SET ROLE \"?'?hs_owner'?\"?|REVOKE ALL ON FUNCTION (state\\.purge_room_record|record\\.purge_member_acknowledgements|log\\.deletion_audit_entry)\\(.*\\) FROM PUBLIC)\\s*"));
+                    "(?is)\\s*(SET ROLE \"?'?hs_owner'?\"?|REVOKE ALL ON FUNCTION (state\\.purge_room_record|record\\.purge_member_acknowledgements|log\\.deletion_audit_entry|log\\.deletion_audit_failed_entry)\\(.*\\) FROM PUBLIC)\\s*"));
     int firstSetRole = indexOf(executed, "(?is)\\s*SET ROLE.*");
     int firstChange = indexOf(executed, "(?is)\\s*(CREATE|ALTER|INSERT|UPDATE|DELETE|REVOKE).*");
     report(

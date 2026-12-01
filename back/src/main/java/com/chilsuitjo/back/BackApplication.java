@@ -2,6 +2,7 @@ package com.chilsuitjo.back;
 
 import com.chilsuitjo.back.action.service.ActionChainVerifyCommand;
 import com.chilsuitjo.back.auth.service.PhoneHmacPrintCommand;
+import com.chilsuitjo.back.notification.service.AuditWriteConfirmCommand;
 import com.chilsuitjo.back.notification.service.SmsHoldCommand;
 import com.chilsuitjo.back.notification.service.SmsLookupCheckCommand;
 import com.chilsuitjo.back.repair.repository.RepairContentDigestSource;
@@ -17,6 +18,10 @@ public class BackApplication {
     // 어느 쪽으로 가도 거절된다
     if (PhoneHmacPrintCommand.isRequested(args)) {
       System.exit(PhoneHmacPrintCommand.execute(args));
+      return;
+    }
+    if (AuditWriteConfirmCommand.isRequested(args)) {
+      System.exit(AuditWriteConfirmCommand.execute(args));
       return;
     }
     if (SmsHoldCommand.isRequested(args)) {

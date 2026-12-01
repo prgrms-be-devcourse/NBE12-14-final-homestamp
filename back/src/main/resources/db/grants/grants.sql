@@ -16,6 +16,7 @@ DECLARE
     purge_role name := nullif(current_setting('homestamp.grants.purge_role', true), '')::name;
     human_role name := nullif(current_setting('homestamp.grants.human_role', true), '')::name;
     expected_tables text[] := ARRAY[
+        'log.audit_write_check',
         'log.deletion_log',
         'record.action',
         'record.cause_note',
@@ -62,6 +63,7 @@ DECLARE
     schema_name name;
     expected_functions text[] := ARRAY[
         'log.deletion_audit_entry(uuid)',
+        'log.deletion_audit_failed_entry(uuid)',
         'record.forbid_change()',
         'record.purge_member_acknowledgements(uuid, timestamp with time zone)',
         'state.clear_stale_member_phone_hmac()',
@@ -73,6 +75,7 @@ DECLARE
     -- Human (per-person read-only login): explicit allowlist. Every table in expected_tables must be classified
     -- in exactly one of these lists; a new table without a decision fails closed. No default privileges for Human.
     human_full_tables text[] := ARRAY[
+        'log.audit_write_check',
         'log.deletion_log',
         'record.action',
         'record.inspection_item_version',
@@ -424,6 +427,10 @@ BEGIN
     -- AUDIT_WRITE worker (#775 step 8): reads one deletion_log row only through this function, only while its own
     -- AUDIT_WRITE outbox row is SENDING. The app still has no direct SELECT on log.deletion_log.
     EXECUTE format('GRANT EXECUTE ON FUNCTION log.deletion_audit_entry(uuid) TO %I', app_role);
+    -- 412 confirm command (--audit-write-confirm): reads one deletion_log row only while its AUDIT_WRITE row is FAILED,
+    -- and records each check in the append-only log.audit_write_check (INSERT only).
+    EXECUTE format('GRANT EXECUTE ON FUNCTION log.deletion_audit_failed_entry(uuid) TO %I', app_role);
+    EXECUTE format('GRANT INSERT ON TABLE log.audit_write_check TO %I', app_role);
 
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA record GRANT SELECT, INSERT ON TABLES TO %I',
                    owner_role, app_role);
