@@ -258,7 +258,7 @@ public record RepairCaseDetail(
       List<String> availableActions) {}
 
   /**
-   * 지불 하나(06 4-6 {@code money.payments}, MONEY-1·2). 내용은 지금 판이다.
+   * 지불 하나(06 4-6 {@code money.payments}, MONEY-1·2).
    *
    * @param id 지불 ID
    * @param payer 낸 사람
@@ -275,7 +275,9 @@ public record RepairCaseDetail(
    * @param respondedAt 응답을 남긴 시각. 응답 전이면 null
    * @param createdAt 기록한 시각
    * @param photos 증빙 사진(단계 {@code EVIDENCE}). 보이는 범위는 사진 창구가 거른다
-   * @param availableActions {@code respond}(상대가 남긴 지불이고 맞아요 전)
+   * @param corrections 이 지불의 고친 내용
+   * @param availableActions {@code respond}·{@code supplement}·{@code corrections}·{@code
+   *     accept-all}
    */
   public record Payment(
       UUID id,
@@ -293,6 +295,7 @@ public record RepairCaseDetail(
       Instant respondedAt,
       Instant createdAt,
       List<PhotoCard> photos,
+      List<Correction> corrections,
       List<String> availableActions) {}
 
   /**

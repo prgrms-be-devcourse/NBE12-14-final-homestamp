@@ -30,7 +30,7 @@ test("하자 등록 창: 홈에서 열고, 사진 없이 보내면 안내하고,
   fireEvent.change(within(dialog).getByLabelText("기록 제목"), {
     target: { value: "천장 물 자국" },
   })
-  fireEvent.change(within(dialog).getByLabelText("상태 설명"), {
+  fireEvent.change(within(dialog).getByLabelText(/^상태 설명/), {
     target: { value: "얼룩이 있어요" },
   })
   fireEvent.click(within(dialog).getByRole("button", { name: /기록 남기기/ }))

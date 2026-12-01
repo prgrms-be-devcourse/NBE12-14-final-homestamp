@@ -613,6 +613,12 @@ export function addedItemAnswerText(reach: ConfirmReach) {
   // 지금 상태만 말해요. 앞서 보낸 확인 요청이 갔는지는 지금 상태로 알 수 없어요(공유 중단 전에 갔을 수 있음)
   return "지금은 확인을 받을 상대가 없어, 지금 더하는 하자에는 확인 요청이 가지 않아요. 기록은 그대로 남아요."
 }
+// 빠뜨린 하자 창의 짧은 한 줄(테스트 피드백 16). 상대가 없으면 말하지 않아요(머리말 "혼자 기록"이 알려요)
+export function addedItemShortText(reach: ConfirmReach) {
+  if (reach === "connected") return "상대가 확인해요."
+  if (reach === "invited") return "상대가 연결하면 확인해요."
+  return ""
+}
 // 잠김: 확인 요청 뒤 모든 하자 항목이 확인·이견·상대 미확인으로 정리되거나, 하자 없이 요청해 '하자 기록 없음'으로 잠긴 경우
 export function inspectionStatus(
   room: Room,
