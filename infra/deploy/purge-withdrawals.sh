@@ -13,8 +13,13 @@
 # - 명령 출력은 결과 한 줄만 옮긴다(오류는 예외 이름만 나오는 명령 쪽 문장)
 #
 # 종료 코드: 명령의 코드를 그대로 돌려준다(0 모두 처리, 4 일부 실패, 5 기한 초과 있음, 3 DB 연결 실패, 2 인자 오류, 1 그 밖).
-# 래퍼 자신의 거절은 64 이상: 64 사용법, 65 비밀 폴더 검사 실패, 66 활성 앱·이미지를 정하지 못함, 67 배포 진행 중·잠금 대기 초과,
-# 68 컨테이너 실행·제한 시간 실패. 종료 3(DB 연결)만 PURGE_RETRIES번까지 간격을 두고 다시 돌린다.
+# 그 밖의 값(137 강제 종료·143 SIGTERM 등)은 68로 바꾼다. 래퍼 자신의 거절은 64 이상: 64 사용법, 65 비밀 폴더 검사 실패,
+# 66 활성 앱·이미지를 정하지 못함 또는 이미지에 이 명령이 없음, 67 배포 진행 중·잠금 대기 초과, 68 컨테이너 실행·제한 시간·중단.
+# 종료 3(DB 연결)만 PURGE_RETRIES번까지 간격을 두고 다시 돌린다.
+#
+# 중단(Ctrl-C·SSM 끊김·제한 시간): 컨테이너를 멈추고(stop → kill) 멈춘 것을 확인한 뒤에만 끝낸다. 그래도 돌고 있으면 배포 잠금을
+# 쥔 감시 프로세스를 남겨 컨테이너가 끝날 때까지 배포·Migration이 시작되지 않게 한다(잠금은 같은 열린 파일을 가진 프로세스가 모두
+# 끝나야 풀린다).
 set -Eeuo pipefail
 umask 077
 
@@ -38,7 +43,7 @@ die() { local code=$1; shift; log "$*"; exit "$code"; }
 
 [[ $# -eq 0 ]] || die 64 "인자를 받지 않습니다(이미지는 지금 활성 앱에서 정함)"
 [[ $EUID -eq 0 ]] || die 64 "root로 실행하세요"
-for tool in docker flock stat; do command -v "$tool" >/dev/null || die 64 "$tool 명령이 없습니다"; done
+for tool in docker flock stat setsid python3 tar; do command -v "$tool" >/dev/null || die 64 "$tool 명령이 없습니다"; done
 
 # ---- 비밀 폴더: 소유자·권한·파일 목록만 본다(값을 읽지 않음)
 mode_owner() { stat -c '%a %u' "$1"; }
@@ -64,6 +69,18 @@ mapfile -t running < <(docker ps --filter "name=^${NAME_PREFIX}-(blue|green)$" -
 image=$(docker container inspect -f '{{.Config.Image}}' "${running[0]}")
 [[ $image =~ @sha256:[0-9a-f]{64}$ ]] || die 66 "활성 앱 이미지가 digest 고정이 아닙니다"
 
+# ---- 이 이미지에 명령이 있는지: 실행하지 않고 jar 안 클래스만 본다. 명령을 모르는 옛 이미지는 인자를 무시하고 앱으로 뜬다
+probe="$CONTAINER-probe"
+docker rm -f "$probe" >/dev/null 2>&1 || true
+docker create --name "$probe" --pull never "$image" >/dev/null || die 66 "이미지에서 검사용 컨테이너를 만들지 못했습니다"
+has_cmd=$(docker cp "$probe:/app/app.jar" - 2>/dev/null | tar -xO 2>/dev/null | python3 -c '
+import io, sys, zipfile
+z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+print("yes" if any(n.endswith("/room/service/WithdrawalPurgeCommand.class") for n in z.namelist()) else "no")
+' 2>/dev/null || echo error)
+docker rm "$probe" >/dev/null 2>&1 || true
+[[ $has_cmd == yes ]] || die 66 "활성 앱 이미지에 --purge-withdrawals가 없습니다(검사 결과 $has_cmd). #776이 든 판이 배포됐는지 보세요"
+
 if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
   [[ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER")" != true ]] ||
     die 68 "이전 $CONTAINER가 아직 돌고 있습니다. 끝나거나 멈춘 것을 확인한 뒤 다시 돌리세요"
@@ -72,6 +89,29 @@ fi
 
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
+
+c_running() { [[ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == true ]]; }
+
+# 컨테이너를 멈추고 멈춘 것을 확인한다. 끝내 멈추지 못하면 배포 잠금을 쥔 감시 프로세스를 남긴다(0 멈춤, 1 못 멈춤)
+stop_container() {
+  c_running || return 0
+  docker stop -t "$STOP_TIMEOUT" "$CONTAINER" >/dev/null 2>&1 || true
+  c_running && docker kill "$CONTAINER" >/dev/null 2>&1 || true
+  c_running || return 0
+  log "$CONTAINER를 멈추지 못했습니다. 끝날 때까지 배포 잠금을 쥐는 감시를 남깁니다(docker wait)"
+  # shellcheck disable=SC2016 # $1은 안쪽 bash가 받는 인자
+  setsid bash -c 'docker wait "$1" >/dev/null 2>&1' _ "$CONTAINER" </dev/null >/dev/null 2>&1 &
+  return 1
+}
+
+# shellcheck disable=SC2329 # trap으로 부름
+on_interrupt() {
+  trap - INT TERM HUP
+  log "중단 신호를 받았습니다. 컨테이너를 멈춥니다"
+  stop_container || true
+  exit 68
+}
+trap on_interrupt INT TERM HUP
 
 run_once() {
   docker run -d --name "$CONTAINER" --pull never \
@@ -82,10 +122,10 @@ run_once() {
     -e TZ=UTC -e SPRING_CONFIG_IMPORT=configtree:/run/secrets/homestamp-purge/ \
     "$image" --purge-withdrawals >/dev/null || return 68
   local deadline=$((SECONDS + RUN_TIMEOUT))
-  while [[ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == true ]]; do
+  while c_running; do
     if ((SECONDS >= deadline)); then
       log "${RUN_TIMEOUT}초 안에 끝나지 않아 멈춥니다(커밋된 대상은 DONE, 나머지는 PENDING으로 남음)"
-      docker stop -t "$STOP_TIMEOUT" "$CONTAINER" >/dev/null 2>&1 || true
+      stop_container || true
       return 68
     fi
     sleep 2
@@ -97,7 +137,10 @@ run_once() {
   result=$(docker logs "$CONTAINER" 2>/dev/null | grep -E '^purge-withdrawals( [a-z_]+=[0-9]+)+$' | tail -1 || true)
   docker logs "$CONTAINER" 2>&1 >/dev/null | tail -5 >&2 || true
   docker rm "$CONTAINER" >/dev/null
-  return "$code"
+  case $code in
+    0 | 1 | 2 | 3 | 4 | 5) return "$code" ;;
+    *) log "명령이 정해지지 않은 종료 코드 $code로 끝났습니다(137 강제 종료, 143 SIGTERM 등). 68로 바꿉니다"; return 68 ;;
+  esac
 }
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -121,8 +164,9 @@ finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 [[ -n $result ]] && printf '%s\n' "$result"
 printf '{"started_at":"%s","finished_at":"%s","image":"%s","attempts":%d,"exit_code":%d,"result":"%s"}\n' \
   "$started" "$finished" "$image" "$attempt" "$code" "$result" >>"$STATE_DIR/history.jsonl"
+# last-success는 종료 0일 때만 바꾼다(5는 처리했어도 기한 초과가 있어 갱신하지 않음). 반쯤 쓴 파일이 남지 않게 바꿔 끼운다
 if [[ $code -eq 0 ]]; then
-  printf '%s\n' "$finished" >"$STATE_DIR/last-success"
+  printf '%s\n' "$finished" >"$STATE_DIR/last-success.tmp" && mv "$STATE_DIR/last-success.tmp" "$STATE_DIR/last-success"
 fi
 log "종료 $code (시작 $started, 끝 $finished, 시도 $attempt). 기록: $STATE_DIR/history.jsonl"
 exit "$code"
