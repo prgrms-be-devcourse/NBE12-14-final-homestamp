@@ -1,4 +1,4 @@
--- 탈퇴 부분 삭제 함수(05 2-10 ①, 06 KEEP-4b·4j, 런북 「호출 트랜잭션」, #775).
+-- 탈퇴 삭제 함수 둘(#775). 아래 첫째: 부분 삭제(05 2-10 ①, 06 KEEP-4b·4j, 런북 「호출 트랜잭션」). 둘째: 호실 통째(파일 끝).
 -- 상대가 연결된 적 있는 호실에서 탈퇴한 사람이 만들었고 상대에게 한 번도 보인 적 없는(first_shown_at IS NULL) 머리 하나를
 -- 딸린 행·그 행들을 대상으로 한 행동까지 지운다. 머리 종류는 수리 건(REPAIR_CASE)·지불(PAYMENT)·점검(INSPECTION)이다.
 --
@@ -200,3 +200,71 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) FROM PUBLIC;
+
+-- 탈퇴로 통째 지울 호실 하나(06 KEEP-4a 혼자 쓴 호실, 03 6-4 "양쪽 다 탈퇴", #775 2번).
+-- 런북 「호출 트랜잭션」 순서를 한 함수 안에서 지킨다: ① 호실 행부터 잠그고 자격을 다시 본다 ② 행동마다 삭제 감사(원본 번호·이전 해시·해시)
+-- ③ 사진 파일 삭제·감사 보관 아웃박스 ④ purge_room_record. 삭제 작업 역할은 room_record에 UPDATE가 없어 스스로 FOR UPDATE를 잡지 못하므로,
+-- 표 권한을 넓히지 않고 이 함수 EXECUTE만 준다(db/grants/grants.sql).
+--
+-- 돌려주는 값
+--   DELETED             지웠다
+--   NOT_FOUND           호실이 없다(이미 지움). 다시 불러도 같은 결과
+--   KEPT_OCCUPIED       연결됨·공유 중단 자리가 있다
+--   KEPT_NOT_WITHDRAWN  탈퇴한 자리가 없다
+--   KEPT_JOINED         다른 호실이 이 호실로 합류했다(합류 전 기록 먼저 지우기는 이번 범위 밖)
+-- 삭제 기록 target_kind는 ACTION·PHOTO·ROOM_RECORD, reason은 WITHDRAWAL(새 값은 #775 Q6 협의 중).
+CREATE FUNCTION state.purge_withdrawn_room(p_room_id uuid, p_created_at timestamptz)
+    RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF p_created_at IS NULL THEN
+        RAISE EXCEPTION 'audit timestamp is required';
+    END IF;
+    PERFORM 1 FROM state.room_record WHERE id = p_room_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN 'NOT_FOUND';
+    END IF;
+    IF EXISTS (SELECT 1 FROM state.party WHERE room_record_id = p_room_id
+                                            AND status IN ('CONNECTED', 'SHARING_STOPPED')) THEN
+        RETURN 'KEPT_OCCUPIED';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM state.party WHERE room_record_id = p_room_id AND status = 'WITHDRAWN') THEN
+        RETURN 'KEPT_NOT_WITHDRAWN';
+    END IF;
+    IF EXISTS (SELECT 1 FROM state.room_record WHERE joined_into_id = p_room_id) THEN
+        RETURN 'KEPT_JOINED';
+    END IF;
+
+    WITH audited AS (
+        INSERT INTO log.deletion_log (id, target_kind, target_id, reason, chain_room_id, room_seq, prev_hash,
+                                      action_hash, created_at)
+        SELECT pg_catalog.uuidv7(), 'ACTION', a.id, 'WITHDRAWAL', a.room_record_id, a.room_seq, a.prev_hash, a.hash,
+               p_created_at
+        FROM record.action a WHERE a.room_record_id = p_room_id
+        UNION ALL
+        SELECT pg_catalog.uuidv7(), 'PHOTO', p.id, 'WITHDRAWAL', NULL, NULL, NULL, NULL, p_created_at
+        FROM record.photo p WHERE p.room_record_id = p_room_id
+        UNION ALL
+        SELECT pg_catalog.uuidv7(), 'ROOM_RECORD', p_room_id, 'WITHDRAWAL', NULL, NULL, NULL, NULL, p_created_at
+        RETURNING id
+    )
+    INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version)
+    SELECT pg_catalog.uuidv7(), 'AUDIT_WRITE', 'audit:' || id, jsonb_build_object('deletionLogId', id), 'PENDING', 0,
+           p_created_at, p_created_at, 0
+    FROM audited;
+
+    INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version)
+    SELECT pg_catalog.uuidv7(), 'S3_DELETE', 's3-delete:' || original_key,
+           jsonb_build_object('originalKey', original_key, 'thumbKey', thumb_key), 'PENDING', 0, p_created_at,
+           p_created_at, 0
+    FROM record.photo WHERE room_record_id = p_room_id
+    ON CONFLICT (dedupe_key) DO NOTHING;
+
+    -- 같은 트랜잭션이라 호실 잠금을 이미 쥔 채 부른다. 함수가 행동 감사를 대조하고 연쇄 삭제한다.
+    IF NOT state.purge_room_record(p_room_id) THEN
+        RAISE EXCEPTION 'locked room % disappeared before purge', p_room_id;
+    END IF;
+    RETURN 'DELETED';
+END;
+$$;
+REVOKE ALL ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz) FROM PUBLIC;

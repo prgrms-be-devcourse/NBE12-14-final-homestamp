@@ -34,6 +34,8 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
             "SELECT last_seq, last_hash FROM action_chain_head WHERE room_record_id = ?", room);
     Map<String, Object> original =
         jdbc.queryForMap("SELECT room_seq, prev_hash, hash FROM action WHERE id = ?", added);
+    // 함수가 이전 값으로 되돌리는지 보려고 먼저 정해 둔다(세션에 따라 정해지지 않았거나 빈 값일 수 있음, PurgePermissionSchemaTest와 같음)
+    jdbc.execute("SET LOCAL app.purge = 'off'");
 
     assertEquals("DELETED", purge(room, "REPAIR_CASE", draft));
 

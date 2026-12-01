@@ -67,7 +67,8 @@ DECLARE
         'state.forbid_link_revalidate()',
         'state.guard_room_delete()',
         'state.purge_room_record(uuid)',
-        'state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)'
+        'state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)',
+        'state.purge_withdrawn_room(uuid, timestamp with time zone)'
     ];
     actual_functions text[];
     -- Human (per-person read-only login): explicit allowlist. Every table in expected_tables must be classified
@@ -419,9 +420,11 @@ BEGIN
     END LOOP;
     EXECUTE format('GRANT INSERT ON TABLE log.deletion_log, state.outbox TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_room_record(uuid) TO %I', purge_role);
-    -- Withdrawal draft purge (05 2-10, V37): only the purge job, never the app.
+    -- Withdrawal purges (05 2-10, KEEP-4a, V37): only the purge job, never the app. The whole-room one locks the
+    -- room row first (runbook call order) so the purge role needs no UPDATE on room_record.
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) TO %I',
                    purge_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz) TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record.purge_member_acknowledgements(uuid, timestamptz) TO %I',
                    app_role);
 
