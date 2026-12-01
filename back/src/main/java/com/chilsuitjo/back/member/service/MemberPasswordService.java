@@ -26,7 +26,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 칸이라 행동 기록을 남기지 않고, 바뀌었으면 커밋 뒤 내부 기록만 남긴다(05 0장·2-3).
  *
  * <p>바뀌면 그 회원에게 서비스 안 알림 {@link InAppTopic#PASSWORD_CHANGED}를 같은 트랜잭션에 남긴다. 저장이 실패하면 예외가 그대로 올라가
- * 변경·토큰 폐기도 되돌아간다(#606, #370 A-5). "비밀번호가 바뀌었어요" 문자는 D의 계정 보안 문자 발송기가 커밋 뒤에 보낸다(#261, 아직 없음).
+ * 변경·토큰 폐기도 되돌아간다(#606, #370 A-5). "비밀번호가 바뀌었어요" 문자는 부르는 쪽(auth)이 커밋 뒤에 notification의 계정 보안 문자로
+ * 보낸다(#261).
  */
 @Service
 @RequiredArgsConstructor
@@ -44,11 +45,12 @@ public class MemberPasswordService {
    * MemberLoginService#confirmUnchanged}, #262). 같은 회원의 변경이 동시에 오면 {@code member.version}이 늦은 쪽을
    * {@code VERSION_CONFLICT}로 거절한다.
    *
+   * @return 그 회원의 인증된 번호(계정 보안 문자를 보낼 곳). 인증이 풀린 계정이면 비어 있다(03 L)
    * @throws BusinessException {@code LOGIN_REQUIRED}(탈퇴했거나 없는 회원의 남은 토큰), {@code
    *     PASSWORD_MISMATCH}(현재 비밀번호가 틀림)
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public void change(UUID memberId, String currentPassword, String newPassword) {
+  public Optional<String> change(UUID memberId, String currentPassword, String newPassword) {
     Member member =
         members
             .findById(memberId)
@@ -63,6 +65,7 @@ public class MemberPasswordService {
     members.flush();
     notifyChanged(memberId);
     logAfterCommit("비밀번호 변경", memberId);
+    return Optional.ofNullable(member.getPhone());
   }
 
   /**
