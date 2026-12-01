@@ -153,6 +153,9 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/public\/links\/view$/ },
   // 문자 그만 받기(06 4-4 `POST /api/public/links/stop`, NOTI-8a, #531)
   { method: "POST", path: /^\/api\/public\/links\/stop$/ },
+  // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, NOTI-4·6b, #536). 버튼은 줄의 resend가 있을 때만 보여요
+  { method: "GET", path: /^\/api\/rooms\/[^/]+\/sent-requests$/ },
+  { method: "POST", path: /^\/api\/notices\/[^/]+\/resend$/ },
 ]
 
 export const NOT_CONNECTED_MESSAGE = "아직 서버에 연결되지 않은 기능이에요."
