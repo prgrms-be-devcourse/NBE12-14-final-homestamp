@@ -3,7 +3,8 @@
 앱 EC2(`homestamp-web`)의 입구 nginx를 설치하고, Let's Encrypt 인증서를 처음 받고, 자동 갱신과 블루/그린 전환에 연결하는 절차다. 설정 원본은 `infra/nginx/`(04 3-2 "입구는 nginx 하나").
 
 - 실행자: 운영 담당. EC2에는 관리 역할의 셸(`homestamp-shell` 문서)로 들어간다(04 8장). 들어갈 때마다 대장에 적는다
-- 이 문서는 아직 실제 EC2에서 돌려 보지 않았다. 로컬 격리 시험(`infra/nginx/test/local-test.sh`)만 통과했다
+- 2026-11-29 실제 EC2에 처음 설치하며 돌렸다(로컬 격리 시험 `infra/nginx/test/local-test.sh`도 통과). 그때 확인한 것을 0·3·4장에 적었다
+- SSM 셸에는 이 문서의 명령 블록만 붙여 넣는다. 세션을 여는 명령과 다른 글을 한꺼번에 붙여 넣으면, 남은 줄이 세션이 끝난 뒤 **노트북에서** 실행된다. 긴 heredoc을 붙여 넣으면 화면에 입력이 겹쳐 보일 수 있는데, 실행 결과로 판단한다
 
 ```
 브라우저 ─80/443─▶ nginx(컨테이너, network_mode: host)
@@ -30,7 +31,9 @@ nginx 컨테이너는 읽기 전용 루트, `no-new-privileges`, 권한은 `NET_
 
 - [ ] 도메인과 IP: `terraform output web_public_ip`(인프라 담당)와 `dig +short A homestamp.cloud`가 같다. IPv6(AAAA) 레코드는 두지 않는다(EC2에 IPv6 없음). DNS 변경은 등록 업체에서 인프라 담당이 한다
 - [ ] 보안 그룹: 들어오는 80·443이 열려 있고(ACME 확인은 80), 나가는 443이 열려 있다(certbot → Let's Encrypt). 앱 포트·9091/9092는 바깥에 열지 않는다(`security_groups.tf`)
-- [ ] EC2에 Docker Compose 플러그인이 있다: `docker compose version`. Amazon Linux 2023의 `docker` 패키지에 들어 있는지는 확인하지 못했다(EC2에서 `dnf info docker`로 확인). 없으면 Docker 공식 릴리스의 정해진 판을 받아 **체크섬을 확인한 뒤** `/usr/local/lib/docker/cli-plugins/docker-compose`에 둔다(판과 체크섬은 설치할 때 이 런북에 적는다)
+- [ ] EC2에 Docker Compose 플러그인이 있다: `docker compose version`. Amazon Linux 2023의 `docker` 패키지(25.0.18)에는 들어 있지 않았다(2026-11-29 확인). Docker 공식 릴리스의 정해진 판을 받아 **체크섬을 확인한 뒤** `/usr/local/lib/docker/cli-plugins/docker-compose`(0755)에 둔다
+  - 설치한 판: `v5.7.2`(그때 최신 v5.8.1은 나온 지 이틀이라 바로 앞 판의 마지막 패치를 골랐다), 파일 `docker-compose-linux-x86_64`
+  - SHA-256 `e14235d9c622c5bd57eb8adeed4a0f7308c7f3862e6812dd843f6fe27f1307cc`(GitHub 릴리스 API의 digest와 공식 `.sha256` 파일이 같은 값). 판을 바꾸면 이 두 줄을 같이 고친다
 - [ ] 앱이 `127.0.0.1:<포트>`에만 묶여 있다(바깥 IP로 묶지 않는다). 첫 앱 주소는 `homestamp.env`의 `APP_UPSTREAM`
 
 ## 1. 설치 (인증서 없음 → HTTP 전용)
@@ -67,12 +70,18 @@ sudo docker exec homestamp-nginx nginx -t && sudo docker exec homestamp-nginx ng
 
 ```sh
 curl -sI http://homestamp.cloud/x | grep -iE '^(HTTP|location)'        # 301 → https://homestamp.cloud/x
-curl -sI https://homestamp.cloud/ | grep -iE '^(HTTP|x-content-type|referrer|content-security)'
+curl -sI https://homestamp.cloud/ | grep -iE '^(HTTP|x-content-type|referrer|content-security)'   # 화면 배포 전에는 500(아래)
 echo | openssl s_client -connect homestamp.cloud:443 -servername homestamp.cloud 2>/dev/null \
   | openssl x509 -noout -subject -issuer -enddate                       # CN·발급자(Let's Encrypt)·만료일
-echo | openssl s_client -connect homestamp.cloud:443 -servername homestamp.cloud -tls1_1 2>&1 | grep -c 'alert'   # 1.1은 거절
+curl -sS -o /dev/null -w '%{http_code}\n' --tlsv1.2 --tls-max 1.2 https://homestamp.cloud/   # 기준: 1.2만으로 연결 성공(200)
+curl -sS -o /dev/null --tlsv1.1 --tls-max 1.1 https://homestamp.cloud/; echo "rc=$?"     # 1.1만: 서버가 거절하면 rc=35, 'alert protocol version'
 curl -s -o /dev/null -w '%{http_code}\n' https://homestamp.cloud/actuator/health      # 404
 ```
+- `https://homestamp.cloud/`가 500인 것은 **최초 구축 중 화면을 아직 한 번도 배포하지 않았을 때만** 예상되는 상태다(`/srv/homestamp/front/current`가 없음). 화면 첫 배포(배포-화면.md) 뒤에는 200이어야 하고, 그 뒤의 500은 장애다
+- TLS 1.1 판단: `--tlsv1.1`은 최소, `--tls-max 1.1`은 최대 판이라 둘을 함께 주면 1.1만 시도한다. 같은 명령을 1.2로 바꾼 기준 연결이 성공해야 비교가 된다
+  - 서버의 거절: 1.2는 성공하고, 1.1은 rc=35에 `alert protocol version`(서버가 보낸 경고)
+  - 노트북 쪽 실패(판단 불가): `no protocols available`·`unsupported protocol` 등 연결 전에 끝난 오류. 노트북의 TLS 라이브러리가 1.1을 막은 것이라 서버를 보지 못했다. 다른 클라이언트로 다시 본다. 예: OpenSSL 3 이후의 `openssl s_client -tls1_1`은 이렇게 멈춰 `alert`가 나오지 않는다
+  - 2026-12-01 확인(macOS curl 8.7·LibreSSL 3.3): 1.2 → 200, 1.1 → rc=35 `alert protocol version`. 같은 노트북의 OpenSSL 4.1 `s_client -tls1_1`은 `no protocols available`
 - 외부 검사: SSL Labs 같은 공개 검사기로 체인·프로토콜을 한 번 확인한다(결과 등급만 대장에)
 
 ## 4. 자동 갱신 켜기
@@ -84,7 +93,7 @@ systemctl list-timers homestamp-certbot-renew.timer
 sudo /opt/homestamp/nginx/renew.sh /opt/homestamp/nginx/homestamp.env   # 지금은 "바뀐 인증서 없음"
 ```
 - 타이머는 매일 03:00 UTC(12:00 KST, 자동 일정으로 켜진 시간)에 돌고, 서버가 꺼져 놓치면 켜질 때 따라잡는다(`Persistent=true`). 갱신할지는 certbot이 만료일을 보고 정한다. Let's Encrypt는 인증서 수명을 줄인다(기본이 2027-02-10부터 64일, 2028-02-16부터 45일, Let's Encrypt 공지 "Decreasing Certificate Lifetimes to 45 Days"). 매일 도는 타이머는 그대로 쓰되, 그 전에 certbot을 올리며 갱신 시점을 다시 확인한다. 인증서가 바뀌었을 때만 `nginx -t` 뒤 reload한다
-- 갱신 경로 연습: `certonly` 대신 `renew --dry-run`(2단계 명령과 같은 볼륨)
+- 갱신 경로 연습: `certonly` 대신 `renew --dry-run --no-random-sleep-on-renew`(2단계 명령과 같은 볼륨). 터미널 없이(`docker run`에 `-t` 없음) 돌면 certbot이 갱신 전에 최대 몇 분을 일부러 쉬므로, 손으로 연습할 때는 이 옵션을 붙인다. 타이머(`renew.sh`)에는 붙이지 않는다
 
 ## 5. 만료 확인
 

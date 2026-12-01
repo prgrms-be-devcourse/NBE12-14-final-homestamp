@@ -41,3 +41,4 @@ AWS_PROFILE=homestamp terraform apply   # plan을 확인한 뒤에만
 - 손으로 먼저 만들고 `imported.tf`로 가져온 것: 운영 버킷 `homestamp-ops`(장부를 두는 곳), 탄력적 IP `homestamp-eip`(도메인이 가리키는 주소). 둘 다 `prevent_destroy`라 Terraform이 지우지 못한다
 - 비밀값(DB 비밀번호 등)은 `.tf`와 상태 파일에 두지 않는다(04 13-1)
 - OIDC를 세운 뒤에는 `infra/**` PR에서 GitHub Actions가 `plan`을 돌리고, 노트북 실행은 첫 구성 때만 한다
+- **알려진 차이**: `aws_db_parameter_group.postgres18`의 `rds.force_ssl`이 apply 뒤에도 plan에 `apply_method`(`pending-reboot` → `immediate`) 변경으로 남는다. PostgreSQL 18의 기본값이 이미 1이라 AWS가 사용자 설정으로 올리지 않고 `source=system`으로 두기 때문이다(2026-11-29 확인: 값 1, `dynamic`, TLS 강제 동작 중). 보안 문제는 없다. 이 한 줄 말고 다른 차이가 있으면 멈추고 본다. 코드에서 이 파라미터를 뺄지는 팀이 정한다
