@@ -372,9 +372,34 @@ class InspectionTransitionsTest {
   }
 
   @Test
-  void 확인_요청_중인_입주_점검이_아니면_혼자_잠그기는_INVALID_STATE다() {
+  void 확인_요청_중이_아니면_혼자_잠그기는_INVALID_STATE다() {
     InspectionState draft = draft(PartySide.TENANT, NOW, true).withCanLockAlone(true);
     InspectionState locked = draft.withStatus(InspectionStatus.LOCKED);
+    InspectionState moveOutDraft =
+        new InspectionState(
+                InspectionKind.MOVE_OUT,
+                InspectionStatus.DRAFT,
+                PartySide.TENANT,
+                NOW,
+                null,
+                null,
+                true,
+                null,
+                false,
+                null)
+            .withCanLockAlone(true);
+
+    for (InspectionState state : List.of(draft, locked, moveOutDraft)) {
+      assertThat(rules.canLockAlone(state, PartySide.TENANT)).isFalse();
+      assertThatThrownBy(
+              () -> rules.apply(state, entry(ActionType.LOCK, PartySide.TENANT, Map.of())))
+          .hasMessage(ErrorCode.INVALID_STATE.name());
+    }
+  }
+
+  @Test
+  void 확인_요청_중인_퇴거_점검도_혼자_잠근다() {
+    // 03 H "퇴거 점검은 입주 점검과 같은 규칙"(#659)
     InspectionState moveOut =
         new InspectionState(
                 InspectionKind.MOVE_OUT,
@@ -389,12 +414,9 @@ class InspectionTransitionsTest {
                 null)
             .withCanLockAlone(true);
 
-    for (InspectionState state : List.of(draft, locked, moveOut)) {
-      assertThat(rules.canLockAlone(state, PartySide.TENANT)).isFalse();
-      assertThatThrownBy(
-              () -> rules.apply(state, entry(ActionType.LOCK, PartySide.TENANT, Map.of())))
-          .hasMessage(ErrorCode.INVALID_STATE.name());
-    }
+    assertThat(rules.canLockAlone(moveOut, PartySide.TENANT)).isTrue();
+    assertThat(rules.apply(moveOut, entry(ActionType.LOCK, PartySide.TENANT, Map.of())).status())
+        .isEqualTo(InspectionStatus.LOCKED);
   }
 
   @Test
