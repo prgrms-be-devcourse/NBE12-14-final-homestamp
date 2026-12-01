@@ -3,6 +3,7 @@ package com.chilsuitjo.back.proposal.repository;
 import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.SavedState;
+import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.global.common.ClosedReason;
@@ -350,7 +351,9 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       AgendaState head = headOf(agenda.kind()).load(command.roomRecordId(), agenda.targetId());
       long total = noCost ? 0 : lineItems.stream().mapToLong(MoneyLine::amount).sum();
       return new ProposalState(
-          head, waiting(head), new ProposalState.Draft(total, noCost, seenProposalId));
+          head,
+          waiting(head),
+          new ProposalState.Draft(total, noCost, seenProposalId, null, exclude));
     }
 
     /**
@@ -360,7 +363,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
      * <p>새 제안이면 회차는 그 안건의 마지막 회차 + 1이고(호실을 잠근 뒤라 겹치지 않음) 응답 요청을 새로 연다. {@code apply}가 [바꾸기]로
      * 정했으면({@link ProposalState.Draft#replacesId()}) {@code replaces_id}를 채우고 회차는 바꾼 안 그대로이며(주고받은
      * 횟수를 셈, decisions 2026-11-29) 응답 요청은 {@code restart}로 같은 요청에 묶는다(미확인이었으면 기다림으로, 기한은 바꾼 시각부터,
-     * 06 MONEY-3f).
+     * 06 MONEY-3f). 역제안이면 상대 안을 {@code counter_of_id}에 기록하고 이전 요청에 답한 뒤 반대 방향으로 새 요청을 연다.
      *
      * <p>물을 수 없으면 {@code open}·{@code restart} 둘 다 부르지 않는다. 제안 행·줄·head는 그대로 써서 혼자 낸 안으로 기다린다(연결
      * 전에도 혼자 제안할 수 있고 요청·문자만 없다, 03 1-4 "연결 전 상대" ②). 상대가 공유를 그만둔 동안의 [바꾸기]면 바꾸기 전 안에 남은 요청(미확인
@@ -374,8 +377,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       PartySide side = command.actor().side();
       Instant at = requestContext.at();
       UUID replacesId = next.draft().replacesId();
+      UUID counterOfId =
+          command.type() == ActionType.COUNTER ? next.draft().seenProposalId() : null;
       AgendaRef agenda = agenda();
-      Proposal proposal = proposals.save(newProposal(roomRecordId, side, at, replacesId));
+      Proposal proposal =
+          proposals.save(newProposal(roomRecordId, side, at, replacesId, counterOfId));
       UUID proposalId = proposal.getId();
       for (MoneyLine line : lineItems) {
         lines.save(
@@ -392,6 +398,9 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                   proposalId,
                   decided.agreedProposalId(),
                   decided.requiredTotal()));
+      if (counterOfId != null) {
+        waits.answered(requestTarget(agenda), RequestKind.PROPOSAL, side);
+      }
       if (!canAsk(roomRecordId, side)) {
         // 상대가 공유를 그만둔 동안 [바꾸기]하면 바꾸기 전 안에 남은 요청(미확인 포함)은 더 답할 안이 아니다. 새 안은 다시 공유할 때 새 요청으로
         // 묻는다(03 1-4 "다시 공유한 뒤 새 확인 요청", CONS-3 병합 조건 2, #471)
@@ -414,34 +423,50 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     /**
      * 안건 종류마다 제안 행을 만든다. 정산 항목 안은 빼기 여부와 사유를 함께 남긴다(SET-2).
      *
-     * @param replacesId [바꾸기]로 바꾼 내 안. 새 제안이면 null
+     * @param replacesId [바꾸기]로 바꾼 내 안
+     * @param counterOfId 역제안에 답한 상대 안
      */
-    private Proposal newProposal(UUID roomRecordId, PartySide side, Instant at, UUID replacesId) {
+    private Proposal newProposal(
+        UUID roomRecordId, PartySide side, Instant at, UUID replacesId, UUID counterOfId) {
       AgendaRef agenda = agenda();
+      Integer linkedRound = null;
+      if (replacesId != null) {
+        linkedRound = roundOf(replacesId);
+      } else if (counterOfId != null) {
+        linkedRound = roundOf(counterOfId) + 1;
+      }
       return switch (agenda.kind()) {
         case REPAIR_BURDEN -> {
           int round =
-              replacesId != null
-                  ? roundOf(replacesId)
+              linkedRound != null
+                  ? linkedRound
                   : proposals.maxRoundOfRepairCase(roomRecordId, agenda.targetId()) + 1;
           yield Proposal.forRepairCase(
-              roomRecordId, agenda.targetId(), side, null, replacesId, round, noCost, at);
+              roomRecordId, agenda.targetId(), side, counterOfId, replacesId, round, noCost, at);
         }
         case DEPOSIT -> {
           int round =
-              replacesId != null
-                  ? roundOf(replacesId)
+              linkedRound != null
+                  ? linkedRound
                   : proposals.maxRoundOfDeposit(roomRecordId, agenda.targetId()) + 1;
           yield Proposal.forDeposit(
               roomRecordId, agenda.targetId(), side, null, replacesId, round, at);
         }
         case SETTLEMENT_ITEM -> {
           int round =
-              replacesId != null
-                  ? roundOf(replacesId)
+              linkedRound != null
+                  ? linkedRound
                   : proposals.maxRoundOfSettlementItem(roomRecordId, agenda.targetId()) + 1;
           yield Proposal.forSettlementItem(
-              roomRecordId, agenda.targetId(), side, null, replacesId, round, exclude, reason, at);
+              roomRecordId,
+              agenda.targetId(),
+              side,
+              counterOfId,
+              replacesId,
+              round,
+              exclude,
+              reason,
+              at);
         }
       };
     }
@@ -492,14 +517,14 @@ public class ProposalStateStore implements StateStore<ProposalState> {
   }
 
   /**
-   * 바꾼 안의 회차. 같은 트랜잭션의 {@code load}가 기다리는 안으로 이미 읽은 행이라 {@code findById}로 1차 캐시에서 꺼낸다(SQL 없음). 규칙이
-   * 지금 기다리는 안만 바꾸기로 받으므로 없을 수 없다.
+   * 바꾸기 또는 역제안의 대상 회차. 같은 트랜잭션의 {@code load}가 기다리는 안으로 이미 읽은 행이라 {@code findById}로 1차 캐시에서 꺼낸다(SQL
+   * 없음). 규칙이 지금 기다리는 안만 바꾸기로 받으므로 없을 수 없다.
    */
-  private int roundOf(UUID replacesId) {
+  private int roundOf(UUID proposalId) {
     return proposals
-        .findById(replacesId)
+        .findById(proposalId)
         .map(Proposal::getRound)
-        .orElseThrow(() -> new IllegalStateException("바꾼 안이 없어요: " + replacesId));
+        .orElseThrow(() -> new IllegalStateException("보고 제안한 안이 없어요: " + proposalId));
   }
 
   /** head가 가리키는 합의한 안의 요약. 합의가 없으면 null. */

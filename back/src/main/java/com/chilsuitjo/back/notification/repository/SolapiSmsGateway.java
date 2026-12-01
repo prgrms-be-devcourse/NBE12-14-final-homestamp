@@ -108,7 +108,29 @@ public class SolapiSmsGateway implements SmsGateway {
    * 한 문자의 찾기가 쓸 수 있는 쪽 수. 앞 문자 하나가 예산을 다 써 뒤 문자들이 늘 못 찾는 일을 막는다. 하루 한도(전체 40통)로 보면 1일 범위는
    * 1쪽(500통)이면 충분하고, 넘으면 그 문자만 이번에 못 찾는다.
    */
-  static final int LOOKUP_PAGES_PER_MESSAGE = 2;
+  public static final int LOOKUP_PAGES_PER_MESSAGE = 2;
+
+  /** 찾기 범위 앞쪽 설정 이름. 조회기와 조회 진단({@code SmsLookupCheckCommand})이 같은 값을 읽는다. */
+  public static final String LOOKBACK = "app.sms.solapi.batch-lookup.lookback";
+
+  /** {@link #LOOKBACK}이 없을 때의 값. */
+  public static final Duration DEFAULT_LOOKBACK = Duration.ofDays(1);
+
+  /** 묶음 ID로 찾는 범위: 보낸 시각 앞 {@code lookback}부터 뒤 {@link #LOOKUP_AFTER}까지. */
+  public record LookupWindow(Instant from, Instant to) {}
+
+  /**
+   * 한 문자를 찾을 범위. 조회기({@link #findMessageIds})와 조회 진단이 이 하나를 같이 써서, 진단이 실제 조회기와 같은 범위를 본다(값을 복사하지
+   * 않음, #686 진단 계약).
+   */
+  public static LookupWindow lookupWindow(Instant sentAt, Duration lookback) {
+    return new LookupWindow(sentAt.minus(lookback), sentAt.plus(LOOKUP_AFTER));
+  }
+
+  /** 한 번의 찾기 예산({@link #LOOKUP_PAGES_PER_CALL}쪽). 조회기와 조회 진단이 같은 크기를 쓴다. */
+  public static SolapiClient.PageBudget newLookupBudget() {
+    return new SolapiClient.PageBudget(LOOKUP_PAGES_PER_CALL);
+  }
 
   /** 429를 받으면 찾기를 쉬는 시간. {@code x-retry-after}가 있으면 그 값이되 이 범위로 묶는다(없으면 최소값, 한도 창이 5초). */
   static final Duration PAUSE_MIN = Duration.ofSeconds(5);
@@ -124,11 +146,11 @@ public class SolapiSmsGateway implements SmsGateway {
   private final AtomicReference<Instant> lookupPausedUntil = new AtomicReference<>(Instant.MIN);
 
   public SolapiSmsGateway(SolapiClient client) {
-    this(client, false, Duration.ofDays(1));
+    this(client, false, DEFAULT_LOOKBACK);
   }
 
   public SolapiSmsGateway(SolapiClient client, MeterRegistry meters) {
-    this(client, false, Duration.ofDays(1), meters);
+    this(client, false, DEFAULT_LOOKBACK, meters);
   }
 
   SolapiSmsGateway(SolapiClient client, boolean batchLookup, Duration lookback) {
@@ -149,7 +171,7 @@ public class SolapiSmsGateway implements SmsGateway {
   public SolapiSmsGateway(
       SolapiClient client,
       @Value("${app.sms.solapi.batch-lookup.enabled:false}") boolean batchLookup,
-      @Value("${app.sms.solapi.batch-lookup.lookback:1d}") Duration lookback,
+      @Value("${" + LOOKBACK + ":1d}") Duration lookback,
       MeterRegistry meters) {
     if (lookback == null || lookback.isNegative() || lookback.isZero()) {
       throw new IllegalArgumentException("app.sms.solapi.batch-lookup.lookback은 0보다 커야 해요");
@@ -253,7 +275,7 @@ public class SolapiSmsGateway implements SmsGateway {
       count("paused", targets.size());
       return Map.of();
     }
-    SolapiClient.PageBudget budget = new SolapiClient.PageBudget(LOOKUP_PAGES_PER_CALL);
+    SolapiClient.PageBudget budget = newLookupBudget();
     Map<UUID, String> found = new LinkedHashMap<>();
     int tried = 0;
     for (DeliveryQuery query : targets) {
@@ -263,11 +285,12 @@ public class SolapiSmsGateway implements SmsGateway {
       tried++;
       List<SolapiClient.ListedMessage> matches;
       try {
+        LookupWindow window = lookupWindow(query.sentAt(), lookback);
         matches =
             client.findByBatch(
                 query.batchLeadId().toString(),
-                query.sentAt().minus(lookback),
-                query.sentAt().plus(LOOKUP_AFTER),
+                window.from(),
+                window.to(),
                 budget,
                 LOOKUP_PAGES_PER_MESSAGE);
       } catch (SolapiClient.Incomplete e) {
