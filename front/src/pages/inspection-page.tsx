@@ -29,6 +29,7 @@ import {
 } from "@/features/inspection/inspection-corrections"
 import { InspectionDisputes } from "@/features/inspection/inspection-disputes"
 import { InspectionSentLine } from "@/features/inspection/inspection-sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ComparisonRow } from "@/features/inspection/comparison-row"
 import { WrongPhotos } from "@/features/repair/repair-records"
 import { splitWrong } from "@/features/repair/record-photos"
@@ -306,8 +307,12 @@ export function InspectionPage({
           }
           onAct={inspectionAct}
           history={
-            i.disputes?.length ? (
-              <InspectionDisputes disputes={i.disputes} />
+            i.disputes?.length || i.supplements?.length ? (
+              <>
+                <InspectionDisputes disputes={i.disputes} />
+                {/* 보류·이견 뒤 쓴 쪽이 덧붙인 설명(#728) */}
+                <SupplementNotes notes={i.supplements} by={i.author} />
+              </>
             ) : undefined
           }
           onShare={

@@ -3,6 +3,8 @@ package com.chilsuitjo.back;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chilsuitjo.back.action.service.ActionRequestContext;
+import com.chilsuitjo.back.action.service.RequestContextTestSupport;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.service.ConnectionFollowUp;
 import java.util.List;
@@ -18,6 +20,13 @@ import org.springframework.transaction.annotation.Transactional;
 class ConnectionFollowUpTest extends SchemaTestSupport {
 
   @Autowired private ConnectionFollowUp followUp;
+  @Autowired private ActionRequestContext requestContext;
+
+  /** 연결 저장 안처럼 행동 시각 창구를 열고 부른다(돈 요청 공개 시각이 그 시각을 씀, #471). */
+  private boolean connect(UUID room, UUID party) {
+    return RequestContextTestSupport.within(
+        requestContext, java.time.Instant.now(), () -> followUp.onConnected(room, party));
+  }
 
   @Test
   void 연결하면_초대한_쪽에_대상_없는_호실_알림을_하나_남긴다() {
@@ -30,7 +39,7 @@ class ConnectionFollowUpTest extends SchemaTestSupport {
       seat(room, inviterSide, inviter, "CONNECTED", null);
       UUID party = seat(room, connectedSide, joiner, "CONNECTED", null);
 
-      assertThat(followUp.onConnected(room, party)).as(connectedSide.name()).isTrue();
+      assertThat(connect(room, party)).as(connectedSide.name()).isTrue();
 
       assertThat(rows(inviter))
           .singleElement()
@@ -53,7 +62,7 @@ class ConnectionFollowUpTest extends SchemaTestSupport {
     seat(room, PartySide.LANDLORD, inviter, "SHARING_STOPPED", "2026-11-20T00:00:00Z");
     UUID party = seat(room, PartySide.TENANT, member(), "CONNECTED", null);
 
-    assertThat(followUp.onConnected(room, party)).isTrue();
+    assertThat(connect(room, party)).isTrue();
     assertThat(rows(inviter)).hasSize(1);
   }
 
@@ -62,7 +71,7 @@ class ConnectionFollowUpTest extends SchemaTestSupport {
     UUID gone = room();
     seat(gone, PartySide.LANDLORD, member(), "WITHDRAWN", null);
     UUID party = seat(gone, PartySide.TENANT, member(), "CONNECTED", null);
-    assertThat(followUp.onConnected(gone, party)).isFalse();
+    assertThat(connect(gone, party)).isFalse();
 
     UUID leaving = room();
     UUID inviter = member();
@@ -71,7 +80,7 @@ class ConnectionFollowUpTest extends SchemaTestSupport {
     jdbc.update(
         "UPDATE state.member SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE id = ?",
         inviter);
-    assertThat(followUp.onConnected(leaving, joined)).isFalse();
+    assertThat(connect(leaving, joined)).isFalse();
     assertThat(rows(inviter)).isEmpty();
   }
 
@@ -80,8 +89,7 @@ class ConnectionFollowUpTest extends SchemaTestSupport {
     UUID room = room();
     seat(room, PartySide.LANDLORD, member(), "CONNECTED", null);
     UUID invited = seat(room, PartySide.TENANT, null, "INVITED", null);
-    assertThatThrownBy(() -> followUp.onConnected(room, invited))
-        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> connect(room, invited)).isInstanceOf(IllegalStateException.class);
     assertThatThrownBy(() -> followUp.onConnected(room, UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class);
   }
