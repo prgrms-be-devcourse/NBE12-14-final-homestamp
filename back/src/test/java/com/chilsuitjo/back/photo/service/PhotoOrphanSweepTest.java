@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,6 +42,7 @@ import org.springframework.test.web.servlet.MvcResult;
  * 돈다).
  */
 @AutoConfigureMockMvc
+@Tag("invariant-17")
 class PhotoOrphanSweepTest extends PhotoAttachTestSupport {
 
   /** 확인 줄이 도는 시각 바로 뒤. */
