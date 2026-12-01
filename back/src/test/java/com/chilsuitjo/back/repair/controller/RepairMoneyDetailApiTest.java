@@ -115,8 +115,7 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.waiting.lines[1].kind").value("TENANT"))
         .andExpect(jsonPath("$.money.waiting.lines[1].amount").value(22_000))
         .andExpect(jsonPath("$.money.waiting.availableActions", contains("agree", "dispute")))
-        // 상대 안이 기다리면 역제안이라 아직 부담 제안을 받지 않는다(INVALID_STATE)
-        .andExpect(jsonPath("$.money.availableActions", contains("payments")));
+        .andExpect(jsonPath("$.money.availableActions", contains("payments", "proposals")));
 
     detail(f.landlord)
         .andExpect(jsonPath("$.money.payments[1].availableActions", contains("corrections")))
@@ -461,6 +460,11 @@ class RepairMoneyDetailApiTest {
         // 그만두기 전의 보류와 보충은 보이므로 도장과 다음 시각도 지금과 같다
         .andExpect(jsonPath("$.money.payments[0].stamped").value(true))
         .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(notNullValue()))
+        // 그만두기 전의 보충 설명도 보인다(#728)
+        .andExpect(jsonPath("$.money.payments[0].supplements.length()").value(1))
+        .andExpect(jsonPath("$.money.payments[0].supplements[0].side").value("TENANT"))
+        .andExpect(
+            jsonPath("$.money.payments[0].supplements[0].description").value("영수증 내역을 덧붙였어요"))
         .andExpect(jsonPath("$.money.pendingTotal").value(82_000))
         .andExpect(jsonPath("$.money.confirmedTotal").value(0));
   }
@@ -493,7 +497,10 @@ class RepairMoneyDetailApiTest {
     // 상대에게도 같은 시각이 보인다(하자 Defect.nextRerequestAt과 같은 모양)
     detail(f.landlord)
         .andExpect(jsonPath("$.money.payments[0].stamped").value(true))
-        .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(next.toString()));
+        .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(next.toString()))
+        // 확인하는 쪽이 보충 설명을 본다(#728)
+        .andExpect(
+            jsonPath("$.money.payments[0].supplements[0].description").value("영수증 내역을 덧붙였어요"));
   }
 
   @Test

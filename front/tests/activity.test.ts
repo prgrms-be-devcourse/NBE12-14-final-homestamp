@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
-import { createDemo, type Repair } from "../src/data/demo"
+import { type Repair } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import { staleReason } from "../src/lib/activity"
 
 // 경과 기록 없이 등록일만으로 날을 세는 수리 건(오늘부터 days일 전)

@@ -22,8 +22,10 @@ import type {
 } from "./actions"
 import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
+import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
-import { ERASED_PHOTO, UNAVAILABLE_PHOTO } from "@/lib/photos"
+import { erasedPhoto, UNAVAILABLE_PHOTO } from "@/lib/photos"
+import { monthDay } from "@/lib/words"
 import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
 
 // 수리 건 상세(GET /api/repair-cases/{id}, 06 4-6)의 서버 모양. 칸 이름은 백엔드 RepairCaseDetail과 같아요.
@@ -66,7 +68,7 @@ type CorrectionStatusBody =
   | "WITHDRAWN"
   | "SUPERSEDED"
   | "CLOSED"
-interface ServerCorrection {
+export interface ServerCorrection {
   id: string
   field: string
   newValue: unknown
@@ -109,6 +111,8 @@ export interface ServerPayment {
   photos?: ServerPhotoCard[]
   // 지불의 고친 내용(수리 건 corrections와 같은 모양, #668). 칸은 amount·paidOn
   corrections?: ServerCorrection[]
+  // 이 지불에 남은 보충(남긴 순서, #728)
+  supplements?: ServerSupplement[]
   availableActions?: string[]
 }
 export interface ServerProposalLine {
@@ -157,7 +161,12 @@ export interface RepairCaseDetailBody {
     title: string
     description: string | null
   }
-  defect: { ack: AckState; nextRerequestAt: string | null }
+  // supplements: 하자에 남은 보충(남긴 순서, #728)
+  defect: {
+    ack: AckState
+    nextRerequestAt: string | null
+    supplements?: ServerSupplement[]
+  }
   money: ServerMoney
   photos: ServerPhotoCard[]
   causeNotes: ServerCauseNote[]
@@ -184,10 +193,13 @@ export interface ServerPhotoCard {
   // 지금 이 사람이 이 사진에 할 수 있는 행동(올린 사람에게만 와요, PHO-3·9)
   availableActions: string[]
 }
-// 사진 ID → 썸네일 주소. 지운 사진·주소를 받지 못한 사진은 정해진 표시로 그려요(불변식 16, 대체 그림 파일 없음)
+// 사진 ID → 썸네일 주소. 지운 사진·주소를 받지 못한 사진은 정해진 표시로 그려요(불변식 16, 대체 그림 파일 없음).
+// 지운 사진은 "개인정보 때문에 지운 사진 · 측 · 시각" 흔적을 그려요(링크 화면·내려받기와 같은 말, 08 5-4)
 export type PhotoUrls = ReadonlyMap<string, string>
 export const photoSrc = (card: ServerPhotoCard, urls: PhotoUrls) =>
-  card.erased ? ERASED_PHOTO : (urls.get(card.id) ?? UNAVAILABLE_PHOTO)
+  card.erased
+    ? erasedPhoto(card.erased, monthDay(card.erased.at))
+    : (urls.get(card.id) ?? UNAVAILABLE_PHOTO)
 // 카드 사진을 단계별로 나눠요. 수리 전 사진 칸에는 등록 사진과 보충 사진(EVIDENCE)을, 수리 후 칸에는 AFTER를 둬요
 const bySort = (a: ServerPhotoCard, b: ServerPhotoCard) =>
   a.sortOrder - b.sortOrder
@@ -201,10 +213,11 @@ const PHOTO_ACTIONS: readonly PhotoAction[] = [
   "show-on-link",
   "mark-wrong",
   "unmark-wrong",
+  "erase",
 ]
 // 수리 전 사진의 서버 값을 화면 키(b:<순번>)에 붙여요. 사진 행동은 서버 사진 ID로 보내고, 버튼은 카드의 availableActions로만
-// 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시도 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 행동이 없어 빼요.
-// 수리 후 사진(AFTER)은 수리 후 칸에 그리기만 하고 사진 행동(숨김·잘못 올림 표시)은 아직 붙이지 않아요
+// 그려요(06 4-5 PHO-3·5·9). 숨김·잘못 올림 표시도 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 행동이 없어 빼요.
+// 수리 후 사진(AFTER)은 수리 후 칸에 그리기만 하고 사진 행동(숨김·잘못 올림 표시·지우기)은 아직 붙이지 않아요
 function beforePhotoStateOf(
   before: readonly ServerPhotoCard[],
   mySide: ServerSide,
@@ -333,6 +346,7 @@ function paymentsOf(
         { amount: String(p.amount), paidOn: p.paidOn },
         urls,
       ),
+      supplements: supplementsOf(p.supplements),
       availableActions: only<PaymentAction>(
         ["respond", "supplement", "corrections"],
         p.availableActions,
@@ -624,7 +638,7 @@ export type ServerFactCorrection = FactCorrection<string> & {
 // 그런 것이 없으면 지금 보이는 모습의 값이에요. 같은 칸이 이미 확인돼 처음 모습을 알 수 없으면 "처음 확인한 모습"이라고 적어요.
 export const FIRST_STAMPED = "처음 확인한 모습"
 // 수리 건 내용과 지불이 함께 써요. shown은 칸마다 지금 보이는 값이에요
-function fixesOf(
+export function fixesOf(
   list: readonly ServerCorrection[],
   shown: Record<string, string>,
   urls: PhotoUrls,
@@ -776,6 +790,7 @@ export function repairFromDetail(
     roomPartId: b.content.roomPartId,
     zone,
     description: b.content.description ?? "",
+    supplements: supplementsOf(b.defect.supplements),
     causes: causesOf(b.causeNotes, urls),
     corrections: fixesOf(
       b.corrections ?? [],

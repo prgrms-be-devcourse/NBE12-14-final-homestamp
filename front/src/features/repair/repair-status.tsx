@@ -186,7 +186,7 @@ export function RepairActions({
   )
   const [closeAck, setCloseAck] = useState(CLOSE_WITH_ACK)
   const [error, setError] = useState("")
-  // 판단은 서버(지금은 목업 API)가 해요. 화면은 보내고, 돌아온 오류 문구만 보여 줘요.
+  // 판단은 서버가 해요. 화면은 보내고, 돌아온 오류 문구만 보여 줘요.
   const exec = async (call: RepairCommand) => {
     const e = await onCommand(call)
     setError(e ?? "")

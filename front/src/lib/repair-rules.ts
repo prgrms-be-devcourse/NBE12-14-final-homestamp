@@ -53,16 +53,6 @@ export function roomSoloReason(room: Room): SoloReason | undefined {
 }
 // 아직 상대가 없어 혼자 기록 중(초대 전·거절). 상대의 확인을 기다린다는 표시는 이때 의미가 없어 숨기고, 연결되면 다시 보여요(테스트 피드백 13)
 export const isAlone = (room: Room) => roomSoloReason(room) === "상대 없음"
-export function soloReasonFor(
-  room: Room,
-  repair: Repair,
-  key: string,
-): SoloReason | undefined {
-  return (
-    roomSoloReason(room) ??
-    (repair.waits?.[key] === "미확인" ? "상대 미확인" : undefined)
-  )
-}
 // 혼자 진행할 수 있는 이유의 화면 문장(08-화면-기본-틀 8장: "○○ 님 확인 없음 · 이유", 판정하지 않는 말)
 export const soloReasonText: Record<SoloReason, string> = {
   "상대 미확인": "확인 없음 · 72시간 동안 답이 오지 않았어요",
@@ -380,16 +370,6 @@ export function soloClose(r: Repair, role: Role, reason: SoloReason) {
   r.closeBy = undefined
   clearWait(r, "close")
 }
-// 한쪽 확인으로 끝난 건: 확인하지 않은 쪽이 확인하거나(→ 양측 확인), 사유를 달아 다시 엽니다.
-export function confirmSoloClosed(r: Repair, role: Role) {
-  if (r.status !== "처리 완료" || !r.soloClosed || r.soloClosed === role)
-    throw new Error("상대가 혼자 종료한 건만 확인할 수 있어요.")
-  r.soloClosed = undefined
-  r.soloReason = undefined
-  r.confirmRequested = false
-  clearWait(r, "soloclose")
-  closeContentCorrections(r)
-}
 export function reopen(r: Repair, role: Role, reason: string) {
   if (r.status !== "처리 완료" || !r.soloClosed || r.soloClosed === role)
     throw new Error(
@@ -407,7 +387,6 @@ export function reopen(r: Repair, role: Role, reason: string) {
     { kind: "다시 열기", by: role, text: reason.trim(), at: nowText() },
   ]
 }
-export const canRecur = (r: Repair) => r.status === "처리 완료" && !r.soloClosed
 
 /* ── E 돈 상태 (1-2 제안 기계) ── */
 export function burden(
@@ -1006,24 +985,6 @@ export function withdrawCorrection(r: Repair, role: Role, id: string) {
 }
 
 /* ── 덧붙이기: 사진 추가와 잘못 올린 사진 표시(G·PHO-9) ── */
-// 사진은 바꾸지 않고 더하기만 해요. 같이 확인한 내용을 바꾸지 않으니 상대 확인 없이 남고 '확인 뒤 추가'로 표시돼요.
-export function addRepairPhotos(r: Repair, role: Role, photos: string[]) {
-  if (r.author !== role)
-    throw new Error("처음 기록한 쪽만 이 기록에 사진을 더할 수 있어요.")
-  if (!photos.length) throw new Error("더할 사진을 골라 주세요.")
-  const afterConfirm =
-    r.ack === "확인됨" || (r.status === "처리 완료" && !r.soloClosed)
-  r.photos = [...r.photos, ...photos]
-  r.notes = [
-    ...(r.notes || []),
-    {
-      kind: afterConfirm ? "사진 추가 · 확인 뒤 추가" : "사진 추가",
-      by: role,
-      text: `사진 ${photos.length}장을 더했어요. 기존 사진은 그대로 남아요.`,
-      at: nowText(),
-    },
-  ]
-}
 export function toggleWrongPhoto(r: Repair, role: Role, index: number) {
   if (r.author !== role)
     throw new Error("올린 사람만 잘못 올린 사진 표시를 붙이거나 뗄 수 있어요.")
@@ -1230,7 +1191,7 @@ export function respondCauseNote(
   })
 }
 
-// 진행 상황(REP-6, 08 5-2). 목업은 서버 대신 같은 규칙을 짧게 따라요(화면 확인은 HTTP 모드로)
+// 진행 상황(REP-6, 08 5-2). 진행 상황을 묻는 간격(7일에 한 번)
 const PROGRESS_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
 export function addProgressNote(
   r: Repair,

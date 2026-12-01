@@ -129,7 +129,7 @@ export function answerRequest(
   }
 }
 
-// 요청 하나를 보내는 함수(HTTP는 정해 둔 멱등 키를 붙여 POST, 목업은 카드 종류를 보고 저장소를 바로 바꿔요)
+// 요청 하나를 보내는 함수(정해 둔 멱등 키를 붙여 POST)
 export type PostAnswer = (
   req: AnswerRequest,
   idempotencyKey: string,
@@ -203,7 +203,7 @@ export async function sendAnswers(
   return results
 }
 
-// 확인 카드 API. 뒤에는 목업(api/mock/answers.ts) 또는 HTTP(api/http-answers.ts)가 들어가요
+// 확인 카드 API. 뒤에는 HTTP(api/http-answers.ts)가 들어가요
 export interface AnswersApi {
   // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요
   list(s: Session): Promise<{ cards: AnswerCard[]; connected: boolean }>

@@ -3,15 +3,20 @@ import { fireEvent, render, screen, within } from "@testing-library/react"
 import { ApiError } from "../src/api/errors"
 import App from "../src/App"
 
-// 목업 인증의 로그아웃만 처음 한 번 연결 오류로 실패하게 바꿔요.
+// 테스트용 계정 대역의 로그아웃만 처음 한 번 연결 오류로 실패하게 바꿔요.
 // 로그아웃이 실패했는데 화면만 로그인 화면으로 가면, 리프레시 쿠키가 남아 새로고침할 때 다시 로그인돼요.
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
 const logoutFailures = vi.hoisted(() => ({ left: 0 }))
 vi.mock("../src/api/auth", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
   return {
     ...m,
     createAuth: () => {
-      const auth = m.createLocalAuth()
+      const auth = fake.createLocalAuth()
       const logout = auth.logout.bind(auth)
       auth.logout = async () => {
         if (logoutFailures.left > 0) {

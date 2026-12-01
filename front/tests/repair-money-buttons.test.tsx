@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
-import { createDemo } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import {
   repairFromDetail,
   type RepairCaseDetailBody,

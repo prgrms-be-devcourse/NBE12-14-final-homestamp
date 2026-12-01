@@ -1,28 +1,24 @@
 import { describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { ApiProvider } from "../src/api"
-import { createSampleSeed } from "../src/api/mock/dev-seed"
-import { createMockApi } from "../src/api/mock/mock-api"
-import { createMockStore } from "../src/api/mock/store"
-import { createDemo, type Inspection } from "../src/data/demo"
+import { endpoints } from "../src/api/endpoints"
+import { fakeApi, room302Parts } from "./support/fake-server"
+import { type Inspection } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import { InspectionItemCorrections } from "../src/features/inspection/inspection-corrections"
 import { ZONE_PART_ERROR } from "../src/lib/record-commands"
 
 // 점검 항목 [고치기] 창의 부위 칸(#402): 화면이 "부위 선택"이면 지금 부위 ID로도 보내지 않아요
 function setup(state: "hidden" | "disabled" | "missing" | "available") {
-  const store = createMockStore(createSampleSeed)
-  const original = store
-    .getState()
-    .roomParts!["302"].find((p) => p.name === "보일러")!
-  store.setState((d) => {
-    const next = structuredClone(d)
-    const parts = next.roomParts!["302"]
-    const part = parts.find((p) => p.id === original.id)!
-    if (state === "hidden") part.hidden = true
-    if (state === "disabled") part.enabled = false
-    if (state === "missing") parts.splice(parts.indexOf(part), 1)
-    return next
-  })
+  const list = room302Parts()
+  const original = { ...list.parts.find((p) => p.name === "보일러")! }
+  const part = list.parts.find((p) => p.id === original.id)!
+  if (state === "hidden") part.hidden = true
+  if (state === "disabled") part.enabled = false
+  if (state === "missing") list.parts.splice(list.parts.indexOf(part), 1)
+  const api = fakeApi((method, path) =>
+    method === "GET" && path === endpoints.roomParts("302") ? list : undefined,
+  )
   const item: Inspection = {
     id: "item-1",
     roomId: "302",
@@ -41,7 +37,7 @@ function setup(state: "hidden" | "disabled" | "missing" | "available") {
   db.inspections.push(item)
   const onAct = vi.fn()
   render(
-    <ApiProvider api={createMockApi(store)} accountId="dev-tenant">
+    <ApiProvider api={api} accountId="dev-tenant">
       <InspectionItemCorrections
         i={item}
         db={db}

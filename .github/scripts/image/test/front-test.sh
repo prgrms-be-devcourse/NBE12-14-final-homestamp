@@ -76,7 +76,7 @@ inr() { docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.s
 echo "== 실제 빌드(front/Dockerfile)"
 # 빌드 맥락 시험용 복사본: 들어오면 안 되는 파일을 심는다(.env는 vite가 읽으므로 들어오면 결과가 바뀐다)
 mkdir -p "$W/ctx" && (cd "$ROOT/front" && tar cf - --exclude node_modules --exclude dist .) | (cd "$W/ctx" && tar xf -)
-printf 'VITE_API_BASE_URL=https://leak.invalid\nVITE_API_MODE=mock\n' >"$W/ctx/.env.production"
+printf 'VITE_API_BASE_URL=https://leak.invalid\n' >"$W/ctx/.env.production"
 mkdir -p "$W/ctx/node_modules/planted" "$W/ctx/dist" && echo planted >"$W/ctx/node_modules/planted/x.js" && echo planted >"$W/ctx/dist/old.js"
 fb() { # 태그 revision 맥락 → 종료 코드
   docker build --progress=plain --platform linux/amd64 ${2:+--build-arg "REVISION=$2"} --label "org.opencontainers.image.revision=${2:-none}" \
@@ -118,7 +118,7 @@ mkdir -p "$W/site" && c="$(docker create --platform linux/amd64 $T-good:local)" 
 js="$(ls "$W"/site/assets/*.js)"
 grep -q '/api/auth/login' $js && ok "같은 출처 /api(상대 경로)로 부름" || bad "/api 경로"
 grep -qE 'leak\.invalid|https?://localhost' $js && bad "맥락의 .env·개발 주소가 들어감" || ok "맥락의 .env.production이 들어오지 않음(API 주소 그대로)"
-grep -q 'dev-landlord' $js && bad "목업(mock) 데이터가 들어감" || ok "실제 API 모드(목업 데이터 없음)"
+grep -q 'dev-landlord' $js && bad "테스트용 계정 데이터가 들어감" || ok "테스트용 계정 데이터 없음"
 expect "심은 node_modules·dist·소스맵 없음" "$(find "$W/site" \( -name planted -o -name old.js -o -name '*.map' -o -name '*.tsx' \) | wc -l | tr -d ' ')" 0
 ls "$W"/site/assets/*.css >/dev/null 2>&1 && ok "CSS 있음" || bad "CSS"
 c="$(docker create --platform linux/amd64 $T-good:local)"
