@@ -188,12 +188,33 @@ public class Notice {
         && responseRequestId != null;
   }
 
+  /** 보내기 전에 남긴 묶음을 지운다: 업체가 받지 않아 줄이 대기로 돌아갔다(다음 시도는 다른 묶음일 수 있음). 발송 요청됨일 때만. */
+  public void leaveBatch() {
+    if (status == NoticeStatus.REQUESTED) {
+      this.batchLeadId = null;
+    }
+  }
+
   /**
    * 업체가 받았다(보냄) 또는 결과를 모른다(보낸 것으로 봄, 04 4-2). 첫 조회 시각과 전달 확인 기한은 설정을 읽은 작업자가 보낸 시각 기준으로 정해 넘긴다. 기한은
    * 여기서만 정해지고 뒤의 조회·설정 변경으로 바뀌지 않는다(이미 보낸 통지는 그대로 둠).
    */
   public void markSent(
       String providerMessageId, Instant at, Instant firstPollAt, Instant deliveryCheckDueAt) {
+    markSent(providerMessageId, at, firstPollAt, deliveryCheckDueAt, null);
+  }
+
+  /**
+   * 문자 모으기로 다른 통지와 한 통으로 보냈다(NOTI-1). {@code batchLeadId}는 그 문자를 이끈 통지의 ID로, 업체 사용자 정의 칸에 넣은 값이다.
+   * 같은 묶음의 통지는 같은 업체 메시지 ID·묶음 ID라 전달 결과가 함께 적힌다(04 4-2). 통지마다 따로 적히므로 한 통지의 전달이 다른 요청의 응답이 되지는
+   * 않는다.
+   */
+  public void markSent(
+      String providerMessageId,
+      Instant at,
+      Instant firstPollAt,
+      Instant deliveryCheckDueAt,
+      UUID batchLeadId) {
     if (status != NoticeStatus.REQUESTED) {
       return;
     }
@@ -212,7 +233,9 @@ public class Notice {
     this.status = NoticeStatus.SENT;
     this.sentAt = at;
     this.providerMessageId = providerMessageId;
-    this.batchLeadId = id;
+    // 넘긴 값이 없으면(멈춘 줄 복구 등) 보내기 전에 남긴 묶음을 그대로 둔다(NOTI-1). 그것도 없으면 혼자 보낸 문자다
+    this.batchLeadId =
+        batchLeadId != null ? batchLeadId : this.batchLeadId != null ? this.batchLeadId : id;
     this.nextPollAt = firstPollAt;
     this.deliveryCheckDueAt = deliveryCheckDueAt;
   }
