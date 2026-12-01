@@ -78,8 +78,10 @@ export type SettlementItemAction =
   | "exclude-dispute" // 빼기 제안에 동의하지 않음
   | "exclude-withdraw" // 내 빼기 제안 거두기
 
-// 정산 송금 하나(POST /api/settlement-transfers/{id}/respond)
-export type TransferAction = "respond"
+// 정산 송금 하나(POST /api/settlement-transfers/{id}/respond, 금액·날짜 고치기는 POST /api/corrections)
+export type TransferAction =
+  | "respond" // 받았어요·맞아요 / 더 필요해요 / 금액이 달라요
+  | "corrections" // 고치기(기록한 측, SET-4c·4d)
 
 // 호실 기록(S-06, GET /api/rooms/{id})
 export type RoomAction =

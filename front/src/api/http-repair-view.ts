@@ -66,7 +66,7 @@ type CorrectionStatusBody =
   | "WITHDRAWN"
   | "SUPERSEDED"
   | "CLOSED"
-interface ServerCorrection {
+export interface ServerCorrection {
   id: string
   field: string
   newValue: unknown
@@ -624,7 +624,7 @@ export type ServerFactCorrection = FactCorrection<string> & {
 // 그런 것이 없으면 지금 보이는 모습의 값이에요. 같은 칸이 이미 확인돼 처음 모습을 알 수 없으면 "처음 확인한 모습"이라고 적어요.
 export const FIRST_STAMPED = "처음 확인한 모습"
 // 수리 건 내용과 지불이 함께 써요. shown은 칸마다 지금 보이는 값이에요
-function fixesOf(
+export function fixesOf(
   list: readonly ServerCorrection[],
   shown: Record<string, string>,
   urls: PhotoUrls,
