@@ -10,6 +10,7 @@ import com.chilsuitjo.back.correction.dto.AppliedVersion;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
+import com.chilsuitjo.back.payment.dto.ConfirmedPayment;
 import com.chilsuitjo.back.payment.dto.PaymentView;
 import com.chilsuitjo.back.payment.dto.PaymentsSeen;
 import com.chilsuitjo.back.payment.entity.Payment;
@@ -112,12 +113,13 @@ public class PaymentDetailReader {
       boolean recount) {
     Visible visible = visible(roomRecordId, repairCaseId, sees);
     if (visible.rows().isEmpty()) {
-      return new PaymentsSeen(List.of(), 0, 0);
+      return new PaymentsSeen(List.of(), 0, 0, List.of());
     }
     Replay replay = replay(roomRecordId, visible, sees, recount);
     List<PaymentView> views = new ArrayList<>();
     long confirmedTotal = 0;
     long pendingTotal = 0;
+    List<ConfirmedPayment> confirmedPayments = new ArrayList<>();
     for (Payment row : visible.rows()) {
       PaymentVersion current = visible.version(row.getCurrentVersionId());
       Shown shown = replay.payments().getOrDefault(row.getId(), Shown.INITIAL);
@@ -128,6 +130,10 @@ public class PaymentDetailReader {
       if (response == PaymentResponse.ACK) {
         PaymentVersion confirmed = recount ? front : visible.version(row.getConfirmedVersionId());
         confirmedAmount = confirmed.getAmount();
+        // 상대 당사자에게 준 지불도 넣는다(합계와 달리 정산 후보 계산이 따로 셈). 공유 중단 조회면 보이는 고치기까지 적용한 판이다
+        confirmedPayments.add(
+            new ConfirmedPayment(
+                confirmed.getPayerKind(), confirmed.getPayeeKind(), confirmed.getAmount()));
         confirmedTotal = Math.addExact(confirmedTotal, countedAmount(confirmed));
       }
       if (response == PaymentResponse.PENDING) {
@@ -160,7 +166,7 @@ public class PaymentDetailReader {
               row.getResponse(),
               row.getCreatedAt()));
     }
-    return new PaymentsSeen(views, confirmedTotal, pendingTotal);
+    return new PaymentsSeen(views, confirmedTotal, pendingTotal, confirmedPayments);
   }
 
   /**
