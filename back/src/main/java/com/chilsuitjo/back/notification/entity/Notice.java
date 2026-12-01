@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.notification.entity;
 
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
+import com.chilsuitjo.back.notification.rule.NoticeFailureCause;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import jakarta.persistence.Column;
@@ -70,6 +71,14 @@ public class Notice {
 
   @Column(name = "failed_at")
   private Instant failedAt;
+
+  /**
+   * 최종 실패의 원인이 받는 사람 탓이 아닐 때만 있다(05 {@code failure_cause}, #588). 문자가 가지 않음(03 1-1 ⑤)의 근거와 다시 보내기
+   * 횟수를 가른다. 전달 결과 조회가 실패로 끝낼 때만 적는다.
+   */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "failure_cause")
+  private NoticeFailureCause failureCause;
 
   /**
    * 보내기 전에 취소한 시각(Q9, V22). {@link #markCancelled}가 실제로 바꿀 때 한 번만 적는다. 이 칸 전에 취소된 행은 비어 있다(시각을 만들지
@@ -169,14 +178,14 @@ public class Notice {
   }
 
   /**
-   * 통지 자체로 다시 보낼 수 있나: 응답 요청에 걸린 문자 통지가 최종 실패했고 이 통지가 다시 보낸 통지가 아니다. 이미 다시 보냈는지·요청과 받는 사람이 지금도 맞는지는
-   * 부르는 쪽이 본다. 보내기 전 취소({@code CANCELLED})는 대상이 아니다(03 K).
+   * 통지 자체로 다시 보낼 수 있나: 응답 요청에 걸린 문자 통지가 최종 실패했다. 다시 보낸 통지를 또 보낼 수 있는지(묶음 전체 두 번, #588)·이미 다시
+   * 보냈는지·요청과 받는 사람이 지금도 맞는지는 부르는 쪽({@code NoticeResendEligibility})이 본다. 보내기 전 취소({@code
+   * CANCELLED})는 대상이 아니다(03 K).
    */
   public boolean isResendable() {
     return channel == NoticeChannel.SMS
         && status == NoticeStatus.FAILED
-        && responseRequestId != null
-        && resendOfNoticeId == null;
+        && responseRequestId != null;
   }
 
   /** 보내기 전에 남긴 묶음을 지운다: 업체가 받지 않아 줄이 대기로 돌아갔다(다음 시도는 다른 묶음일 수 있음). 발송 요청됨일 때만. */
@@ -414,12 +423,21 @@ public class Notice {
    * 조회 시각을 지운다.
    */
   public void markDeliveryFailed(Instant at) {
+    markDeliveryFailed(at, null);
+  }
+
+  /**
+   * {@link #markDeliveryFailed(Instant)}와 같고, 업체 결과가 받는 사람 탓이 아닌 원인이면 그 원인을 함께 남긴다(#588). 원인이 없으면
+   * null.
+   */
+  public void markDeliveryFailed(Instant at, NoticeFailureCause cause) {
     Objects.requireNonNull(at, "at");
     if (status != NoticeStatus.SENT) {
       return;
     }
     this.status = NoticeStatus.FAILED;
     this.failedAt = at;
+    this.failureCause = cause;
     this.nextPollAt = null;
     deliveryPollToken = null;
     deliveryPollStartedAt = null;

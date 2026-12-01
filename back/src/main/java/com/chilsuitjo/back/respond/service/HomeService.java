@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.respond.service;
 
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
@@ -16,8 +17,11 @@ import com.chilsuitjo.back.room.service.RoomQueryService;
 import com.chilsuitjo.back.room.service.RoomViewService;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -62,18 +66,32 @@ public class HomeService {
   public HomeView home(UUID memberId) {
     List<HomeAnswer> toAnswer = new ArrayList<>();
     List<HomeStale> stale = new ArrayList<>();
-    for (MemberRoom room : roomQuery.roomsOf(memberId)) {
-      if (room.status() == RoomStatus.SETTLED || room.joinedAway()) {
-        continue;
-      }
-      for (RequestView request : waits.awaiting(room.roomRecordId(), room.mySide())) {
+    List<MemberRoom> rooms =
+        roomQuery.roomsOf(memberId).stream()
+            .filter(room -> room.status() != RoomStatus.SETTLED && !room.joinedAway())
+            .toList();
+    // 호실 수와 상관없이 요청·오래 멈춘 건 후보를 한 번씩 읽는다(#679). 호실마다의 내용·거르기는 전과 같다
+    Map<UUID, PartySide> sides = new LinkedHashMap<>();
+    rooms.forEach(room -> sides.put(room.roomRecordId(), room.mySide()));
+    Map<UUID, List<RequestView>> awaiting = waits.awaitingIn(sides);
+    Set<UUID> staleCandidates =
+        repairs.roomsWithStaleCandidates(
+            rooms.stream()
+                .filter(room -> room.status() == RoomStatus.LIVING && !room.sharingStopped())
+                .map(MemberRoom::roomRecordId)
+                .toList());
+    for (MemberRoom room : rooms) {
+      for (RequestView request : awaiting.getOrDefault(room.roomRecordId(), List.of())) {
         if (room.sharingStopped() && request.kind() != RequestKind.END_REQUEST) {
           continue;
         }
         toAnswer.add(HomeAnswer.of(room.roomRecordId(), request, parent(room, memberId, request)));
       }
       // 공유 중단 제한이 살아 있으면 repair도 빈 목록이다(#370 B-2). 읽지 않고 건너뛴다
-      if (room.status() == RoomStatus.LIVING && !room.sharingStopped()) {
+      // 후보 상태인 수리 건이 없는 호실은 repair도 빈 목록이라 읽지 않는다
+      if (room.status() == RoomStatus.LIVING
+          && !room.sharingStopped()
+          && staleCandidates.contains(room.roomRecordId())) {
         repairs.stale(room.roomRecordId(), memberId).stream()
             .map(line -> HomeStale.of(room.roomRecordId(), line))
             .forEach(stale::add);

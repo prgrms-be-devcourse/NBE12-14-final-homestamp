@@ -7,6 +7,7 @@ import com.chilsuitjo.back.action.dto.RoomGate;
 import com.chilsuitjo.back.action.rule.ActionPhotos;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.global.common.Uuids;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.service.OrphanCheckOutbox;
@@ -34,6 +35,8 @@ import com.chilsuitjo.back.photo.rule.PhotoUrlRules;
 import com.chilsuitjo.back.photo.rule.PhotoUrlRules.UrlPlan;
 import com.chilsuitjo.back.photo.rule.PhotoVisibilityTransitions;
 import com.chilsuitjo.back.room.dto.RoomAccess;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -48,8 +51,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -61,19 +69,23 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.context.request.RequestContextHolder;
 
 /**
  * 사진 창구의 실제 구현(#112). {@code attach}는 04 5-1 "제출 처리" 순서를 따른다.
  *
  * <pre>
- * 한도 → 준비(표 검사 → 파일 검사 → 확인 줄 커밋 → 조건부 복사) → 저장(카드 + 확인 줄 삭제) → 커밋 뒤 pending/ 삭제
+ * [트랜잭션 전, 잠금 없음] prepare: 표 검사 → 파일 검사(동시) → 확인 줄 커밋 → 조건부 복사(동시) → 결과를 이 요청에 적어 둠
+ * [pipeline 트랜잭션 안] attach: 한도 → 적어 둔 거절이면 던짐 · 이미 붙은 표 다시 확인 → 저장(카드 + 확인 줄 삭제) → 커밋 뒤 pending/ 삭제
  * </pre>
  *
- * <p><b>알려진 한계</b>: 지금은 모든 단계가 부르는 쪽(pipeline) 트랜잭션 안에서 돈다. 그래서 S3를 부르는 동안 호실 잠금과 DB 연결을 쥐고, 확인 줄은
- * 연결을 하나 더 써서({@code REQUIRES_NEW}) 먼저 커밋한다. 기본값을 켜기 전에 배포 환경에서 재 본 뒤 동시 검사와 트랜잭션 밖 준비로 고친다. 그때 옮기기
- * 쉽게 준비와 저장을 메서드로 나눠 두었다.
+ * <p>S3 검사·복사는 부르는 쪽 서비스가 pipeline의 트랜잭션 전 준비로 넘긴 {@link #prepare}에서 한다(#275). 그래서 S3를 부르는 동안 호실
+ * 잠금과 DB 연결을 쥐지 않고, 확인 줄도 바깥 트랜잭션 없이 연결 하나로 커밋한다. 검사를 모두 끝낸 뒤 복사하며, 두 단계 각각에서 사진마다 가상 스레드를 쓴다.
  *
- * <p>{@code photo.service=jpa}일 때만 뜬다. 기본값은 #275(트랜잭션 밖 준비)와 실제 S3 확인 뒤에 바꾼다.
+ * <p>준비가 없으면(부르는 쪽이 빠뜨림, 요청 밖 호출) {@code attach}가 트랜잭션 안에서 예전처럼 준비한다. 결과는 같지만 잠금을 쥔 채 S3를 부르므로, 지표
+ * {@value #PREPARED_IN_TRANSACTION}으로 드러나게 했다.
+ *
+ * <p>{@code photo.service=jpa}일 때만 뜬다(prod 설정은 #681).
  */
 @Service
 @ConditionalOnProperty(name = "photo.service", havingValue = "jpa")
@@ -105,6 +117,11 @@ public class JpaPhotoService implements PhotoService {
   private final Clock clock;
   private final Duration checkAfter;
   private final Duration linkUrlTtl;
+  private final PreparedPhotoFiles prepared;
+  private final Counter preparedInTransaction;
+
+  /** 트랜잭션 전 준비 없이 잠금을 쥔 채 S3를 부른 붙이기 수(#275). 0이 아니면 준비를 빠뜨린 부르는 쪽이 있다. */
+  static final String PREPARED_IN_TRANSACTION = "homestamp.photo.attach.prepared.in.transaction";
 
   JpaPhotoService(
       PhotoUploadTicketSigner tickets,
@@ -120,7 +137,9 @@ public class JpaPhotoService implements PhotoService {
       PhotoVisibilityTransitions visibilityRules,
       Clock clock,
       @Value("${orphan.check-after}") Duration checkAfter,
-      @Value("${photo.url.short}") Duration linkUrlTtl) {
+      @Value("${photo.url.short}") Duration linkUrlTtl,
+      PreparedPhotoFiles prepared,
+      MeterRegistry meters) {
     this.tickets = tickets;
     this.files = files;
     this.photos = photos;
@@ -135,22 +154,37 @@ public class JpaPhotoService implements PhotoService {
     this.clock = clock;
     this.checkAfter = checkAfter;
     this.linkUrlTtl = linkUrlTtl;
+    this.prepared = prepared;
+    this.preparedInTransaction =
+        Counter.builder(PREPARED_IN_TRANSACTION)
+            .description("트랜잭션 전 준비 없이 잠금을 쥔 채 S3를 부른 사진 붙이기 수(#275)")
+            .register(meters);
   }
 
   /** 표에서 꺼낸 사진 한 장. {@code index}는 업로드 표 목록의 위치(0부터, {@code photoIndex}). */
-  private record Pending(int index, PhotoUploadTicketSigner.Claims claims) {
+  record Pending(int index, PhotoUploadTicketSigner.Claims claims, UUID attemptId) {
 
     String photosOriginal() {
-      return PHOTOS + claims.originalKey().substring(PENDING.length());
+      return destination(claims.originalKey());
     }
 
     String photosThumb() {
-      return PHOTOS + claims.thumbKey().substring(PENDING.length());
+      return destination(claims.thumbKey());
+    }
+
+    private String destination(String key) {
+      String path = key.substring(PENDING.length());
+      if (attemptId == null) {
+        // 잠금 안에서 준비하는 기존 호출은 이미 같은 호실의 복사가 직렬화된다.
+        return PHOTOS + path;
+      }
+      int name = path.lastIndexOf('/') + 1;
+      return PHOTOS + path.substring(0, name) + "attempt-" + attemptId + "/" + path.substring(name);
     }
   }
 
   /** 두 파일 검사를 통과한 사진. ETag는 조건부 복사에, 체크섬은 지문값에 쓴다. */
-  private record Checked(Pending pending, ObjectHead original, ObjectHead thumb) {}
+  record Checked(Pending pending, ObjectHead original, ObjectHead thumb) {}
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
@@ -161,11 +195,82 @@ public class JpaPhotoService implements PhotoService {
       throw new IllegalArgumentException("업로드 표는 1~10개여야 해요: " + size);
     }
     checkQuota(command);
-    List<Checked> checked = prepare(command);
+    RoomAccess uploader = command.uploader();
+    List<Checked> checked =
+        preparedHere()
+            .flatMap(prepared -> prepared.take(command.uploadTickets()))
+            .map(result -> afterPrepared(uploader, result))
+            .orElseGet(() -> {
+              // 트랜잭션 전 준비가 없었다(부르는 쪽이 빠뜨림, 요청 밖 호출 등): 예전처럼 잠금을 쥔 채 S3를 부른다
+              preparedInTransaction.increment();
+              return prepareFiles(
+                  uploader.roomRecordId(), uploader.memberId(), command.uploadTickets(), null);
+            });
     return save(command, checked);
   }
 
-  /** 대상 한도(decisions 2026-11-26 {@code PHOTO_LIMIT}). 다시 올려도 풀리지 않으니 사진 번호 없이, S3보다 먼저 거절한다. */
+  /**
+   * 트랜잭션 전에 파일 검사·확인 줄·복사를 미리 한다(#275). 거절하지 않고 결과만 이 요청에 적어 둔다: 호실 단위 거절({@code SETTLED} 등)이 사진
+   * 오류보다 먼저인 순서와, 같은 키로 다시 온 요청이 처음 결과를 받는 동작({@code save}를 부르지 않음)을 지금처럼 두려고.
+   *
+   * <p>요청 밖(작업자·직접 호출)이거나 붙일 표가 없으면 아무것도 하지 않는다. 잠금 없는 복사는 시도마다 다른 키에 써서 앞선 요청이 등록하거나 삭제한 파일을 덮지
+   * 않는다. 저장하지 못한 시도의 파일은 그 시도의 확인 줄로 정리한다.
+   */
+  @Override
+  public void prepare(UUID roomRecordId, UUID memberId, List<String> uploadTickets) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("사진 준비는 트랜잭션 밖에서 해요(#275). pipeline의 트랜잭션 전 준비로 넘겨 주세요");
+    }
+    Optional<PreparedPhotoFiles> here = preparedHere();
+    if (here.isEmpty()
+        || uploadTickets == null
+        || uploadTickets.isEmpty()
+        || uploadTickets.size() > PhotoUploadFileRules.MAX_BATCH) {
+      return;
+    }
+    PreparedPhotoFiles.Result result;
+    try {
+      result =
+          new PreparedPhotoFiles.Ready(
+              prepareFiles(roomRecordId, memberId, uploadTickets, Uuids.v7()));
+    } catch (RuntimeException failure) {
+      result = new PreparedPhotoFiles.Failed(failure);
+    }
+    here.get().remember(uploadTickets, result);
+  }
+
+  /** 요청 안에서만 준비 결과를 쓴다. 요청 밖이면 {@code @RequestScope} 빈을 부를 수 없다. */
+  private Optional<PreparedPhotoFiles> preparedHere() {
+    return RequestContextHolder.getRequestAttributes() == null
+        ? Optional.empty()
+        : Optional.of(prepared);
+  }
+
+  /**
+   * 준비 결과를 잠금 안에서 마무리한다. 적어 둔 거절은 이제 던진다. 통과한 사진은 그사이 다른 요청이 같은 표로 붙였는지 다시 본다: 준비는 잠금 없이 돌아서 같은 표의
+   * 두 요청이 둘 다 통과할 수 있다. 표는 호실에 묶여 있으니 호실 잠금 뒤에는 먼저 커밋한 쪽의 카드가 보인다.
+   */
+  private List<Checked> afterPrepared(RoomAccess uploader, PreparedPhotoFiles.Result result) {
+    return switch (result) {
+      case PreparedPhotoFiles.Failed(RuntimeException cause) -> throw cause;
+      case PreparedPhotoFiles.Ready(List<Checked> photos) -> {
+        for (Checked photo : photos) {
+          var claims = photo.pending().claims();
+          if (!claims.memberId().equals(uploader.memberId())
+              || !claims.roomRecordId().equals(uploader.roomRecordId())) {
+            // 같은 요청의 회원·호실로 준비했다. 다르면 부르는 쪽 버그다
+            throw new IllegalStateException("준비한 사진의 회원·호실이 붙이는 쪽과 달라요");
+          }
+          if (this.photos.existsByUploadOriginalKey(claims.originalKey())) {
+            throw new BusinessException(ErrorCode.UPLOAD_TICKET_INVALID, photo.pending().index());
+          }
+        }
+        yield photos;
+      }
+    };
+  }
+
+  /** 대상 한도(decisions 2026-11-26 {@code PHOTO_LIMIT}). 사진 번호 없이, 준비 중 파일 오류보다 먼저 거절한다. */
   private void checkQuota(PhotoAttachCommand command) {
     PhotoQuota quota = command.quota();
     RoomAccess uploader = command.uploader();
@@ -186,13 +291,15 @@ public class JpaPhotoService implements PhotoService {
    * 실패하면 목록에서 가장 앞의 사진 번호로 거절한다(06 4-10). 표 검사는 로컬이라 먼저 하지만, 표가 틀린 사진(k번)보다 앞의 사진은 파일 검사까지 해야 그중 더
    * 앞의 실패를 찾는다. 그래서 파일 검사는 k번 앞의 사진에만 하고, 다 통과하면 k번을 알린다.
    */
-  private List<Checked> prepare(PhotoAttachCommand command) {
+  private List<Checked> prepareFiles(
+      UUID roomRecordId, UUID memberId, List<String> uploadTickets, UUID attemptId) {
     List<Pending> pending = new ArrayList<>();
     BusinessException ticketRejection = null;
     Set<String> seen = new HashSet<>();
     Instant now = clock.instant();
-    for (int i = 0; i < command.uploadTickets().size(); i++) {
-      TicketCheck result = checkTicket(command, i, now, seen);
+    for (int i = 0; i < uploadTickets.size(); i++) {
+      TicketCheck result =
+          checkTicket(roomRecordId, memberId, uploadTickets.get(i), i, now, seen, attemptId);
       if (result.problem() != null) {
         ticketRejection = new BusinessException(result.problem(), i);
         break;
@@ -200,10 +307,7 @@ public class JpaPhotoService implements PhotoService {
       pending.add(result.pending());
     }
 
-    List<Checked> checked = new ArrayList<>(pending.size());
-    for (Pending photo : pending) {
-      checked.add(inspect(photo));
-    }
+    List<Checked> checked = atOnce(pending, this::inspect);
     if (ticketRejection != null) {
       throw ticketRejection;
     }
@@ -217,10 +321,54 @@ public class JpaPhotoService implements PhotoService {
             .toList(),
         now,
         now.plus(checkAfter));
-    for (Checked photo : checked) {
-      copy(photo);
-    }
+    // 모든 사진이 검사를 통과한 뒤에야 복사한다(04 5-1 "모든 사진 검사 → 모두 조건부 복사")
+    atOnce(
+        checked,
+        photo -> {
+          copy(photo);
+          return photo;
+        });
     return checked;
+  }
+
+  /**
+   * 사진마다 가상 스레드 하나로 동시에 한다(04 5-1). 모두 끝날 때까지 기다린 뒤, 실패가 있으면 <b>목록에서 가장 앞</b> 사진의 실패를 던진다(06 4-10).
+   * 먼저 끝난 실패가 아니다: 결과를 목록 순서로 읽으니 처음 만난 실패가 가장 앞 사진의 것이다.
+   *
+   * <p>작업은 S3만 부른다. 가상 스레드는 부르는 쪽 트랜잭션·영속성 컨텍스트(스레드에 묶임)를 넘겨받지 않으므로, 여기서 DB를 쓰면 안 된다.
+   */
+  private static <T, R> List<R> atOnce(List<T> photos, Function<T, R> work) {
+    List<R> results = new ArrayList<>(photos.size());
+    RuntimeException first = null;
+    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      List<Future<R>> running =
+          photos.stream().map(photo -> executor.submit(() -> work.apply(photo))).toList();
+      for (Future<R> result : running) {
+        try {
+          results.add(result.get());
+        } catch (ExecutionException e) {
+          if (first == null) {
+            first = unwrap(e);
+          }
+        }
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("사진 검사·복사를 기다리다 끊겼어요", e);
+    }
+    if (first != null) {
+      throw first;
+    }
+    return results;
+  }
+
+  /** 작업이 던진 예외를 그대로 꺼낸다. {@code Error}는 감싸지 않고 다시 던진다. */
+  private static RuntimeException unwrap(ExecutionException e) {
+    return switch (e.getCause()) {
+      case RuntimeException runtime -> runtime;
+      case Error error -> throw error;
+      default -> new IllegalStateException(e.getCause());
+    };
   }
 
   /** 표 한 장의 결과. 문제가 있으면 {@code problem}, 없으면 {@code pending}. */
@@ -228,26 +376,29 @@ public class JpaPhotoService implements PhotoService {
 
   /** 서명·주인·호실·만료, 같은 요청 안의 중복, 이미 붙은 표. {@code seen}에는 통과한 표의 원본 키를 넣는다. */
   private TicketCheck checkTicket(
-      PhotoAttachCommand command, int index, Instant now, Set<String> seen) {
-    RoomAccess uploader = command.uploader();
-    var claims = tickets.verify(command.uploadTickets().get(index)).orElse(null);
+      UUID roomRecordId,
+      UUID memberId,
+      String ticket,
+      int index,
+      Instant now,
+      Set<String> seen,
+      UUID attemptId) {
+    var claims = tickets.verify(ticket).orElse(null);
     if (claims == null
-        || !claims.memberId().equals(uploader.memberId())
-        || !claims.roomRecordId().equals(uploader.roomRecordId())
-        || !inRoom(claims.originalKey(), uploader.roomRecordId())
-        || !inRoom(claims.thumbKey(), uploader.roomRecordId())) {
+        || !claims.memberId().equals(memberId)
+        || !claims.roomRecordId().equals(roomRecordId)
+        || !inRoom(claims.originalKey(), roomRecordId)
+        || !inRoom(claims.thumbKey(), roomRecordId)) {
       return new TicketCheck(ErrorCode.UPLOAD_TICKET_INVALID, null);
     }
     if (!claims.expiresAt().isAfter(now)) {
       return new TicketCheck(ErrorCode.UPLOAD_TICKET_EXPIRED, null);
     }
-    Pending photo = new Pending(index, claims);
-    // 같은 표는 한 번만 확정한다(04 5-1 UNIQUE(original_key)). S3보다 먼저 본다: 이미 붙은 표는 pending/이 지워져 있다
-    if (seen.contains(claims.originalKey()) || photos.existsByOriginalKey(photo.photosOriginal())) {
+    // 같은 표는 한 번만 확정한다. S3보다 먼저 본다: 이미 붙은 표는 pending/이 지워져 있다.
+    if (!seen.add(claims.originalKey()) || photos.existsByUploadOriginalKey(claims.originalKey())) {
       return new TicketCheck(ErrorCode.UPLOAD_TICKET_INVALID, null);
     }
-    seen.add(claims.originalKey());
-    return new TicketCheck(null, photo);
+    return new TicketCheck(null, new Pending(index, claims, attemptId));
   }
 
   private static boolean inRoom(String key, UUID roomRecordId) {

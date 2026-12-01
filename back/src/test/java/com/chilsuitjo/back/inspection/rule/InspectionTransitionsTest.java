@@ -102,14 +102,61 @@ class InspectionTransitionsTest {
   }
 
   @Test
-  void 작성_중이_아니면_확인_요청을_다시_보낼_수_없다() {
+  void 작성_중이_아니면_다시_요청_판단_없이는_확인_요청을_다시_보낼_수_없다() {
     InspectionState requested =
         draft(PartySide.TENANT, NOW, true).withStatus(InspectionStatus.REQUESTED);
 
     assertThatThrownBy(() -> rules.apply(requested, request(PartySide.TENANT, NOW)))
         .hasMessage(ErrorCode.INVALID_STATE.name());
+    assertThat(rules.canRequestConfirm(requested, PartySide.TENANT, NOW)).isFalse();
+    assertThatThrownBy(
+            () -> rules.apply(requested.withCanRerequest(false), request(PartySide.TENANT, NOW)))
+        .hasMessage(ErrorCode.INVALID_STATE.name());
     assertThatThrownBy(() -> rules.apply(InspectionState.NONE, request(PartySide.TENANT, NOW)))
         .hasMessage(ErrorCode.INVALID_STATE.name());
+  }
+
+  @Test
+  void Q6_공유_중단으로_닫힌_방향은_확인_요청을_다시_보내고_점검_상태는_그대로다() {
+    InspectionState requested =
+        draft(PartySide.TENANT, NOW, true)
+            .withStatus(InspectionStatus.REQUESTED)
+            .withCanRerequest(true);
+    InspectionState locked = requested.withStatus(InspectionStatus.LOCKED);
+
+    assertThat(rules.apply(requested, request(PartySide.TENANT, NOW)).status())
+        .isEqualTo(InspectionStatus.REQUESTED);
+    assertThat(rules.canRequestConfirm(requested, PartySide.TENANT, NOW)).isTrue();
+    // 잠긴 뒤 더한 항목의 방향도 같다
+    assertThat(rules.apply(locked, request(PartySide.LANDLORD, NOW)).status())
+        .isEqualTo(InspectionStatus.LOCKED);
+  }
+
+  @Test
+  void 다시_요청은_작성_중에는_받지_않고_호실_단계에서_열_수_없어도_받지_않는다() {
+    // 작성 중의 [확인 요청]은 처음 요청뿐이다: 상대가 7일 전에 누르면 다시 요청 판단이 있어도 거절
+    InspectionState draft = draft(PartySide.TENANT, NOW, true).withCanRerequest(true);
+    assertThatThrownBy(() -> rules.apply(draft, request(PartySide.LANDLORD, NOW)))
+        .hasMessage(ErrorCode.INVALID_STATE.name());
+
+    InspectionState blocked =
+        draft(PartySide.TENANT, NOW, false)
+            .withStatus(InspectionStatus.REQUESTED)
+            .withCanRerequest(true);
+    assertThatThrownBy(() -> rules.apply(blocked, request(PartySide.TENANT, NOW)))
+        .hasMessage(ErrorCode.INVALID_STATE.name());
+    assertThat(rules.canRequestConfirm(blocked, PartySide.TENANT, NOW)).isFalse();
+  }
+
+  @Test
+  void 재계산은_작성_중이_아닌_점검의_확인_요청을_다시_요청으로_그대로_옮긴다() {
+    List<ActionEntry> history =
+        List.of(
+            start(PartySide.TENANT, "MOVE_IN", null),
+            request(PartySide.TENANT, NOW),
+            request(PartySide.TENANT, NOW.plusSeconds(60)));
+
+    assertThat(Replay.fold(rules, history).status()).isEqualTo(InspectionStatus.REQUESTED);
   }
 
   @Test
@@ -287,6 +334,7 @@ class InspectionTransitionsTest {
             true,
             null,
             false,
+            null,
             null);
 
     assertThatThrownBy(() -> rules.apply(existing, start(PartySide.LANDLORD, "MOVE_OUT", null)))
@@ -386,6 +434,7 @@ class InspectionTransitionsTest {
                 true,
                 null,
                 false,
+                null,
                 null)
             .withCanLockAlone(true);
 
@@ -411,6 +460,7 @@ class InspectionTransitionsTest {
                 true,
                 null,
                 false,
+                null,
                 null)
             .withCanLockAlone(true);
 
@@ -560,7 +610,7 @@ class InspectionTransitionsTest {
 
   private static InspectionState moveOut(InspectionStatus status, PartySide author) {
     return new InspectionState(
-        InspectionKind.MOVE_OUT, status, author, NOW, null, null, null, null, false, null);
+        InspectionKind.MOVE_OUT, status, author, NOW, null, null, null, null, false, null, null);
   }
 
   private static InspectionState draft(PartySide author, Instant startedAt, Boolean canOpen) {
@@ -574,6 +624,7 @@ class InspectionTransitionsTest {
         canOpen,
         null,
         false,
+        null,
         null);
   }
 

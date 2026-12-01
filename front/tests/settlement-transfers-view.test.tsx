@@ -99,6 +99,69 @@ test("합계는 서버가 센 확인된 송금이고, 상태는 기록한 측과
   expect(screen.getByText(/계산한 금액을 보여 드리지 않아요/)).toBeTruthy()
 })
 
+const sheet = (over: Partial<NonNullable<DetailBody["sheet"]>> = {}) => ({
+  agreedItemIds: [],
+  pendingItemIds: [],
+  undecidedRepairCaseIds: [],
+  disputeItemIds: [],
+  calculatedAmount: null,
+  referenceAmount: null,
+  openDeduct: 0,
+  openAdd: 0,
+  ...over,
+})
+
+test("SET-3a 서버가 센 계산 금액을 보이고 차액은 확인된 송금으로 센다", () => {
+  view(
+    "임차인",
+    serverOf([], {
+      confirmedRefund: 10_000_000,
+      sheet: sheet({ calculatedAmount: 10_065_000 }),
+    }),
+  )
+  expect(screen.getByText("10,065,000원")).toBeTruthy()
+  expect(screen.getByText("차액")).toBeTruthy()
+  expect(screen.getByText("65,000원")).toBeTruthy()
+})
+
+test("SET-1a 보증금 확인 전이면 참고값을 보이고 그렇다고 적는다", () => {
+  view(
+    "임차인",
+    serverOf([], {
+      depositStatus: "PENDING",
+      confirmedRefund: 0,
+      sheet: sheet({ referenceAmount: 9_500_000 }),
+    }),
+  )
+  expect(screen.getAllByText("9,500,000원").length).toBeGreaterThan(0)
+  expect(screen.getByText(/보증금 확인 전 기준 참고값/)).toBeTruthy()
+})
+
+test("돈이 정해지지 않은 수리 건은 확인 대기 칸과 정해지지 않은 금액에 금액 미정으로 보여요", () => {
+  render(
+    <RoomFinancials
+      room={room}
+      role="임차인"
+      items={[]}
+      onAction={() => {}}
+      onAdd={() => {}}
+      actions={[]}
+      itemActionsOf={() => []}
+      transferActionsOf={() => []}
+      server={serverOf([], {
+        sheet: sheet({
+          undecidedRepairCaseIds: ["r-1"],
+          calculatedAmount: 10_000_000,
+        }),
+      })}
+      repairTitleOf={(id) => (id === "r-1" ? "욕실 누수" : "?")}
+    />,
+  )
+  expect(screen.getAllByText("욕실 누수")).toHaveLength(2)
+  expect(screen.getAllByText("금액 미정")).toHaveLength(2)
+  expect(screen.getByText(/확인 대기·이견 1건/)).toBeTruthy()
+})
+
 test("서버 정산에서 끝내기를 제안한 측에게는 상대 확인을 기다린다고 보여요(finishRequestedBy, #453 리뷰)", () => {
   view(
     "임대인",

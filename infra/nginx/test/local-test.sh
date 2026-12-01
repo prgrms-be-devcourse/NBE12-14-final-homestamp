@@ -65,6 +65,9 @@ EOF
 docker network create "$NET" >/dev/null
 # 요청 제한 시험용 클라이언트 두 개(6절). 다른 시험의 일회용 curl보다 먼저 만들어 주소를 고정한다
 # (일회용 컨테이너가 이 주소를 먼저 쓰고 버리면 그 요청이 이 주소의 횟수에 섞인다)
+# 붙일 인증서 폴더를 먼저 만든다. 없는 폴더를 붙이면 macOS Docker Desktop은 나중에 만든 파일을 이 컨테이너에 보여 주지 않아
+# 6절 요청이 TLS 확인에 실패한다(상태 000). Linux는 원래 그 폴더를 같이 써서 차이가 없다
+mkdir -p "$work/ca"
 for c in a b; do
   docker run -d --name "$P-client-$c" --network "$NET" -v "$work/ca:/ca:ro" --entrypoint sleep "$CURL_IMAGE" 3600 >/dev/null
 done
