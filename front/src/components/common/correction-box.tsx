@@ -18,6 +18,7 @@ import {
   pendingRequest,
 } from "@/lib/corrections"
 import { reaskWaitDays } from "@/lib/reask"
+import { recordTimeText } from "@/lib/repair-rules"
 import { safeSharedText } from "@/lib/service-rules"
 import { sideName, sideText } from "@/lib/words"
 
@@ -86,7 +87,7 @@ export function CorrectionRow({
       ) : (
         <>
           <strong>
-            {c.field} 고친 내용 · {sideName(c.by)} · {c.at}
+            {c.field} 고친 내용 · {sideName(c.by)} · {recordTimeText(c.at)}
           </strong>
           <div className="badges my-2">
             <Status>{correctionLabel(c, stage)}</Status>
@@ -112,7 +113,7 @@ export function CorrectionRow({
             : c.status === "철회"
               ? "고친 쪽이 거둠"
               : "처리"}{" "}
-          · {c.decidedAt}
+          · {recordTimeText(c.decidedAt)}
         </small>
       )}
       {c.rejectReason && (
@@ -190,6 +191,7 @@ export function CorrectionPanel({
   onResubmit,
   onWithdraw,
   onAcceptAll,
+  format,
 }: {
   list: Fix[]
   edits?: TextEdit[]
@@ -197,6 +199,8 @@ export function CorrectionPanel({
   role: Role
   guest?: boolean
   readOnly?: boolean
+  // 값 표시(지불 금액은 원 단위). 없으면 글자 그대로 바뀐 글자만 표시해요
+  format?: (v: string | number) => string
   // 고친 내용마다 서버가 준 지금 누를 수 있는 행동(availableActions)
   actionsOf: (c: Fix) => readonly CorrectionAction[]
   onRespond: (c: Fix, answer: RespondAnswer, reason: string) => string | void
@@ -220,7 +224,14 @@ export function CorrectionPanel({
         <div className="dispute-callout space-y-2">
           <strong>상대가 고친 내용에 동의하지 않았어요</strong>
           {declined.map((c) => (
-            <CorrectionRow key={c.id} c={c} safe={safe} compact showReason>
+            <CorrectionRow
+              key={c.id}
+              c={c}
+              safe={safe}
+              format={format}
+              compact
+              showReason
+            >
               <SupplementRequest
                 label="사진 더해서 다시 요청"
                 waitDays={reaskWaitDays(c.reaskedAt)}
@@ -268,6 +279,7 @@ export function CorrectionPanel({
                   c={c}
                   stage={stageOf(c)}
                   safe={safe}
+                  format={format}
                   compact
                   showReason={!g.reason}
                 >
@@ -319,12 +331,15 @@ export function CorrectionHistory({
   stageOf,
   guest,
   inline,
+  format,
 }: {
   list: FactCorrection<string | number>[]
   edits?: TextEdit[]
   stageOf: (c: FactCorrection<string | number>) => string | undefined
   guest?: boolean
   inline?: boolean
+  // 값 표시(CorrectionPanel과 같음)
+  format?: (v: string | number) => string
 }) {
   const safe = (t: string) => (guest ? safeSharedText(t) : t)
   const done = groupCorrections(
@@ -340,7 +355,7 @@ export function CorrectionHistory({
             <Status>{groupStatus(g)}</Status>
           </div>
           <small className="muted">
-            {sideName(g.by)} · {g.at}
+            {sideName(g.by)} · {recordTimeText(g.at)}
           </small>
           {g.reason && <p className="text-sm">고친 이유: {safe(g.reason)}</p>}
           {g.items.map((c) => (
@@ -349,6 +364,7 @@ export function CorrectionHistory({
               c={c}
               stage={stageOf(c)}
               safe={safe}
+              format={format}
               compact
             />
           ))}

@@ -405,6 +405,12 @@ export function RepairDetailPage({
               actionsOf={(p) =>
                 available.payment(p, role, { guest: isGuest, readOnly })
               }
+              correctionActionsOf={(c, list) =>
+                available.correction(c, role, list, {
+                  guest: isGuest,
+                  readOnly,
+                })
+              }
               prefill={moneyPrefill}
               onPrefillUsed={onPrefillUsed}
               bare
