@@ -287,7 +287,7 @@ public class JpaProposalService implements ProposalService {
       AgendaRef agenda,
       ProposalCommand cmd) {
     ProposalCommand checked = checkShape(agenda, cmd);
-    String disputeReason = checked.disputeReason();
+    String disputeReason = blankToNull(checked.disputeReason());
     ResidentIdGuard.check(disputeReason);
     ActionType type = disputeReason == null ? ActionType.PROPOSE : ActionType.COUNTER;
     PipelineResult<ProposalState> result =
@@ -300,7 +300,7 @@ public class JpaProposalService implements ProposalService {
                 null,
                 null,
                 null,
-                blankToNull(disputeReason),
+                disputeReason,
                 Map.of()),
             stateStore.proposing(agenda, checked),
             rules);

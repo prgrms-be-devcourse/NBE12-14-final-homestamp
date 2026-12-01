@@ -301,6 +301,27 @@ class RepairProposalApiTest {
     assertThat(countActions("COUNTER")).isEqualTo(1);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   "})
+  void 빈_이견_사유는_첫_제안과_내_안_바꾸기에서_생략한_것과_같다(String disputeReason) throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    String proposalBody =
+        """
+        {"lines":[{"kind":"LANDLORD","amount":%d},{"kind":"TENANT","amount":%d}],"disputeReason":"%s"}
+        """;
+    UUID first =
+        idOf(
+            propose(landlord, "p1", proposalBody.formatted(60_000, 22_000, disputeReason))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    String changed = seen(proposalBody.formatted(50_000, 32_000, disputeReason).strip(), first);
+    UUID second =
+        idOf(propose(landlord, "p2", changed).andExpect(status().isCreated()).andReturn());
+
+    agree(second, tenant, "a1").andExpect(status().isOk());
+  }
+
   @Test
   void 기다리는_안이_없는데_본_안을_보내면_NOT_CURRENT_PROPOSAL() throws Exception {
     // 화면이 본 안이 그사이 동의·철회·금액 변경으로 끝났다
