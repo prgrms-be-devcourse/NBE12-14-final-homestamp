@@ -734,6 +734,137 @@ class ProposalTransitionsTest {
   }
 
   /** 바탕 금액이 바뀐 안건. 합의한 안이 있으면 head와 요약에 함께 둔다({@code loadForRebase}와 같음). */
+  // ---- 수리 건 금액으로 다시 맞추기(06 SET-2c) ----
+
+  private static final AgendaRef ITEM =
+      new AgendaRef(AgendaKind.SETTLEMENT_ITEM, UUID.randomUUID());
+
+  private static ProposalState item(
+      AgendaStatus status, UUID current, PartySide currentBy, boolean exclude, UUID agreed) {
+    return new ProposalState(
+        new AgendaState(ROOM, ITEM, status, current, agreed, null),
+        current == null
+            ? null
+            : new ProposalState.Waiting(current, currentBy, 65_000, false, exclude),
+        new ProposalState.Draft(50_000, false));
+  }
+
+  @Test
+  void SET_2c_합의한_항목은_합의가_풀리고_새_안을_기다리는_확인_대기다() {
+    ProposalState next =
+        rules.fromSource(
+            item(AgendaStatus.AGREED, null, null, false, UUID.randomUUID()), PartySide.TENANT);
+
+    assertThat(next.head().status()).isEqualTo(AgendaStatus.PENDING);
+    assertThat(next.head().agreedProposalId()).isNull();
+    assertThat(next.head().currentProposalId()).isNull();
+    assertThat(next.draft().replacesId()).isNull();
+  }
+
+  @Test
+  void SET_2c_같은_측의_금액_안이_기다리면_그_안을_바꾼다() {
+    UUID mine = UUID.randomUUID();
+
+    ProposalState next =
+        rules.fromSource(
+            item(AgendaStatus.PENDING, mine, PartySide.LANDLORD, false, null), PartySide.LANDLORD);
+
+    assertThat(next.draft().replacesId()).isEqualTo(mine);
+  }
+
+  @Test
+  void SET_2c_상대_안이나_빼기_안이_기다리면_바꾸지_않고_새_안이다() {
+    UUID theirs = UUID.randomUUID();
+    assertThat(
+            rules
+                .fromSource(
+                    item(AgendaStatus.PENDING, theirs, PartySide.TENANT, false, null),
+                    PartySide.LANDLORD)
+                .draft()
+                .replacesId())
+        .isNull();
+    assertThat(
+            rules
+                .fromSource(
+                    item(AgendaStatus.PENDING, theirs, PartySide.LANDLORD, true, null),
+                    PartySide.LANDLORD)
+                .draft()
+                .replacesId())
+        .isNull();
+  }
+
+  @Test
+  void SET_2c_제외된_항목은_다시_맞추지_않는다() {
+    assertError(
+        () ->
+            rules.fromSource(
+                item(AgendaStatus.EXCLUDED, null, null, false, UUID.randomUUID()),
+                PartySide.TENANT),
+        ErrorCode.INVALID_STATE);
+    ProposalState excluded = item(AgendaStatus.EXCLUDED, null, null, false, UUID.randomUUID());
+    assertThat(rules.releaseForSource(excluded)).isSameAs(excluded);
+  }
+
+  @Test
+  void SET_2c_정산_항목이_아니면_부르는_쪽의_버그다() {
+    ProposalState repair =
+        new ProposalState(new AgendaState(ROOM, AGENDA, AgendaStatus.NONE, null, null, 0L), null);
+    assertThatThrownBy(() -> rules.fromSource(repair, PartySide.TENANT))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> rules.releaseForSource(repair))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void SET_2c_서버_PROPOSE를_다시_쌓으면_같은_전이다() {
+    ProposalState now = item(AgendaStatus.AGREED, null, null, false, UUID.randomUUID());
+    ActionEntry server =
+        new ActionEntry(
+            null,
+            ROOM,
+            0,
+            ActionType.PROPOSE,
+            null,
+            "server",
+            null,
+            null,
+            ActionTarget.of(TargetKind.PROPOSAL, UUID.randomUUID()),
+            null,
+            null,
+            null,
+            Map.of(
+                ProposalTransitions.SOURCE,
+                ProposalTransitions.FROM_REPAIR,
+                ProposalTransitions.SOURCE_SIDE,
+                "TENANT"),
+            NOW);
+
+    assertThat(rules.apply(now, server)).isEqualTo(rules.fromSource(now, PartySide.TENANT));
+  }
+
+  @Test
+  void SET_2c_수리_건_돈이_미정이면_합의와_기다리던_안을_비운_확인_대기다() {
+    ProposalState next =
+        rules.releaseForSource(
+            item(
+                AgendaStatus.AGREED,
+                UUID.randomUUID(),
+                PartySide.TENANT,
+                false,
+                UUID.randomUUID()));
+
+    assertThat(next.head().status()).isEqualTo(AgendaStatus.PENDING);
+    assertThat(next.head().agreedProposalId()).isNull();
+    assertThat(next.head().currentProposalId()).isNull();
+    assertThat(next.waiting()).isNull();
+  }
+
+  @Test
+  void SET_2c_합의도_기다리는_안도_없으면_그대로다() {
+    ProposalState disputed = item(AgendaStatus.DISPUTE, null, null, false, null);
+    assertThat(rules.releaseForSource(disputed)).isSameAs(disputed);
+  }
+
   private static ProposalState rebasing(
       AgendaStatus status,
       Long requiredTotal,
