@@ -23,7 +23,8 @@ public class JpaCounterpartWithdrawalNotices implements CounterpartWithdrawalNot
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public boolean counterpartWithdrew(UUID roomRecordId, PartySide withdrawerSide) {
+  public boolean counterpartWithdrew(
+      UUID roomRecordId, PartySide withdrawerSide, boolean revealed) {
     Objects.requireNonNull(roomRecordId, "roomRecordId");
     Objects.requireNonNull(withdrawerSide, "withdrawerSide");
     PartyFacts remaining = counterparts.read(roomRecordId, withdrawerSide).counterpart();
@@ -34,7 +35,12 @@ public class JpaCounterpartWithdrawalNotices implements CounterpartWithdrawalNot
       return false;
     }
     inApp.notify(
-        InfoCommand.room(remaining.memberId(), roomRecordId, InAppTopic.COUNTERPART_WITHDRAWN));
+        InfoCommand.room(
+            remaining.memberId(),
+            roomRecordId,
+            revealed
+                ? InAppTopic.COUNTERPART_WITHDRAWN_REVEALED
+                : InAppTopic.COUNTERPART_WITHDRAWN));
     return true;
   }
 }

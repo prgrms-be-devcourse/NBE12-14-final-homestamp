@@ -118,6 +118,10 @@ class SharingStopFlowTest {
           .andExpect(jsonPath("$.closeRequest.closedReason").value("SHARING_STOPPED"))
           .andExpect(jsonPath("$.closeRequest.closedAt").value(at));
     }
+
+    // 결과 알림은 그만둔 사람에게, 상대 알림은 연결된 상대에게(03 B·6-2, #314 7308035785)
+    assertThat(topics(landlord)).containsExactly("SHARING_STOPPED");
+    assertThat(topics(tenant)).containsExactly("COUNTERPART_SHARING_STOPPED");
   }
 
   @Test
@@ -342,6 +346,10 @@ class SharingStopFlowTest {
             jdbc.queryForObject(
                 "SELECT status FROM state.correction_request WHERE id = ?", String.class, waiting))
         .isEqualTo("CLOSED");
+    // 다시 공유는 상대에게만 하루 묶음 알림(03 B "다시 공유하기")
+    assertThat(topics(landlord))
+        .containsExactlyInAnyOrder("COUNTERPART_SHARING_STOPPED", "COUNTERPART_SHARING_RESUMED");
+    assertThat(topics(tenant)).containsExactly("SHARING_STOPPED");
   }
 
   @Test
@@ -1035,6 +1043,10 @@ class SharingStopFlowTest {
         .containsEntry("sharing_stopped_at", actionAt("STOP_SHARING"));
     detail(mine, landlord).andExpect(status().isNotFound());
     assertThat(caseFirstShownAt(mine)).isNull(); // 초안으로 남아 탈퇴 삭제 ①의 대상
+    // 남은 사람은 공유 중이라 "이제 보여요"가 없다
+    assertThat(topics(landlord))
+        .contains("COUNTERPART_WITHDRAWN")
+        .doesNotContain("COUNTERPART_WITHDRAWN_REVEALED");
   }
 
   @Test
@@ -1052,6 +1064,23 @@ class SharingStopFlowTest {
     detail(kept, landlord).andExpect(status().isOk());
     assertThat(caseFirstShownAt(kept)).isEqualTo(Timestamp.from(at));
     assertThat(seat(PartySide.LANDLORD)).containsEntry("status", "SHARING_STOPPED");
+    // 그 기록이 이제 보이므로 상대 탈퇴 알림이 "이제 보여요" 주제다(03 6-4, #370 Q11)
+    assertThat(topics(landlord))
+        .contains("COUNTERPART_WITHDRAWN_REVEALED")
+        .doesNotContain("COUNTERPART_WITHDRAWN");
+  }
+
+  @Test
+  void 상대가_그만둔_동안_남긴_기록이_없으면_탈퇴_알림에_이제_보여요가_없다() {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+
+    withdraw(tenant);
+
+    assertThat(topics(landlord))
+        .contains("COUNTERPART_WITHDRAWN")
+        .doesNotContain("COUNTERPART_WITHDRAWN_REVEALED");
   }
 
   /** 세입자가 요청한, 이 호실 입주일 기록의 기다리는 고친 내용 확인 요청(이미 전달됨). */
@@ -1088,6 +1117,15 @@ class SharingStopFlowTest {
           assertThat(withdrawals.leave(memberId, locked, at)).isTrue();
         });
     return at;
+  }
+
+  private List<String> topics(UUID memberId) {
+    return jdbc.queryForList(
+        "SELECT topic FROM state.in_app_notification"
+            + " WHERE member_id = ? AND room_record_id = ? AND topic IS NOT NULL",
+        String.class,
+        memberId,
+        room);
   }
 
   private Timestamp caseFirstShownAt(UUID caseId) {
