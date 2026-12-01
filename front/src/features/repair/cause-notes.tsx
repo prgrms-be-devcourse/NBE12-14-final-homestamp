@@ -13,14 +13,9 @@ import { Fold } from "@/components/common/fold"
 import { History } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import { API_MODE } from "@/config"
+import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
 
 // 원인 설명(REP-8, 08 5-3). 고치면 언제나 새 설명으로 남아요(decisions 2026-11-13)
-const BASES = [
-  "내 추측",
-  "직접 봤어요",
-  "업체·전문가 소견",
-  "다른 사람에게 들었어요",
-]
 // 누구에게 들었는지는 06 4-6 원인 설명 본문에 칸이 없어 서버에 남지 않아요. 저장된 것처럼 보였다 사라지지 않게
 // HTTP 모드에서는 입력칸을 숨겨요(#270 리뷰). 06에 칸이 생기면 이 줄을 지우고 http-repair-cases에서 보내요
 const ASK_SOURCE = API_MODE !== "http"
@@ -151,10 +146,9 @@ export function CauseNotes({
     )
   }
   return (
-    <Panel title="각 쪽의 원인 설명">
+    <Panel title="왜 생겼나 · 각 쪽의 원인 설명">
       <p className="muted text-sm mb-3">
-        각자의 설명과 근거만 남겨요. HomeStamp는 원인을 판정하지 않고, 수리
-        상태·수리비 나누기·하자 확인도 바꾸지 않아요.
+        각자의 설명만 남겨요. HomeStamp는 원인을 판정하지 않아요.
       </p>
       {active.map((c) => (
         <ClaimView key={c.id} c={c}>
@@ -217,7 +211,7 @@ export function CauseNotes({
         title={mine ? "내 원인 설명 고치기" : "원인 설명 남기기"}
         description={
           mine
-            ? "고친 설명은 새 설명으로 남고, 지금 설명은 ‘이전 설명’에 그대로 남아요. 상대의 동의·이견은 새 설명에 다시 받아요."
+            ? "고친 설명은 새 설명으로 남고, 상대에게 다시 확인받아요."
             : "쪽마다 하나씩 남겨요. 근거 종류는 필수예요."
         }
         submitLabel="원인 설명 남기기"

@@ -2,6 +2,8 @@ package com.chilsuitjo.back.repair.service;
 
 import com.chilsuitjo.back.action.dto.RoomGate;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.correction.rule.CorrectionStatus;
+import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.dto.PaymentView;
 import com.chilsuitjo.back.payment.dto.PaymentsSeen;
@@ -57,10 +59,14 @@ class RepairMoneyReader {
   static final String AGREE = "agree";
   static final String DISPUTE = "dispute";
   static final String WITHDRAW = "withdraw";
+  private static final String SUPPLEMENT = "supplement";
+  private static final String CORRECTIONS = "corrections";
+  private static final String ACCEPT_ALL = "accept-all";
 
   private final ProposalService proposals;
   private final PaymentDetailReader payments;
   private final PhotoService photos;
+  private final RepairCorrectionsReader correctionsReader;
 
   /**
    * 보는 사람에게 보이는 돈 영역.
@@ -125,7 +131,7 @@ class RepairMoneyReader {
         agreed == null && waiting == null ? lastSeen(all, sight) : null;
 
     PaymentsSeen seen = payments.asSeen(room, row.getId(), side, sight::sees, recount);
-    List<RepairCaseDetail.Payment> paymentViews = paymentsOf(seen.payments(), gate, viewer);
+    List<RepairCaseDetail.Payment> paymentViews = paymentsOf(seen.payments(), gate, sight, viewer);
 
     List<String> actions = new ArrayList<>();
     if (side != null && gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
@@ -188,7 +194,7 @@ class RepairMoneyReader {
   }
 
   private List<RepairCaseDetail.Payment> paymentsOf(
-      List<PaymentView> views, RoomGate gate, RoomAccess viewer) {
+      List<PaymentView> views, RoomGate gate, RepairSight sight, RoomAccess viewer) {
     if (views.isEmpty()) {
       return List.of();
     }
@@ -202,6 +208,33 @@ class RepairMoneyReader {
     for (PaymentView v : views) {
       List<PhotoCard> evidence =
           cards.getOrDefault(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()), List.of());
+      List<RepairCaseDetail.Correction> corrections =
+          correctionsReader.read(
+              CorrectionTargetKind.PAYMENT,
+              v.id(),
+              false,
+              () -> payments.lastRerequestAt(v.id()),
+              gate,
+              sight,
+              viewer);
+      List<String> buttons = new ArrayList<>();
+      if (canRespond && v.respondable()) {
+        buttons.add(RESPOND);
+      }
+      if (gate.side() == v.recordedBy()) {
+        if (gate.rejection(ActionType.CORRECT).isEmpty()) {
+          buttons.add(CORRECTIONS);
+        }
+        if (gate.rejection(ActionType.SUPPLEMENT_PAYMENT).isEmpty()
+            && payments.canSupplement(gate.roomRecordId(), v, gate.side())) {
+          buttons.add(SUPPLEMENT);
+        }
+      }
+      if (corrections.stream()
+          .anyMatch(c ->
+              c.status() == CorrectionStatus.WAITING && c.availableActions().contains(RESPOND))) {
+        buttons.add(ACCEPT_ALL);
+      }
       result.add(
           new RepairCaseDetail.Payment(
               v.id(),
@@ -220,7 +253,8 @@ class RepairMoneyReader {
               v.respondedAt(),
               v.createdAt(),
               evidence,
-              canRespond && v.respondable() ? List.of(RESPOND) : List.of()));
+              corrections,
+              List.copyOf(buttons)));
     }
     return result;
   }

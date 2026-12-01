@@ -10,6 +10,8 @@ import {
   Pencil,
   Plus,
   Share2,
+  User,
+  Users,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -21,6 +23,10 @@ import { repairSummary } from "@/features/repair/repair-summary"
 import { cn } from "cn"
 import { moneyLabel } from "@/lib/activity"
 import { myTurn } from "@/lib/turn"
+import { isAlone, roomSoloReason, soloReasonText } from "@/lib/repair-rules"
+import { other } from "@/data/demo"
+import { READY } from "@/api/connected"
+import { NotReady } from "@/components/common/not-ready"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
@@ -100,7 +106,35 @@ const card =
 const menuItem =
   "flex min-h-12 w-full items-center gap-2.5 border-t border-line px-4 text-left text-[15px] text-ink first:border-t-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
 
-// 수리 건 상세(S-12): 왼쪽 기록·상태·경과, 오른쪽 수리비 부담·실제로 낸 돈·원인(모바일은 한 줄)
+// 혼자 기록 중인지, 상대와 같이 확인 중인지 한눈에(테스트 피드백 6). 혼자 진행 안내는 여기 한 곳에만 둬요(08 8장 "호실 맨 위에 한 번만").
+// 혼자면 회색 점선 테두리에 한 사람, 같이 보면 남색 바탕에 두 사람. 같이 하다 혼자가 된 이유(수신 거부·탈퇴)는 글자로 알려요
+function ModeBadge({ room, role }: { room: Room; role: Role }) {
+  const solo = roomSoloReason(room)
+  const base =
+    "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[13px] font-bold"
+  if (!solo)
+    return (
+      <span className={cn(base, "bg-brand text-white")}>
+        <Users size={14} aria-hidden />
+        {sideName(other(role))}
+        {sideName(other(role)).endsWith("자") ? "와" : "과"} 같이 확인 중
+      </span>
+    )
+  return (
+    <span
+      className={cn(
+        base,
+        "border border-dashed border-line-strong bg-white text-sub",
+      )}
+      title={soloReasonText[solo]}
+    >
+      <User size={14} aria-hidden />
+      {solo === "상대 없음" ? "혼자 기록 중" : `혼자 진행 중 · ${solo}`}
+    </span>
+  )
+}
+
+// 수리 건 상세(S-12): 왼쪽 기록·상태·원인·경과, 오른쪽 수리비(나누기·낸 돈, 모바일은 한 줄)
 // 맨 위에는 하자 / 수리 / 돈 세 줄 요약(화면 기본 틀 1장). 크게 보이는 행동 버튼은 상태 버튼만, 고치기·사진 추가 등은 '더 보기'에.
 export function RepairDetail(p: RepairDetailProps) {
   const { r, role, room, events } = p
@@ -186,7 +220,10 @@ export function RepairDetail(p: RepairDetailProps) {
       <header ref={menuRef} className="relative flex flex-col gap-1.5">
         <div className="flex items-start gap-3">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            {turn && <TurnBadge>내 차례 · {turn}</TurnBadge>}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {turn && <TurnBadge>내 차례 · {turn}</TurnBadge>}
+              {!p.isGuest && <ModeBadge room={room} role={role} />}
+            </div>
             <h1 className="text-[26px] leading-[1.3] font-extrabold tracking-[-.5px] text-ink [overflow-wrap:anywhere] md:text-3xl">
               {r.title}
             </h1>
@@ -305,17 +342,20 @@ export function RepairDetail(p: RepairDetailProps) {
         aria-label="상태 요약"
         className="divide-y divide-line rounded-[18px] border border-line bg-white px-4 py-3.5 shadow-[0_1px_2px_#1f2a330a] md:px-5"
       >
-        <div className={row}>
-          <span className={rowLabel}>하자</span>
-          <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-            <StatusTag raw tone={ackTone[r.ack]}>
-              {r.ack === "상대 미확인"
-                ? `${ackText(r.ack)} · 72시간 동안 답이 오지 않았어요`
-                : ackText(r.ack)}
-            </StatusTag>
+        {/* 혼자 기록 중이면 하자 줄(확인 기다림)은 기다릴 상대가 없어 숨겨요. 연결되면 다시 보여요(테스트 피드백 13) */}
+        {!(isAlone(room) && r.ack === "확인 대기") && (
+          <div className={row}>
+            <span className={rowLabel}>하자</span>
+            <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              <StatusTag raw tone={ackTone[r.ack]}>
+                {r.ack === "상대 미확인"
+                  ? `${ackText(r.ack)} · 72시간 동안 답이 오지 않았어요`
+                  : ackText(r.ack)}
+              </StatusTag>
+            </div>
+            {r.ack === "확인됨" && <Stamp seed={r.id} size={36} />}
           </div>
-          {r.ack === "확인됨" && <Stamp seed={r.id} size={36} />}
-        </div>
+        )}
         <div className={row}>
           <span className={rowLabel}>수리</span>
           <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -366,9 +406,19 @@ export function RepairDetail(p: RepairDetailProps) {
               <StatusTag raw tone={moneyTone(r)}>
                 {statusText(moneyLabel(r))}
               </StatusTag>
-              <small className="text-[13px] text-sub">
-                수리 진행과 따로 정해져요
-              </small>
+              {/* 자세한 것은 아래 수리비 카드 한 곳에서 봐요 */}
+              <Button
+                variant="link"
+                size="sm"
+                className="min-h-0 p-0 text-[13px]"
+                onClick={() =>
+                  document
+                    .getElementById("repair-money")
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+              >
+                자세히
+              </Button>
             </div>
           </div>
         )}
@@ -406,6 +456,10 @@ export function RepairDetail(p: RepairDetailProps) {
               {showPhotos && p.photoSettings}
             </CardContent>
           </Card>
+          {/* 진행 상황은 지금 할 일 바로 아래에서 이어서 봐요(테스트 피드백 12) */}
+          {p.progress && <div className="max-lg:order-1">{p.progress}</div>}
+          {/* 원인 설명은 상태 설명 바로 뒤 "왜 생겼나"로 이어서 봐요(테스트 피드백 7) */}
+          {p.causes && <div className="max-lg:order-1">{p.causes}</div>}
           {/* 지난 이력은 접어 둬요(08-화면-기본-틀 0장 원칙 1) */}
           <div className="max-lg:order-7">
             <Fold
@@ -420,10 +474,49 @@ export function RepairDetail(p: RepairDetailProps) {
           {p.sameZone && <div className="max-lg:order-8">{p.sameZone}</div>}
         </div>
         <div className="flex min-w-0 flex-col gap-4 max-lg:contents">
-          {side("money", p.money, "max-lg:order-3")}
-          {side("payments", p.payments, "max-lg:order-4")}
-          {side("causes", p.causes, "max-lg:order-5")}
-          {side("progress", p.progress, "max-lg:order-5")}
+          {/* 수리비는 카드 하나: 맨 위 상태, 그 아래 낸 돈(지불 기록) → 나누기(부담 제안). 같은 돈 이야기를 세 곳에 나누지 않아요(테스트 피드백 8) */}
+          {(p.money || p.payments) && (
+            <div
+              id="repair-money"
+              className={cn(
+                "scroll-mt-4",
+                lift
+                  ? "max-lg:order-2 rounded-[18px] ring-2 ring-turn-line ring-offset-2 ring-offset-page"
+                  : "max-lg:order-3",
+              )}
+            >
+              <Card className={card}>
+                <CardContent className="space-y-5 px-5 max-md:px-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-extrabold text-ink">수리비</h2>
+                    <StatusTag raw tone={moneyTone(r)}>
+                      {statusText(moneyLabel(r))}
+                    </StatusTag>
+                    <small className="basis-full text-[13px] text-sub">
+                      수리 진행과 따로 정해요. 낸 돈을 남기고, 누가 얼마나 낼지
+                      나눠요.
+                    </small>
+                  </div>
+                  {/* 아직 서버에 연결 전인 행동은 누르기 전에 준비 중으로 보여요(테스트 피드백 10) */}
+                  <NotReady
+                    ready={READY.payments()}
+                    note="지불 기록 남기기·확인은 아직 준비 중이에요."
+                  >
+                    {p.payments}
+                  </NotReady>
+                  {p.money && p.payments && (
+                    <hr className="border-line" aria-hidden />
+                  )}
+                  <NotReady
+                    ready={READY.proposals()}
+                    note="수리비 나누기 제안은 아직 준비 중이에요."
+                  >
+                    {p.money}
+                  </NotReady>
+                </CardContent>
+              </Card>
+            </div>
+          )}
           {side("extra", p.extra, "max-lg:order-6")}
         </div>
       </div>

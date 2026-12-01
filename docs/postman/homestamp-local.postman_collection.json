@@ -4056,6 +4056,179 @@
           "response": []
         },
         {
+          "name": "지불 보충하고 다시 요청 (기록한 측)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"영수증 내역을 설명합니다.\",\n  \"uploadTickets\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/supplement",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}",
+                "supplement"
+              ]
+            },
+            "description": "기록한 측이 보류·이견을 받은 뒤 보냅니다. 사진을 붙일 때는 업로드한 표를 uploadTickets에 넣습니다. 성공하면 200과 state PENDING입니다."
+          },
+          "response": []
+        },
+        {
+          "name": "지불 금액과 날짜 고치기 (기록한 측)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const ids = pm.response.json().correctionIds || [];",
+                  "  pm.collectionVariables.set('paymentCorrectionIds', JSON.stringify(ids));",
+                  "  if (ids.length) pm.collectionVariables.set('correctionId', ids[0]);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"targetKind\": \"PAYMENT\",\n  \"targetId\": \"{{paymentId}}\",\n  \"changes\": [\n    {\n      \"field\": \"amount\",\n      \"newValue\": 92000\n    },\n    {\n      \"field\": \"paidOn\",\n      \"newValue\": \"2026-11-28\"\n    }\n  ],\n  \"reason\": \"영수증의 금액과 날짜로 고칩니다.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/corrections",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "corrections"
+              ]
+            },
+            "description": "처음 응답 전에는 APPLIED입니다. 상대가 본 판이 있으면 REQUESTED이고, 확인 전에는 앞모습이 유지됩니다."
+          },
+          "response": []
+        },
+        {
+          "name": "지불 고친 내용 모두 확인 (상대 측)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{counterpart_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"targetKind\": \"PAYMENT\",\n  \"targetId\": \"{{paymentId}}\",\n  \"seenVersionNo\": 1,\n  \"correctionIds\": {{paymentCorrectionIds}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/corrections/accept-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "corrections",
+                "accept-all"
+              ]
+            },
+            "description": "고치기가 REQUESTED를 돌려준 뒤 보냅니다. seenVersionNo를 상세에 보이는 판 번호로 맞춥니다. 기존 금액 ACK가 없으면 새 판의 금액을 따로 확인합니다."
+          },
+          "response": []
+        },
+        {
+          "name": "지불 고친 내용에 근거 더해서 다시 요청 (기록한 측)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) pm.collectionVariables.set('correctionId', pm.response.json().correctionId);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"영수증의 날짜와 금액을 다시 설명합니다.\",\n  \"uploadTickets\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/corrections/{{correctionId}}/resubmit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "corrections",
+                "{{correctionId}}",
+                "resubmit"
+              ]
+            },
+            "description": "고친 내용이 보류되거나 이견을 받은 뒤 기록한 측이 보냅니다. 지불 보충과 7일 한도를 공유합니다."
+          },
+          "response": []
+        },
+        {
           "name": "수리비 부담 제안 (비용 없음)",
           "event": [
             {
@@ -4564,6 +4737,10 @@
     {
       "key": "proposalId",
       "value": ""
+    },
+    {
+      "key": "paymentCorrectionIds",
+      "value": "[]"
     },
     {
       "key": "paymentId",
