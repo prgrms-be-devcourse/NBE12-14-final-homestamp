@@ -877,12 +877,13 @@ class InspectionAnswerApiTest {
     UUID inspection = requestedWith(1);
     UUID item = items(inspection)[0];
 
+    // 종료 확인은 듣는 리스너가 없는 종류다(하자 확인은 repair 리스너가 그 수리 건을 찾는다, #689)
     transactions.executeWithoutResult(ignored ->
         events.publishEvent(
             new RequestUnconfirmed(
                 UUID.randomUUID(),
                 room,
-                RequestKind.DEFECT_CONFIRM,
+                RequestKind.CLOSE_CONFIRM,
                 RequestTarget.of(TargetKind.REPAIR_CASE, UUID.randomUUID()),
                 PartySide.TENANT)));
 
