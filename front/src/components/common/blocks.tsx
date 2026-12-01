@@ -89,12 +89,25 @@ export function Panel({
   children,
   action,
   className = "",
+  bare = false,
 }: {
   title: ReactNode
   children: ReactNode
   action?: ReactNode
   className?: string
+  // 다른 카드 안의 한 칸으로 넣을 때: 카드 테두리 없이 작은 제목만(예: 수리비 카드 안의 "낸 돈"·"나누기")
+  bare?: boolean
 }) {
+  if (bare)
+    return (
+      <section className={`space-y-3 ${className}`}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-base font-bold text-ink">{title}</h3>
+          {action}
+        </div>
+        {children}
+      </section>
+    )
   return (
     <Card className={`panel ${className}`}>
       <CardHeader className="panel-head">

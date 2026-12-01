@@ -89,6 +89,21 @@ public record InspectionState(
         canLockAlone);
   }
 
+  /** 점검 마침 저장 방법이 읽은 호실 사실(거주 종료 뒤인가)을 담는다({@link #roomEnded}). */
+  public InspectionState withRoomEnded(boolean ended) {
+    return new InspectionState(
+        kind,
+        status,
+        authorSide,
+        startedAt,
+        moveInDateMissing,
+        ended,
+        canOpenConfirm,
+        moveInDate,
+        late,
+        canLockAlone);
+  }
+
   /** [혼자 잠그기]를 지금 할 수 없다고 확인됐나. 모르면(재계산·다른 요청) 거짓이다. */
   public boolean lockAloneBlocked() {
     return Boolean.FALSE.equals(canLockAlone);

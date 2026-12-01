@@ -8,6 +8,8 @@ import { post } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { SHARE_CONSENT_VERSION, type InviteBody } from "@/api/http-invitations"
 import { API_MODE } from "@/config"
+import { READY } from "@/api/connected"
+import { ReadyTag } from "@/components/common/not-ready"
 import { other, type Role, type Room } from "@/data/demo"
 import { requestInspectionAll } from "@/lib/inspection-rules"
 import {
@@ -70,7 +72,9 @@ function ServerInviteForm({
   const [error, setError] = useState("")
   const counterpart = other(role) === "임대인" ? "집주인" : "세입자"
   const status = room.server?.counterpartStatus
-  const invitable = status === "EMPTY" || status === "NUMBER_ONLY"
+  // 초대 API가 아직 서버에 연결되지 않았으면 보내기를 막고 먼저 알려요(테스트 피드백 10)
+  const ready = READY.invite()
+  const invitable = ready && (status === "EMPTY" || status === "NUMBER_ONLY")
   const saved =
     status === "NUMBER_ONLY" ? (room.server?.counterpartMaskedPhone ?? "") : ""
   const typing = !saved || otherPhone
@@ -114,7 +118,13 @@ function ServerInviteForm({
         )
       }}
     >
-      {!invitable && (
+      {!ready && (
+        <Notice>
+          <ReadyTag className="mr-2" />
+          상대 초대는 준비 중이에요. 지금은 혼자 기록할 수 있어요.
+        </Notice>
+      )}
+      {ready && !invitable && (
         <Notice>
           {status === "INVITED" || status === "REJECTED"
             ? "이미 초대한 상대예요. 번호 고치기·다시 초대는 아직 준비 중이에요."

@@ -44,6 +44,11 @@ public class CorrectionReader {
     return store.ids(kind.targetKey(targetId));
   }
 
+  /** 이 지불들을 가리키는 고친 내용 ID와 해당 지불 ID. */
+  public Map<UUID, UUID> paymentIdsByCorrection(List<UUID> paymentIds) {
+    return store.paymentIdsByCorrection(paymentIds);
+  }
+
   /**
    * 화면의 [사진 더해서 다시 요청] 버튼(06 4-0)을 누를 수 있는 고친 내용들. 실제 요청과 같은 규칙({@code CorrectionTransitions})이고
    * 근거는 더한다고 본다. 거절된 것만 보고, "그 칸의 마지막"은 넘겨받은 목록에서 한 번에 판단해 고친 내용마다 다시 읽지 않는다(#296 리뷰). 값이 지금도 맞는지

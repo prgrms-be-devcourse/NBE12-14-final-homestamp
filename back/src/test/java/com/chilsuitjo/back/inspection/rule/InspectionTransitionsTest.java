@@ -372,9 +372,34 @@ class InspectionTransitionsTest {
   }
 
   @Test
-  void 확인_요청_중인_입주_점검이_아니면_혼자_잠그기는_INVALID_STATE다() {
+  void 확인_요청_중이_아니면_혼자_잠그기는_INVALID_STATE다() {
     InspectionState draft = draft(PartySide.TENANT, NOW, true).withCanLockAlone(true);
     InspectionState locked = draft.withStatus(InspectionStatus.LOCKED);
+    InspectionState moveOutDraft =
+        new InspectionState(
+                InspectionKind.MOVE_OUT,
+                InspectionStatus.DRAFT,
+                PartySide.TENANT,
+                NOW,
+                null,
+                null,
+                true,
+                null,
+                false,
+                null)
+            .withCanLockAlone(true);
+
+    for (InspectionState state : List.of(draft, locked, moveOutDraft)) {
+      assertThat(rules.canLockAlone(state, PartySide.TENANT)).isFalse();
+      assertThatThrownBy(
+              () -> rules.apply(state, entry(ActionType.LOCK, PartySide.TENANT, Map.of())))
+          .hasMessage(ErrorCode.INVALID_STATE.name());
+    }
+  }
+
+  @Test
+  void 확인_요청_중인_퇴거_점검도_혼자_잠근다() {
+    // 03 H "퇴거 점검은 입주 점검과 같은 규칙"(#659)
     InspectionState moveOut =
         new InspectionState(
                 InspectionKind.MOVE_OUT,
@@ -389,12 +414,9 @@ class InspectionTransitionsTest {
                 null)
             .withCanLockAlone(true);
 
-    for (InspectionState state : List.of(draft, locked, moveOut)) {
-      assertThat(rules.canLockAlone(state, PartySide.TENANT)).isFalse();
-      assertThatThrownBy(
-              () -> rules.apply(state, entry(ActionType.LOCK, PartySide.TENANT, Map.of())))
-          .hasMessage(ErrorCode.INVALID_STATE.name());
-    }
+    assertThat(rules.canLockAlone(moveOut, PartySide.TENANT)).isTrue();
+    assertThat(rules.apply(moveOut, entry(ActionType.LOCK, PartySide.TENANT, Map.of())).status())
+        .isEqualTo(InspectionStatus.LOCKED);
   }
 
   @Test
@@ -494,6 +516,51 @@ class InspectionTransitionsTest {
     assertThatThrownBy(
             () -> itemRules.apply(existing, entry(ActionType.ADD_ITEM, PartySide.TENANT, Map.of())))
         .hasMessage(ErrorCode.INVALID_STATE.name());
+  }
+
+  @Test
+  void INSP_3_퇴거_점검_마침은_거주_중_기준_측만이고_점검_상태는_그대로다() {
+    for (InspectionStatus status : InspectionStatus.values()) {
+      InspectionState living = moveOut(status, PartySide.TENANT).withRoomEnded(false);
+
+      assertThat(
+              rules.apply(living, entry(ActionType.FINISH_INSPECTION, PartySide.TENANT, Map.of())))
+          .isEqualTo(living);
+      assertThat(rules.canFinish(living, PartySide.TENANT)).isTrue();
+      assertThat(rules.canFinish(living, PartySide.LANDLORD)).isFalse();
+      assertThatThrownBy(() ->
+              rules.apply(
+                  living, entry(ActionType.FINISH_INSPECTION, PartySide.LANDLORD, Map.of())))
+          .hasMessage(ErrorCode.INVALID_STATE.name());
+    }
+  }
+
+  @Test
+  void 입주_점검이나_거주_종료_뒤에는_마칠_수_없다() {
+    InspectionState moveIn = draft(PartySide.TENANT, NOW, true).withRoomEnded(false);
+    InspectionState ended = moveOut(InspectionStatus.DRAFT, PartySide.TENANT).withRoomEnded(true);
+
+    for (InspectionState state : List.of(moveIn, ended, InspectionState.NONE)) {
+      assertThat(rules.canFinish(state, PartySide.TENANT)).isFalse();
+      assertThatThrownBy(() ->
+              rules.apply(state, entry(ActionType.FINISH_INSPECTION, PartySide.TENANT, Map.of())))
+          .hasMessage(ErrorCode.INVALID_STATE.name());
+    }
+  }
+
+  @Test
+  void 재계산에서는_거주_종료_여부를_몰라도_마침을_다시_계산한다() {
+    InspectionState replayed = moveOut(InspectionStatus.REQUESTED, PartySide.LANDLORD);
+
+    assertThat(
+            rules.apply(
+                replayed, entry(ActionType.FINISH_INSPECTION, PartySide.LANDLORD, Map.of())))
+        .isEqualTo(replayed);
+  }
+
+  private static InspectionState moveOut(InspectionStatus status, PartySide author) {
+    return new InspectionState(
+        InspectionKind.MOVE_OUT, status, author, NOW, null, null, null, null, false, null);
   }
 
   private static InspectionState draft(PartySide author, Instant startedAt, Boolean canOpen) {

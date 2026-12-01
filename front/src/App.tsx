@@ -25,7 +25,10 @@ import {
   type PartPhoto,
   type RecordTarget,
   type Notice as InAppNotice,
+  other,
 } from "@/data/demo"
+import { READY } from "@/api/connected"
+import { NotReady } from "@/components/common/not-ready"
 import { useRouter, type Page } from "@/lib/router"
 import { roomOptions } from "@/lib/room-options"
 import {
@@ -93,7 +96,7 @@ import {
   type RepairPrefill,
 } from "@/features/repair/repair-create-form"
 import { AccountPanel } from "@/features/member/account-panel"
-import { syncRepairSettlements } from "@/lib/repair-rules"
+import { syncRepairSettlements, isAlone } from "@/lib/repair-rules"
 import {
   inspectionStatus,
   sessionOf,
@@ -118,7 +121,14 @@ import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
-import { sideText } from "@/lib/words"
+import { sideName, sideText } from "@/lib/words"
+import { statusText } from "@/lib/plain-words"
+import { connectionText } from "@/lib/workflows"
+
+// 상대 초대를 보낼 수 있나. HTTP 모드에서는 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
+const CAN_INVITE = READY.invite()
+// "집주인이"·"세입자가"처럼 받침에 맞는 조사
+const subjectOf = (who: string) => `${who}${who.endsWith("자") ? "가" : "이"}`
 import { Notice } from "@/components/common/notice"
 import { Welcome } from "@/features/room/welcome"
 import { RoomPartsCard } from "@/features/room/room-parts-card"
@@ -484,6 +494,8 @@ function HomeStampApp({
   >()
   // 재발 등록: 양측 확인으로 끝난 수리 건을 참조하는 새 수리 건(상태와 규칙 D 재발)
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
+  // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
+  const [shareAskId, setShareAskId] = useState("")
   const [moneyPrefill, setMoneyPrefill] = useState<{
     from: Role
     to: Role
@@ -667,6 +679,27 @@ function HomeStampApp({
   // 확인 요청 뒤에는 하자를 정정으로만 덧붙이고, 부위 사진은 작성자가 계속 올릴 수 있어요.
   const moveInDefectClosed = moveIn === "확인 요청"
   // 호실마다 다음에 할 일 한 줄(홈·호실 목록 공통)
+  // 홈 "다음 할 일" 카드의 버튼: 문장이 가리키는 화면으로 바로 가요
+  const nextAction = (r: Room) => {
+    const text = nextStep(r)
+    if (text.startsWith("상대를 초대"))
+      return CAN_INVITE
+        ? { label: "상대 연결", onClick: () => go("connection") }
+        : undefined
+    if (text.startsWith("입주 점검"))
+      return {
+        label: "입주 점검",
+        onClick: () => {
+          setKind("in")
+          go("inspection")
+        },
+      }
+    if (text.startsWith("퇴거 정산"))
+      return { label: "정산으로", onClick: () => go("checkout") }
+    if (text.startsWith("진행 중인 수리"))
+      return { label: "수리 보기", onClick: () => go("repairs") }
+    return undefined
+  }
   const nextStep = (r: Room) => {
     // HTTP: 서버가 고른 코드에 문구만 붙여요(06 4-3 nextStep). 초대·입주 점검·수리 건수 코드는 서버가 그 기능에서 더해요(#190)
     const code = r.server?.nextStep
@@ -931,6 +964,17 @@ function HomeStampApp({
       zone: prev.zone,
     })
   }
+  // 입주 점검 항목의 [이 하자 수리 남기기]: 입주 때 있던 하자도 같은 부위로 새 수리 건을 남겨요.
+  // 점검 항목은 그날 기록으로 그대로 두고, 둘은 부위로 이어져 퇴거 점검에서 나란히 보여요(06 INSP-3b)
+  function repairFromInspection(item: Inspection) {
+    open("repair")
+    setRepairPrefill({
+      roomPartId: item.roomPartId,
+      zone: item.zone,
+      title: item.title,
+      fromInspectionTitle: item.title,
+    })
+  }
   function patchRepair(
     request: RecordRequest,
     text: string,
@@ -1022,9 +1066,23 @@ function HomeStampApp({
           room={room}
           accountId={accountId}
           prefill={repairPrefill}
+          moveInItems={visibleInspections.filter(
+            (i) => i.roomId === room.id && i.kind === "in",
+          )}
+          onManageParts={() => {
+            closeModal()
+            go("home")
+            window.setTimeout(
+              () =>
+                document
+                  .getElementById("room-parts")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              50,
+            )
+          }}
           onCancel={closeModal}
-          onCreated={(id, share) => {
-            toast("기록했어요.")
+          onCreated={(id, causeError) => {
+            toast(causeError ?? "기록했어요.")
             setModal(null)
             setRepairPrefill(undefined)
             setRepairId(id)
@@ -1034,13 +1092,43 @@ function HomeStampApp({
               api.records
                 .loadRoom({ accountId }, room.id)
                 .catch((e) => toast(errorMessage(e)))
-            if (share === "now") {
-              setInviteTarget({ kind: "repair", id })
-              open("invite")
-            }
+            // 상대가 연결 전이면 등록한 뒤 알릴지 물어요(06 S-10). 초대가 아직 서버에 연결되지 않았으면 막다른 길이라 묻지 않아요
+            if (room.connection === "연결 전" && CAN_INVITE) setShareAskId(id)
           }}
         />
       )}
+      <Dialog
+        open={!!shareAskId}
+        onOpenChange={(o) => {
+          if (!o) setShareAskId("")
+        }}
+      >
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{`${sideName(other(role))}에게도 알릴까요?`}</DialogTitle>
+            <DialogDescription>
+              {`알리면 ${subjectOf(sideName(other(role)))} 이 기록을 보고 답할 수 있어요.`}
+              {room.phone ? ` ${room.phone}로 문자가 가요.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setInviteTarget({ kind: "repair", id: shareAskId })
+                setShareAskId("")
+                open("invite")
+              }}
+            >
+              알리기
+            </Button>
+            <Button variant="outline" onClick={() => setShareAskId("")}>
+              나중에
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {modal === "account" && account && (
         <AccountPanel
           account={account}
@@ -1163,6 +1251,7 @@ function HomeStampApp({
       onInvite={
         // 처음 알리기: 아직 초대 전인 호실에서 이 기록을 보여 주며 초대해요
         !isGuest &&
+        CAN_INVITE &&
         roomHas("invite") &&
         room.status === "거주 중" &&
         room.connection === "연결 전"
@@ -1284,7 +1373,15 @@ function HomeStampApp({
                       greeting={page === "home"}
                       intro={
                         page === "home"
-                          ? `${room.name} · 답할 일과 진행 중인 기록을 모았어요.`
+                          ? // 지금 보는 호실은 머리말 한 줄로(테스트 피드백 9): 이름 · 사는 상태 · 상대 연결
+                            [
+                              room.name,
+                              statusText(room.status),
+                              statusText(connectionText(room)),
+                              room.address,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
                           : pageIntro[page]
                       }
                       action={
@@ -1331,7 +1428,9 @@ function HomeStampApp({
                         role={role}
                         moneyPage={page === "money" || page === "checkout"}
                         onInvite={
-                          roomHas("invite") ? () => open("invite") : undefined
+                          CAN_INVITE && roomHas("invite")
+                            ? () => open("invite")
+                            : undefined
                         }
                       />
                     )}
@@ -1418,6 +1517,7 @@ function HomeStampApp({
                       moneyLeft={moneyLeft}
                       readOnly={readOnly}
                       nextStep={nextStep}
+                      nextAction={nextAction}
                       sideFor={(r) => sideOf(r, accountId)}
                       onOpenRepair={detail}
                       onOpenRoom={(id) => {
@@ -1440,31 +1540,34 @@ function HomeStampApp({
                         />
                       )}
                       moneyNotice={(r) => (
-                        <MoneyLeftNotice
-                          r={r}
-                          role={role}
-                          readOnly={readOnly}
-                          onRecord={(from, to, amount) => {
-                            setMoneyPrefill({ from, to, amount })
-                            detail(r.id)
-                          }}
-                        />
+                        <NotReady ready={READY.payments()}>
+                          <MoneyLeftNotice
+                            r={r}
+                            role={role}
+                            readOnly={readOnly}
+                            onRecord={(from, to, amount) => {
+                              setMoneyPrefill({ from, to, amount })
+                              detail(r.id)
+                            }}
+                          />
+                        </NotReady>
                       )}
                     />
                   )}
                   {page === "home" && hasRoomAccess && (
                     // 부위 관리(ROOM-3, #456). 바꾸는 버튼은 서버가 준 availableActions의 parts로만 그려요
-                    <RoomPartsCard
-                      key={room.id}
-                      roomId={room.id}
-                      canEdit={roomHas("parts")}
-                      lockedReason={partsLockedReason(room)}
-                    />
+                    <div id="room-parts" className="scroll-mt-4">
+                      <RoomPartsCard
+                        key={room.id}
+                        roomId={room.id}
+                        canEdit={roomHas("parts")}
+                        lockedReason={partsLockedReason(room)}
+                      />
+                    </div>
                   )}
                   {page === "rooms" && (
                     <RoomsPage
                       db={db}
-                      role={role}
                       roomId={roomId}
                       accountId={accountId}
                       accessibleRooms={accessibleRooms}
@@ -1478,6 +1581,7 @@ function HomeStampApp({
                     <RepairsPage
                       page={page}
                       role={role}
+                      alone={isAlone(room)}
                       repairs={repairs}
                       moneyLeft={moneyLeft}
                       openCount={openCount}
@@ -1522,6 +1626,7 @@ function HomeStampApp({
                       inspectionAct={inspectionAct}
                       itemMasks={itemMasks}
                       photoContent={photoContent}
+                      onRepairFrom={repairFromInspection}
                     />
                   )}
                   {page === "connection" && (
@@ -1699,9 +1804,7 @@ function HomeStampApp({
             <DialogDescription>{pending?.text}</DialogDescription>
           </DialogHeader>
           <p className="muted">
-            거주 종료 뒤에는 새 수리 건을 추가할 수 없어요. 정산 완료 뒤에는
-            모든 기록이 읽기 전용으로 보존됩니다. 이견과 이전 기록은 그대로
-            남아요.
+            정산이 끝나면 모든 기록은 읽기만 할 수 있어요.
           </p>
           <div className="actions">
             <Button variant="outline" onClick={() => setPending(null)}>
