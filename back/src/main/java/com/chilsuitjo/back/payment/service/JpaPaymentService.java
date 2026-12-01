@@ -137,10 +137,11 @@ public class JpaPaymentService implements PaymentService {
             : request.description();
     ResidentIdGuard.check(description);
     AnswerSupport.requireEvidence(request.hasEvidence());
+    UUID roomRecordId = store.roomOf(paymentId);
     PipelineResult<PaymentState> result =
         pipeline.execute(
             new ActionCommand(
-                store.roomOf(paymentId),
+                roomRecordId,
                 Actor.member(memberId),
                 ActionType.SUPPLEMENT_PAYMENT,
                 idempotencyKey,
@@ -150,7 +151,8 @@ public class JpaPaymentService implements PaymentService {
                 null,
                 Map.of()),
             store.supplementing(description, request.uploadTickets()),
-            rules);
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new AnswerResult(
         paymentId,
         null,
