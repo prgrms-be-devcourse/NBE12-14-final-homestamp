@@ -18,7 +18,6 @@ import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
-import com.chilsuitjo.back.notification.rule.NoticeResendState;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.LinkAddresses;
@@ -87,9 +86,6 @@ class OutboxCollectTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private com.chilsuitjo.back.notification.repository.FakeSmsGateway fakeGateway;
   @Autowired private com.chilsuitjo.back.notification.service.DeliveryResultPoller poller;
-
-  @Autowired
-  private com.chilsuitjo.back.notification.service.NoticeResendEligibility resendEligibility;
 
   private static final java.util.concurrent.atomic.AtomicInteger DAY =
       new java.util.concurrent.atomic.AtomicInteger();
@@ -507,6 +503,20 @@ class OutboxCollectTest {
         transaction.execute(status ->
             delayed.enqueueSms(new SmsNoticeCommand(room, member, NoticeKind.INFO, null, null)));
 
+    // 다시 보낸 요청 문자도 같은 판정이라 2분 뒤다(보낸 쪽 한 줄은 미룸이 아니라 "곧 보낼게요")
+    UUID failed =
+        transaction.execute(status ->
+            delayed.enqueueSms(
+                new SmsNoticeCommand(
+                    room, member, NoticeKind.REQUEST, request(room, "DEFECT_CONFIRM"), null)));
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', failed_at = now() WHERE id = ?", failed);
+    UUID resent =
+        transaction.execute(
+            status -> delayed.enqueueResend(noticeRepository.findById(failed).orElseThrow()));
+    assertThat(dueAt(resent)).isEqualTo(t.plus(Duration.ofMinutes(2)));
+    assertThat(noticeRepository.findById(resent).orElseThrow().isDeferred(t)).isFalse();
+
     assertThat(dueAt(collectable)).isEqualTo(t.plus(Duration.ofMinutes(2)));
     assertThat(List.of(settleFinish, invite, noRequest))
         .allSatisfy(id -> assertThat(dueAt(id)).isEqualTo(t));
@@ -542,14 +552,11 @@ class OutboxCollectTest {
       assertThat(notice(id).get("batch_lead_id")).isEqualTo(a);
     }
 
-    // a만 다시 보낸다: 같은 실제 문자로 실패했어도 b의 다시 보내기 자격은 쓰지 않는다(자격은 통지·요청마다, 묶음과 무관)
+    // 다시 보낸 문자의 묶음 ID만 본다. 자격(사슬마다 횟수, 다른 묶음 구성원)은 실제 자리·WAITING 요청·HTTP로
+    // NoticeResendApiTest가 본다(D #678 7299461967 1번)
     UUID a2 =
         transaction.execute(
             status -> noticeOutbox.enqueueResend(noticeRepository.findById(a).orElseThrow()));
-    assertThat(resendEligibility.check(noticeRepository.findById(a).orElseThrow()))
-        .isEqualTo(NoticeResendState.Block.USED);
-    assertThat(resendEligibility.check(noticeRepository.findById(b).orElseThrow()))
-        .isNotEqualTo(NoticeResendState.Block.USED);
     UUID b2 =
         transaction.execute(
             status -> noticeOutbox.enqueueResend(noticeRepository.findById(b).orElseThrow()));
@@ -574,73 +581,37 @@ class OutboxCollectTest {
     }
   }
 
-  /** #673 × 묶음(A #678 7298780547 1·2·4): 운영 원인 실패는 묶음 모두 같은 원인이고, 다시 보내기 횟수는 묶음이 아니라 사슬로 센다. */
+  /**
+   * 모은 문자의 전달 결과가 운영 원인 실패면 묶음의 통지 모두 같은 원인이다(확인된 것·확인되지 않은 것). 그 뒤 다시 보내기 횟수(사슬마다, 두 번째 운영 원인 실패 뒤
+   * 한 번 더, 확인되지 않은 원인은 더 없음)는 실제 자리·WAITING 요청·HTTP로 {@code NoticeResendApiTest}가 본다(D #678
+   * 7299461967 1번: 자리 없는 호실은 자격 판정이 늘 NOT_NOW라 여기서는 보지 않음).
+   */
   @Test
-  void 모은_문자가_운영_원인으로_실패하면_묶음_모두_같은_원인이고_두_번째_다시_보내기는_사슬로_센다() {
-    sendAll();
-    UUID a = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
-    UUID b = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
-    worker().runOnce();
-    failByPoll(a, DeliveryOutcome.FAILED_OPERATIONAL, a, b);
-    for (UUID id : List.of(a, b)) {
-      assertThat(notice(id).get("status")).isEqualTo("FAILED");
-      assertThat(notice(id).get("failure_cause")).isEqualTo("OPERATIONAL");
-    }
-
-    UUID a2 = resend(a);
-    // 다시 보낸 직후 보낸 쪽 한 줄은 "곧 보낼게요"(모으기 2분은 scheduled_for가 아니라 줄의 시각만 옮김)
-    assertThat(noticeRepository.findById(a2).orElseThrow().isDeferred(Instant.now())).isFalse();
-    worker(50).runOnce(); // 아직 2분 전이라 나가지 않음
-    due(a2, Instant.now().minusSeconds(1));
-    worker().runOnce();
-    failByPoll(a2, DeliveryOutcome.FAILED_OPERATIONAL, a2);
-
-    // a2가 첫 다시 보내기이고 운영 원인으로 실패했으니 횟수로는 한 번 더 된다. b의 사슬은 영향이 없다
-    // (이 시험 호실은 자리를 만들지 않아 받는 사람 판정은 NOT_NOW다. 여기서는 횟수만 본다, 위 시험과 같음)
-    assertThat(notice(a2).get("failure_cause")).isEqualTo("OPERATIONAL");
-    assertThat(check(a2)).isNotEqualTo(NoticeResendState.Block.USED);
-    assertThat(check(b)).isNotEqualTo(NoticeResendState.Block.USED);
-    UUID a3 = resend(a2);
-    due(a3, Instant.now().minusSeconds(1));
-    worker().runOnce();
-    failByPoll(a3, DeliveryOutcome.FAILED_OPERATIONAL, a3);
-    // 두 번째 다시 보내기는 원인과 상관없이 더 보내지 않는다
-    assertThat(check(a3)).isEqualTo(NoticeResendState.Block.USED);
-    assertThat(check(b)).isNotEqualTo(NoticeResendState.Block.USED);
+  void 모은_문자가_운영_원인으로_실패하면_묶음_모두_같은_원인이다() {
+    assertFailedTogether(DeliveryOutcome.FAILED_OPERATIONAL, "OPERATIONAL");
   }
 
   @Test
-  void 확인되지_않은_운영_원인으로_실패한_묶음은_다시_보내기_횟수를_늘리지_않는다() {
+  void 모은_문자가_확인되지_않은_운영_원인으로_실패하면_묶음_모두_같은_원인이다() {
+    assertFailedTogether(DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED, "OPERATIONAL_SUSPECTED");
+  }
+
+  private void assertFailedTogether(DeliveryOutcome outcome, String cause) {
     sendAll();
     UUID a = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
     UUID b = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
     worker().runOnce();
-    failByPoll(a, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED, a, b);
+    failByPoll(a, outcome, a, b);
     for (UUID id : List.of(a, b)) {
-      assertThat(notice(id).get("failure_cause")).isEqualTo("OPERATIONAL_SUSPECTED");
+      assertThat(notice(id).get("status")).isEqualTo("FAILED");
+      assertThat(notice(id).get("failure_cause")).isEqualTo(cause);
     }
-
-    UUID a2 = resend(a);
-    due(a2, Instant.now().minusSeconds(1));
-    worker().runOnce();
-    failByPoll(a2, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED, a2);
-    assertThat(check(a2)).isEqualTo(NoticeResendState.Block.USED);
   }
 
   private void sendAll() {
     doAnswer(call -> SmsSendResult.sent("m-" + call.<SmsMessage>getArgument(0).batchLeadId()))
         .when(gateway)
         .send(any());
-  }
-
-  private UUID resend(UUID failed) {
-    return transaction.execute(
-        status -> noticeOutbox.enqueueResend(noticeRepository.findById(failed).orElseThrow()));
-  }
-
-  private NoticeResendState.Block check(UUID noticeId) {
-    return transaction.execute(
-        status -> resendEligibility.check(noticeRepository.findById(noticeId).orElseThrow()));
   }
 
   /** 실제 전달 결과 조회로 그 묶음의 결과를 받는다(조회는 묶음 ID로 묻고 통지마다 적음). */

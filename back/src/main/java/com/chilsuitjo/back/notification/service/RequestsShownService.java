@@ -135,6 +135,9 @@ public class RequestsShownService {
     }
     if (opened != null) {
       candidates.addAll(notices.findBatchMemberIds(opened.getBatchLeadId(), myParty));
+      // 연 통지(문자)는 호실을 잠그지 않는 작업자·전달 결과 조회도 바꾼다. 읽어 둔 채 잠그면 잠금이 그 값을 다시 읽지 않고 version만 맞춰 보다가
+      // 그 사이 바뀌었으면 409가 되므로 떼어 내고 잠그며 새로 읽는다(서비스 안 알림은 호실을 잠근 길만 바꿔 이미 최신)
+      entityManager.detach(opened);
     }
     // 아직 나가지 않은 첫 요청 문자(모으기로 미뤄진 것). 서비스 안 알림으로 이미 봤으면 보내기 전 취소한다(#471)
     for (UUID requestId : shown.keySet()) {
@@ -152,8 +155,6 @@ public class RequestsShownService {
     int viewed = 0;
     List<Notice> unsent = new ArrayList<>();
     for (Notice notice : notices.lockAllInIdOrder(candidates)) {
-      // 앞서 후보를 찾느라 읽어 둔 통지는 잠금만으로 다시 읽히지 않는다. 잠근 뒤 값으로 본다(그 사이 작업자가 보냈을 수 있음)
-      entityManager.refresh(notice);
       if (!myParty.equals(notice.getRecipientPartyId())
           || !shown.containsKey(notice.getResponseRequestId())) {
         continue;

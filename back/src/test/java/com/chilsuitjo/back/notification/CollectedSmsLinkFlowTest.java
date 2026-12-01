@@ -98,6 +98,11 @@ class CollectedSmsLinkFlowTest {
         open(lead, landlord)
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.batch.length()").value(2))
+            .andExpect(
+                jsonPath("$.batch[*].kind")
+                    .value(
+                        org.hamcrest.Matchers.containsInAnyOrder(
+                            "DEFECT_CONFIRM", "CLOSE_CONFIRM")))
             .andReturn()
             .getResponse()
             .getContentAsString();

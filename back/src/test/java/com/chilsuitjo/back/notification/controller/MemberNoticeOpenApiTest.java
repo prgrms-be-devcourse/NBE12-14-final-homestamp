@@ -11,6 +11,7 @@ import com.chilsuitjo.back.TestcontainersConfiguration;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -238,6 +239,80 @@ class MemberNoticeOpenApiTest {
 
     shown(landlord, null, a).andExpect(status().isOk()).andExpect(jsonPath("$.viewed").value(0));
     assertThat(waitStartedAt(a)).isEqualTo(started);
+  }
+
+  /** D 7299461967 2번: 연 통지 없이 부르면(일반 목록) 서비스 안 알림만 열람이고, 이미 보낸 문자 통지는 증거가 없어 그대로다. */
+  @Test
+  void 연_통지_없이_부르면_보낸_문자_통지는_그대로이고_서비스_안_알림만_열람이다() throws Exception {
+    UUID a = request("WAITING", "CORRECTION_CONFIRM");
+    UUID sms = smsNotice(a, landlordParty, "SENT", null);
+    UUID inApp = inAppNotice(a, landlordParty);
+
+    shown(landlord, null, a).andExpect(status().isOk()).andExpect(jsonPath("$.viewed").value(1));
+
+    assertThat(notice(inApp).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(sms).get("status")).isEqualTo("SENT");
+    assertThat(notice(sms).get("viewed_at")).isNull();
+  }
+
+  /** D 7299461967 2번: 연 통지가 있어도 같은 요청을 다시 보낸 문자(다른 묶음)는 그 링크의 증거가 아니라 그대로다. */
+  @Test
+  void 연_통지가_있어도_다른_묶음으로_다시_보낸_문자_통지는_그대로다() throws Exception {
+    UUID a = request("WAITING", "CORRECTION_CONFIRM");
+    UUID lead = smsNotice(a, landlordParty, "FAILED", null);
+    UUID b = request("WAITING", "CLOSE_CONFIRM");
+    UUID nb = smsNotice(b, landlordParty, "SENT", null);
+    UUID resent = smsNotice(a, landlordParty, "SENT", null);
+    jdbc.update("UPDATE state.notice SET resend_of_notice_id = ? WHERE id = ?", lead, resent);
+    // 처음 묶음(lead·nb)은 실패한 lead 대신 nb가 이끈다. 다시 보낸 문자는 자기 묶음이다
+    jdbc.update("UPDATE state.notice SET batch_lead_id = ? WHERE id IN (?, ?)", nb, lead, nb);
+
+    shown(landlord, nb, a, b).andExpect(status().isOk());
+
+    assertThat(notice(nb).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(resent).get("status")).isEqualTo("SENT");
+    assertThat(notice(lead).get("status")).isEqualTo("FAILED");
+  }
+
+  /**
+   * 같은 링크를 거의 동시에 두 번 열어도(화면의 두 번 실행·연타) 둘 다 200이고 열람은 한 번이다. 잠그기 전에 읽어 둔 통지를 잠근 뒤 다시 읽지 않으면 뒤 요청이
+   * 앞 열람의 version으로 저장하다 409가 났다(#678 브라우저 확인). 목록 뒤 shown도 같다.
+   */
+  @Test
+  void 같은_링크를_동시에_열거나_shown해도_둘_다_200이고_열람은_한_번이다() throws Exception {
+    UUID a = request("WAITING", "CORRECTION_CONFIRM");
+    UUID lead = smsNotice(a, landlordParty, "SENT", null);
+    UUID b = request("WAITING", "CLOSE_CONFIRM");
+    UUID nb = smsNotice(b, landlordParty, "SENT", null);
+    batch(lead, nb);
+
+    for (int round = 0; round < 5; round++) {
+      List<Integer> opened = twice(() -> open(lead, landlord));
+      assertThat(opened).containsOnly(200);
+      List<Integer> shownTwice = twice(() -> shown(landlord, lead, a, b));
+      assertThat(shownTwice).containsOnly(200);
+    }
+    assertThat(notice(lead).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(nb).get("status")).isEqualTo("VIEWED");
+  }
+
+  private List<Integer> twice(java.util.concurrent.Callable<ResultActions> call) throws Exception {
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+      java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+      java.util.concurrent.Callable<Integer> task =
+          () -> {
+            go.await();
+            return call.call().andReturn().getResponse().getStatus();
+          };
+      var first = pool.submit(task);
+      var second = pool.submit(task);
+      go.countDown();
+      return List.of(first.get(), second.get());
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   @Test

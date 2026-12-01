@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.notification.dto;
 
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import java.util.List;
 import java.util.UUID;
 
@@ -16,6 +17,6 @@ import java.util.UUID;
  */
 public record NoticeOpened(UUID roomRecordId, RequestTarget target, List<BatchItem> batch) {
 
-  /** 모은 문자에 담긴 열린 요청 하나와 그 대상. */
-  public record BatchItem(UUID requestId, RequestTarget target) {}
+  /** 모은 문자에 담긴 열린 요청 하나와 그 종류·대상(화면이 내가 답할 것 카드를 종류·대상으로 찾음, 홈의 줄에는 요청 ID가 없음). */
+  public record BatchItem(UUID requestId, RequestKind kind, RequestTarget target) {}
 }
