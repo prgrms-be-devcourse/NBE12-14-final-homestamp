@@ -1,17 +1,14 @@
-import { ArrowRight, Building2, Plus } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
+import { ArrowRight, Building2, House, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { CountChip } from "@/components/common/fold"
 import { Status } from "@/components/common/blocks"
-import { won, type DemoState, type Role, type Room } from "@/data/demo"
+import { won, type DemoState, type Room } from "@/data/demo"
 import { connectionText, sideOf } from "@/lib/workflows"
-import { sideText } from "@/lib/words"
 
 // 내 호실 목록(GET /api/rooms). 사는 집 / 관리하는 호실로 나눠 보여 줘요(06 S-03).
 export function RoomsPage({
   db,
-  role,
   roomId,
   accountId,
   accessibleRooms,
@@ -21,7 +18,6 @@ export function RoomsPage({
   open,
 }: {
   db: DemoState
-  role: Role
   roomId: string
   accountId?: string
   accessibleRooms: Room[]
@@ -41,8 +37,13 @@ export function RoomsPage({
       >
         <CardContent className="svc-card-body space-y-3">
           <div className="svc-room-card-head">
+            {/* 사는 집은 집, 관리하는 호실은 건물 아이콘. 내 쪽은 묶음 제목(사는 집 · 관리하는 호실)이 알려요(테스트 피드백 11) */}
             <span className="svc-room-icon" aria-hidden>
-              <Building2 size={20} />
+              {sideOf(r, accountId) === "임대인" ? (
+                <Building2 size={20} />
+              ) : (
+                <House size={20} />
+              )}
             </span>
             <div className="min-w-0">
               <h2>{r.name}</h2>
@@ -52,13 +53,6 @@ export function RoomsPage({
           <div className="badges">
             <Status>{r.status}</Status>
             <Status>{connectionText(r)}</Status>
-            {r.creator && (
-              <Badge variant="outline">
-                {r.creator === role
-                  ? `${sideText(role)} · 내가 만듦`
-                  : `${sideText(role)}`}
-              </Badge>
-            )}
           </div>
           <dl className="svc-facts">
             <div>

@@ -14,7 +14,6 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
-import com.chilsuitjo.back.correction.rule.CorrectionTransitions;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.Answer;
@@ -109,8 +108,6 @@ public class RepairQueryService {
   /** 고친 내용의 버튼 이름(06 4-6 {@code corrections/{id}/respond}·{@code withdraw}·{@code accept-all}). */
   static final String RESPOND = "respond";
 
-  static final String WITHDRAW = "withdraw";
-  static final String RESUBMIT = "resubmit";
   static final String ACCEPT_ALL = "accept-all";
 
   private final RepairCaseRepository cases;
@@ -130,6 +127,7 @@ public class RepairQueryService {
   private final SituationTransitions situationRules;
   private final CorrectionReader correctionReader;
   private final RepairMoneyReader money;
+  private final RepairCorrectionsReader correctionsReader;
   private final WaitQuery waits;
   private final Clock clock;
 
@@ -259,7 +257,14 @@ public class RepairQueryService {
     }
     RoomAccess viewer = access.require(roomRecordId, memberId);
     List<RepairCaseDetail.Correction> corrections =
-        correctionsOf(row, gate, memberId, sight, viewer);
+        correctionsReader.read(
+            CorrectionTargetKind.REPAIR_CASE,
+            row.getId(),
+            row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH,
+            () -> store.lastRerequestAt(row),
+            gate,
+            sight,
+            viewer);
     if (corrections.stream()
         .anyMatch(c ->
             c.status() == CorrectionStatus.WAITING && c.availableActions().contains(RESPOND))) {
@@ -346,89 +351,6 @@ public class RepairQueryService {
   /** 이 시각이나 그 전에 닫힌 요청인가({@code CLOSED}만 닫힌 시각이 있다, V1 CHECK). */
   private static boolean closedBy(RequestView view, Instant at) {
     return view.status() == RequestStatus.CLOSED && !view.closedAt().isAfter(at);
-  }
-
-  /**
-   * 내용의 고친 내용(06 REP-7). 버튼은 실제 요청과 같은 판단이다: 호실 단위 거절은 {@code RoomGate.rejection}, 고친 내용 규칙은 {@code
-   * CorrectionTransitions.canRespond}·{@code canWithdraw}이고 지금 상태로 계산한다(상세의 {@code
-   * availableActions}와 같음). 처리 완료(양측)된 수리 건이면 보류·이견이던 것도 맞아요로 바꾸지 못해 응답 버튼이 없다(REP-7k, #287 리뷰).
-   *
-   * <p>다시 보낼 때 더한 근거 사진은 그 고친 내용({@code CORRECTION_REQUEST})에 붙어 있어 고친 내용마다 {@code photos}로 준다(원인
-   * 설명과 같이 한 번에 부름, #296 리뷰).
-   *
-   * <p>공유를 그만둔 뒤({@code asOf})에는 그 시각까지 고친 것과 보는 사람 자신이 고친 것만 보이고, 응답도 그 시각까지의 응답과 보는 사람 자신의 응답 중
-   * 마지막으로 보여 준다(03 6-6 9번, 불변식 18). 그래서 그만두기 전에 보류·이견이었고 그 뒤 상대가 맞아요로 바꿨으면 보류·이견과 그 사유가 그대로 보인다.
-   * 상대가 탈퇴했으면 중단 동안 탈퇴자가 고친 것만 빼고 응답은 지금 값이다({@link RepairSight}, 상세 Javadoc).
-   */
-  private List<RepairCaseDetail.Correction> correctionsOf(
-      RepairCase row, RoomGate gate, UUID memberId, RepairSight sight, RoomAccess access) {
-    Instant asOf = sight.asOf();
-    PartySide viewer = gate.side();
-    boolean closedByBoth =
-        row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH;
-    boolean respondable = !closedByBoth && gate.rejection(ActionType.RESPOND_CORRECTION).isEmpty();
-    boolean withdrawable = gate.rejection(ActionType.WITHDRAW_CORRECTION).isEmpty();
-    boolean resubmittable =
-        !closedByBoth && gate.rejection(ActionType.RESUBMIT_CORRECTION).isEmpty();
-    List<CorrectionView> all =
-        correctionReader.findByRecord(CorrectionTargetKind.REPAIR_CASE, row.getId());
-    Set<UUID> canResubmit =
-        resubmittable && all.stream().anyMatch(v -> v.status() == CorrectionStatus.REJECTED)
-            ? correctionReader.resubmittable(
-                row.getRoomRecordId(), all, viewer, store.lastRerequestAt(row), clock.instant())
-            : Set.of();
-    List<CorrectionView> visible =
-        all.stream().filter(view -> sight.sees(view.requestedBySide(), view.createdAt())).toList();
-    if (visible.isEmpty()) {
-      return List.of();
-    }
-    List<PhotoTarget> targets =
-        visible.stream()
-            .<PhotoTarget>map(
-                view -> new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, view.id()))
-            .toList();
-    Map<PhotoTarget, List<PhotoCard>> cards = photos.cards(access, targets);
-    List<RepairCaseDetail.Correction> result = new ArrayList<>();
-    for (CorrectionView view : visible) {
-      Shown shown = shownAnswer(view, viewer, asOf);
-      List<String> buttons = new ArrayList<>();
-      if (respondable
-          && CorrectionTransitions.canRespond(view.status(), view.requestedBySide(), viewer)) {
-        buttons.add(RESPOND);
-      }
-      if (withdrawable
-          && CorrectionTransitions.canWithdraw(view.status(), view.requestedBySide(), viewer)) {
-        buttons.add(WITHDRAW);
-      }
-      if (canResubmit.contains(view.id())) {
-        buttons.add(RESUBMIT);
-      }
-      String newPartName =
-          RepairCorrectable.ROOM_PART_ID.equals(view.field()) && view.newValue() != null
-              ? rooms
-                  .findPartAsSeenBy(
-                      row.getRoomRecordId(), UUID.fromString(view.newValue().toString()), memberId)
-                  .name()
-              : null;
-      result.add(
-          new RepairCaseDetail.Correction(
-              view.id(),
-              view.field(),
-              view.newValue(),
-              newPartName,
-              view.requestedBySide(),
-              view.reason(),
-              shown.status(),
-              shown.answer(),
-              shown.reason(),
-              shown.at(),
-              view.closedReason(),
-              view.createdAt(),
-              cards.getOrDefault(
-                  new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, view.id()), List.of()),
-              List.copyOf(buttons)));
-    }
-    return List.copyOf(result);
   }
 
   /** 보이는 응답 상태. 링크 열람({@link JpaRepairLinkQuery})도 같은 값을 쓴다. */
