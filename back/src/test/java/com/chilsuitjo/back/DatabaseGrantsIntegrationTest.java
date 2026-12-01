@@ -528,9 +528,77 @@ class DatabaseGrantsIntegrationTest {
                 + " AND NOT EXISTS (SELECT 1 FROM state.sms_opt_out WHERE phone_hmac = '"
                 + hmac
                 + "')"));
+    assertAuditEntryFunctionRunsAsApp(statement, hmac);
     statement.execute(
         "DELETE FROM state.outbox WHERE kind = 'AUDIT_WRITE'"
             + " AND created_at = '2026-11-28T03:00:00Z'::timestamptz");
+  }
+
+  /**
+   * 삭제 기록 옮겨 쓰기(#775 8번): 앱은 {@code log.deletion_log}를 직접 읽지 못하고, 함수 {@code
+   * log.deletion_audit_entry}로 자기 AUDIT_WRITE 줄이 쓰는 중({@code SENDING})일 때 그 줄의 기록 한 줄만 읽는다. 번호
+   * HMAC은 수신 거부 해제일 때만 나온다.
+   */
+  private static void assertAuditEntryFunctionRunsAsApp(Statement statement, String hmac)
+      throws SQLException {
+    Connection connection = statement.getConnection();
+    String write =
+        scalar(
+            connection,
+            "SELECT id::text FROM state.outbox WHERE kind = 'AUDIT_WRITE'"
+                + " AND created_at = '2026-11-28T03:00:00Z'::timestamptz");
+    String entry = "SELECT count(*)::text FROM log.deletion_audit_entry('%s')";
+    assertPermissionDenied(statement, "SELECT count(*) FROM log.deletion_log");
+    assertEquals("0", scalar(connection, entry.formatted(write)), "대기 줄로는 읽지 못함");
+
+    statement.execute("UPDATE state.outbox SET status = 'SENDING' WHERE id = '" + write + "'");
+    assertEquals(
+        "SMS_OPT_OUT|OWNER_VERIFIED|" + hmac,
+        scalar(
+            connection,
+            "SELECT target_kind || '|' || reason || '|' || phone_hmac"
+                + " FROM log.deletion_audit_entry('"
+                + write
+                + "')"));
+    assertEquals("0", scalar(connection, entry.formatted(UUID.randomUUID())), "없는 줄");
+
+    // 키가 다른 줄은 같은 기록을 가리켜도 읽지 못함
+    String forged = UUID.randomUUID().toString();
+    statement.execute(
+        "INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version)"
+            + " SELECT '"
+            + forged
+            + "', 'AUDIT_WRITE', 'audit:other', payload, 'SENDING', 1,"
+            + " '2026-11-28T03:00:00Z', '2026-11-28T03:00:00Z', 0 FROM state.outbox WHERE id = '"
+            + write
+            + "'");
+    assertEquals("0", scalar(connection, entry.formatted(forged)), "키가 다른 줄");
+
+    // 다른 종류의 기록에 HMAC이 있어도 돌려주지 않음
+    String other = UUID.randomUUID().toString();
+    String otherWrite = UUID.randomUUID().toString();
+    statement.execute(
+        "INSERT INTO log.deletion_log (id, target_kind, target_id, reason, phone_hmac, created_at) VALUES ('"
+            + other
+            + "', 'MEMBER_ACKNOWLEDGEMENT', uuidv7(), 'WITHDRAWAL', 'must-not-leak',"
+            + " '2026-11-28T03:00:00Z')");
+    statement.execute(
+        "INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version)"
+            + " VALUES ('"
+            + otherWrite
+            + "', 'AUDIT_WRITE', 'audit:"
+            + other
+            + "', jsonb_build_object('deletionLogId', '"
+            + other
+            + "'), 'SENDING', 1, '2026-11-28T03:00:00Z', '2026-11-28T03:00:00Z', 0)");
+    assertEquals(
+        "MEMBER_ACKNOWLEDGEMENT|true",
+        scalar(
+            connection,
+            "SELECT target_kind || '|' || (phone_hmac IS NULL)::text"
+                + " FROM log.deletion_audit_entry('"
+                + otherWrite
+                + "')"));
   }
 
   private static String repositorySql(String method, String hmac) {
@@ -629,6 +697,7 @@ class DatabaseGrantsIntegrationTest {
   }
 
   private static void assertExistingFunctionPermissions() throws SQLException {
+    assertFunctionPermissions("log.deletion_audit_entry(uuid)", true, false, false);
     assertFunctionPermissions("record.forbid_change()", false, false, false);
     assertFunctionPermissions(
         "record.purge_member_acknowledgements(uuid, timestamp with time zone)", true, false, false);
@@ -910,11 +979,11 @@ class DatabaseGrantsIntegrationTest {
     prepareDatabasePrivileges(db);
     migrate(db);
     assertEquals(
-        "36",
+        "39",
         scalarAsAdmin(
             db,
             "SELECT max(version::int)::text FROM public.flyway_schema_history WHERE success AND version IS NOT NULL"),
-        "이 테스트가 쓰는 DB 버전은 V36");
+        "이 테스트가 쓰는 DB 버전은 V39");
     return db;
   }
 
