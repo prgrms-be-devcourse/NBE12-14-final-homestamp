@@ -156,6 +156,50 @@ class OrphanCheckWorkerTest {
     assertThat(status(a)).isEqualTo("PENDING");
   }
 
+  @Test
+  void 계속_실패해_오래_남은_줄과_키를_몰라_실패한_줄을_지표로_세고_줄은_끝내지_않는다() {
+    PhotoFiles stuck = files("stuck");
+    PhotoFiles fresh = files("fresh");
+    PhotoFiles broken = files("broken");
+    double overdueBefore = gauge("overdue");
+    double failedBefore = gauge("failed");
+    schedule(NOW, stuck, fresh, broken);
+    // 지표는 실제 시계로 센다. 만든 시각을 지금 기준으로 둔다(시험 시각 1990년이면 모두 밀린 것으로 셈)
+    jdbc.update(
+        "UPDATE state.outbox SET created_at = now() WHERE kind = 'ORPHAN_CHECK' AND dedupe_key LIKE ?",
+        "orphan-check:" + prefix + "%");
+    // 지우기가 계속 실패한 줄(지우는 중)이 하루 넘게 남음
+    worker.runOnce(
+        c -> {
+          throw new IllegalStateException("S3 down");
+        },
+        () -> NOW);
+    String stuckKey =
+        jdbc.queryForObject(
+            "SELECT dedupe_key FROM state.outbox WHERE kind = 'ORPHAN_CHECK' AND status = 'SENDING'"
+                + " AND dedupe_key LIKE ?",
+            String.class,
+            "orphan-check:" + prefix + "%");
+    jdbc.update(
+        "UPDATE state.outbox SET created_at = now() - interval '25 hours' WHERE dedupe_key = ?",
+        stuckKey);
+    jdbc.update(
+        "UPDATE state.outbox SET status = 'FAILED' WHERE dedupe_key = ?",
+        "orphan-check:" + broken.originalKey());
+
+    assertThat(gauge("overdue") - overdueBefore).isEqualTo(1);
+    assertThat(gauge("failed") - failedBefore).isEqualTo(1);
+    // 상한은 경고로만 쓴다: 오래 남은 줄도 지우는 중 그대로다
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM state.outbox WHERE dedupe_key = ?", String.class, stuckKey))
+        .isEqualTo("SENDING");
+  }
+
+  private double gauge(String name) {
+    return meters.get(OrphanCheckWorker.METRIC + "." + name).gauge().value();
+  }
+
   private Swept delete(DueCheck claimed) {
     swept.add(claimed);
     return Swept.DELETED;

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -666,10 +667,15 @@ class InspectionAnswerApiTest {
         .andExpect(jsonPath("$.items[0].nextRerequestAt").doesNotExist())
         .andExpect(jsonPath("$.items[0].availableActions.length()").value(0))
         .andExpect(jsonPath("$.availableActions", not(hasItem("confirm-all"))));
+    // 보충 설명도 보충 행동과 같은 경계라 그만둔 사람에게는 보이지 않는다(#728)
+    detail(landlord, inspection).andExpect(jsonPath("$.items[0].supplements.length()").value(0));
+    mvc.perform(get("/api/rooms/{id}/timeline", room).with(loginAs(landlord)))
+        .andExpect(jsonPath("$.items[?(@.type == 'SUPPLEMENT_ITEM')]").isEmpty());
     // 보충한 사람에게는 보인다
     detail(tenant, inspection)
         .andExpect(jsonPath("$.items[0].status").value("PENDING"))
-        .andExpect(jsonPath("$.items[0].nextRerequestAt").exists());
+        .andExpect(jsonPath("$.items[0].nextRerequestAt").exists())
+        .andExpect(jsonPath("$.items[0].supplements[0].description").value("밝게 다시 찍었어요"));
   }
 
   @Test
@@ -929,6 +935,44 @@ class InspectionAnswerApiTest {
         .isEqualTo("밝게 다시 찍었어요");
     assertThat(confirmRequest(inspection)).contains(RequestStatus.WAITING);
     detail(tenant, inspection).andExpect(jsonPath("$.items[0].nextRerequestAt").exists());
+  }
+
+  @Test
+  void 보충한_설명은_확인하는_쪽이_상세와_경과에서_본다() throws Exception {
+    UUID inspection = requestedWith(2);
+    UUID item = items(inspection)[0];
+    detail(landlord, inspection).andExpect(jsonPath("$.items[0].supplements.length()").value(0));
+    respond(landlord, item, "a1", "NEED_MORE", "사진이 흐려요", 1).andExpect(status().isOk());
+
+    supplement(tenant, item, "s1", "{\"description\":\"밝게 다시 찍었어요\"}").andExpect(status().isOk());
+
+    detail(landlord, inspection)
+        .andExpect(jsonPath("$.items[0].supplements.length()").value(1))
+        .andExpect(jsonPath("$.items[0].supplements[0].side").value("TENANT"))
+        .andExpect(jsonPath("$.items[0].supplements[0].description").value("밝게 다시 찍었어요"))
+        .andExpect(jsonPath("$.items[0].supplements[0].createdAt").exists())
+        .andExpect(jsonPath("$.items[1].supplements.length()").value(0));
+    mvc.perform(get("/api/rooms/{id}/timeline", room).with(loginAs(landlord)))
+        .andExpect(jsonPath("$.items[?(@.type == 'SUPPLEMENT_ITEM')].reason").value("밝게 다시 찍었어요"));
+    mvc.perform(get("/api/rooms/{id}/download", room).with(loginAs(landlord)))
+        .andExpect(
+            jsonPath("$.record.actions[?(@.type == 'SUPPLEMENT_ITEM')].reason")
+                .value("밝게 다시 찍었어요"));
+  }
+
+  @Test
+  void 사진만_보충하면_설명은_null이다() throws Exception {
+    UUID inspection = requestedWith(2);
+    UUID item = items(inspection)[0];
+    respond(landlord, item, "a1", "NEED_MORE", "사진이 흐려요", 1).andExpect(status().isOk());
+
+    supplement(tenant, item, "s1", "{\"uploadTickets\":" + tickets(1) + "}")
+        .andExpect(status().isOk());
+
+    detail(landlord, inspection)
+        .andExpect(jsonPath("$.items[0].supplements.length()").value(1))
+        .andExpect(jsonPath("$.items[0].supplements[0].side").value("TENANT"))
+        .andExpect(jsonPath("$.items[0].supplements[0].description").value(nullValue()));
   }
 
   @Test

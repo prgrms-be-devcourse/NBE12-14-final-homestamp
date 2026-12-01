@@ -1,10 +1,13 @@
 package com.chilsuitjo.back.repair.service;
 
 import com.chilsuitjo.back.action.dto.RoomGate;
+import com.chilsuitjo.back.action.dto.SupplementView;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.payment.dto.PaymentView;
 import com.chilsuitjo.back.payment.dto.PaymentsSeen;
 import com.chilsuitjo.back.payment.rule.ConfirmStrength;
@@ -67,6 +70,7 @@ class RepairMoneyReader {
   private final PaymentDetailReader payments;
   private final PhotoService photos;
   private final RepairCorrectionsReader correctionsReader;
+  private final SupplementReader supplementReader;
 
   /**
    * 보는 사람에게 보이는 돈 영역.
@@ -208,6 +212,13 @@ class RepairMoneyReader {
             .<PhotoTarget>map(v -> new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()))
             .toList();
     Map<PhotoTarget, List<PhotoCard>> cards = photos.cards(viewer, targets);
+    // 보충 설명은 그 보충 행동과 같은 경계로 거른다(06 4-6 payments[].supplements, #728)
+    Map<UUID, List<SupplementView>> supplements =
+        supplementReader.read(
+            gate.roomRecordId(),
+            TargetKind.PAYMENT,
+            views.stream().map(PaymentView::id).toList(),
+            sight::sees);
     boolean canRespond = gate.rejection(ActionType.RESPOND_AMOUNT).isEmpty();
     List<RepairCaseDetail.Payment> result = new ArrayList<>();
     for (PaymentView v : views) {
@@ -259,6 +270,7 @@ class RepairMoneyReader {
               v.createdAt(),
               v.stamped(),
               v.nextRerequestAt(),
+              supplements.getOrDefault(v.id(), List.of()),
               evidence,
               corrections,
               List.copyOf(buttons)));

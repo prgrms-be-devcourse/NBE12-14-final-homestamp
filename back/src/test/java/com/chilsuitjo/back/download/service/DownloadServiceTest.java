@@ -7,8 +7,10 @@ import static org.mockito.Mockito.when;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.repository.SupplementRepository;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.download.dto.RoomDownload;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordPhoto;
@@ -48,6 +50,7 @@ class DownloadServiceTest {
           access,
           parties,
           actions,
+          new SupplementReader(mock(SupplementRepository.class)),
           new PendingCorrections(mock(CorrectionReader.class)),
           Clock.fixed(T0, ZoneOffset.UTC));
   private final List<ActionEntry> log = new ArrayList<>();
