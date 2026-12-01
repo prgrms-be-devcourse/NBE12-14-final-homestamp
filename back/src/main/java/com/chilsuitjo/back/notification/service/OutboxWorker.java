@@ -307,6 +307,12 @@ public class OutboxWorker {
         cancelInvalidatedInvite(outboxId, notice.get().getId());
         return;
       }
+      // 요청·재통지 문자인데 그 요청이 이미 기다림이 아니면(답함·거둠·닫힘·미확인) 보내지 않는다(WaitService.answered·withdrawn "대기 재통지를
+      // 취소", #677 1번). 이 확인 뒤 업체를 부르는 동안 닫힌 요청의 문자는 나간다. 조회가 실패하면 예외라 다시 시도로 둔다
+      if (outbox.isRequestClosed(notice.get().getId())) {
+        cancelClosedRequest(outboxId, notice.get().getId());
+        return;
+      }
       if (sendingDisabled) {
         // disabled는 받는 사람을 읽지 않고 보내지 않은 채 끝낸다(decisions 2026-11-25·26 운영 문자 모드). 꺼진 동안의 문자가 켤 때
         // 한꺼번에
@@ -482,6 +488,29 @@ public class OutboxWorker {
       row.markCancelledBeforeSend();
     });
     log.info("운영 문자 범위 밖이라 보내기 전 취소로 끝냄: notice={}", noticeId);
+  }
+
+  /**
+   * 요청·재통지 문자를 가져갔는데 그 요청이 이미 기다림({@code WAITING})이 아니면 통지와 줄을 함께 보내기 전 취소로 끝낸다(03 K "보내기 전 취소"와 같은
+   * 끝: 다시 보내기·혼자 진행·기다림 시작 없음). 줄이 이 작업자가 가져간 {@code SENDING}이고 통지가 발송 요청됨일 때만 바꾼다.
+   */
+  private void cancelClosedRequest(UUID outboxId, UUID noticeId) {
+    Boolean cancelled =
+        transaction.execute(status -> {
+          Notice notice = notices.findForUpdate(noticeId).orElse(null);
+          Outbox row = outbox.findById(outboxId).orElse(null);
+          if (notice != null
+              && row != null
+              && row.getStatus() == OutboxStatus.SENDING
+              && notice.markCancelled(clock.instant())) {
+            row.markCancelledBeforeSend();
+            return true;
+          }
+          return false;
+        });
+    if (Boolean.TRUE.equals(cancelled)) {
+      log.info("요청이 이미 기다림이 아니라 보내기 전 취소로 끝냄: notice={}", noticeId);
+    }
   }
 
   /**

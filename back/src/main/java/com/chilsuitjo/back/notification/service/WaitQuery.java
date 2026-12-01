@@ -4,7 +4,9 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,10 +29,28 @@ public interface WaitQuery {
   List<RequestView> awaiting(UUID roomRecordId, PartySide answeringSide);
 
   /**
+   * 여러 호실의 {@link #awaiting}을 한 번에 읽는다(홈, #679). 키는 호실, 값은 그 호실에서 답할 측이다. 결과는 넘긴 호실마다 하나씩(없으면 빈
+   * 목록)이고, 호실마다의 내용은 {@link #awaiting}과 같다. 기본 구현은 호실마다 부른다.
+   */
+  default Map<UUID, List<RequestView>> awaitingIn(Map<UUID, PartySide> answeringSides) {
+    Map<UUID, List<RequestView>> result = new HashMap<>();
+    answeringSides.forEach((room, side) -> result.put(room, awaiting(room, side)));
+    return result;
+  }
+
+  /**
    * 대상 하나·종류 하나에서 가장 최근에 만든 요청(닫힌 것 포함). 대상 ID가 한 호실의 기록이라 호실 범위는 대상으로 정해진다. 요청이 없으면 빈 값.
    *
    * @throws IllegalArgumentException {@code INSPECTION_CONFIRM}(한 점검에 두 방향이 있을 수 있어 "가장 최근 하나"가
    *     정해지지 않음)
    */
   Optional<RequestView> latest(RequestKind kind, RequestTarget target);
+
+  /**
+   * 한 점검에서 한 측이 요청한 점검 확인({@code INSPECTION_CONFIRM}) 중 가장 최근에 만든 것(닫힌 것 포함). 점검 확인은 방향이 둘이라 {@link
+   * #latest} 대신 요청한 측까지 받는다. 요청이 없으면 빈 값.
+   *
+   * <p>예: 그 방향의 마지막 요청이 공유 중단으로 닫혔는지 보고 다시 공유한 뒤 [확인 요청]을 다시 열지 정한다(#314 Q6).
+   */
+  Optional<RequestView> latestInspectionConfirm(UUID inspectionId, PartySide requestedBySide);
 }

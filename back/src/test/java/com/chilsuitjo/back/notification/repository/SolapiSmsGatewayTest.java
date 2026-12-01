@@ -8,6 +8,7 @@ import com.chilsuitjo.back.notification.dto.SmsMessage;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.dto.SmsSendResult.Outcome;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -324,15 +325,82 @@ class SolapiSmsGatewayTest {
                         new DeliveryQuery(unlisted, "M5"),
                         new DeliveryQuery(acceptFailed, "M6"))))
         .containsExactly(
-            Map.entry(unregistered, DeliveryOutcome.FAILED),
+            Map.entry(unregistered, DeliveryOutcome.FAILED_OPERATIONAL),
             Map.entry(optedOut, DeliveryOutcome.FAILED),
-            Map.entry(noBalance, DeliveryOutcome.FAILED),
+            Map.entry(noBalance, DeliveryOutcome.FAILED_OPERATIONAL),
             Map.entry(held, DeliveryOutcome.NONE),
             Map.entry(unlisted, DeliveryOutcome.NONE),
             Map.entry(acceptFailed, DeliveryOutcome.NONE));
     // 결과 조회는 한 번 묻기만 한다(다시 보내지 않음)
     assertThat(solapi.received()).hasSize(1);
     assertThat(solapi.received().getFirst().method()).isEqualTo("GET");
+  }
+
+  @Test
+  void 실패_코드를_운영_원인_확인됨_확인_안됨_그_밖으로_나누고_운영_원인만_묶음으로_센다() {
+    // #588 코드 표(7273398225, A 확인 7276769316): 안 갔다는 묶음 문장과 우리 탓인 뜻이 둘 다 있을 때만 운영 원인
+    for (String code :
+        List.of("3012", "3013", "3024", "3059", "3112", "2024", "2025", "2062", "2230")) {
+      assertThat(SolapiSmsGateway.failed(code))
+          .as(code)
+          .isEqualTo(DeliveryOutcome.FAILED_OPERATIONAL);
+    }
+    for (String code : List.of("2064", "2254", "2065")) {
+      assertThat(SolapiSmsGateway.failed(code))
+          .as(code)
+          .isEqualTo(DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED);
+    }
+    // 받는 사람 거부(2061), 상태를 모름(3014·3048), 뜻이 정해지지 않은 2011·2012와 그 밖의 3xxx는 지금대로
+    for (String code : List.of("2061", "3014", "3048", "2011", "2012", "3010", "3040")) {
+      assertThat(SolapiSmsGateway.failed(code)).as(code).isEqualTo(DeliveryOutcome.FAILED);
+    }
+
+    UUID operational = UUID.randomUUID();
+    UUID suspected = UUID.randomUUID();
+    UUID recipient = UUID.randomUUID();
+    solapi.reply(
+        LIST,
+        200,
+        """
+        {"messageList":{
+          "M1":{"messageId":"M1","statusCode":"2062","customFields":{"batchLeadId":"%s"}},
+          "M2":{"messageId":"M2","statusCode":"2065","customFields":{"batchLeadId":"%s"}},
+          "M3":{"messageId":"M3","statusCode":"2061","customFields":{"batchLeadId":"%s"}}}}
+        """
+            .formatted(operational, suspected, recipient));
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    SolapiSmsGateway counting =
+        new SolapiSmsGateway(
+            new SolapiClient(
+                new SolapiSettings(
+                    solapi.baseUrl(),
+                    "k",
+                    "s",
+                    "0212345678",
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(2)),
+                CLOCK),
+            meters);
+
+    assertThat(
+            counting.queryResults(
+                List.of(
+                    new DeliveryQuery(operational, "M1"),
+                    new DeliveryQuery(suspected, "M2"),
+                    new DeliveryQuery(recipient, "M3"))))
+        .containsEntry(operational, DeliveryOutcome.FAILED_OPERATIONAL)
+        .containsEntry(suspected, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED)
+        .containsEntry(recipient, DeliveryOutcome.FAILED);
+    assertThat(
+            meters
+                .counter("homestamp.sms.delivery.operational_failed", "cause", "operational")
+                .count())
+        .isEqualTo(1);
+    assertThat(
+            meters
+                .counter("homestamp.sms.delivery.operational_failed", "cause", "suspected")
+                .count())
+        .isEqualTo(1);
   }
 
   @Test
@@ -383,7 +451,7 @@ class SolapiSmsGatewayTest {
     assertThat(results)
         .containsExactly(
             Map.entry(delivered, DeliveryOutcome.DELIVERED),
-            Map.entry(failed, DeliveryOutcome.FAILED),
+            Map.entry(failed, DeliveryOutcome.FAILED_OPERATIONAL),
             Map.entry(carrier, DeliveryOutcome.NONE),
             Map.entry(accepted, DeliveryOutcome.NONE),
             Map.entry(missing, DeliveryOutcome.NONE));
@@ -412,8 +480,8 @@ class SolapiSmsGatewayTest {
             gateway()
                 .queryResults(
                     List.of(new DeliveryQuery(server, "M1"), new DeliveryQuery(sender, "M2"))))
-        .containsEntry(server, DeliveryOutcome.FAILED)
-        .containsEntry(sender, DeliveryOutcome.FAILED);
+        .containsEntry(server, DeliveryOutcome.FAILED_OPERATIONAL)
+        .containsEntry(sender, DeliveryOutcome.FAILED_OPERATIONAL);
     assertThat(output).contains("code=3024").contains("code=3013");
   }
 

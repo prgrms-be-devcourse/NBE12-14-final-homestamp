@@ -72,6 +72,7 @@ class InspectionSightWithdrawalTest {
               null,
               null,
               null,
+              null,
               null);
         });
     when(actions.findByTarget(ActionTarget.inspection(inspectionId)))
