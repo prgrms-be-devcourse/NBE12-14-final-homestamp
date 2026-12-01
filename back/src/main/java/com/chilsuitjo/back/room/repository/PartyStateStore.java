@@ -443,7 +443,7 @@ public class PartyStateStore {
       Party mine = mySeat(command);
       mine.resumeSharing();
       parties.flush();
-      // CONS-3m: 그만둔 동안 요청 없이 남은 수리 건·고친 내용의 확인 요청을 같은 트랜잭션에서 연다(위 설명, 돈 기록은 C 답 뒤)
+      // CONS-3m: 그만둔 동안 요청 없이 남은 수리 건·고친 내용·점검·지불의 확인 요청을 같은 트랜잭션에서 연다(위 설명, 제안은 C 답 뒤)
       connectionFollowUp.onResharing(command.roomRecordId(), mine.getId());
       return SavedState.unchanged();
     }
