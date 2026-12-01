@@ -3,6 +3,11 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { ApiError } from "../src/api/errors"
 import App from "../src/App"
 
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+
 // #411 리뷰: 문자 링크(/l#토큰)는 공개 열람이라 로그인 복원이 끝나기 전에도, 실패해도 열려야 해요.
 // fail은 한 번만 실패하고 그다음 복원은 로그인 전(null)으로 끝나요
 const ctl = vi.hoisted(() => ({
@@ -10,10 +15,11 @@ const ctl = vi.hoisted(() => ({
 }))
 vi.mock("../src/api/auth", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
   return {
     ...m,
     createAuth: () => {
-      const auth = m.createLocalAuth()
+      const auth = fake.createLocalAuth()
       auth.restore = () => {
         if (ctl.mode === "pending") return new Promise(() => {})
         if (ctl.mode === "done") return Promise.resolve(null)

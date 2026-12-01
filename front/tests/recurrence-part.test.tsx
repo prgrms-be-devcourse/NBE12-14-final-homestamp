@@ -1,9 +1,9 @@
 import { describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { ApiProvider } from "../src/api"
-import { createSampleSeed } from "../src/api/mock/dev-seed"
-import { createMockApi } from "../src/api/mock/mock-api"
-import { createMockStore } from "../src/api/mock/store"
+import { endpoints } from "../src/api/endpoints"
+import { fakeApi, room302Parts } from "./support/fake-server"
+import { createDemo } from "./support/demo"
 import { Dialog, DialogContent } from "../src/components/ui/dialog"
 import { RepairCreateForm } from "../src/features/repair/repair-create-form"
 import { ZONE_PART_ERROR } from "../src/lib/record-commands"
@@ -14,28 +14,24 @@ function setup(
   legacy = false,
   duplicate = true,
 ) {
-  const store = createMockStore(createSampleSeed)
-  const original = store
-    .getState()
-    .roomParts!["302"].find((p) => p.name === "보일러")!
-  store.setState((d) => {
-    const next = structuredClone(d)
-    const parts = next.roomParts!["302"]
-    const part = parts.find((p) => p.id === original.id)!
-    if (state === "hidden") part.hidden = true
-    if (state === "disabled") part.enabled = false
-    if (state === "missing") parts.splice(parts.indexOf(part), 1)
-    if (duplicate) parts.push({ ...original, id: "same-name-other-part" })
-    return next
-  })
-  const api = createMockApi(store)
+  const list = room302Parts()
+  const parts = list.parts
+  const original = { ...parts.find((p) => p.name === "보일러")! }
+  const part = parts.find((p) => p.id === original.id)!
+  if (state === "hidden") part.hidden = true
+  if (state === "disabled") part.enabled = false
+  if (state === "missing") parts.splice(parts.indexOf(part), 1)
+  if (duplicate) parts.push({ ...original, id: "same-name-other-part" })
+  const api = fakeApi((method, path) =>
+    method === "GET" && path === endpoints.roomParts("302") ? list : undefined,
+  )
   const create = vi.spyOn(api.repairCases, "create")
   const view = render(
     <ApiProvider api={api} accountId="dev-tenant">
       <Dialog open>
         <DialogContent>
           <RepairCreateForm
-            room={store.getState().rooms.find((r) => r.id === "302")!}
+            room={createDemo().rooms.find((r) => r.id === "302")!}
             accountId="dev-tenant"
             prefill={{
               recurrenceOf: "previous-repair",

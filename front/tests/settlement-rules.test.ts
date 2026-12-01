@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
-import { createDemo, type Room, type Settlement } from "../src/data/demo"
+import { type Room, type Settlement } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import {
   confirmedTransferTotal,
   confirmFinish,
@@ -10,7 +11,6 @@ import {
   requestFinish,
   SOLO_NOT_ALLOWED_MESSAGE,
 } from "../src/lib/settlement-rules"
-import { settlementAvailableActions } from "../src/api/mock/settlement-actions"
 import { VERSION_CONFLICT_MESSAGE } from "../src/lib/versions"
 
 // 정산 끝내기(06 SET-5a~e)와 송금 합계(SET-4b, 03 J, 08 10장)
@@ -120,14 +120,8 @@ test("SET-5c 아직 안 끝났어요로 답하면 혼자 끝낼 수 없고 다�
 test("SET-5d 72시간 답이 없으면 요청한 쪽이 혼자 끝낼 수 있다", () => {
   const { room, items } = setup()
   requestFinish(room, items, "임차인", NOW)
-  expect(
-    settlementAvailableActions(room, "임차인", {}, items, NOW + HOUR),
-  ).not.toContain("finish-alone")
   expect(() => finishAlone(room, items, "임차인", NOW + HOUR)).toThrow()
   const later = NOW + 73 * HOUR
-  expect(
-    settlementAvailableActions(room, "임차인", {}, items, later),
-  ).toContain("finish-alone")
   expect(() => finishAlone(room, items, "임대인", later)).toThrow()
   finishAlone(room, items, "임차인", later)
   expect([room.status, room.finishedAlone]).toEqual(["정산 완료", "임차인"])

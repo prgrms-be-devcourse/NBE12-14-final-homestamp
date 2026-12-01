@@ -1,6 +1,5 @@
-import { post, settlementIdOf, type RecordRequest } from "@/api/records"
+import { post, type RecordRequest } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
-import { API_MODE } from "@/config"
 import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
 import {
@@ -31,7 +30,7 @@ export function RepairCandidates({
   settlements: Settlement[]
   // HTTP: 서버가 센 후보(06 4-8 candidates, SET-2a). 있으면 화면이 다시 계산하지 않아요
   serverCandidates?: SettlementServerState["candidates"]
-  // 서버 정산 ID(room.settlement.id). 목업은 자리표(settlementIdOf)를 써요
+  // 서버 정산 ID(room.settlement.id)
   settlementId?: string
   role: Role
   readOnly: boolean
@@ -59,8 +58,8 @@ export function RepairCandidates({
         const gap = moneyGap(r)
         return gap ? [{ r, gap }] : []
       })
-  // HTTP에서 서버 정산 ID가 없으면 넣을 곳이 없어요(목업 자리표 ID를 서버에 보내지 않아요)
-  const canAdd = !readOnly && (API_MODE !== "http" || Boolean(settlementId))
+  // 서버 정산 ID가 없으면 넣을 곳이 없어요
+  const addTo = readOnly ? undefined : settlementId
   if (!open.length && !candidates.length) return null
   return (
     <Panel className="mb-5" title="수리 건 · 정산 후보">
@@ -100,20 +99,16 @@ export function RepairCandidates({
                 {added ? (
                   <Status>{`정산 항목에 넣음 · ${added.status}`}</Status>
                 ) : (
-                  canAdd && (
+                  addTo && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() =>
                         onAct(
                           // 후보 넣기(06 4-8 items의 repairCaseId, #513). 금액·방향은 서버가 후보 계산으로 정해요
-                          post(
-                            endpoints.settlementAction(
-                              settlementId ?? settlementIdOf(r.roomId),
-                              "items",
-                            ),
-                            { repairCaseId: r.id },
-                          ),
+                          post(endpoints.settlementAction(addTo, "items"), {
+                            repairCaseId: r.id,
+                          }),
                           `${r.title} · 수리 건 후보 정산 항목 넣기 제안`,
                           (d) => {
                             d.settlements.push({

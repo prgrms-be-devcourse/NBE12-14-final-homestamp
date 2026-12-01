@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
-import { createDemo, type Payment, type Repair } from "../src/data/demo"
+import { type Payment, type Repair } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import {
   confirmDefect,
   NEW_EVIDENCE_REQUIRED,
@@ -12,7 +13,6 @@ import {
   supplementDefect,
   supplementPayment,
 } from "../src/lib/repair-rules"
-import { paymentAvailableActions } from "../src/api/mock/repair-actions"
 
 // 응답 두 버튼과 보류·보충(08-화면-기본-틀 2장, 03 G '응답과 그 뒤', MONEY-2)
 const repair = (): Repair => ({
@@ -116,21 +116,4 @@ test("같은 설명·이미 올린 사진만으로는 보충이 되지 않는다
       NOW + 8 * DAY,
     ),
   ).toThrow(NEW_EVIDENCE_REQUIRED)
-})
-
-test("지불 버튼은 지불마다의 행동 목록을 따른다", () => {
-  const p: Payment = {
-    id: "p1",
-    by: "임차인",
-    amount: 10000,
-    confirmed: false,
-  }
-  expect(paymentAvailableActions(p, "임대인")).toEqual(["respond"])
-  expect(paymentAvailableActions(p, "임차인")).toEqual(["corrections"])
-  respondPayment(p, "임대인", "보류", "영수증")
-  expect(paymentAvailableActions(p, "임차인")).toEqual([
-    "supplement",
-    "corrections",
-  ])
-  expect(paymentAvailableActions(p, "임대인", { readOnly: true })).toEqual([])
 })

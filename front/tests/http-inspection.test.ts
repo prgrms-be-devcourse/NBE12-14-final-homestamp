@@ -844,16 +844,12 @@ test("더한 하자에 답할 상대는 서버와 같은 기준이다: 연결됨
   expect(addedItemAnswerText("none")).not.toMatch(/않았어요/)
 })
 
-test("HTTP에서는 작성 중 기준 측만 기록 창을 쓰고, 작성 중 상대·확인 요청 뒤 양쪽은 빠뜨린 하자 창을 연다(INSP-1d)", () => {
-  // HTTP: 서버가 items를 주면 누구든 더해요
-  expect(addsMissingDefect("작성 중", true, true)).toBe(false)
-  expect(addsMissingDefect("작성 중", false, true)).toBe(true)
-  expect(addsMissingDefect("확인 요청", true, true)).toBe(true)
-  expect(addsMissingDefect("확인 요청", false, true)).toBe(true)
-  // 목업은 그대로: 확인 요청 뒤 상대만
-  expect(addsMissingDefect("작성 중", false, false)).toBe(false)
-  expect(addsMissingDefect("확인 요청", true, false)).toBe(false)
-  expect(addsMissingDefect("확인 요청", false, false)).toBe(true)
+test("작성 중 기준 측만 기록 창을 쓰고, 작성 중 상대·확인 요청 뒤 양쪽은 빠뜨린 하자 창을 연다(INSP-1d)", () => {
+  // 서버가 items를 주면 누구든 더해요
+  expect(addsMissingDefect("작성 중", true)).toBe(false)
+  expect(addsMissingDefect("작성 중", false)).toBe(true)
+  expect(addsMissingDefect("확인 요청", true)).toBe(true)
+  expect(addsMissingDefect("확인 요청", false)).toBe(true)
 })
 
 test("작성 중 상대에게도 서버가 준 items 버튼이 그대로 보인다", () => {
