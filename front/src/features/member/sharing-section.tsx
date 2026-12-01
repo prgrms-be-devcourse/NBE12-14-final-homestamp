@@ -31,7 +31,7 @@ export interface SharingRoomActions {
 // 내 계정 창의 공유 내역 칸(06 S-18 "공유 내역", 4-2 GET /api/me/sharing, CONS-2·3, #747).
 // 호실마다 지금 공유 상태와 내가 남긴 동의·그만두기·다시 공유 이력을 보여 줘요.
 // [공유 그만두기]·[다시 공유하기]는 서버가 준 availableActions로만 그리고(호실 상세와 같은 판단, #314),
-// 저장에 성공하면 목록을 다시 받아요. 그만둔 결과 알림은 아직 없어요(#314 후속)
+// 저장에 성공하면 목록을 다시 받아요. 그만둔 결과는 서버가 알림함에 남겨요(SHARING_STOPPED, #314)
 export function SharingSection({
   load,
   actions,
