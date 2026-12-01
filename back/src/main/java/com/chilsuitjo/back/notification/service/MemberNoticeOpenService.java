@@ -14,12 +14,10 @@ import com.chilsuitjo.back.notification.rule.NoticeChannel;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,9 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>여는 것으로 문자 설정({@code smsEnabled})을 바꾸지 않는다(NOTI-8b: 끄기는 화면의 [끄기] → {@code POST /api/me})
  * </ul>
  *
- * <p>모은 문자(NOTI-1)의 이끈 통지 링크를 열면 03 K대로 그 문자의 통지가 모두 열람이지만, 화면이 그 요청들을 함께 보여 줄 때만 맞다. 지금 화면({@code
- * pathOfOpened})은 응답 대상 하나로만 가므로 {@code app.notice.batch-open}(기본 꺼짐)이 켜질 때까지는 연 통지만 열람으로 둔다. 모은 다른
- * 통지의 기다림은 전달 결과(같은 문자라 함께 전달됨)나 그 요청을 직접 연 때부터 시작된다.
+ * <p>모은 문자(NOTI-1)의 이끈 통지 링크를 열면 연 통지만 열람이고, 그 문자에 담긴 열린 요청을 {@code batch}로 돌려준다(A #678
+ * 7298780547). 나머지 통지는 화면이 목록(또는 남은 한 건)을 실제로 그린 뒤 {@link RequestsShownService}가 열람으로 적는다(03 K "모은
+ * 문자의 링크를 열어 그 문자에 담긴 요청 목록을 보여 주면 그 문자의 통지가 모두 열람"). 열기만 하고 그리지 못한 요청은 열람이 아니다.
  *
  * <p>잠금은 서비스 안 알림 읽음과 같다(호실 → 통지 → 요청, 09 3장 "잠금"). 남의 통지에 호실을 잠그지 않게 잠그기 전에 받는 사람을 먼저 보고, 잠근 뒤 다시
  * 본다.
@@ -54,26 +52,20 @@ public class MemberNoticeOpenService {
   private final RoomGateReader rooms;
   private final NoticeWaitStart waitStart;
   private final Clock clock;
-  private final boolean batchOpen;
 
-  /**
-   * @param batchOpen 모은 문자의 이끈 통지 링크를 열면 그 문자의 통지를 모두 열람으로 할지. 화면이 그 요청들을 함께 보여 주게 된 뒤에만 켠다
-   */
   public MemberNoticeOpenService(
       NoticeRepository notices,
       ResponseRequestRepository requests,
       RecipientDirectory recipients,
       RoomGateReader rooms,
       NoticeWaitStart waitStart,
-      Clock clock,
-      @Value("${app.notice.batch-open:false}") boolean batchOpen) {
+      Clock clock) {
     this.notices = notices;
     this.requests = requests;
     this.recipients = recipients;
     this.rooms = rooms;
     this.waitStart = waitStart;
     this.clock = clock;
-    this.batchOpen = batchOpen;
   }
 
   @Transactional
@@ -84,40 +76,45 @@ public class MemberNoticeOpenService {
             .filter(n -> opens(n, memberId))
             .orElseThrow(MemberNoticeOpenService::notFound);
     rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
-    // 묶음 열람이 켜져 있고(batchOpen) 모은 문자(NOTI-1)를 이끈 통지면 그 문자에 담긴 같은 받는 자리의 통지를 모두 ID 순서로 잠근다(결과 조회와 같은
-    // 순서). 혼자 보낸 문자는 자기 하나다
-    List<UUID> members =
-        batchOpen && noticeId.equals(seen.getBatchLeadId())
-            ? notices.findBatchMemberIds(noticeId, seen.getRecipientPartyId()).stream()
-                .sorted()
-                .toList()
-            : List.of(noticeId);
-    Map<UUID, Notice> locked = new HashMap<>();
-    for (UUID id : members.contains(noticeId) ? members : List.of(noticeId)) {
-      notices.findForUpdate(id).ifPresent(n -> locked.put(id, n));
-    }
     Notice notice =
-        Optional.ofNullable(locked.get(noticeId))
+        notices
+            .findForUpdate(noticeId)
             .filter(n -> opens(n, memberId))
             .orElseThrow(MemberNoticeOpenService::notFound);
     ResponseRequest request =
         requests
             .findById(notice.getResponseRequestId())
             .orElseThrow(() -> new IllegalStateException("통지에 걸린 응답 요청이 없어요"));
-    Instant now = clock.instant();
-    view(notice, request, now);
-    // 묶음 열람이 켜져 있으면 같은 문자에 담긴 다른 통지도 열람이다(03 K "모은 문자의 링크로 확인 카드를 열면 그 문자에 담긴 통지가 모두 열람"). 받는 자리가
-    // 같고 보낸
-    // 통지만(보내기 전 취소된 줄은 묶음 ID가 다름), 요청마다 열려 있을 때만 기다림을 시작한다. 답은 요청마다 따로다
-    for (Notice member : locked.values()) {
-      if (member == notice
-          || !notice.getId().equals(member.getBatchLeadId())
-          || !member.getRecipientPartyId().equals(notice.getRecipientPartyId())) {
-        continue;
-      }
-      requests.findById(member.getResponseRequestId()).ifPresent(r -> view(member, r, now));
+    view(notice, request, clock.instant());
+    return new NoticeOpened(notice.getRoomRecordId(), request.target(), batch(notice));
+  }
+
+  /**
+   * 모은 문자를 이끈 통지면 그 문자에 담긴 같은 받는 자리의 통지가 걸린 요청 가운데 아직 열린 것(통지 순서, 같은 요청은 한 번). 문자에 통지가 하나뿐이면
+   * null(혼자 나간 문자).
+   */
+  private List<NoticeOpened.BatchItem> batch(Notice lead) {
+    if (!lead.getId().equals(lead.getBatchLeadId())) {
+      return null;
     }
-    return new NoticeOpened(notice.getRoomRecordId(), request.target());
+    List<UUID> members =
+        notices.findBatchMemberIds(lead.getId(), lead.getRecipientPartyId()).stream()
+            .sorted()
+            .toList();
+    if (members.size() < 2) {
+      return null;
+    }
+    Map<UUID, NoticeOpened.BatchItem> open = new LinkedHashMap<>();
+    for (UUID id : members) {
+      notices
+          .findById(id)
+          .map(Notice::getResponseRequestId)
+          .filter(requestId -> !open.containsKey(requestId))
+          .flatMap(requests::findById)
+          .filter(ResponseRequest::isOpen)
+          .ifPresent(r -> open.put(r.getId(), new NoticeOpened.BatchItem(r.getId(), r.target())));
+    }
+    return List.copyOf(open.values());
   }
 
   private void view(Notice notice, ResponseRequest request, Instant now) {
@@ -128,8 +125,8 @@ public class MemberNoticeOpenService {
     }
   }
 
-  /** 회원 문자이고, 받는 자리의 지금 회원이 이 회원인가. */
-  private boolean opens(Notice notice, UUID memberId) {
+  /** 회원 문자이고, 받는 자리의 지금 회원이 이 회원인가({@link RequestsShownService}의 연 통지 검사도 같은 기준). */
+  boolean opens(Notice notice, UUID memberId) {
     if (notice.getChannel() != NoticeChannel.SMS
         || notice.getLinkId() != null
         || notice.getResponseRequestId() == null
