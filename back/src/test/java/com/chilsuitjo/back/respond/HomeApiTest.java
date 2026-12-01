@@ -81,9 +81,16 @@ class HomeApiTest {
   @Test
   void 세입자가_하자를_등록하면_집주인_홈의_내가_답할_것에_하자_확인이_오고_세입자에게는_없다() throws Exception {
     UUID caseId = register();
+    String requestId =
+        jdbc.queryForObject(
+            "SELECT id::text FROM state.response_request WHERE repair_case_id = ? AND kind = 'DEFECT_CONFIRM'",
+            String.class,
+            caseId);
 
     home(landlord)
         .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        // 화면이 이 줄을 그린 뒤 requests/shown에 넣는 요청 ID(06 4-1·4-2, #471)
+        .andExpect(jsonPath("$.toAnswer[0].requestId").value(requestId))
         .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(room.toString()))
         .andExpect(jsonPath("$.toAnswer[0].kind").value("DEFECT_CONFIRM"))
         .andExpect(jsonPath("$.toAnswer[0].target.kind").value("REPAIR_CASE"))

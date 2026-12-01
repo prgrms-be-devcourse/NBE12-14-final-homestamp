@@ -11,6 +11,8 @@ import java.util.UUID;
  * 홈 "내가 답할 것" 한 줄(06 4-2 {@code GET /api/me/home} {@code toAnswer}, #369). 1단계에는 대상 제목이 없다(#370
  * B-3): 화면은 종류 문구와 호실 별칭을 보이고 누르면 대상 상세로 간다.
  *
+ * @param requestId 요청 ID. 화면이 이 줄을 그린 뒤 {@code POST /api/rooms/{id}/requests/shown}에 넣는다(06 4-1,
+ *     #471). 그리기 전이나 API가 실패했을 때는 넣지 않는다
  * @param roomRecordId 요청이 열린 호실
  * @param kind 요청 종류
  * @param target 요청 대상(호실 기록이면 {@code ROOM_RECORD})
@@ -21,6 +23,7 @@ import java.util.UUID;
  * @param dueAt 미확인이 되는 기한. 아직 정해지지 않았으면 null(기다림이 시작되지 않음)
  */
 public record HomeAnswer(
+    UUID requestId,
     UUID roomRecordId,
     RequestKind kind,
     RequestTarget target,
@@ -31,6 +34,7 @@ public record HomeAnswer(
 
   public static HomeAnswer of(UUID roomRecordId, RequestView request, RequestTarget parent) {
     return new HomeAnswer(
+        request.requestId(),
         roomRecordId,
         request.kind(),
         request.target(),

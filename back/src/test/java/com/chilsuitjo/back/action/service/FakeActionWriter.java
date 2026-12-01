@@ -120,4 +120,16 @@ class FakeActionWriter implements ActionWriter, ActionReader {
         .filter(e -> roomRecordId.equals(e.roomRecordId()) && targets.contains(e.target()))
         .toList();
   }
+
+  /** 실제처럼 회원이 직접 남긴 행동만 고른다. 회원 행동의 {@code actorKey}는 회원 ID다(서버 행동은 {@code server}). */
+  @Override
+  public synchronized List<ActionEntry> findByMember(
+      UUID memberId,
+      java.util.Collection<UUID> roomRecordIds,
+      java.util.Collection<com.chilsuitjo.back.action.rule.ActionType> types) {
+    return entries.stream()
+        .filter(e -> memberId.toString().equals(e.actorKey()))
+        .filter(e -> roomRecordIds.contains(e.roomRecordId()) && types.contains(e.type()))
+        .toList();
+  }
 }
