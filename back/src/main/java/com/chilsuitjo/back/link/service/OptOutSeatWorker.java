@@ -176,7 +176,8 @@ public class OptOutSeatWorker {
     }
     Optional<String> phoneHmac = links.findById(job.linkId()).map(Link::getPhoneHmac);
     if (phoneHmac.isEmpty()) {
-      log.info("링크가 없거나 번호 HMAC이 없어 다른 호실 자리를 비우지 않아요 outbox={}", job.id());
+      // 링크가 먼저 지워졌으면(링크 호실 탈퇴 파기 등) 번호를 알 수 없어 #754 Q3 (a)와 같은 결과다. 운영에서 셀 수 있게 warn
+      log.warn("링크가 없거나 번호 HMAC이 없어 다른 호실 자리를 비우지 않아요 outbox={}", job.id());
       jobs.markDone(job.id());
       return Outcome.SKIPPED;
     }
