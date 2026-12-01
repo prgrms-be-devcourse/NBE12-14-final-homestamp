@@ -25,10 +25,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>인자는 {@value #COMMAND} 하나만. 다른 인자와 함께 주면 아무것도 하지 않고 종료 2(DB 설정을 인자로 바꿔 다른 DB를 지우지 않게). 인자 없이
  *       뜬 앱은 이 명령을 부르지 않는다
  *   <li>일: {@link WithdrawalPurgeJob}. 기한 넘긴 대상도 지운다
- *   <li>마지막에 한 줄(수만): {@code purge-withdrawals processed=<n> kept=<n> failed=<n> remaining=<n>
- *       due_soon=<n> overdue=<n>}. {@code kept}는 {@code processed} 가운데 지우지 않고 남긴 수({@code KEPT_*}),
- *       {@code remaining}은 끝난 뒤 남은 대상(실패 포함), {@code due_soon}은 남은 것 가운데 마지막 날 전날·마지막 날인 수, {@code
- *       overdue}는 이번에 기한 넘겨 처리한 수 + 남은 것 가운데 넘긴 수
+ *   <li>마지막에 한 줄(수만, #775 D 계약): {@code purge-withdrawals deleted=<n> not_found=<n> kept_shown=<n>
+ *       kept_referenced=<n> kept_occupied=<n> kept_not_withdrawn=<n> kept_joined=<n> failed=<n>
+ *       remaining=<n> due_soon=<n> overdue=<n>}. 앞은 두 함수의 반환값별 개수(0이어도 씀), 뒤는 {@link
+ *       WithdrawalPurgeJob.Summary} 참고
  * </ul>
  *
  * <p>종료 코드: 0 모두 처리·기한 초과 없음, 4 일부 실패(남은 대상 있음), 5 기한 초과 대상 있음(처리했어도 알림용, 4보다 먼저), 3 DB 연결 실패(타이머가
@@ -84,19 +84,7 @@ public final class WithdrawalPurgeCommand {
         err.println("삭제 작업을 마치지 못했어요: " + e.getClass().getSimpleName());
         return 1;
       }
-      out.println(
-          "purge-withdrawals processed="
-              + s.processed()
-              + " kept="
-              + s.kept()
-              + " failed="
-              + s.failed()
-              + " remaining="
-              + s.remaining()
-              + " due_soon="
-              + s.dueSoon()
-              + " overdue="
-              + s.overdue());
+      out.println(s.line());
       if (s.overdue() > 0) {
         return 5;
       }

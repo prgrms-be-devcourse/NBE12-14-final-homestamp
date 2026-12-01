@@ -5,7 +5,11 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
@@ -28,9 +32,56 @@ import org.springframework.transaction.support.TransactionOperations;
  */
 public final class WithdrawalPurgeJob {
 
-  /** 한 번 실행의 수. 값(ID 등)은 담지 않는다. */
+  /** V37 두 함수가 돌려주는 값. 결과 줄은 이 순서로 모두 쓴다(0이어도). */
+  public static final List<String> OUTCOMES =
+      List.of(
+          "DELETED",
+          "NOT_FOUND",
+          "KEPT_SHOWN",
+          "KEPT_REFERENCED",
+          "KEPT_OCCUPIED",
+          "KEPT_NOT_WITHDRAWN",
+          "KEPT_JOINED");
+
+  /**
+   * 한 번 실행의 수(#775 D 계약: 함수 반환값별 개수). 값(ID 등)은 담지 않는다.
+   *
+   * @param outcomes 이번에 처리한 줄의 함수 반환값별 개수({@link #OUTCOMES} 순서, 모르는 값은 뒤에)
+   * @param failed 함수가 거절해 PENDING으로 남긴 수
+   * @param remaining 끝난 뒤 남은 PENDING 수(실패 포함)
+   * @param dueSoon 남은 것 가운데 마지막 날 전날·마지막 날인 수
+   * @param overdue 이번에 기한 넘겨 처리한 수 + 남은 것 가운데 넘긴 수
+   */
   public record Summary(
-      int processed, int kept, int failed, int remaining, int dueSoon, int overdue) {}
+      Map<String, Integer> outcomes, int failed, int remaining, int dueSoon, int overdue) {
+
+    public Summary {
+      outcomes = Collections.unmodifiableMap(new LinkedHashMap<>(outcomes));
+    }
+
+    public int count(String outcome) {
+      return outcomes.getOrDefault(outcome, 0);
+    }
+
+    /**
+     * 결과 한 줄: {@code purge-withdrawals deleted=<n> not_found=<n> kept_shown=<n> … failed=<n>
+     * remaining=<n> due_soon=<n> overdue=<n>}.
+     */
+    public String line() {
+      StringBuilder line = new StringBuilder("purge-withdrawals");
+      outcomes.forEach((outcome, n) ->
+          line.append(' ').append(outcome.toLowerCase(Locale.ROOT)).append('=').append(n));
+      return line.append(" failed=")
+          .append(failed)
+          .append(" remaining=")
+          .append(remaining)
+          .append(" due_soon=")
+          .append(dueSoon)
+          .append(" overdue=")
+          .append(overdue)
+          .toString();
+    }
+  }
 
   static final UUID FIRST = new UUID(0L, 0L);
 
@@ -53,8 +104,8 @@ public final class WithdrawalPurgeJob {
   private record Target(UUID id, UUID room, String kind, UUID targetId, Instant withdrawnAt) {}
 
   public Summary run() {
-    int processed = 0;
-    int kept = 0;
+    Map<String, Integer> outcomes = new LinkedHashMap<>();
+    OUTCOMES.forEach(outcome -> outcomes.put(outcome, 0));
     int failed = 0;
     int overdue = 0;
     UUID after = FIRST;
@@ -64,10 +115,7 @@ public final class WithdrawalPurgeJob {
         Instant now = clock.instant();
         try {
           String outcome = perTarget.execute(status -> purge(target, now));
-          processed++;
-          if (outcome != null && outcome.startsWith("KEPT_")) {
-            kept++;
-          }
+          outcomes.merge(String.valueOf(outcome), 1, Integer::sum);
           if (WithdrawalPurgeDeadline.overdue(target.withdrawnAt(), now)) {
             overdue++;
           }
@@ -96,7 +144,7 @@ public final class WithdrawalPurgeJob {
         dueSoon++;
       }
     }
-    return new Summary(processed, kept, failed, left.size(), dueSoon, overdue);
+    return new Summary(outcomes, failed, left.size(), dueSoon, overdue);
   }
 
   private List<Target> pending(UUID after) {

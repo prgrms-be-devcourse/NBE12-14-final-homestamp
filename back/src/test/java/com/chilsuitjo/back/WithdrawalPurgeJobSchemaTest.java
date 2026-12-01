@@ -62,7 +62,10 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
     // 쪽 크기 1이라 쪽을 여러 번 넘는다
     Summary summary = runAsWorker(1);
 
-    assertEquals(new Summary(3, 0, 0, 0, 0, 0), summary);
+    assertEquals(
+        "purge-withdrawals deleted=3 not_found=0 kept_shown=0 kept_referenced=0 kept_occupied=0"
+            + " kept_not_withdrawn=0 kept_joined=0 failed=0 remaining=0 due_soon=0 overdue=0",
+        summary.line());
     assertEquals(0L, count("SELECT count(*) FROM room_record WHERE id = ?", solo));
     assertEquals(0L, count("SELECT count(*) FROM repair_case WHERE id IN (?, ?)", first, second));
     assertEquals(
@@ -73,7 +76,10 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
             String.class,
             soloTarget));
     // 다시 돌려도 할 일이 없다
-    assertEquals(new Summary(0, 0, 0, 0, 0, 0), runAsWorker(100));
+    assertEquals(
+        "purge-withdrawals deleted=0 not_found=0 kept_shown=0 kept_referenced=0 kept_occupied=0"
+            + " kept_not_withdrawn=0 kept_joined=0 failed=0 remaining=0 due_soon=0 overdue=0",
+        runAsWorker(100).line());
   }
 
   @Test
@@ -106,7 +112,10 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
 
     Summary summary = runAsWorker(100);
 
-    assertEquals(new Summary(1, 0, 1, 1, 0, 0), summary);
+    assertEquals(1, summary.count("DELETED"));
+    assertEquals(1, summary.failed());
+    assertEquals(1, summary.remaining());
+    assertEquals(0, summary.overdue());
     assertEquals(
         "PENDING",
         jdbc.queryForObject(
@@ -122,7 +131,7 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
     party(occupied, "LANDLORD", "CONNECTED");
     UUID kept = target(member, occupied, "ROOM_RECORD", occupied, NOW);
 
-    assertEquals(new Summary(1, 1, 0, 0, 0, 0), runAsWorker(100));
+    assertEquals(1, runAsWorker(100).count("KEPT_OCCUPIED"));
     assertEquals(
         "KEPT_OCCUPIED",
         jdbc.queryForObject(
@@ -149,8 +158,14 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
     UUID referenced = target(member, shared, "REPAIR_CASE", draft, NOW);
     UUID wasShown = target(member, shared, "REPAIR_CASE", shown, NOW);
 
-    assertEquals(new Summary(2, 2, 0, 0, 0, 0), runAsWorker(100));
-    assertEquals(new Summary(0, 0, 0, 0, 0, 0), runAsWorker(100));
+    Summary first = runAsWorker(100);
+    assertEquals(1, first.count("KEPT_REFERENCED"));
+    assertEquals(1, first.count("KEPT_SHOWN"));
+    assertEquals(0, first.count("DELETED"));
+    assertEquals(
+        "purge-withdrawals deleted=0 not_found=0 kept_shown=0 kept_referenced=0 kept_occupied=0"
+            + " kept_not_withdrawn=0 kept_joined=0 failed=0 remaining=0 due_soon=0 overdue=0",
+        runAsWorker(100).line());
 
     assertEquals(
         "DONE KEPT_REFERENCED",
@@ -193,7 +208,12 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
         repair(refusedRoom),
         Instant.parse("2026-03-04T15:00:00Z"));
 
-    assertEquals(new Summary(1, 0, 1, 1, 1, 1), runAsWorker(100));
+    Summary summary = runAsWorker(100);
+    assertEquals(1, summary.count("DELETED"));
+    assertEquals(1, summary.failed());
+    assertEquals(1, summary.remaining());
+    assertEquals(1, summary.dueSoon());
+    assertEquals(1, summary.overdue());
   }
 
   @Test
