@@ -8,9 +8,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.rule.Replay;
+import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.service.RenotifyWorker;
 import com.chilsuitjo.back.notification.service.UnconfirmedWorker;
+import com.chilsuitjo.back.repair.rule.RepairTransitions;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -27,6 +32,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 확인 요청의 한 사람 여정을 실제 API·작업자·DB로 끝까지 본다(#492 첫 통지 → SV-25 재통지 → K-11 미확인). 외부 문자는 보내지 않는다: 문자 작업자가
@@ -44,6 +51,9 @@ class RequestJourneyTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private RenotifyWorker renotifyWorker;
   @Autowired private UnconfirmedWorker unconfirmedWorker;
+  @Autowired private ActionReader actions;
+  @Autowired private RepairTransitions repairRules;
+  @Autowired private PlatformTransactionManager transactionManager;
 
   private UUID room;
   private UUID tenant;
@@ -104,19 +114,29 @@ class RequestJourneyTest {
     assertThat(row(request))
         .containsEntry("status", "UNCONFIRMED")
         .containsEntry("solo_reason", "UNCONFIRMED");
-    assertThat(
-            count(
-                "record.action", "type = 'MARK_UNCONFIRMED' AND response_request_id = ?", request))
+    // 하자 확인 미확인은 수리 건을 대상으로 남아 수리 건 재계산에 들어간다(#689)
+    assertThat(count("record.action", "type = 'MARK_UNCONFIRMED' AND repair_case_id = ?", caseId))
         .isEqualTo(1);
     assertThat(count("record.action", "type = 'RENOTIFY' AND response_request_id = ?", request))
         .isEqualTo(1);
-    // 요청한 세입자가 보는 것: 목록의 "확인 없음"과 미확인 알림
+    // 하자 인정이 상대 미확인이 되고, 행동 기록으로 다시 계산해도 같다(REP-10)
+    assertThat(defectAck(caseId)).isEqualTo("UNCONFIRMED");
+    assertThat(replayedDefectAck(caseId)).isEqualTo(AckState.UNCONFIRMED);
+    // 요청한 세입자가 보는 것: 목록의 "확인 없음"·하자 인정 상대 미확인과 미확인 알림
     mvc.perform(get("/api/rooms/{id}/repair-cases", room).with(loginAs(tenant)))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].defect.ack").value("UNCONFIRMED"))
         .andExpect(
             jsonPath("$..waiting[?(@.kind == 'DEFECT_CONFIRM')].status").value("UNCONFIRMED"))
         .andExpect(
             jsonPath("$..waiting[?(@.kind == 'DEFECT_CONFIRM')].soloReason").value("UNCONFIRMED"));
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"));
+    // 답할 집주인에게는 늦은 답 버튼이 그대로 보인다
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(landlord)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.availableActions[?(@ == 'respond')]").isNotEmpty());
     assertThat(
             count(
                 "state.in_app_notification",
@@ -137,6 +157,8 @@ class RequestJourneyTest {
     assertThat(row(request))
         .containsEntry("status", "ANSWERED")
         .containsEntry("solo_reason", "UNCONFIRMED");
+    assertThat(defectAck(caseId)).isEqualTo("ACK");
+    assertThat(replayedDefectAck(caseId)).isEqualTo(AckState.ACK);
   }
 
   @Test
@@ -178,7 +200,15 @@ class RequestJourneyTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.closeRequest.status").value("UNCONFIRMED"))
         .andExpect(jsonPath("$.closeRequest.soloReason").value("UNCONFIRMED"))
-        .andExpect(jsonPath("$.availableActions[?(@ == 'CLOSE_ALONE')]").isEmpty());
+        .andExpect(jsonPath("$.status").value("CLOSE_WAIT"))
+        .andExpect(jsonPath("$.availableActions[?(@ == 'close-alone')]").isEmpty());
+    // 종료 확인 미확인은 수리 건 상태를 바꾸지 않아 대상이 응답 요청 그대로다(#370, #689)
+    assertThat(
+            count(
+                "record.action", "type = 'MARK_UNCONFIRMED' AND response_request_id = ?", request))
+        .isEqualTo(1);
+    assertThat(count("record.action", "type = 'MARK_UNCONFIRMED' AND repair_case_id = ?", caseId))
+        .isZero();
     // 수리 종료는 물을 상대가 처음부터 없을 때만 혼자 끝낸다(#113): 미확인은 표시만이다
     action(tenant, "/api/repair-cases/{id}/close-alone", caseId)
         .andExpect(status().is4xxClientError());
@@ -248,6 +278,20 @@ class RequestJourneyTest {
         "SELECT status, solo_reason, first_notified_at, unconfirmed_due_at"
             + " FROM state.response_request WHERE id = ?",
         request);
+  }
+
+  private String defectAck(UUID caseId) {
+    return jdbc.queryForObject(
+        "SELECT defect_ack FROM state.repair_case WHERE id = ?", String.class, caseId);
+  }
+
+  /** 이 수리 건의 행동 기록만으로 다시 계산한 하자 인정(REP-10, 공유 중단 뒤 상세가 쓰는 같은 규칙). */
+  private AckState replayedDefectAck(UUID caseId) {
+    // 행동 읽기는 트랜잭션 안에서만 부른다(MANDATORY)
+    return new TransactionTemplate(transactionManager)
+        .execute(s ->
+            Replay.fold(repairRules, actions.findByTarget(ActionTarget.repairCase(caseId)))
+                .defectAck());
   }
 
   private int smsNotices(UUID request) {

@@ -10,6 +10,8 @@ import com.chilsuitjo.back.global.common.Answer;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,9 +29,10 @@ import org.springframework.stereotype.Component;
  * blockedAfterEnded}로 막힌다(06 REP-1c, 03 A "상태별로 할 수 있는 일").
  *
  * <p>지금은 하자 등록(REP-1), 하자 응답·보충(REP-2), 수리 시작(REP-4)·종료 요청·종료 확인·아직 안 됐어요(REP-5a·5b), 물을 상대가 없을 때의
- * 혼자 종료와 혼자 끝낸 건의 늦은 종료 확인·이견(REP-5e·5f), 진행 상황 묻기·남기기와 [상황이 바뀌었어요](REP-6b·6c·6d)가 있다. 다시 열기({@code
- * REOPEN})는 없앴다(#113 ③', decisions 2026-11-25). 상황 변화 응답({@code RESPOND_SITUATION})은 대상이 진행 상황이라
- * {@code SituationTransitions}가 맡는다. 그 밖의 행동은 {@code INVALID_STATE}다.
+ * 혼자 종료와 혼자 끝낸 건의 늦은 종료 확인·이견(REP-5e·5f), 진행 상황 묻기·남기기와 [상황이 바뀌었어요](REP-6b·6c·6d), 서버의 하자 확인 미확인
+ * 처리({@code MARK_UNCONFIRMED}, #689)가 있다. 다시 열기({@code REOPEN})는 없앴다(#113 ③', decisions
+ * 2026-11-25). 상황 변화 응답({@code RESPOND_SITUATION})은 대상이 진행 상황이라 {@code SituationTransitions}가 맡는다.
+ * 그 밖의 행동은 {@code INVALID_STATE}다.
  */
 @Component
 public class RepairTransitions implements Transitions<RepairState> {
@@ -177,8 +180,29 @@ public class RepairTransitions implements Transitions<RepairState> {
       case NOTE_PROGRESS -> noteProgress(now, action);
       case ADD_PHOTO -> addPhoto(now, action);
       case CORRECT, RESPOND_CORRECTION -> followCorrection(now, action);
+      case MARK_UNCONFIRMED -> markUnconfirmed(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
+  }
+
+  /**
+   * 미확인 처리({@code MARK_UNCONFIRMED}, 서버, D 미확인 작업자가 남김, #689): 하자 확인 요청이 미확인이 되면 확인 기다림인 하자 인정이 상대
+   * 미확인이 된다(03 D). 수리 건을 대상으로 남는 것은 하자 확인뿐이다(종료 확인은 상태를 바꾸지 않아 대상이 응답 요청, #370). 실제 저장({@code
+   * RepairStateStore#markDefectUnconfirmed})과 같은 판단이다. 미확인 뒤 늦은 답(맞아요·보류·이견)은 {@link #respond}가 그대로
+   * 받는다.
+   */
+  private static RepairState markUnconfirmed(RepairState now, ActionEntry action) {
+    requireExists(now);
+    UnconfirmedPayload in = action.payloadAs(UnconfirmedPayload.class);
+    if (in.kind() != RequestKind.DEFECT_CONFIRM) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    return becomesUnconfirmed(now.defectAck()) ? now.withDefectAck(AckState.UNCONFIRMED) : now;
+  }
+
+  /** 하자 확인 미확인으로 하자 인정이 상대 미확인이 되나: 아직 확인 기다림일 때만. */
+  public static boolean becomesUnconfirmed(AckState defectAck) {
+    return defectAck == AckState.PENDING;
   }
 
   /**

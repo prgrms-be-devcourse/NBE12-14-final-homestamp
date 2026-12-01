@@ -17,4 +17,10 @@ public interface InspectionStartCheck {
    * /api/rooms/{id}/inspections})과 같은 판단이다: 이미 입주 점검이 있거나 거주 종료 뒤면 거짓이다. 퇴거 점검 시작은 보지 않는다.
    */
   boolean canStartMoveIn(UUID roomRecordId, PartySide side);
+
+  /**
+   * 이 측이 지금 이 호실의 퇴거 점검({@code MOVE_OUT})을 시작할 수 있나(호실 상세 {@code move-out-inspections}, #660). 실제
+   * 시작 요청과 같은 판단이다: 이미 퇴거 점검이 있으면 거짓이다. 입주 점검이 없어도, 거주 종료 뒤에도 참이다(03 H "퇴거 점검").
+   */
+  boolean canStartMoveOut(UUID roomRecordId, PartySide side);
 }
