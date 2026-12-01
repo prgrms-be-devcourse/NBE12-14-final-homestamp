@@ -29,8 +29,9 @@ import java.util.function.Supplier;
 public interface ProposalService {
 
   /**
-   * 제안을 낸다({@code PROPOSE}, 06 MONEY-3). {@code POST /api/repair-cases/{id}/proposals}는 {@code
-   * RepairController}가 받아 이 호실의 수리 건인지 확인한 뒤 부른다(decisions 2026-11-17).
+   * 제안 또는 역제안을 낸다({@code PROPOSE}·{@code COUNTER}, 06 MONEY-3·4). {@code POST
+   * /api/repair-cases/{id}/proposals}는 {@code RepairController}가 받아 이 호실의 수리 건인지 확인한 뒤
+   * 부른다(decisions 2026-11-17).
    *
    * <p>{@code ActionPipeline}을 지나므로 부르는 쪽은 {@code @Transactional}을 두지 않는다. 회원의 측은 pipeline이 잠금 뒤에
    * 정하므로 넘기지 않는다(09 3-1 "계약"). 같은 {@code idempotencyKey}로 다시 오면 처음 결과를 {@link
@@ -43,16 +44,16 @@ public interface ProposalService {
    *     <p>화면이 본 기다리는 안({@link ProposalCommand#seenProposalId()})이 잠근 뒤 지금 기다리는 안과 같아야
    *     받는다(decisions 2026-11-29). 기다리는 안이 없으면 새 제안이다: 미정·이견이면 합의 대기, 합의됨·비용 없음이면 합의는 그대로이고 새 안은
    *     바꾸자는 안이다(MONEY-3d). 기다리는 안이 내 안이면 [바꾸기]다: 새 제안 행({@code replaces_id} = 이전 안, 회차 그대로)이 기다리는
-   *     안이 되고 상태·합의는 그대로이며 응답 요청은 같은 요청에 묶인다(MONEY-3f). 상대 안이 기다리는 중이면 역제안이라 아직 받지 않는다. 지금은 수리비
-   *     부담({@code REPAIR_BURDEN})과 보증금({@code DEPOSIT}, 줄은 {@code DEPOSIT} 하나·금액 1 이상)만 받는다.
-   * @param cmd 금액 줄·비용 없음·사유·본 안
+   *     안이 되고 상태·합의는 그대로이며 응답 요청은 같은 요청에 묶인다(MONEY-3f). 수리비·정산 항목에서 상대의 안이 기다리면 이견 사유와 함께 역제안한다. 기존
+   *     합의를 유지하고, 지난 요청을 답함으로 닫은 뒤 역제안의 응답 요청을 연다(MONEY-4a).
+   * @param cmd 금액 줄·비용 없음·사유·본 안·역제안의 이견 사유
    * @return 만든 제안 ID와 재요청 여부. {@link ProposalResult#agenda()}는 {@code null}이다(만드는 행동의 응답은 만든 ID만,
    *     06 4-0)
    * @throws com.chilsuitjo.back.global.error.BusinessException 줄 모양이 안건에 맞지 않으면 {@code
-   *     VALIDATION_FAILED}, 제3자 설명이 주민등록번호 형태면 {@code RESIDENT_ID_BLOCKED}, 본 안이 지금 기다리는 안과 다르면
-   *     {@code NOT_CURRENT_PROPOSAL}, 상대 안이 기다리는 중이면 {@code INVALID_STATE}, 줄 금액의 합이 전체 금액과 다르면
-   *     {@code SUM_MISMATCH}, 다른 호실의 대상이면 {@code NOT_FOUND}, 호실 단위 거절은 pipeline의 오류({@code SETTLED}
-   *     등)
+   *     VALIDATION_FAILED}, 제3자 설명이나 이견 사유가 주민등록번호 형태면 {@code RESIDENT_ID_BLOCKED}, 본 안이 지금 기다리는 안과
+   *     다르면 {@code NOT_CURRENT_PROPOSAL}, 역제안에 이견 사유가 빠지면 {@code REASON_REQUIRED}, 역제안할 수 없는 안이면
+   *     {@code INVALID_STATE}, 줄 금액의 합이 전체 금액과 다르면 {@code SUM_MISMATCH}, 다른 호실의 대상이면 {@code
+   *     NOT_FOUND}, 호실 단위 거절은 pipeline의 오류({@code SETTLED} 등)
    */
   ProposalResult propose(
       UUID roomRecordId,

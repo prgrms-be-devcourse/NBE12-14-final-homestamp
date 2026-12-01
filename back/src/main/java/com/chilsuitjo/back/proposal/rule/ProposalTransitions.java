@@ -19,8 +19,8 @@ import org.springframework.stereotype.Component;
  * 부르지 않는다(04 4-0).
  *
  * <p>사람 행동은 제안({@code PROPOSE}, 내 안 [바꾸기] 포함)·동의({@code AGREE})·이견({@code
- * DISPUTE_PROPOSAL})·철회({@code WITHDRAW})이고 {@link #apply}로 받는다. 바탕 금액이 바뀌는 것은 행동이 아니라 원인 행동에 딸린 서버
- * 일이라 {@link #rebase}로 따로 받는다 (decisions 2026-11-17). 역제안({@code COUNTER})은 PR ③에서 더한다.
+ * DISPUTE_PROPOSAL})·역제안({@code COUNTER})·철회({@code WITHDRAW})이고 {@link #apply}로 받는다. 바탕 금액이 바뀌는 것은
+ * 원인 행동에 딸린 서버 일이라 {@link #rebase}로 따로 받는다 (decisions 2026-11-17).
  *
  * <p>기다림이 끝나는 일(동의·이견·철회·금액이 바뀌어 닫힘)은 늘 head의 기다리는 안({@code currentProposalId})을 비운다. {@code
  * ProposalStateStore}가 기다리는 안을 이 칸만으로 정하기 때문이다. 그리고 <b>합의 대기({@code PENDING})이면 기다리는 안이 있다</b>
@@ -52,6 +52,7 @@ public class ProposalTransitions implements Transitions<ProposalState> {
               ? fromSource(
                   now, PartySide.valueOf(String.valueOf(action.payload().get(SOURCE_SIDE))))
               : propose(now, action);
+      case COUNTER -> propose(now, action);
       case AGREE -> agree(now, action);
       case DISPUTE_PROPOSAL -> dispute(now, action);
       case WITHDRAW -> withdraw(now, action);
@@ -69,11 +70,15 @@ public class ProposalTransitions implements Transitions<ProposalState> {
 
     List<ActionType> result = new ArrayList<>();
     ProposalState.Waiting waiting = now.waiting();
-    UUID currentId = waiting == null ? null : waiting.id();
-    if (proposeRejection(now, side, currentId) == null) {
-      result.add(ActionType.PROPOSE);
+    boolean counterpartWaiting = waiting != null && isCounterpart(waiting, side);
+    if (now.head().status() != AgendaStatus.EXCLUDED) {
+      if (!counterpartWaiting) {
+        result.add(ActionType.PROPOSE);
+      } else if (supportsCounter(now.head())) {
+        result.add(ActionType.COUNTER);
+      }
     }
-    if (waiting != null && isCounterpart(waiting, side)) {
+    if (counterpartWaiting) {
       if (hasMatchingSum(waiting.noCost(), waiting.total(), now.head().requiredTotal())) {
         result.add(ActionType.AGREE);
       }
@@ -145,16 +150,16 @@ public class ProposalTransitions implements Transitions<ProposalState> {
 
   /**
    * 행동을 다시 쌓을 때({@code ProposalService.headAsSeen}) 저장된 제안 하나를 적용하기 바로 앞의 상태. 바탕 금액이 바뀌어 안이 내려간 일은
-   * 보이는 지불 [맞아요] 지점에서 {@link #rebase}로 함께 다시 쌓는다(decisions 2026-11-30). 그래도 새 제안({@code
-   * replaces_id} 없음)인데 기다리는 안이 남아 있으면, 그 안은 보이지 않는 일로 닫힌 것이다: 새 제안은 기다리는 안이 없을 때만 받기 때문이다({@link
-   * #propose}). 그 안을 비우고, 합의가 없으면 미정으로 둔다("합의 대기이면 기다리는 안이 있다").
+   * 보이는 지불 [맞아요] 지점에서 {@link #rebase}로 함께 다시 쌓는다(decisions 2026-11-30). 그래도 본 안이 없는 새 제안인데 기다리는 안이
+   * 남아 있으면, 그 안은 보이지 않는 일로 닫힌 것이다: 새 제안은 기다리는 안이 없을 때만 받기 때문이다({@link #propose}). 그 안을 비우고, 합의가 없으면
+   * 미정으로 둔다("합의 대기이면 기다리는 안이 있다").
    *
    * @param now 지금까지 쌓은 상태
-   * @param replacesId 적용할 제안 행의 {@code replaces_id}. 바꾸기면 바꾼 안, 새 제안이면 null
+   * @param seenProposalId 바꾼 내 안 또는 역제안에 답한 상대 안. 새 제안이면 null
    * @return 그 제안을 적용할 상태. 고칠 것이 없으면 {@code now} 그대로
    */
-  public ProposalState beforeReplayedPropose(ProposalState now, UUID replacesId) {
-    if (replacesId != null || now.waiting() == null) {
+  public ProposalState beforeReplayedPropose(ProposalState now, UUID seenProposalId) {
+    if (seenProposalId != null || now.waiting() == null) {
       return now;
     }
     AgendaState head = now.head();
@@ -169,14 +174,14 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * <ol>
    *   <li>본 안이 지금 기다리는 안과 다르면(한쪽만 비었을 때 포함) {@code NOT_CURRENT_PROPOSAL}. 늦게 온 바꾸기와 두 측의 동시 첫 제안은
    *       여기서 거절된다(03 1-3)
-   *   <li>기다리는 안이 상대 안이면 {@code INVALID_STATE}(역제안은 PR ③에서 정함)
+   *   <li>기다리는 안이 상대 안이면 수리비·정산 항목 금액의 역제안만 받는다. 이견 사유가 비어 있으면 {@code REASON_REQUIRED}
    *   <li>줄 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 기준은 {@link #agree}와 같다
    * </ol>
    *
    * <p>기다리는 안이 없으면 새 제안이다: 합의가 있으면(합의됨·비용 없음) 상태와 합의는 그대로이고 새 안은 바꾸자는 안(MONEY-3d), 없으면 합의 대기다. 기다리는
    * 안이 내 안이면 [바꾸기]다: 상태와 합의는 그대로이고 돌려주는 {@code draft}에 바꾼 안({@link
    * ProposalState.Draft#replacesId()})을 채운다. 줄이 이전 안과 같아도 받는다. 새 안의 ID는 저장할 때 생겨서 head의 기다리는 안은 비워
-   * 두고 {@code ProposalStateStore}가 채운다.
+   * 두고 {@code ProposalStateStore}가 채운다. 역제안도 기존 합의를 유지하고 새 안으로 답할 차례만 넘긴다.
    */
   private static ProposalState propose(ProposalState now, ActionEntry action) {
     ProposalState.Draft draft = now.draft();
@@ -184,19 +189,40 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new IllegalStateException(
           "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
     }
-    ErrorCode rejection = proposeRejection(now, action.actorSide(), draft.seenProposalId());
-    if (rejection != null) {
-      throw new BusinessException(rejection);
-    }
     ProposalState.Waiting waiting = now.waiting();
     AgendaState head = now.head();
+    if (head.status() == AgendaStatus.EXCLUDED) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    UUID currentId = waiting == null ? null : waiting.id();
+    if (!Objects.equals(draft.seenProposalId(), currentId)) {
+      throw new BusinessException(ErrorCode.NOT_CURRENT_PROPOSAL);
+    }
+    boolean counter = waiting != null && isCounterpart(waiting, action.actorSide());
+    if (counter) {
+      if (!supportsCounter(head) || draft.exclude()) {
+        throw new BusinessException(ErrorCode.INVALID_STATE);
+      }
+      if (action.type() != ActionType.COUNTER
+          || action.reason() == null
+          || action.reason().isBlank()) {
+        throw new BusinessException(ErrorCode.REASON_REQUIRED);
+      }
+    } else if (action.type() == ActionType.COUNTER) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
     requireSum(draft.noCost(), draft.total(), head.requiredTotal());
-    if (waiting != null) {
+    if (waiting != null && !counter) {
       return new ProposalState(
           withoutWaiting(head, head.status()), null, draft.replacing(waiting.id()));
     }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.PENDING;
     return new ProposalState(withoutWaiting(head, status), null, draft);
+  }
+
+  private static boolean supportsCounter(AgendaState head) {
+    return head.agenda().kind() == AgendaKind.REPAIR_BURDEN
+        || head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM;
   }
 
   private static boolean isFromSource(ActionEntry action) {
@@ -259,20 +285,6 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     return new ProposalState(
         new AgendaState(head.roomRecordId(), head.agenda(), AgendaStatus.PENDING, null, null, null),
         null);
-  }
-
-  private static ErrorCode proposeRejection(
-      ProposalState now, PartySide side, UUID seenProposalId) {
-    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다.
-    if (now.head().status() == AgendaStatus.EXCLUDED) {
-      return ErrorCode.INVALID_STATE;
-    }
-    ProposalState.Waiting waiting = now.waiting();
-    UUID currentId = waiting == null ? null : waiting.id();
-    if (!Objects.equals(seenProposalId, currentId)) {
-      return ErrorCode.NOT_CURRENT_PROPOSAL;
-    }
-    return waiting != null && isCounterpart(waiting, side) ? ErrorCode.INVALID_STATE : null;
   }
 
   /**
