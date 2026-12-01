@@ -64,6 +64,7 @@ class SharingStopFlowTest {
   @Autowired private PaymentService payments;
   @Autowired private RoomAccessService access;
   @Autowired private RoomWithdrawalService withdrawals;
+  @Autowired private com.chilsuitjo.back.room.service.RoomQueryService roomQueries;
 
   @Value("${terms.version.share-consent}")
   private String shareConsent;
@@ -1083,6 +1084,31 @@ class SharingStopFlowTest {
         .doesNotContain("COUNTERPART_WITHDRAWN_REVEALED");
   }
 
+  @Test
+  void 탈퇴_전_안내는_지워질_기록과_상대에게_보일_기록을_센다() throws Exception {
+    // KEEP-4e(#314 7311473259·7313832422): 그만둔 사람(집주인)의 새 하자는 지워지고, 세입자가 그동안 남긴 하자는 남아 보인다
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    // 상대가 연결된 적 있는 호실이라야 공동 기록(sharedRooms)이다
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    register(); // 세입자: 상대가 그만둔 동안
+    registerAs(landlord); // 집주인: 그만둔 뒤 나만 보는 새 하자
+
+    assertThat(roomQueries.withdrawalImpact(landlord))
+        .satisfies(impact -> {
+          assertThat(impact.unseenRecords()).isEqualTo(1);
+          assertThat(impact.revealedRecords()).isZero();
+        });
+    assertThat(roomQueries.withdrawalImpact(tenant))
+        .satisfies(impact -> {
+          assertThat(impact.unseenRecords()).isZero();
+          assertThat(impact.revealedRecords()).isEqualTo(1);
+        });
+  }
+
   /** 세입자가 요청한, 이 호실 입주일 기록의 기다리는 고친 내용 확인 요청(이미 전달됨). */
   private UUID correctionRequest() {
     UUID id = UUID.randomUUID();
@@ -1160,10 +1186,14 @@ class SharingStopFlowTest {
   }
 
   private UUID register() throws Exception {
+    return registerAs(tenant);
+  }
+
+  private UUID registerAs(UUID member) throws Exception {
     String body =
         mvc.perform(
                 post("/api/rooms/{id}/repair-cases", room)
-                    .with(loginAs(tenant))
+                    .with(loginAs(member))
                     .header("Idempotency-Key", "reg-" + UUID.randomUUID())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(

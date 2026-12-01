@@ -70,7 +70,8 @@ class WithdrawalRooms {
         .map(id -> {
           RoomSeats seats = new RoomSeats(byId.get(id), seatsByRoom.get(id));
           Party mine = seats.seatOf(memberId);
-          return new Fated(seats.room(), seats.counterpartOf(mine), seats.withdrawalFateOf(mine));
+          return new Fated(
+              seats.room(), mine, seats.counterpartOf(mine), seats.withdrawalFateOf(mine));
         })
         .toList();
   }
@@ -79,8 +80,9 @@ class WithdrawalRooms {
    * 탈퇴가 닿는 호실 하나.
    *
    * @param room 호실 기록
+   * @param mine 이 회원의 자리
    * @param counterpart 지금 상대 자리
    * @param fate 이 회원이 탈퇴하면 이 호실 기록이 어떻게 되는지
    */
-  record Fated(RoomRecord room, Party counterpart, WithdrawalFate fate) {}
+  record Fated(RoomRecord room, Party mine, Party counterpart, WithdrawalFate fate) {}
 }

@@ -57,7 +57,9 @@ class WithdrawPreviewApiTest {
         .andExpect(jsonPath("$.sharedRooms").value(0))
         .andExpect(jsonPath("$.counterparts").value(0))
         .andExpect(jsonPath("$.soloRooms").value(0))
-        .andExpect(jsonPath("$.deletedOnBothWithdrawn").value(0));
+        .andExpect(jsonPath("$.deletedOnBothWithdrawn").value(0))
+        .andExpect(jsonPath("$.unseenRecords").value(0))
+        .andExpect(jsonPath("$.revealedRecords").value(0));
   }
 
   @Test

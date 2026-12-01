@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.room.service;
 
+import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.room.dto.MemberRoom;
@@ -10,6 +11,8 @@ import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
+import com.chilsuitjo.back.room.rule.WithdrawalReveal;
+import com.chilsuitjo.back.room.rule.WithdrawalUnseen;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
@@ -42,12 +45,15 @@ public class JpaRoomQueryService implements RoomQueryService {
   private final RoomRecordRepository rooms;
   private final PartyRepository parties;
   private final WithdrawalRooms withdrawalRooms;
+  private final ActionReader actionReader;
 
   public JpaRoomQueryService(
       PartViews partViews,
       RoomRecordRepository rooms,
       PartyRepository parties,
-      WithdrawalRooms withdrawalRooms) {
+      WithdrawalRooms withdrawalRooms,
+      ActionReader actionReader) {
+    this.actionReader = actionReader;
     this.partViews = partViews;
     this.rooms = rooms;
     this.parties = parties;
@@ -76,7 +82,9 @@ public class JpaRoomQueryService implements RoomQueryService {
 
   /**
    * 탈퇴 처리({@link RoomWithdrawalService})와 같은 범위·판단({@link WithdrawalRooms#fatesOf})으로 호실마다 한 칸에 센다.
-   * 상대 수는 공동 기록 호실의 상대 자리 회원을 겹치지 않게 센다.
+   * 상대 수는 공동 기록 호실의 상대 자리 회원을 겹치지 않게 센다. 공동 기록 호실의 두 기록 수는 탈퇴 저장·#775 ②와 같은 규칙({@link
+   * WithdrawalUnseen}·{@link WithdrawalReveal})으로 행동 기록에서 센다(KEEP-4e, #314 7311473259·7313832422).
+   * 공유를 그만둔 자리가 없는 호실은 행동을 읽지 않는다.
    */
   @Override
   @Transactional(readOnly = true)
@@ -86,6 +94,8 @@ public class JpaRoomQueryService implements RoomQueryService {
     Set<UUID> counterparts = new HashSet<>();
     int solo = 0;
     int bothWithdrawn = 0;
+    int unseen = 0;
+    int revealed = 0;
     for (WithdrawalRooms.Fated fated : withdrawalRooms.fatesOf(memberId)) {
       switch (fated.fate()) {
         case SOLO -> solo++;
@@ -99,10 +109,21 @@ public class JpaRoomQueryService implements RoomQueryService {
           if (fated.counterpart().getMemberId() != null) {
             counterparts.add(fated.counterpart().getMemberId());
           }
+          Party mine = fated.mine();
+          Instant counterpartStopped = fated.counterpart().getSharingStoppedAt();
+          if (mine.getSharingStoppedAt() != null || counterpartStopped != null) {
+            var actions = actionReader.findByRoom(room.getId());
+            unseen +=
+                WithdrawalUnseen.of(actions, mine.getSide(), mine.getSharingStoppedAt()).records();
+            revealed +=
+                WithdrawalReveal.count(
+                    actions, mine.getSide(), mine.getSharingStoppedAt(), counterpartStopped);
+          }
         }
       }
     }
-    return new WithdrawalImpact(shared, unsettledShared, counterparts.size(), solo, bothWithdrawn);
+    return new WithdrawalImpact(
+        shared, unsettledShared, counterparts.size(), solo, bothWithdrawn, unseen, revealed);
   }
 
   private static MemberRoom memberRoom(RoomSeats seats, UUID memberId) {

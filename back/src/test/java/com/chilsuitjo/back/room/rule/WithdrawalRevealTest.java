@@ -49,6 +49,35 @@ class WithdrawalRevealTest {
   }
 
   @Test
+  void 거주_종료_요청과_정산_끝내기_사진_지우기만_남겼으면_거짓이고_세지_않는다() {
+    // 원래 양쪽에 보이던 행동은 "이제 보이는" 기록이 아니다(#314 7313832422 1번)
+    List<ActionEntry> actions =
+        List.of(
+            entry(ActionType.REQUEST_END, PartySide.TENANT, after(1)),
+            entry(ActionType.MOVE_OUT, PartySide.TENANT, after(2)),
+            entry(ActionType.CONFIRM_FINISH, PartySide.TENANT, after(3)),
+            entry(ActionType.FINISH_ALONE, PartySide.TENANT, after(4)),
+            entry(ActionType.ERASE_PHOTO, PartySide.TENANT, after(5)));
+
+    assertThat(WithdrawalReveal.revealed(actions, PartySide.TENANT, null, REMAINING_STOPPED))
+        .isFalse();
+    assertThat(WithdrawalReveal.count(actions, PartySide.TENANT, null, REMAINING_STOPPED)).isZero();
+  }
+
+  @Test
+  void 센_행동_수를_돌려준다() {
+    List<ActionEntry> actions =
+        List.of(
+            entry(ActionType.REGISTER, PartySide.TENANT, after(1)),
+            entry(ActionType.RECORD_PAYMENT, PartySide.TENANT, after(2)),
+            entry(ActionType.REQUEST_END, PartySide.TENANT, after(3)),
+            entry(ActionType.NOTE_PROGRESS, PartySide.LANDLORD, after(4)));
+
+    assertThat(WithdrawalReveal.count(actions, PartySide.TENANT, null, REMAINING_STOPPED))
+        .isEqualTo(2);
+  }
+
+  @Test
   void 돈_고친_내용_점검_기록도_센다() {
     for (ActionType type :
         List.of(ActionType.RECORD_PAYMENT, ActionType.CORRECT, ActionType.ADD_ITEM)) {
