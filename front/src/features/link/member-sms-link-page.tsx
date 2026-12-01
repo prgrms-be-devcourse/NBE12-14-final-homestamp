@@ -11,6 +11,7 @@ import {
   holdShown,
   pathOfOpened,
   routeOfOpened,
+  shownScreenOf,
   type BatchItem,
   type NoticeOpened,
 } from "@/api/member-sms-link"
@@ -117,12 +118,13 @@ function leaveFor(
   left.add(opened)
   const route = routeOfOpened(opened)
   if (route.kind === "list") return
-  // 한 건짜리 묶음은 상세가 뜬 뒤 앱이 shown을 불러요(holdShown → App의 호실 받기 뒤 takeShown)
+  // 한 건짜리 묶음은 그 요청을 그리는 화면이 그린 뒤 shown을 불러요(holdShown → useShownOnDisplay·markHeldShown)
   if (route.kind === "one")
     holdShown({
       accountId,
       roomId: opened.roomRecordId,
       path: route.path,
+      ...shownScreenOf(route.item.target),
       requestIds: [route.item.requestId],
       openedNoticeId: noticeId,
     })

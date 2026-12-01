@@ -5,6 +5,7 @@ import {
   clearShown,
   dropShown,
   holdShown,
+  leaveShown,
   routeOfOpened,
   takeShown,
   type NoticeOpened,
@@ -116,44 +117,78 @@ test("남은 1건이면 링크 화면에서는 shown하지 않고 상세가 뜬 
   // 상세가 뜨기 전에는 열람을 적지 않는다
   expect(markRequestsShown).not.toHaveBeenCalled()
   // 맡긴 값: 이 계정·호실·주소·그 한 건·연 통지
-  expect(takeShown("me", ROOM, path)).toEqual({
+  // 호실을 받은 것으로는 꺼내지 않는다(수리 건 상세가 그 수리 건을 그려야 함)
+  expect(takeShown("me", ROOM, "room", undefined, path)).toBeUndefined()
+  expect(takeShown("me", ROOM, "repair", REPAIR, path)).toEqual({
     accountId: "me",
     roomId: ROOM,
     path,
+    screen: "repair",
+    subjectId: REPAIR,
     requestIds: [B],
     openedNoticeId: NOTICE,
   })
 })
 
-test("맡긴 shown은 같은 계정·호실·주소일 때 한 번만 꺼내고 아니면 버리거나 남긴다", () => {
+test("맡긴 shown은 같은 계정·호실·화면·주소일 때 한 번만 꺼내고 아니면 버리거나 남긴다", () => {
   const held = {
     accountId: "me",
     roomId: ROOM,
-    path: `/rooms/${ROOM}`,
+    path: `/rooms/${ROOM}/repairs/${REPAIR}`,
+    screen: "repair" as const,
+    subjectId: REPAIR,
     requestIds: [B],
     openedNoticeId: NOTICE,
   }
-  // 다른 호실을 받은 것이면 남겨 둔다(그 호실은 아직 받는 중)
+  const take = (
+    account = "me",
+    room = ROOM,
+    subject = REPAIR,
+    path = held.path,
+  ) => takeShown(account, room, "repair", subject, path)
+  // 다른 호실·다른 화면·다른 수리 건이 그린 것이면 남겨 둔다(맡긴 화면은 아직 받는 중)
   holdShown(held)
-  expect(takeShown("me", "other-room", held.path)).toBeUndefined()
-  expect(takeShown("me", ROOM, held.path)).toEqual(held)
-  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
-  // 같은 호실인데 다른 화면으로 갔으면 버린다
+  expect(
+    takeShown("me", "other-room", "repair", REPAIR, held.path),
+  ).toBeUndefined()
+  expect(takeShown("me", ROOM, "room", undefined, held.path)).toBeUndefined()
+  expect(
+    takeShown("me", ROOM, "settlement", undefined, held.path),
+  ).toBeUndefined()
+  expect(take("me", ROOM, "other-repair")).toBeUndefined()
+  expect(take()).toEqual(held)
+  expect(take()).toBeUndefined()
+  // 맡긴 화면이 그렸는데 주소가 다르면 버린다
   holdShown(held)
-  expect(takeShown("me", ROOM, `/rooms/${ROOM}/timeline`)).toBeUndefined()
-  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  expect(take("me", ROOM, REPAIR, `/rooms/${ROOM}/timeline`)).toBeUndefined()
+  expect(take()).toBeUndefined()
   // 다른 계정이면 버린다
   holdShown(held)
-  expect(takeShown("someone", ROOM, held.path)).toBeUndefined()
-  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
-  // 호실을 받지 못했거나 로그아웃하면 버린다
+  expect(take("someone")).toBeUndefined()
+  expect(take()).toBeUndefined()
+  // 호실을 받지 못했으면 모든 화면 것을, 화면을 주면 그 화면 것만 버린다
   holdShown(held)
   dropShown("other-room")
+  dropShown(ROOM, "settlement")
+  expect(take()).toEqual(held)
+  holdShown(held)
+  dropShown(ROOM, "repair")
+  expect(take()).toBeUndefined()
+  holdShown(held)
   dropShown(ROOM)
-  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  expect(take()).toBeUndefined()
+  // 맡긴 주소가 아닌 곳으로 옮기면 버린다(링크 화면 자신은 빼고)
+  holdShown(held)
+  leaveShown(`/r/${NOTICE}`)
+  leaveShown(held.path)
+  expect(take()).toEqual(held)
+  holdShown(held)
+  leaveShown(`/rooms/${ROOM}`)
+  expect(take()).toBeUndefined()
+  // 로그아웃하면 버린다
   holdShown(held)
   clearShown()
-  expect(takeShown("me", ROOM, held.path)).toBeUndefined()
+  expect(take()).toBeUndefined()
 })
 
 test("모두 닫혔으면 끝났다고 알리고 shown하지 않는다", async () => {

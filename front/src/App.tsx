@@ -55,9 +55,10 @@ import {
 import {
   clearShown,
   dropShown,
+  leaveShown,
   memberNoticeIdOf,
-  takeShown,
 } from "@/api/member-sms-link"
+import { markHeldShown } from "@/features/link/use-shown-on-display"
 import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
@@ -437,6 +438,10 @@ function HomeStampApp({
     repairId: query.get("share") || "",
   })
   const { page, repairId } = route
+  // 모은 문자 링크의 남은 한 건을 맡긴 주소가 아닌 곳으로 옮겼으면 버려요(#678, 그 상세를 보지 않음)
+  useEffect(() => {
+    leaveShown()
+  }, [route])
   // 화면이 읽는 호실 기록은 기록 API에서 받아요(목업은 저장소, HTTP는 서버에서 받아 둔 것)
   const db = useSyncExternalStore(
     api.records.subscribe,
@@ -465,17 +470,9 @@ function HomeStampApp({
     const roomId = route.roomId
     api.records.loadRoom({ accountId }, roomId).then(
       () => {
-        // 모은 문자 링크의 남은 한 건: 그 호실 상세를 받았고 아직 그 화면이면 그 요청만 열람(#678). 실패는 조용히 둬요
-        const shown = takeShown(accountId, roomId)
-        if (!shown) return
-        api
-          .markRequestsShown(
-            { accountId },
-            roomId,
-            shown.requestIds,
-            shown.openedNoticeId,
-          )
-          .catch(() => undefined)
+        // 모은 문자 링크의 남은 한 건: 호실 상세로 그리는 화면(점검·요약·경과)이면 그 요청만 열람(#678).
+        // 수리 건·정산은 그 화면이 자기 데이터를 받아 그린 뒤에 불러요(맡긴 화면이 달라 여기서는 꺼내지 않음)
+        markHeldShown(api, accountId, roomId, "room")
       },
       (e) => {
         dropShown(roomId)
@@ -488,7 +485,16 @@ function HomeStampApp({
   const inCheckout = page === "checkout"
   useEffect(() => {
     if (!accountId || !route.roomId || !inCheckout) return
-    void api.records.loadSettlement({ accountId }, route.roomId)
+    const roomId = route.roomId
+    void api.records.loadSettlement({ accountId }, roomId).then(() => {
+      // 모은 문자 링크의 남은 한 건이 정산이면, 그 호실의 정산을 받아 그린 뒤에만 열람(#678). 받지 못했으면 버려요
+      const shownRoom = api.records
+        .getSnapshot()
+        .rooms.find((r) => r.id === roomId)
+      if (shownRoom?.settlement)
+        markHeldShown(api, accountId, roomId, "settlement")
+      else dropShown(roomId, "settlement")
+    })
   }, [api, accountId, route.roomId, inCheckout])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
   const myRooms = db.rooms.filter((r) => {

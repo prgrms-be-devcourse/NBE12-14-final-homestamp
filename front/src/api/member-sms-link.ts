@@ -55,16 +55,40 @@ export function routeOfOpened(opened: NoticeOpened): OpenedRoute {
   return { kind: "list", items: batch }
 }
 
-// 모은 문자에 남은 한 건은 그 상세로 가서, 상세가 실제로 뜬 뒤에 shown을 불러요(#678 A 7298780547).
-// 링크 화면이 맡겨 두고, 앱이 그 호실 상세를 받아 그 주소를 그대로 보고 있을 때만 한 번 꺼내 써요.
-// 호실을 받지 못했거나(권한이 바뀜·연결 오류) 그사이 다른 화면으로 갔거나 다른 계정이면 버려요(보여 주지 않은 것을 열람으로 적지 않음).
-// 한계: 호실 상세를 받은 때를 "보임"으로 봐요. 수리 건 상세처럼 화면이 자기 데이터를 따로 받다 실패해도 이미 적힐 수 있어요(서버가 내 열린 요청만 적음)
+// 모은 문자에 남은 한 건은 그 상세로 가서, 그 화면이 그 요청을 실제로 표시한 뒤에 shown을 불러요(#678 A 7298780547·6124965089).
+// 링크 화면이 맡겨 두고, 그 요청을 그리는 화면(screen)이 자기 데이터를 받아 그린 뒤 한 번 꺼내 써요:
+// - repair: 수리 건 상세가 그 수리 건을 받아 그린 뒤(GET /api/repair-cases/{id})
+// - settlement: 정산 화면이 그 호실의 정산을 받아 그린 뒤(GET /api/rooms/{id}/settlement)
+// - room: 그 밖(점검·호실 요약·경과)은 그 화면이 쓰는 호실 상세를 받은 뒤(GET /api/rooms/{id})
+// 그 화면이 받지 못했거나(404·권한이 바뀜·연결 오류) 그사이 다른 주소로 갔거나 다른 계정이면 버려요(보여 주지 않은 것을 열람으로 적지 않음)
+export type ShownScreen = "repair" | "settlement" | "room"
+
 export interface PendingShown {
   accountId: string
   roomId: string
   path: string
+  screen: ShownScreen
+  // repair면 그 수리 건 ID(다른 수리 건을 그린 것으로 꺼내지 않게)
+  subjectId?: string
   requestIds: string[]
   openedNoticeId: string
+}
+
+// 응답 요청 대상을 어느 화면이 그리는지(pathOfOpened와 같은 기준)
+export function shownScreenOf(target: RequestTarget): {
+  screen: ShownScreen
+  subjectId?: string
+} {
+  switch (target.kind) {
+    case "REPAIR_CASE":
+      return { screen: "repair", subjectId: target.id }
+    case "SETTLEMENT":
+    case "SETTLEMENT_ITEM":
+    case "SETTLEMENT_TRANSFER":
+      return { screen: "settlement" }
+    default:
+      return { screen: "room" }
+  }
 }
 
 let pendingShown: PendingShown | undefined
@@ -73,11 +97,14 @@ export function holdShown(p: PendingShown) {
   pendingShown = p
 }
 
-// 그 호실을 받은 뒤 맡긴 것을 꺼내요(한 번만). 다른 호실을 받은 것이면 그대로 두고(그 호실은 아직 받는 중일 수 있음),
-// 같은 호실인데 다른 화면이거나 다른 계정이 맡긴 것이면 버려요. 계정·호실·지금 주소가 모두 같을 때만 돌려줘요
+// 그 화면이 그 요청을 그린 뒤 맡긴 것을 꺼내요(한 번만). 다른 계정이 맡긴 것이면 버려요.
+// 다른 호실·다른 화면·다른 수리 건이 그린 것이면 그대로 둬요(맡긴 화면이 아직 받는 중일 수 있음).
+// 맡긴 화면이 그렸는데 지금 주소가 맡긴 주소가 아니면 버려요
 export function takeShown(
   accountId: string,
   roomId: string,
+  screen: ShownScreen,
+  subjectId?: string,
   path = window.location.pathname,
 ): PendingShown | undefined {
   const p = pendingShown
@@ -86,14 +113,24 @@ export function takeShown(
     pendingShown = undefined
     return undefined
   }
-  if (p.roomId !== roomId) return undefined
+  if (p.roomId !== roomId || p.screen !== screen) return undefined
+  if (p.subjectId !== undefined && p.subjectId !== subjectId) return undefined
   pendingShown = undefined
   return p.path === path ? p : undefined
 }
 
-// 그 호실을 받지 못했으면(권한이 바뀜·연결 오류) 맡긴 것을 버려요
-export function dropShown(roomId: string) {
-  if (pendingShown?.roomId === roomId) pendingShown = undefined
+// 그 화면이 받지 못했으면 맡긴 것을 버려요. screen을 주면 그 화면 것만 버려요(호실 받기 실패는 모든 화면)
+export function dropShown(roomId: string, screen?: ShownScreen) {
+  if (pendingShown?.roomId !== roomId) return
+  if (screen && pendingShown.screen !== screen) return
+  pendingShown = undefined
+}
+
+// 맡긴 주소가 아닌 곳으로 옮겼으면 버려요(링크 화면 자신은 빼요: 맡긴 직후 이동 전)
+export function leaveShown(path = window.location.pathname) {
+  if (!pendingShown || pendingShown.path === path) return
+  if (path.startsWith(MEMBER_LINK_PREFIX)) return
+  pendingShown = undefined
 }
 
 // 로그아웃·계정이 바뀌면 버려요
