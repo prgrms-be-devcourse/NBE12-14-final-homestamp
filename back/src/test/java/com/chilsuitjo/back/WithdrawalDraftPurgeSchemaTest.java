@@ -23,6 +23,7 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
     jdbc.update("UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP WHERE id = ?", shown);
     UUID kept = action(room, "repair_case_id", shown, "TENANT", "REGISTER");
     UUID draft = repair(room);
+    stopCounterpartSharing(room); // 지불이 상대에게 보이지 않은 경우(상대가 공유를 그만둔 뒤 기록)
     UUID registered = action(room, "repair_case_id", draft, "TENANT", "REGISTER");
     UUID photo = photo(room, "repair_case_id", draft, "TENANT");
     UUID added = action(room, "photo_id", photo, "TENANT", "ADD_PHOTO");
@@ -102,6 +103,7 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
   @Test
   void deletesUnshownPaymentDraftUnderShownCase() {
     UUID room = connectedRoom("WITHDRAWN");
+    stopCounterpartSharing(room);
     UUID shown = repair(room);
     jdbc.update("UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP WHERE id = ?", shown);
     UUID payment = payment(room, shown, "TENANT");
@@ -111,6 +113,64 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
 
     assertEquals(0L, count("SELECT count(*) FROM payment WHERE id = ?", payment));
     assertEquals(1L, count("SELECT count(*) FROM repair_case WHERE id = ?", shown));
+  }
+
+  /**
+   * #692·#716 전 지불(C 6132480824): 상대가 연결돼 볼 수 있었어도 공개 시각이 비어 있다. 지불과 그 증빙 사진은 지우지 않고 남기고, 그런 지불이 딸린
+   * 수리 건 초안도 남긴다. 파일 삭제 줄도 만들지 않는다.
+   */
+  @Test
+  void keepsPaymentTheCounterpartCouldSeeAndItsProofPhoto() {
+    UUID room = connectedRoom("WITHDRAWN");
+    UUID shown = repair(room);
+    jdbc.update("UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP WHERE id = ?", shown);
+    UUID payment = payment(room, shown, "TENANT");
+    UUID proof = photo(room, "payment_id", payment, "TENANT");
+    UUID draft = repair(room);
+    UUID underDraft = payment(room, draft, "TENANT");
+
+    assertEquals("KEPT_REFERENCED", purge(room, "PAYMENT", payment));
+    assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", draft));
+
+    assertEquals(2L, count("SELECT count(*) FROM payment WHERE id IN (?, ?)", payment, underDraft));
+    assertEquals(1L, count("SELECT count(*) FROM photo WHERE id = ?", proof));
+    assertEquals(1L, count("SELECT count(*) FROM repair_case WHERE id = ?", draft));
+    assertEquals(
+        0L,
+        count(
+            "SELECT count(*) FROM outbox WHERE kind = 'S3_DELETE' AND dedupe_key = ?",
+            "s3-delete:" + originalKey(room, proof)));
+    assertEquals(
+        0L,
+        count(
+            "SELECT count(*) FROM deletion_log WHERE target_id = ? AND reason = 'WITHDRAWAL'",
+            proof));
+  }
+
+  /** 상대가 공유를 그만두기 전에 기록한 지불은 그때 보였으므로 남긴다. 그만둔 뒤 기록한 지불만 초안이다. */
+  @Test
+  void keepsPaymentRecordedBeforeCounterpartStoppedSharing() {
+    UUID room = connectedRoom("WITHDRAWN");
+    UUID shown = repair(room);
+    jdbc.update("UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP WHERE id = ?", shown);
+    UUID before = payment(room, shown, "TENANT");
+    jdbc.update(
+        "UPDATE party SET status = 'SHARING_STOPPED',"
+            + " sharing_stopped_at = CURRENT_TIMESTAMP + interval '1 hour'"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    assertEquals("KEPT_REFERENCED", purge(room, "PAYMENT", before));
+    assertEquals(1L, count("SELECT count(*) FROM payment WHERE id = ?", before));
+  }
+
+  /** 상대 자리를 지금 공유를 그만둔 채로 두고, 그 시각을 이 시험의 기록들(트랜잭션 시각)보다 앞에 둔다. */
+  private void stopCounterpartSharing(UUID room) {
+    jdbc.update(
+        "UPDATE party SET status = 'SHARING_STOPPED',"
+            + " sharing_stopped_at = CURRENT_TIMESTAMP - interval '1 hour'"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
   }
 
   @Test

@@ -10,7 +10,7 @@
 --   DELETED          지웠다
 --   NOT_FOUND        그 호실에 그 머리가 없다(이미 지웠거나 호실이 없음). 다시 불러도 같은 결과
 --   KEPT_SHOWN       first_shown_at이 있다(보인 기록은 남김)
---   KEPT_REFERENCED  애매하면 남긴다(KEEP-4j): 다른 기록이 가리키거나, 상대 측이 쓴 행·행동이 섞였거나, 요청·링크·고친 내용·
+--   KEPT_REFERENCED  애매하면 남긴다(KEEP-4j): 상대가 볼 수 있었을 지불(상대의 지금 공유 중단 전 기록)이 딸렸거나, 다른 기록이 가리키거나, 상대 측이 쓴 행·행동이 섞였거나, 요청·링크·고친 내용·
 --                    알림·보충이 붙었거나, 내 사진 지우기(ERASE_PHOTO)가 있다. 삭제 기록에 머리 종류·reason
 --                    WITHDRAWAL_KEPT로 한 줄(+ AUDIT_WRITE)을 처음 한 번만 남긴다(#775 Q3)
 -- 거절(예외): 시각이 없음, 모르는 종류, 상대가 연결된 적 없는 호실(통째 삭제 purge_room_record 몫), 머리를 만든 측 자리가 탈퇴함이 아님.
@@ -105,7 +105,17 @@ BEGIN
     subtree := cases || payments || inspections || items || causes || notes || proposals || photos;
 
     -- 애매하면 남긴다(06 KEEP-4j, 05 2-10 "다른 기록이 가리키면 보인 것으로 본다").
-    IF EXISTS (SELECT 1 FROM state.payment WHERE id = ANY (payments) AND first_shown_at IS NOT NULL)
+    -- 지불은 공개 시각만으로 초안이라고 보지 않는다(C 6132480824): #692(만들 때)·#716(연결 때) 전에는 상대가 볼 수 있었어도
+    -- first_shown_at을 채우지 않았다. 연결된 적 있는 호실에서 지불이 상대에게 한 번도 보이지 않는 경우는 상대가 지금 공유를 그만둔 채이고
+    -- 그 뒤에 기록한 것뿐이라(05 2-10, 03 3-1), 그 밖의 지불(과 그 증빙 사진)은 보였을 수 있는 것으로 보고 남긴다.
+    IF EXISTS (
+           SELECT 1 FROM state.payment p
+           WHERE p.id = ANY (payments)
+             AND NOT EXISTS (
+                 SELECT 1 FROM state.party o
+                 WHERE o.room_record_id = p_room_id AND o.side <> author
+                   AND o.sharing_stopped_at IS NOT NULL AND o.sharing_stopped_at < p.created_at))
+       OR EXISTS (SELECT 1 FROM state.payment WHERE id = ANY (payments) AND first_shown_at IS NOT NULL)
        OR EXISTS (SELECT 1 FROM record.payment_version WHERE payment_id = ANY (payments) AND recorded_by_side <> author)
        OR EXISTS (SELECT 1 FROM state.inspection_item WHERE id = ANY (items) AND added_by_side <> author)
        OR EXISTS (SELECT 1 FROM record.cause_note WHERE id = ANY (causes) AND side <> author)
