@@ -39,6 +39,7 @@ import {
 import { NotificationsPage } from "@/pages/notifications-page"
 import { RepairDetailPage } from "@/pages/repair-detail-page"
 import { InspectionPage } from "@/pages/inspection-page"
+import { SentRequestsProvider } from "@/components/common/sent-line"
 import { ConnectionPage } from "@/pages/connection-page"
 import { TimelinePage } from "@/pages/timeline-page"
 import { HomePage } from "@/pages/home-page"
@@ -1639,37 +1640,45 @@ function HomeStampApp({
                   )}
                   {page === "detail" && repair && detailView(repair)}
                   {(page === "inspection" || page === "checkout") && (
-                    <InspectionPage
-                      page={page}
-                      room={room}
-                      roomId={roomId}
-                      role={role}
-                      db={db}
-                      readOnly={readOnly}
-                      session={session}
-                      moveIn={moveIn}
-                      sessKind={sessKind}
-                      moveInMine={moveInMine}
-                      inspectionLocked={inspectionLocked}
-                      needMoveInDate={needMoveInDate}
-                      partPhotos={partPhotos}
-                      visibleInspections={visibleInspections}
-                      inspectionItems={inspectionItems}
-                      repairs={repairs}
-                      settlements={settlements}
-                      sessionPhone={sessionPhone}
-                      commit={commit}
-                      toast={toast}
-                      open={open}
-                      setKind={setKind}
-                      detail={detail}
-                      copyShareLink={copyShareLink}
-                      requestMoveInCheck={requestMoveInCheck}
-                      inspectionAct={inspectionAct}
-                      itemMasks={itemMasks}
-                      photoContent={photoContent}
-                      onRepairFrom={repairFromInspection}
-                    />
+                    // 내가 보낸 점검 확인 요청의 통지 상태(06 4-9, #736). 점검을 다시 받을 때(행동 뒤) 같이 다시 읽어요.
+                    // 링크로 보는 사람은 이 화면이 아니라 SharePage를 봐요
+                    <SentRequestsProvider
+                      roomId={room.id}
+                      enabled={!guest && Boolean(accountId)}
+                      refreshKey={session}
+                    >
+                      <InspectionPage
+                        page={page}
+                        room={room}
+                        roomId={roomId}
+                        role={role}
+                        db={db}
+                        readOnly={readOnly}
+                        session={session}
+                        moveIn={moveIn}
+                        sessKind={sessKind}
+                        moveInMine={moveInMine}
+                        inspectionLocked={inspectionLocked}
+                        needMoveInDate={needMoveInDate}
+                        partPhotos={partPhotos}
+                        visibleInspections={visibleInspections}
+                        inspectionItems={inspectionItems}
+                        repairs={repairs}
+                        settlements={settlements}
+                        sessionPhone={sessionPhone}
+                        commit={commit}
+                        toast={toast}
+                        open={open}
+                        setKind={setKind}
+                        detail={detail}
+                        copyShareLink={copyShareLink}
+                        requestMoveInCheck={requestMoveInCheck}
+                        inspectionAct={inspectionAct}
+                        itemMasks={itemMasks}
+                        photoContent={photoContent}
+                        onRepairFrom={repairFromInspection}
+                      />
+                    </SentRequestsProvider>
                   )}
                   {page === "connection" && (
                     <>
