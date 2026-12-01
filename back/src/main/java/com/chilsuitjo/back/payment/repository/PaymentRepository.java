@@ -40,6 +40,9 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
   /**
    * 이 호실에서 지금 판을 이 측이 기록했고 응답이 아직 없는({@code PENDING}) 지불 ID, 기록 순서. 상대가 연결·다시 공유할 때 금액 확인 요청을 열
    * 후보다({@code PaymentAwaitingConfirm}, #471).
+   *
+   * <p>{@link #findNotShownRecordedBy}는 첫 판, 여기는 지금 판의 기록한 측을 본다. 새 판도 기록한 측을 그대로 옮기므로({@code
+   * PaymentCorrectable}) 두 쿼리는 같은 지불을 고른다. 판마다 기록한 측이 달라질 수 있게 바꾸면 두 기준을 함께 맞춘다.
    */
   @Query(
       """
