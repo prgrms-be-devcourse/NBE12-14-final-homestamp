@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.notification.dto.DeliveryQuery;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -33,6 +34,11 @@ class SolapiBatchLookupTest {
   private final MockSolapi solapi = new MockSolapi();
   private final UUID batch = UUID.randomUUID();
   private final MovableClock clock = new MovableClock(NOW);
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+  private double counted(String result) {
+    return meters.counter("homestamp.sms.lookup", "result", result).count();
+  }
 
   @AfterEach
   void close() {
@@ -48,7 +54,8 @@ class SolapiBatchLookupTest {
             "0212345678",
             Duration.ofSeconds(1),
             Duration.ofSeconds(2));
-    return new SolapiSmsGateway(new SolapiClient(settings, clock), enabled, Duration.ofHours(6));
+    return new SolapiSmsGateway(
+        new SolapiClient(settings, clock), enabled, Duration.ofHours(6), meters);
   }
 
   private String find(SolapiSmsGateway gateway) {
@@ -104,6 +111,7 @@ class SolapiBatchLookupTest {
     String first = URLDecoder.decode(calls.get(0).query(), StandardCharsets.UTF_8);
     assertThat(first)
         .contains("limit=500")
+        .contains("dateType=CREATED")
         .contains("startDate=2026-11-30T06:00:00Z")
         .contains("endDate=2026-11-30T12:10:00Z")
         .doesNotContain("startKey")
@@ -111,6 +119,7 @@ class SolapiBatchLookupTest {
         .doesNotContain("customFields");
     assertThat(URLDecoder.decode(calls.get(1).query(), StandardCharsets.UTF_8))
         .contains("startKey=K2");
+    assertThat(counted("found")).isEqualTo(1);
   }
 
   @Test
@@ -171,6 +180,9 @@ class SolapiBatchLookupTest {
 
     assertThat(found).containsExactly(Map.entry(later, "M-later"));
     assertThat(solapi.received()).hasSize(SolapiSmsGateway.LOOKUP_PAGES_PER_MESSAGE + 1);
+    // 매 주기 같은 문자를 다 보지 못하는지 운영에서 본다(묶음 ID·번호 없이 결과별 수만)
+    assertThat(counted("incomplete")).isEqualTo(1);
+    assertThat(counted("found")).isEqualTo(1);
   }
 
   @Test
@@ -215,6 +227,8 @@ class SolapiBatchLookupTest {
     clock.advance(Duration.ofSeconds(4));
     assertThat(find(gateway)).isNull();
     assertThat(solapi.received()).hasSize(1);
+    assertThat(counted("rate_limited")).isEqualTo(1);
+    assertThat(counted("paused")).isEqualTo(1);
 
     // 쉬는 동안에도 메시지 ID가 있는 문자의 결과 조회는 그대로 묻는다
     solapi.listed("M9", "4000", batch.toString());

@@ -4,6 +4,8 @@ import com.chilsuitjo.back.notification.dto.DeliveryQuery;
 import com.chilsuitjo.back.notification.dto.SmsMessage;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -92,6 +94,7 @@ public class SolapiSmsGateway implements SmsGateway {
   private final SolapiClient client;
   private final boolean batchLookup;
   private final Duration lookback;
+  private final MeterRegistry meters;
 
   /** 이 시각 전에는 찾지 않는다(429 뒤 쉬기). 결과 조회는 막지 않는다. */
   private final AtomicReference<Instant> lookupPausedUntil = new AtomicReference<>(Instant.MIN);
@@ -100,21 +103,35 @@ public class SolapiSmsGateway implements SmsGateway {
     this(client, false, Duration.ofDays(1));
   }
 
+  SolapiSmsGateway(SolapiClient client, boolean batchLookup, Duration lookback) {
+    this(client, batchLookup, lookback, new SimpleMeterRegistry());
+  }
+
   /**
    * @param batchLookup 메시지 ID 없이 보낸 문자를 묶음 ID로 찾을지(OPS-1). 업체 목록의 날짜 범위 쿼리 이름을 실제로 확인한 뒤에만 켠다
-   * @param lookback 보낸 시각 앞으로 찾는 범위. 복구는 가져간 지 {@code stale-after}가 지나서야 보낸 것으로 적으므로 그보다 길어야 한다
+   * @param lookback 보낸 시각 앞으로 찾는 범위. 복구는 통지의 보낸 시각을 실제 업체 호출(줄을 가져간 때)이 아니라 <b>복구한 때</b>로 적는다. 둘의
+   *     차이는 {@code stale-after}(10분)에 앱이 멈춰 있던 시간을 더한 것이라, 그 합이 이 값보다 길면 실제 문자가 범위 밖이라 찾지 못한다(지금처럼
+   *     기한 뒤 실패)
+   * @param meters 찾기 결과별 수({@code homestamp.sms.lookup}, {@code result}): 같은 문자를 매 주기 못 찾는지 운영에서 본다
    */
   @Autowired
   public SolapiSmsGateway(
       SolapiClient client,
       @Value("${app.sms.solapi.batch-lookup.enabled:false}") boolean batchLookup,
-      @Value("${app.sms.solapi.batch-lookup.lookback:1d}") Duration lookback) {
+      @Value("${app.sms.solapi.batch-lookup.lookback:1d}") Duration lookback,
+      MeterRegistry meters) {
     if (lookback == null || lookback.isNegative() || lookback.isZero()) {
       throw new IllegalArgumentException("app.sms.solapi.batch-lookup.lookback은 0보다 커야 해요");
     }
     this.client = client;
     this.batchLookup = batchLookup;
     this.lookback = lookback;
+    this.meters = meters;
+  }
+
+  /** 찾기 결과 하나를 센다(묶음 ID·번호 없음). */
+  private void count(String result) {
+    meters.counter("homestamp.sms.lookup", "result", result).increment();
   }
 
   @Override
@@ -187,6 +204,7 @@ public class SolapiSmsGateway implements SmsGateway {
       return Map.of();
     }
     if (client.clock().instant().isBefore(lookupPausedUntil.get())) {
+      count("paused");
       return Map.of();
     }
     SolapiClient.PageBudget budget = new SolapiClient.PageBudget(LOOKUP_PAGES_PER_CALL);
@@ -212,13 +230,16 @@ public class SolapiSmsGateway implements SmsGateway {
       } catch (SolapiClient.Incomplete e) {
         // 장애가 아니라 이번에 다 보지 못한 것: 이 문자만 건너뛰고 남은 예산으로 다음 문자를 찾는다
         log.warn("메시지 ID 없는 문자의 목록을 정한 쪽 수 안에 다 보지 못해 이번에는 찾지 않음: batch={}", query.batchLeadId());
+        count("incomplete");
         continue;
       } catch (SolapiClient.RateLimited e) {
         pauseLookups(e.retryAfter());
         log.warn("메시지 ID 없는 문자 찾기가 호출 한도에 걸려 쉼(결과 조회는 계속)");
+        count("rate_limited");
         break;
       } catch (RuntimeException e) {
         log.warn("메시지 ID 없는 문자를 묶음 ID로 찾지 못해 이번 찾기를 멈춤: error={}", e.getMessage());
+        count("failed");
         break;
       }
       List<String> ids =
@@ -229,7 +250,9 @@ public class SolapiSmsGateway implements SmsGateway {
               .toList();
       if (ids.size() == 1) {
         found.put(query.batchLeadId(), ids.getFirst());
+        count("found");
       } else {
+        count(ids.isEmpty() ? "none" : "multiple");
         log.warn(
             "메시지 ID 없는 문자를 묶음 ID로 {}통 찾아 쓰지 않음(정확히 한 통만 씀): batch={}",
             ids.size(),

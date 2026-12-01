@@ -360,6 +360,8 @@ public class SolapiClient {
       }
       StringBuilder query = new StringBuilder(LIST_PATH);
       query.append("?limit=").append(LIST_LIMIT);
+      // 범위의 기준은 업체가 문자를 만든 시각이다(기본값이지만 바뀌어도 같게 적어 둔다, 공식 문서 msg-getList dateType)
+      query.append("&dateType=CREATED");
       query.append("&").append(START_DATE).append("=").append(encode(dateOf(from, false)));
       query.append("&").append(END_DATE).append("=").append(encode(dateOf(to, true)));
       if (startKey != null) {
