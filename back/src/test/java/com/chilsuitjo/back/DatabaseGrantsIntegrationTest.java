@@ -171,7 +171,8 @@ class DatabaseGrantsIntegrationTest {
           "state.settlement_item",
           "state.settlement_transfer",
           "state.sms_opt_out",
-          "state.sms_send_hold");
+          "state.sms_send_hold",
+          "state.withdrawal_purge_target");
 
   private static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse("postgres:18.6"));
@@ -564,11 +565,44 @@ class DatabaseGrantsIntegrationTest {
               || table.equals("state.sms_send_hold");
       // 전체 문자 보류는 released_at 칸만 고친다(칸 단위 UPDATE라 표 단위 UPDATE는 없음)
       boolean hold = table.equals("state.sms_send_hold");
+      // 탈퇴 삭제 대상 목록(V38): 앱은 넣기만 하고, 삭제 작업은 상태 칸만 칸 단위로 고친다(#775)
+      boolean purgeTargets = table.equals("state.withdrawal_purge_target");
       assertRolePrivileges(
-          APP, table, true, !lookup, !lookup && !optOut && !hold, !lookup && !noDelete);
+          APP,
+          table,
+          true,
+          !lookup,
+          !lookup && !optOut && !hold && !purgeTargets,
+          !lookup && !noDelete && !purgeTargets);
       assertRolePrivileges(PURGE, table, true, table.equals("state.outbox"), false, false);
       assertRolePrivileges(
           HUMAN, table, !HUMAN_COLUMN_ONLY.containsKey(table), false, false, false);
+    }
+    try (Connection connection = adminConnection()) {
+      for (String column : List.of("status", "outcome", "done_at")) {
+        assertEquals(
+            "true",
+            scalar(
+                connection,
+                "SELECT has_column_privilege('"
+                    + PURGE
+                    + "', 'state.withdrawal_purge_target', '"
+                    + column
+                    + "', 'UPDATE')::text"),
+            PURGE + " UPDATE withdrawal_purge_target." + column);
+      }
+      for (String column : List.of("target_id", "target_kind", "withdrawn_at")) {
+        assertEquals(
+            "false",
+            scalar(
+                connection,
+                "SELECT has_column_privilege('"
+                    + PURGE
+                    + "', 'state.withdrawal_purge_target', '"
+                    + column
+                    + "', 'UPDATE')::text"),
+            PURGE + " UPDATE withdrawal_purge_target." + column);
+      }
     }
     assertRolePrivileges(APP, "log.deletion_log", false, true, false, false);
     assertRolePrivileges(PURGE, "log.deletion_log", true, true, false, false);
@@ -908,7 +942,7 @@ class DatabaseGrantsIntegrationTest {
 
   // ======================================================== JDBC 실행 계약(트랜잭션·역할·잠금·롤백)
 
-  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V37). 역할은 클러스터 전체라 한 번만 만든다. */
+  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V38). 역할은 클러스터 전체라 한 번만 만든다. */
   private static String freshDatabase(String db) throws Exception {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {
@@ -917,11 +951,11 @@ class DatabaseGrantsIntegrationTest {
     prepareDatabasePrivileges(db);
     migrate(db);
     assertEquals(
-        "37",
+        "38",
         scalarAsAdmin(
             db,
             "SELECT max(version::int)::text FROM public.flyway_schema_history WHERE success AND version IS NOT NULL"),
-        "이 테스트가 쓰는 DB 버전은 V37");
+        "이 테스트가 쓰는 DB 버전은 V38");
     return db;
   }
 

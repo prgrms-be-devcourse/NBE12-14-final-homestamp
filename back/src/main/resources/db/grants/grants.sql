@@ -55,7 +55,8 @@ DECLARE
         'state.settlement_item',
         'state.settlement_transfer',
         'state.sms_opt_out',
-        'state.sms_send_hold'
+        'state.sms_send_hold',
+        'state.withdrawal_purge_target'
     ];
     actual_tables text[];
     public_tables text[];
@@ -106,7 +107,8 @@ DECLARE
         'state.settlement_transfer',
         'state.part_template',
         'state.sms_opt_out',
-        'state.sms_send_hold'
+        'state.sms_send_hold',
+        'state.withdrawal_purge_target'
     ];
     -- Column-level SELECT only. Excluded: credentials and hashes used for authentication (password_hash,
     -- token_hash, code_hash), plaintext phone numbers and email, display_name, device_label, outbox payload/dedupe_key,
@@ -425,6 +427,9 @@ BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) TO %I',
                    purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz) TO %I', purge_role);
+    -- Withdrawal purge target list (V38): the app INSERTs it in the withdrawal transaction (schema default above);
+    -- the purge job only marks a row done. No DELETE, no other column (#775 Q1, D: no table DELETE for purge).
+    EXECUTE format('GRANT UPDATE (status, outcome, done_at) ON TABLE state.withdrawal_purge_target TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record.purge_member_acknowledgements(uuid, timestamptz) TO %I',
                    app_role);
 
