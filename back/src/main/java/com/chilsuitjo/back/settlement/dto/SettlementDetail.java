@@ -1,7 +1,9 @@
 package com.chilsuitjo.back.settlement.dto;
 
 import com.chilsuitjo.back.correction.dto.CorrectionView;
+import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.global.common.AckState;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.proposal.rule.LineKind;
 import com.chilsuitjo.back.settlement.rule.DepositStatus;
@@ -217,6 +219,51 @@ public record SettlementDetail(
       UUID sameAsTransferId,
       Instant receiptConfirmedAt,
       Instant createdAt,
-      List<CorrectionView> corrections,
+      List<TransferCorrection> corrections,
       List<String> availableActions) {}
+
+  /**
+   * 송금의 고친 내용 하나. 칸은 {@link CorrectionView}와 같고, 수리 지불의 고친 내용처럼 지금 누를 수 있는 행동을 더한다(06 4-8, 03 G).
+   *
+   * @param availableActions 이 고친 내용에 지금 누를 수 있는 행동: 상대의 {@code respond}, 고친 측의 {@code withdraw}(기다릴
+   *     때)· {@code resubmit}(거절된 마지막 것, 다시 요청 간격 뒤). 실제 요청과 같은 판단이다
+   */
+  public record TransferCorrection(
+      UUID id,
+      String field,
+      Object newValue,
+      PartySide requestedBySide,
+      String reason,
+      CorrectionStatus status,
+      AckState answer,
+      String answerReason,
+      Instant answeredAt,
+      ClosedReason closedReason,
+      Instant createdAt,
+      List<CorrectionView.Response> responses,
+      List<String> availableActions) {
+
+    public TransferCorrection {
+      responses = List.copyOf(responses);
+      availableActions = List.copyOf(availableActions);
+    }
+
+    /** 보이는 고친 내용(공유 중단이면 그 시각까지로 다시 본 것)에 행동을 붙인다. */
+    public static TransferCorrection of(CorrectionView view, List<String> availableActions) {
+      return new TransferCorrection(
+          view.id(),
+          view.field(),
+          view.newValue(),
+          view.requestedBySide(),
+          view.reason(),
+          view.status(),
+          view.answer(),
+          view.answerReason(),
+          view.answeredAt(),
+          view.closedReason(),
+          view.createdAt(),
+          view.responses(),
+          availableActions);
+    }
+  }
 }
