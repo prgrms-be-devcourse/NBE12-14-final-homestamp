@@ -189,7 +189,8 @@ export interface Payment {
   photos?: string[]
   at?: string
   disputes?: PaymentDispute[]
-  corrections?: FactCorrection<number>[]
+  // 금액(숫자)·낸 날짜(글자) 고친 내용. HTTP는 서버 값을 글자로 받아요
+  corrections?: FactCorrection<string | number>[]
   // 마지막 [보충하고 다시 확인 요청] 시각(ISO). 한 기록에 7일에 한 번이에요.
   reaskedAt?: string
   // 보충하고 다시 요청할 때 더한 설명들(같은 설명을 다시 내는 반복 요청을 막는 데 써요)

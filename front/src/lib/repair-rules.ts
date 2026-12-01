@@ -815,6 +815,8 @@ function findCorrection(
     if (pc) return { c: pc, pay }
   }
 }
+// 지불 고친 내용의 칸 이름(금액이 아니면 낸 날짜예요)
+export const PAID_ON_FIELD = "낸 날짜"
 function applyCorrection(
   r: Repair,
   c: FactCorrection<string | number>,
@@ -843,7 +845,8 @@ function applyCorrection(
     r.ackDispute = undefined
     clearWait(r, "ack")
   }
-  if (pay) {
+  if (pay && c.field === PAID_ON_FIELD) pay.paidOn = String(c.to)
+  else if (pay) {
     pay.amount = Number(c.to)
     recheckAgreement(r)
   } else if (c.field === "부위") r.zone = String(c.to)
@@ -894,8 +897,7 @@ export function requestCorrection(
     status: "확인 대기",
     baseVersion: versionOf(pay ?? r),
   }
-  if (pay)
-    pay.corrections = [...(pay.corrections || []), c as FactCorrection<number>]
+  if (pay) pay.corrections = [...(pay.corrections || []), c]
   else r.corrections = [...(r.corrections || []), c as FactCorrection<string>]
   if (!stamped) {
     // 도장 전: 바로 바뀌고 확인 요청은 생기지 않아요(REP-7a).

@@ -55,11 +55,11 @@ describe("HTTP 모드는 연결을 마친 API만 서버로 보내요", () => {
     expect(isConnected("POST", "/api/regions")).toBe(false)
     expect(isConnected("GET", "/api/regions/11")).toBe(false)
   })
-  it("수리 건 지불 기록·부담 제안·금액 응답(06 4-6)을 보내고, 지불 보충은 아직이에요", () => {
+  it("수리 건 지불 기록·부담 제안·금액 응답·지불 보충(06 4-6)을 보내요", () => {
     expect(isConnected("POST", "/api/repair-cases/c1/payments")).toBe(true)
     expect(isConnected("POST", "/api/repair-cases/c1/proposals")).toBe(true)
     expect(isConnected("POST", "/api/payments/p1/respond")).toBe(true)
-    expect(isConnected("POST", "/api/payments/p1/supplement")).toBe(false)
+    expect(isConnected("POST", "/api/payments/p1/supplement")).toBe(true)
     expect(isConnected("POST", "/api/repair-cases/c1/counter")).toBe(false)
   })
 })
