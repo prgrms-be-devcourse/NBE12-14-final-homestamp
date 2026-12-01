@@ -144,6 +144,22 @@ class PhotoViewUrlsApiTest extends PhotoAttachTestSupport {
   }
 
   @Test
+  void 내가_공유를_그만둔_동안_탈퇴한_상대가_올린_사진은_받는다() throws Exception {
+    UUID during = photo(PartySide.LANDLORD, STOPPED.plusSeconds(1));
+    stopSharing(PartySide.TENANT);
+    viewUrls(tenant, List.of(during), "ORIGINAL").andExpect(status().isNotFound());
+
+    // 상대가 탈퇴하면 기준은 상대 자신의 중단 시각(없음)이라 공동 기록으로 보인다(decisions 2026-11-30 (라))
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    viewUrls(tenant, List.of(during), "ORIGINAL")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].photoId").value(during.toString()));
+  }
+
+  @Test
   void 없는_사진이_섞이면_NOT_FOUND다() throws Exception {
     UUID id = photo(PartySide.TENANT, NOW.minusSeconds(60));
 

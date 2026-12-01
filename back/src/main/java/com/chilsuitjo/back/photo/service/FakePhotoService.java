@@ -138,7 +138,7 @@ public class FakePhotoService implements PhotoService {
                       photo.card().uploadedBy(),
                       photo.releasedAt(),
                       viewer.side(),
-                      viewer.sharingStoppedAt()))
+                      viewer.counterpartCutoff()))
               .map(Stored::card)
               .toList();
       result.put(target, cards);

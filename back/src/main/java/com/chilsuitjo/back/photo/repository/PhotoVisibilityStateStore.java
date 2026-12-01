@@ -57,7 +57,7 @@ public class PhotoVisibilityStateStore implements StateStore<State> {
     return new State(
         photo.getUploadedBySide(),
         state.getReleasedAt(),
-        viewer.sharingStoppedAt(),
+        viewer.counterpartCutoff(),
         state.getErasedAt() != null,
         state.presentation());
   }
