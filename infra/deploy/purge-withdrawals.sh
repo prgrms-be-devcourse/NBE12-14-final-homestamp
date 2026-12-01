@@ -109,6 +109,8 @@ on_interrupt() {
   trap - INT TERM HUP
   log "중단 신호를 받았습니다. 컨테이너를 멈춥니다"
   stop_container || true
+  printf '{"started_at":"%s","finished_at":"%s","image":"%s","attempts":%d,"exit_code":68,"result":"interrupted"}\n' \
+    "${started:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" "${attempt:-0}" >>"$STATE_DIR/history.jsonl" || true
   exit 68
 }
 trap on_interrupt INT TERM HUP
