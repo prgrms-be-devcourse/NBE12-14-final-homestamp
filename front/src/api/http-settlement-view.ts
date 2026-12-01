@@ -14,6 +14,7 @@ import type {
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { receiverOf } from "@/lib/settlement-rules"
+import { fixesOf, type ServerCorrection } from "./http-repair-view"
 
 // 정산 상세(GET /api/settlements/{id}, GET /api/rooms/{id}/settlement, 06 4-8)의 서버 모양. 칸 이름은 백엔드 응답과 같아요.
 // 정산 머리·보증금(#516)·정산 항목(#523)·송금, 수리 건 후보와 세 칸 계산(#487)을 받아요
@@ -67,7 +68,26 @@ export interface SettlementDepositBody {
   } | null
 }
 
-// 송금 하나(SET-4). 고친 내용(corrections)은 수리 건 상세와 같은 모양이고, 고치기 화면을 연결할 때 써요
+// 송금의 고친 내용 하나(백엔드 CorrectionView, 06 4-8). 수리 건 상세의 고친 내용과 달리 사진·부위 이름이 없고 고친 측 칸 이름이
+// requestedBySide예요. 고친 내용마다의 행동(availableActions)은 지금 서버가 주지 않아서, 오면 그대로 쓰고 없으면 버튼을 그리지 않아요
+export interface SettlementCorrectionBody {
+  id: string
+  field: string
+  newValue: unknown
+  requestedBySide: ServerSide
+  reason: string | null
+  status: ServerCorrection["status"]
+  answer: ServerCorrection["answer"]
+  answerReason: string | null
+  answeredAt: string | null
+  closedReason: string | null
+  createdAt: string
+  // 응답 이력(오래된 것부터). 화면은 아직 쓰지 않아요
+  responses?: unknown[]
+  availableActions?: string[]
+}
+
+// 송금 하나(SET-4). 고친 내용(corrections)은 수리 지불의 고친 내용과 같은 화면 모양으로 옮겨요
 export interface SettlementTransferBody {
   id: string
   direction: TransferDirection
@@ -80,7 +100,7 @@ export interface SettlementTransferBody {
   sameAsTransferId: string | null
   receiptConfirmedAt: string | null
   createdAt: string
-  corrections: unknown[]
+  corrections?: SettlementCorrectionBody[]
   availableActions: string[]
 }
 
@@ -128,7 +148,6 @@ export interface SettlementDetailBody {
 }
 
 // 서버가 주는 행동 이름은 API 끝 단어와 같아요(06 4-0). 화면에 버튼이 있고 주소를 연결한 것만 남겨요.
-// 송금 고치기(corrections)는 고치기 API를 연결할 때 더해요
 const SETTLEMENT_ACTIONS: readonly SettlementAction[] = [
   "deposit-proposals",
   "items",
@@ -138,7 +157,7 @@ const SETTLEMENT_ACTIONS: readonly SettlementAction[] = [
   "finish-not-yet",
   "finish-alone",
 ]
-const TRANSFER_ACTIONS: readonly TransferAction[] = ["respond"]
+const TRANSFER_ACTIONS: readonly TransferAction[] = ["respond", "corrections"]
 const only = <A extends string>(list: readonly A[], names: readonly string[]) =>
   names.filter((n): n is A => (list as readonly string[]).includes(n))
 
@@ -258,6 +277,18 @@ const transferFromBody = (t: SettlementTransferBody): Transfer => {
       confirmedAmount: t.confirmedAmount,
       sameAsTransferId: t.sameAsTransferId,
       availableActions: only(TRANSFER_ACTIONS, t.availableActions),
+      // 이전 값(from)은 수리 지불과 같이 지금 보이는 송금의 금액·날짜에서 셈해요(fixesOf)
+      corrections: fixesOf(
+        (t.corrections ?? []).map((c): ServerCorrection => ({
+          ...c,
+          requestedBy: c.requestedBySide,
+          newPartName: null,
+          photos: [],
+          availableActions: c.availableActions ?? [],
+        })),
+        { amount: String(t.amount), paidOn: t.paidOn },
+        new Map(),
+      ),
     },
   }
 }

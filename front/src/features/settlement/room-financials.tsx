@@ -64,14 +64,17 @@ import {
   type AmountOffer,
   type Transfer,
   type SettlementServerState,
+  type FactCorrection,
 } from "@/data/demo"
 import { sideName, sideText } from "@/lib/words"
 import {
   hasAction,
+  type CorrectionAction,
   type SettlementAction,
   type SettlementItemAction,
   type TransferAction,
 } from "@/api/actions"
+import { TransferCorrections } from "./transfer-corrections"
 
 interface Props {
   room: Room
@@ -89,6 +92,12 @@ interface Props {
   actions: readonly SettlementAction[]
   itemActionsOf: (s: Settlement) => readonly SettlementItemAction[]
   transferActionsOf: (t: Transfer) => readonly TransferAction[]
+  // 송금의 고친 내용마다 서버가 준 행동(수리 지불의 고친 내용과 같음). 없으면 버튼을 그리지 않아요
+  correctionActionsOf?: (
+    c: FactCorrection<string | number>,
+    list: readonly FactCorrection<string | number>[],
+  ) => readonly CorrectionAction[]
+  readOnly?: boolean
   // HTTP: 서버가 준 정산 머리(room.settlement). 있으면 보증금 상태·끝내기는 서버 값으로 보이고,
   // 끝내기 행동은 화면이 규칙을 미리 검사하지 않아요(서버가 검사). 목업에는 없어요
   server?: SettlementServerState
@@ -144,6 +153,8 @@ export function RoomFinancials({
   actions,
   itemActionsOf,
   transferActionsOf,
+  correctionActionsOf = () => [],
+  readOnly,
   server,
   repairTitleOf = () => "수리 건",
   onOpenRepair,
@@ -249,6 +260,18 @@ export function RoomFinancials({
             () => {},
           )
         }
+      />
+    )
+  // 송금 [고치기]와 고친 내용(SET-4c·4d). 묶어 적은 받은 금액도 그 기록을 고쳐 바꿔요(SET-4e)
+  const transferFixes = (t: Transfer) =>
+    t.server && (
+      <TransferCorrections
+        t={t}
+        role={role}
+        readOnly={readOnly}
+        canCorrect={hasAction(transferActionsOf(t), "corrections")}
+        correctionActionsOf={correctionActionsOf}
+        onAction={onAction}
       />
     )
   // 상대가 남긴 보낸 기록에 더 필요해요·금액이 달라요로 답한 받은 쪽은 실제 받은 금액을 같은 송금으로 묶어 적어요(SET-4e)
@@ -1148,9 +1171,11 @@ export function RoomFinancials({
                         <Status>{transferStatus(l)}</Status>
                       </p>
                       {transferRespond(l)}
+                      {transferFixes(l)}
                     </div>
                   )
                 })()}
+                {transferFixes(t)}
               </div>
               {server && transferRespond(t)}
               {server && has("transfers") && canWriteReceived(t) && (

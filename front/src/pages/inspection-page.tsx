@@ -1015,6 +1015,10 @@ export function InspectionPage({
           actions={available.settlement(room, role, { readOnly }, settlements)}
           itemActionsOf={(s) => available.settlementItem(s, role, { readOnly })}
           transferActionsOf={(t) => available.transfer(t, role, { readOnly })}
+          correctionActionsOf={(c, list) =>
+            available.correction(c, role, list, { readOnly })
+          }
+          readOnly={readOnly}
           repairTitleOf={(id) =>
             repairs.find((r) => r.id === id)?.title ?? "수리 건"
           }
