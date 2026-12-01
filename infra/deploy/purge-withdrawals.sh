@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# 탈퇴 삭제 작업(#775 7번) 손 실행 래퍼. 운영 EC2에서 root로, 기록이 남는 셸 문서(homestamp-shell)로 연 세션에서만 돌린다.
+#
+# 하는 일: 지금 트래픽을 받는 앱과 같은 이미지로 일회성 컨테이너를 띄워 `--purge-withdrawals`(#776)를 한 번 돌리고,
+# 명령의 결과 한 줄과 종료 코드를 그대로 남긴다. 실제 삭제 명령이다(대상이 0건이어도 "시험 실행"이 아니다).
+#
+# 지키는 것
+# - Purge 자격 증명은 호스트 /etc/homestamp/purge(UID 10003, 폴더 0500, 파일 0400)에만 있다. 웹 앱 컨테이너에는 올리지 않고
+#   이 컨테이너에만 읽기 전용으로 올린다. 값은 읽지도 출력하지도 않는다(소유자·권한·파일 이름만 본다)
+# - prod 프로필을 주지 않는다: prod의 SSM import가 앱(hs_app) 자격 증명을 섞지 않게. 접속은 configtree 파일로만 받는다
+# - 배포와 같은 잠금을 쓴다(Migration·슬롯 전환과 겹치지 않음). 잠금은 정해진 시간만 기다린다
+# - 컨테이너는 --user 10003 --read-only --cap-drop ALL --no-new-privileges, 제한 시간을 넘기면 멈춘다
+# - 명령 출력은 결과 한 줄만 옮긴다(오류는 예외 이름만 나오는 명령 쪽 문장)
+#
+# 종료 코드: 명령의 코드를 그대로 돌려준다(0 모두 처리, 4 일부 실패, 5 기한 초과 있음, 3 DB 연결 실패, 2 인자 오류, 1 그 밖).
+# 래퍼 자신의 거절은 64 이상: 64 사용법, 65 비밀 폴더 검사 실패, 66 활성 앱·이미지를 정하지 못함, 67 배포 진행 중·잠금 대기 초과,
+# 68 컨테이너 실행·제한 시간 실패. 종료 3(DB 연결)만 PURGE_RETRIES번까지 간격을 두고 다시 돌린다.
+set -Eeuo pipefail
+umask 077
+
+SECRETS_DIR=${PURGE_SECRETS_DIR:-/etc/homestamp/purge}
+PURGE_UID=10003
+LOCK_FILE=/run/lock/homestamp-deploy.lock
+DEPLOY_STATE_DIR=/var/lib/homestamp/deploy
+STATE_DIR=/var/lib/homestamp/purge
+NAME_PREFIX=homestamp-app
+CONTAINER=homestamp-purge-withdrawals
+LOCK_WAIT=${PURGE_LOCK_WAIT:-600}
+RUN_TIMEOUT=${PURGE_TIMEOUT:-900}
+RETRIES=${PURGE_RETRIES:-2}
+RETRY_GAP=${PURGE_RETRY_GAP:-60}
+STOP_TIMEOUT=30
+MEMORY=512m
+REQUIRED_FILES=(spring.datasource.url spring.datasource.username spring.datasource.password)
+
+log() { printf '%s purge-withdrawals: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
+die() { local code=$1; shift; log "$*"; exit "$code"; }
+
+[[ $# -eq 0 ]] || die 64 "인자를 받지 않습니다(이미지는 지금 활성 앱에서 정함)"
+[[ $EUID -eq 0 ]] || die 64 "root로 실행하세요"
+for tool in docker flock stat; do command -v "$tool" >/dev/null || die 64 "$tool 명령이 없습니다"; done
+
+# ---- 비밀 폴더: 소유자·권한·파일 목록만 본다(값을 읽지 않음)
+mode_owner() { stat -c '%a %u' "$1"; }
+[[ -d $SECRETS_DIR && ! -L $SECRETS_DIR ]] || die 65 "$SECRETS_DIR 폴더가 없습니다(런북 \"비밀 폴더 준비\")"
+[[ "$(mode_owner "$SECRETS_DIR")" == "500 $PURGE_UID" ]] || die 65 "$SECRETS_DIR는 소유자 $PURGE_UID, 권한 0500이어야 합니다"
+for f in "${REQUIRED_FILES[@]}"; do
+  p="$SECRETS_DIR/$f"
+  [[ -f $p && ! -L $p && -s $p ]] || die 65 "$f 파일이 없거나 비어 있습니다"
+  [[ "$(mode_owner "$p")" == "400 $PURGE_UID" ]] || die 65 "$f는 소유자 $PURGE_UID, 권한 0400이어야 합니다"
+done
+extra=$(find "$SECRETS_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' | grep -vxF -e "${REQUIRED_FILES[0]}" -e "${REQUIRED_FILES[1]}" -e "${REQUIRED_FILES[2]}" || true)
+[[ -z $extra ]] || die 65 "$SECRETS_DIR에 정해진 세 파일 말고 다른 것이 있습니다(configtree가 그대로 설정으로 읽음)"
+
+# ---- 잠금: 배포와 같은 파일. 정해진 시간만 기다린다(배포·Migration 중에는 돌지 않음)
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>>"$LOCK_FILE"
+flock -w "$LOCK_WAIT" 9 || die 67 "배포 잠금을 ${LOCK_WAIT}초 안에 얻지 못했습니다. 배포가 끝난 뒤 다시 돌리세요"
+[[ ! -f $DEPLOY_STATE_DIR/in-progress.json ]] || die 67 "끝나지 않은 배포 기록(in-progress.json)이 있습니다. 배포 상태를 먼저 정리하세요"
+
+# ---- 이미지: 지금 돌고 있는 앱 컨테이너가 정확히 하나일 때 그 digest를 쓴다
+mapfile -t running < <(docker ps --filter "name=^${NAME_PREFIX}-(blue|green)$" --filter status=running --format '{{.Names}}')
+[[ ${#running[@]} -eq 1 ]] || die 66 "돌고 있는 앱 컨테이너가 하나가 아닙니다(${#running[@]}개). 배포 직후 상태를 먼저 확인하세요"
+image=$(docker container inspect -f '{{.Config.Image}}' "${running[0]}")
+[[ $image =~ @sha256:[0-9a-f]{64}$ ]] || die 66 "활성 앱 이미지가 digest 고정이 아닙니다"
+
+if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+  [[ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER")" != true ]] ||
+    die 68 "이전 $CONTAINER가 아직 돌고 있습니다. 끝나거나 멈춘 것을 확인한 뒤 다시 돌리세요"
+  docker rm "$CONTAINER" >/dev/null
+fi
+
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+
+run_once() {
+  docker run -d --name "$CONTAINER" --pull never \
+    --user "$PURGE_UID:$PURGE_UID" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+    --cap-drop ALL --security-opt no-new-privileges --memory "$MEMORY" \
+    --log-driver json-file --log-opt max-size=1m \
+    --mount "type=bind,src=$SECRETS_DIR,dst=/run/secrets/homestamp-purge,readonly" \
+    -e TZ=UTC -e SPRING_CONFIG_IMPORT=configtree:/run/secrets/homestamp-purge/ \
+    "$image" --purge-withdrawals >/dev/null || return 68
+  local deadline=$((SECONDS + RUN_TIMEOUT))
+  while [[ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == true ]]; do
+    if ((SECONDS >= deadline)); then
+      log "${RUN_TIMEOUT}초 안에 끝나지 않아 멈춥니다(커밋된 대상은 DONE, 나머지는 PENDING으로 남음)"
+      docker stop -t "$STOP_TIMEOUT" "$CONTAINER" >/dev/null 2>&1 || true
+      return 68
+    fi
+    sleep 2
+  done
+  [[ "$(docker container inspect -f '{{.State.Status}}' "$CONTAINER")" == exited ]] || return 68
+  local code
+  code=$(docker container inspect -f '{{.State.ExitCode}}' "$CONTAINER")
+  # 결과 줄(purge-withdrawals deleted=… overdue=…)만 stdout, 명령의 오류 문장은 stderr로 옮긴다
+  result=$(docker logs "$CONTAINER" 2>/dev/null | grep -E '^purge-withdrawals( [a-z_]+=[0-9]+)+$' | tail -1 || true)
+  docker logs "$CONTAINER" 2>&1 >/dev/null | tail -5 >&2 || true
+  docker rm "$CONTAINER" >/dev/null
+  return "$code"
+}
+
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  result=""
+  set +e
+  run_once
+  code=$?
+  set -e
+  if [[ $code -eq 3 && $attempt -le $RETRIES ]]; then
+    log "DB에 연결하지 못했습니다(종료 3). ${RETRY_GAP}초 뒤 다시 시도합니다($attempt/$RETRIES)"
+    sleep "$RETRY_GAP"
+    continue
+  fi
+  break
+done
+finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+[[ -n $result ]] && printf '%s\n' "$result"
+printf '{"started_at":"%s","finished_at":"%s","image":"%s","attempts":%d,"exit_code":%d,"result":"%s"}\n' \
+  "$started" "$finished" "$image" "$attempt" "$code" "$result" >>"$STATE_DIR/history.jsonl"
+if [[ $code -eq 0 ]]; then
+  printf '%s\n' "$finished" >"$STATE_DIR/last-success"
+fi
+log "종료 $code (시작 $started, 끝 $finished, 시도 $attempt). 기록: $STATE_DIR/history.jsonl"
+exit "$code"
