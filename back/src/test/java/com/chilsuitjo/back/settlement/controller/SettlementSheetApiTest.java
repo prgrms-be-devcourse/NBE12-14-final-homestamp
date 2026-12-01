@@ -436,6 +436,36 @@ class SettlementSheetApiTest {
   }
 
   @Test
+  void SET_2c_상대가_공유를_그만둔_동안_금액이_바뀌면_새_안은_남고_요청은_열리지_않는다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    agree(f.tenant, item, "include-agree");
+    // 그만두기 전에 집주인이 세입자에게 65,000을 보낸 기록을 남긴다(세입자 확인 전이라 후보는 아직 그대로)
+    UUID payment = recordToCounterpart(f.landlord, 65_000);
+    f.setParty(PartySide.LANDLORD, "SHARING_STOPPED", f.landlord, true);
+
+    // 남은 세입자가 맞아요: 후보가 0원이 되어 세입자 측 빼기 안이 생기지만, 그만둔 집주인에게는 묻지 않는다(03 B, #471)
+    paymentService.respond(
+        payment, f.tenant, "to-counterpart-ack", new RespondRequest(Answer.ACK, null, 1));
+
+    UUID waiting = waitingOf(item);
+    org.assertj.core.api.Assertions.assertThat(waiting).isNotNull();
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForMap(
+                "SELECT exclude, proposed_by_side FROM record.proposal WHERE id = ?", waiting))
+        .containsEntry("exclude", true)
+        .containsEntry("proposed_by_side", "TENANT");
+    // 마지막 요청은 넣을 때 연 집주인의 요청(세입자가 동의해 답함) 그대로다. 새 안의 요청은 다시 공유할 때 연다
+    org.assertj.core.api.Assertions.assertThat(
+            waits.latest(RequestKind.PROPOSAL, RequestTarget.of(TargetKind.SETTLEMENT_ITEM, item)))
+        .hasValueSatisfying(r -> {
+          org.assertj.core.api.Assertions.assertThat(r.requestedBySide())
+              .isEqualTo(PartySide.LANDLORD);
+          org.assertj.core.api.Assertions.assertThat(r.status()).isEqualTo(RequestStatus.ANSWERED);
+        });
+  }
+
+  @Test
   void 후보_넣기에_금액만_보내도_종류만_보내도_VALIDATION_FAILED() throws Exception {
     agreedRepairCandidate();
 
@@ -598,27 +628,31 @@ class SettlementSheetApiTest {
 
   /** 한 당사자가 상대 당사자에게 보낸 돈(받는 사람 = 상대 당사자)을 남기고 상대가 맞아요를 누른다. */
   private void paidToCounterpart(UUID payer, UUID receiver, long amount) {
-    RoomAccess recorder = access.require(f.room, payer);
-    UUID payment =
-        paymentService
-            .record(
-                recorder,
-                "to-counterpart",
-                f.repair,
-                new PaymentCreateRequest(
-                    new PayerRequest(PayerKind.valueOf(recorder.side().name()), null),
-                    new PayeeRequest(PayeeKind.COUNTERPART, null),
-                    amount,
-                    LocalDate.of(2026, 11, 28),
-                    null,
-                    List.of(),
-                    true))
-            .id();
+    UUID payment = recordToCounterpart(payer, amount);
     paymentService.respond(
         payment,
         receiver,
         "to-counterpart-ack-" + Uuids.v7(),
         new RespondRequest(Answer.ACK, null, 1));
+  }
+
+  /** 한 당사자가 상대 당사자에게 보낸 돈을 남긴다(상대 확인 전). */
+  private UUID recordToCounterpart(UUID payer, long amount) {
+    RoomAccess recorder = access.require(f.room, payer);
+    return paymentService
+        .record(
+            recorder,
+            "to-counterpart",
+            f.repair,
+            new PaymentCreateRequest(
+                new PayerRequest(PayerKind.valueOf(recorder.side().name()), null),
+                new PayeeRequest(PayeeKind.COUNTERPART, null),
+                amount,
+                LocalDate.of(2026, 11, 28),
+                null,
+                List.of(),
+                true))
+        .id();
   }
 
   /** 수리 건 후보 넣기({@code repairCaseId}만 보냄, #513). */
