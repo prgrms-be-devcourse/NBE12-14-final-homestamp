@@ -24,6 +24,7 @@ import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
 import { ERASED_PHOTO, UNAVAILABLE_PHOTO } from "@/lib/photos"
+import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
 
 // 수리 건 상세(GET /api/repair-cases/{id}, 06 4-6)의 서버 모양. 칸 이름은 백엔드 RepairCaseDetail과 같아요.
 type ServerSide = "TENANT" | "LANDLORD"
@@ -594,8 +595,8 @@ const CORRECTION_FIELD: Record<string, string> = {
   description: "설명",
   roomPartId: "부위",
   // 지불(#668)
-  amount: "금액",
-  paidOn: "낸 날짜",
+  amount: AMOUNT_FIELD,
+  paidOn: PAID_ON_FIELD,
 }
 // 처리 상태(03 G). 미확인도 아직 답할 수 있어 확인 대기로 보여요. 닫힘은 처리 완료(양측)·공유 중단·정산 완료·초대 거절로 생겨요
 const CORRECTION_STATUS: Record<

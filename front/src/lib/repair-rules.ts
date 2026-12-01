@@ -830,7 +830,9 @@ function findCorrection(
     if (pc) return { c: pc, pay }
   }
 }
-// 지불 고친 내용의 칸 이름(금액이 아니면 낸 날짜예요)
+// 지불 고친 내용의 칸 이름(금액이 아니면 낸 날짜예요). 서버 칸 이름을 바꾸는 곳(http-repair-view)·
+// 고치기 요청(correction-requests)·고치기 창(repair-payments)이 모두 이 글자를 써요(한 곳만 바뀌면 칸을 못 찾아서)
+export const AMOUNT_FIELD = "금액"
 export const PAID_ON_FIELD = "낸 날짜"
 function applyCorrection(
   r: Repair,

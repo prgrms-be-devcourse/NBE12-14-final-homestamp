@@ -7,6 +7,7 @@ import {
 } from "@/api/records"
 import type { FactCorrection, Role } from "@/data/demo"
 import { pendingValue } from "@/lib/corrections"
+import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
 
 // 고친 내용의 요청 본문(06 4-6 고치기 줄, REP-7, #345). 화면(repair-records·repair-payments)은 이 함수로만 요청을 만들어요.
 // 목업은 요청 모양과 상관없이 화면 규칙(lib/repair-rules)으로 처리하고, HTTP는 이 본문을 그대로 보내요.
@@ -106,14 +107,14 @@ export function paymentEditRequest(
   const changes = [
     {
       field: "amount",
-      label: "금액",
+      label: AMOUNT_FIELD,
       now: String(payment.amount),
       value: String(next.amount),
       newValue: next.amount,
     },
     {
       field: "paidOn",
-      label: "낸 날짜",
+      label: PAID_ON_FIELD,
       now: payment.paidOn ?? "",
       value: next.paidOn,
       newValue: next.paidOn,

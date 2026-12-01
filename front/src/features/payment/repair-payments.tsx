@@ -49,6 +49,7 @@ import {
   clearWait,
   duplicateCheck,
   openPaymentDispute,
+  AMOUNT_FIELD,
   PAID_ON_FIELD,
   paymentStamped,
   reaskWaitDays,
@@ -168,7 +169,7 @@ export function RepairPayments({
     : true
   // 고치기 창에 채울 값: 확인 전 고친 내용이 있으면 그 값
   const fixAmount = fixTarget
-    ? String(pendingValue(fixList, "금액") ?? fixTarget.amount)
+    ? String(pendingValue(fixList, AMOUNT_FIELD) ?? fixTarget.amount)
     : ""
   const fixPaidOn = fixTarget
     ? String(pendingValue(fixList, PAID_ON_FIELD) ?? fixTarget.paidOn ?? "")
@@ -741,7 +742,7 @@ export function RepairPayments({
                   x,
                   room,
                   role,
-                  "금액",
+                  AMOUNT_FIELD,
                   now.amount,
                   amount,
                   reason,
