@@ -140,6 +140,8 @@ app:
     poller:
       # 초기 제안값(#124 리뷰). 실제 업체 연동 때 업체 호출부터 DB 결과 저장까지 포함해 다시 검증한다. 실제 SMS 조회 클라이언트의 타임아웃은 이 값보다 짧아야 한다(04 4-2).
       protect-for: 2m
+      # 보낸 통지의 다음 조회 시각이 이만큼 더 지나면 밀림으로 센다(homestamp.delivery.poll.overdue, #370 Q10)
+      overdue-after: 10m
       enabled: false
       initial-delay-ms: 5000
       interval-ms: 30000

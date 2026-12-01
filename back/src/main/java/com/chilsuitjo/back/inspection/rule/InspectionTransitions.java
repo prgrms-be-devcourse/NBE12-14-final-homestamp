@@ -70,12 +70,14 @@ public class InspectionTransitions implements Transitions<InspectionState> {
 
   /**
    * 이 측이 지금 확인 요청을 보낼 수 있나(상세 조회의 {@code availableActions}, 06 4-0). {@link #apply}의 확인 요청과 같은
-   * 판단이다. 호실 단위 거절(정산 완료·공유 중단 등)은 여기서 보지 않는다({@code RoomGate.rejection}).
+   * 판단이다. 처음 요청(작성 중)과 [확인 요청] 다시(#314 Q6)를 모두 본다. 다시 요청은 {@code state}가 그 판단을 담은 지금 상태({@code
+   * InspectionStateStore.currentForRequest})여야 하고, 담지 않았으면 거짓이다. 호실 단위 거절(정산 완료·공유 중단 등)은 여기서 보지
+   * 않는다({@code RoomGate.rejection}).
    *
    * @param now 지금 시각(작성 중 기간 판단). 행동이 아니라 조회라서 부르는 쪽이 {@code Clock}으로 넘긴다
    */
   public boolean canRequestConfirm(InspectionState state, PartySide side, Instant now) {
-    return requestAllowed(state, side, now);
+    return requestAllowed(state, side, now) || rerequestAllowed(state, side);
   }
 
   /**
@@ -95,6 +97,27 @@ public class InspectionTransitions implements Transitions<InspectionState> {
         && side != null
         && (side == state.authorSide() || !state.atRequest() || draftIsStale(state, at))
         && !state.confirmBlocked();
+  }
+
+  /**
+   * [확인 요청] 다시(#314 Q6, 03 6-6 8번)를 받을 수 있나. 공유 중단으로 닫힌 점검 확인 요청은 자동으로 되살리지 않고, 다시 공유한 뒤 그 방향을 쓴
+   * 측(요청한 측 = 누른 측)이 눌러 새 요청으로 연다. 점검 상태는 그대로다.
+   *
+   * <ul>
+   *   <li>있는 점검이고 작성 중이 아니며(확인 요청·잠김) 행동하는 측을 안다. 작성 중의 [확인 요청]은 상태를 바꾸는 처음 요청이라, 재계산이 두 요청을 점검 상태로
+   *       나눌 수 있게 다시 요청은 작성 중에 받지 않는다
+   *   <li>지금 호실 단계에서 점검 확인 요청을 열 수 없다고 확인되지 않았다
+   *   <li>그 측 방향을 다시 물을 수 있다({@link InspectionState#canRerequest}). 판단(그 방향의 마지막 요청이 공유 중단으로 닫힘,
+   *       상대에게 물을 수 있음, 답을 기다리는 것이 남음)은 {@code InspectionStateStore}가 한다. 재계산이면 모르고, 기록된 행동은 그때 서버가
+   *       이미 확인했다
+   * </ul>
+   */
+  private static boolean rerequestAllowed(InspectionState state, PartySide side) {
+    return state.exists()
+        && state.status() != InspectionStatus.DRAFT
+        && side != null
+        && !state.confirmBlocked()
+        && (!state.atRequest() || Boolean.TRUE.equals(state.canRerequest()));
   }
 
   /**
@@ -192,6 +215,7 @@ public class InspectionTransitions implements Transitions<InspectionState> {
         now.canOpenConfirm(),
         null,
         late,
+        null,
         null);
   }
 
@@ -206,12 +230,18 @@ public class InspectionTransitions implements Transitions<InspectionState> {
    *
    * <p>판단은 버튼과 같은 {@link #requestAllowed}다. 작성 중 기간은 요청할 때만 지금 설정으로 보고, 재계산이면 기록된 요청을 그때 유효했던 것으로
    * 다룬다: 설정을 바꾼 뒤에도 과거 점검이 같은 상태로 다시 계산돼야 해서다(#234 리뷰).
+   *
+   * <p>작성 중이 아닌 점검이면 [확인 요청] 다시({@link #rerequestAllowed}, #314 Q6)다. 상태는 그대로이고 누른 측 방향의 요청을 새로 여는
+   * 일은 {@code save}가 한다. 둘 다 아니면 {@code INVALID_STATE}다.
    */
   private InspectionState requestConfirm(InspectionState now, ActionEntry action) {
-    if (!requestAllowed(now, action.actorSide(), action.createdAt())) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
+    if (requestAllowed(now, action.actorSide(), action.createdAt())) {
+      return now.withStatus(InspectionStatus.REQUESTED);
     }
-    return now.withStatus(InspectionStatus.REQUESTED);
+    if (rerequestAllowed(now, action.actorSide())) {
+      return now;
+    }
+    throw new BusinessException(ErrorCode.INVALID_STATE);
   }
 
   /**

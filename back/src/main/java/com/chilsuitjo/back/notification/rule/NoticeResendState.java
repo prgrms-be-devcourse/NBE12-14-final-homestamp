@@ -18,7 +18,10 @@ public record NoticeResendState(Block blocked, boolean resent) {
   /** 다시 보낼 수 없는 이유. */
   public enum Block {
     NONE,
-    /** 이미 다시 보냈거나, 이 통지가 다시 보낸 통지다(통지마다 한 번, 06 NOTI-6b {@code RESEND_USED}). */
+    /**
+     * 이미 다시 보냈거나, 다시 보낼 횟수를 다 썼다(묶음 전체 두 번, 두 번째는 첫 다시 보내기가 운영 원인으로 실패했을 때만, #588. 06 NOTI-6b
+     * {@code RESEND_USED}).
+     */
     USED,
     /** 최종 실패가 아니거나, 요청·받는 사람·링크가 지금 다시 보낼 상태가 아니다({@code INVALID_STATE}). */
     NOT_NOW
