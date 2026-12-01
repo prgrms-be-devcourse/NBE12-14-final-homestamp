@@ -6,7 +6,8 @@ import java.util.UUID;
 
 /**
  * 초대할 때 받는 자리에 확인 요청을 열 수리 건을 읽는 포트(#370 SV-05, 03 1-1 "상대가 나중에 오면"·1-4 "연결 전 상대" ①). notification이
- * 두고 repair(B)가 구현한다. {@link InspectionsAwaitingConfirm}과 같은 방식이다.
+ * 두고 repair(B)가 구현한다. {@link InspectionsAwaitingConfirm}과 같은 방식이다. 다시 공유할 때는 {@link
+ * RepairsAwaitingReshare}를 쓴다(#700).
  *
  * <p>호실 기록 행을 잠근 뒤 같은 트랜잭션에서 부른다. 대상과 제외는 repair가 걸러서 준다(#370 SV-05 B 답):
  *

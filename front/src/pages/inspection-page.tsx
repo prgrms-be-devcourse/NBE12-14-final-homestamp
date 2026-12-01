@@ -1019,6 +1019,10 @@ export function InspectionPage({
           actions={available.settlement(room, role, { readOnly }, settlements)}
           itemActionsOf={(s) => available.settlementItem(s, role, { readOnly })}
           transferActionsOf={(t) => available.transfer(t, role, { readOnly })}
+          repairTitleOf={(id) =>
+            repairs.find((r) => r.id === id)?.title ?? "수리 건"
+          }
+          onOpenRepair={detail}
           candidates={
             <RepairCandidates
               repairs={repairs}
@@ -1027,6 +1031,7 @@ export function InspectionPage({
               readOnly={readOnly}
               onOpen={detail}
               onAct={commit}
+              serverCandidates={room.settlement?.candidates}
             />
           }
         />

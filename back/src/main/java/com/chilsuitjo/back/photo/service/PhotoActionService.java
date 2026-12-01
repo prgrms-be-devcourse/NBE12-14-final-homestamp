@@ -18,6 +18,7 @@ import com.chilsuitjo.back.photo.repository.PhotoVisibilityRepository;
 import com.chilsuitjo.back.photo.repository.PhotoVisibilityStateStore;
 import com.chilsuitjo.back.photo.rule.PhotoVisibilityTransitions;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,7 @@ public class PhotoActionService {
   private final PhotoVisibilityStateStore store;
   private final PhotoVisibilityTransitions transitions;
   private final TermsService terms;
+  private final PhotoService photoService;
 
   public record ChangeResult(PhotoVisibilityResponse photo, boolean replayed) {}
 
@@ -99,7 +101,16 @@ public class PhotoActionService {
             null,
             null,
             Map.of());
-    var result = pipeline.execute(command, store.erasing(redactedUpload), transitions);
+    var result =
+        pipeline.execute(
+            command,
+            store.erasing(redactedUpload),
+            transitions,
+            () -> {
+              if (redactedUpload != null) {
+                photoService.prepare(roomId, memberId, List.of(redactedUpload));
+              }
+            });
     Instant erasedAt =
         visibilities.findById(photoId).map(PhotoVisibility::getErasedAt).orElseThrow();
     UUID copyId = photos.findIdByRedactedFromPhotoId(photoId).orElse(null);
