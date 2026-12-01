@@ -33,7 +33,7 @@ class WithdrawalUnseenTest {
 
     assertThat(unseen.records()).isEqualTo(4);
     // 새 수리 건은 ①이 통째로, 전에 보인 건에 남긴 것은 ②가 지운다
-    assertThat(unseen.newCaseActions())
+    assertThat(unseen.draftCaseActions())
         .extracting(ActionEntry::type)
         .containsExactly(ActionType.REGISTER, ActionType.ADD_PHOTO);
     assertThat(unseen.partialItems())
@@ -76,7 +76,7 @@ class WithdrawalUnseenTest {
     WithdrawalUnseen unseen = WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED);
 
     assertThat(unseen.records()).isZero();
-    assertThat(unseen.newCaseActions()).isEmpty();
+    assertThat(unseen.draftCaseActions()).isEmpty();
   }
 
   @Test
@@ -96,6 +96,83 @@ class WithdrawalUnseenTest {
     assertThat(unseen.partialItems())
         .singleElement()
         .satisfies(entry -> assertThat(entry.createdAt()).isEqualTo(after(2)));
+  }
+
+  @Test
+  void 보인_적_없는_삭제1_대상_건에_남긴_것은_삭제2가_건드리지_않고_삭제1이_지울_때만_센다() {
+    // ①이 건 전체를 지우거나 남긴다. ②가 ① 대상 건의 일부를 지우지 않는다(#314 7315331443)
+    UUID draftCase = UUID.randomUUID();
+    List<ActionEntry> actions =
+        List.of(
+            entry(
+                ActionType.REGISTER,
+                PartySide.TENANT,
+                STOPPED.minusSeconds(60),
+                draftCase,
+                List.of()),
+            entry(ActionType.NOTE_PROGRESS, PartySide.TENANT, after(1), draftCase, List.of()),
+            entry(ActionType.ADD_PHOTO, PartySide.TENANT, after(2), draftCase, List.of(photo())));
+
+    WithdrawalUnseen unseen =
+        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, java.util.Set.of(draftCase));
+
+    assertThat(unseen.partialItems()).isEmpty();
+    assertThat(unseen.draftCaseActions()).hasSize(2);
+    assertThat(unseen.records()).isEqualTo(2);
+    // ① 대상을 모르면 전에 보인 건으로 보고 ②가 맡는다
+    assertThat(WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED).partialItems()).hasSize(2);
+  }
+
+  @Test
+  void 삭제1_대상_건에_상대_측_행동이_있으면_건_전체를_남기고_세지_않는다() {
+    UUID draftCase = UUID.randomUUID();
+    List<ActionEntry> actions =
+        List.of(
+            entry(
+                ActionType.REGISTER,
+                PartySide.TENANT,
+                STOPPED.minusSeconds(60),
+                draftCase,
+                List.of()),
+            entry(
+                ActionType.RESPOND_DEFECT,
+                PartySide.LANDLORD,
+                STOPPED.minusSeconds(30),
+                draftCase,
+                List.of()),
+            entry(ActionType.NOTE_PROGRESS, PartySide.TENANT, after(1), draftCase, List.of()));
+
+    WithdrawalUnseen unseen =
+        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, java.util.Set.of(draftCase));
+
+    assertThat(unseen.records()).isZero();
+    assertThat(unseen.keptCases()).containsExactly(draftCase);
+    assertThat(unseen.partialItems()).isEmpty();
+  }
+
+  @Test
+  void 삭제2가_남기는_행동을_따로_돌려준다() {
+    UUID shownCase = UUID.randomUUID();
+    UUID erased = UUID.randomUUID();
+    List<ActionEntry> actions =
+        List.of(
+            entry(
+                ActionType.ADD_PHOTO,
+                PartySide.TENANT,
+                after(1),
+                shownCase,
+                List.of(photo(), erased)),
+            erase(erased, PartySide.TENANT, after(2)));
+
+    WithdrawalUnseen unseen = WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED);
+
+    // 사진 하나만 지웠어도 행동과 사진 전체를 남긴다
+    assertThat(unseen.partialItems()).isEmpty();
+    assertThat(unseen.keptItems())
+        .singleElement()
+        .extracting(ActionEntry::type)
+        .isEqualTo(ActionType.ADD_PHOTO);
+    assertThat(unseen.records()).isZero();
   }
 
   @Test
