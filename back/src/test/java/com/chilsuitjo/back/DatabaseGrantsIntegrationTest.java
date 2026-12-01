@@ -636,6 +636,11 @@ class DatabaseGrantsIntegrationTest {
     assertFunctionPermissions("state.forbid_link_revalidate()", false, false, false);
     assertFunctionPermissions("state.guard_room_delete()", false, false, false);
     assertFunctionPermissions("state.purge_room_record(uuid)", false, true, false);
+    assertFunctionPermissions(
+        "state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)",
+        false,
+        true,
+        false);
   }
 
   private static void assertFunctionPermissions(
@@ -901,7 +906,7 @@ class DatabaseGrantsIntegrationTest {
 
   // ======================================================== JDBC 실행 계약(트랜잭션·역할·잠금·롤백)
 
-  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V36). 역할은 클러스터 전체라 한 번만 만든다. */
+  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V37). 역할은 클러스터 전체라 한 번만 만든다. */
   private static String freshDatabase(String db) throws Exception {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {
@@ -910,11 +915,11 @@ class DatabaseGrantsIntegrationTest {
     prepareDatabasePrivileges(db);
     migrate(db);
     assertEquals(
-        "36",
+        "37",
         scalarAsAdmin(
             db,
             "SELECT max(version::int)::text FROM public.flyway_schema_history WHERE success AND version IS NOT NULL"),
-        "이 테스트가 쓰는 DB 버전은 V36");
+        "이 테스트가 쓰는 DB 버전은 V37");
     return db;
   }
 
