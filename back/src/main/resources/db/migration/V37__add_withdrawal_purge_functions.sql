@@ -11,8 +11,8 @@
 --   NOT_FOUND        그 호실에 그 머리가 없다(이미 지웠거나 호실이 없음). 다시 불러도 같은 결과
 --   KEPT_SHOWN       first_shown_at이 있다(보인 기록은 남김)
 --   KEPT_REFERENCED  애매하면 남긴다(KEEP-4j): 다른 기록이 가리키거나, 상대 측이 쓴 행·행동이 섞였거나, 요청·링크·고친 내용·
---                    알림이 붙었거나, 내 사진 지우기(ERASE_PHOTO)가 있다. 판별 실패를 삭제 기록에 어떻게 남길지는 정하지 않아
---                    여기서는 아무것도 쓰지 않고 이 값만 돌려준다
+--                    알림·보충이 붙었거나, 내 사진 지우기(ERASE_PHOTO)가 있다. 삭제 기록에 머리 종류·reason
+--                    WITHDRAWAL_KEPT로 한 줄(+ AUDIT_WRITE)을 처음 한 번만 남긴다(#775 Q3)
 -- 거절(예외): 시각이 없음, 모르는 종류, 상대가 연결된 적 없는 호실(통째 삭제 purge_room_record 몫), 머리를 만든 측 자리가 탈퇴함이 아님.
 --
 -- 지울 때 남기는 것(같은 트랜잭션)
@@ -115,10 +115,10 @@ BEGIN
        OR EXISTS (SELECT 1 FROM record.photo WHERE id = ANY (photos) AND uploaded_by_side <> author)
        OR EXISTS (SELECT 1 FROM record.photo WHERE redacted_from_photo_id = ANY (photos) AND NOT (id = ANY (photos)))
        OR EXISTS (SELECT 1 FROM state.photo_visibility WHERE photo_id = ANY (photos) AND erased_at IS NOT NULL)
+       -- 보충은 상대가 보류·이견을 단 뒤에만 생겨 초안에는 없다. 붙어 있으면 FK로 지울 수도 없어 남긴다(#775 B)
        OR EXISTS (
            SELECT 1 FROM record.supplement
-           WHERE (repair_case_id = ANY (cases) OR payment_id = ANY (payments) OR inspection_item_id = ANY (items))
-             AND side <> author)
+           WHERE repair_case_id = ANY (cases) OR payment_id = ANY (payments) OR inspection_item_id = ANY (items))
        OR EXISTS (SELECT 1 FROM state.repair_case WHERE previous_case_id = ANY (cases) AND NOT (id = ANY (cases)))
        OR EXISTS (SELECT 1 FROM state.settlement_item WHERE repair_case_id = ANY (cases))
        OR EXISTS (SELECT 1 FROM state.link WHERE repair_case_id = ANY (cases) OR inspection_id = ANY (inspections))
@@ -138,6 +138,21 @@ BEGIN
                   OR progress_note_id = ANY (notes) OR proposal_id = ANY (proposals) OR photo_id = ANY (photos))
              AND (actor_side IS DISTINCT FROM author OR type = 'ERASE_PHOTO'))
     THEN
+        -- 판별 실패는 머리 종류와 WITHDRAWAL_KEPT로 한 번만 남긴다(#775 Q3 B 제안). ACTION으로 남기면 #760 체인 검증에서
+        -- 남은 행동과 같은 번호가 두 곳에 있게 된다. 운영 점검이 reason으로 따로 센다.
+        IF NOT EXISTS (SELECT 1 FROM log.deletion_log
+                       WHERE target_kind = p_target_kind AND target_id = p_target_id AND reason = 'WITHDRAWAL_KEPT') THEN
+            WITH kept AS (
+                INSERT INTO log.deletion_log (id, target_kind, target_id, reason, created_at)
+                VALUES (pg_catalog.uuidv7(), p_target_kind, p_target_id, 'WITHDRAWAL_KEPT', p_created_at)
+                RETURNING id
+            )
+            INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at,
+                                      version)
+            SELECT pg_catalog.uuidv7(), 'AUDIT_WRITE', 'audit:' || id, jsonb_build_object('deletionLogId', id),
+                   'PENDING', 0, p_created_at, p_created_at, 0
+            FROM kept;
+        END IF;
         RETURN 'KEPT_REFERENCED';
     END IF;
 
@@ -182,8 +197,6 @@ BEGIN
     UPDATE state.repair_case SET current_proposal_id = NULL, agreed_proposal_id = NULL WHERE id = ANY (cases);
     DELETE FROM state.photo_visibility WHERE photo_id = ANY (photos);
     DELETE FROM record.photo WHERE id = ANY (photos);
-    DELETE FROM record.supplement
-    WHERE repair_case_id = ANY (cases) OR payment_id = ANY (payments) OR inspection_item_id = ANY (items);
     DELETE FROM record.proposal_line WHERE proposal_id = ANY (proposals);
     DELETE FROM record.proposal WHERE id = ANY (proposals);
     DELETE FROM record.progress_note WHERE id = ANY (notes);

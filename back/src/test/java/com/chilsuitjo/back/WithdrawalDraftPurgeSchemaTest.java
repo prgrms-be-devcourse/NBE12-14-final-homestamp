@@ -162,8 +162,62 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
         draft);
 
     assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", draft));
+    assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", draft));
     assertEquals(1L, count("SELECT count(*) FROM repair_case WHERE id = ?", draft));
-    assertEquals(0L, count("SELECT count(*) FROM deletion_log WHERE target_id = ?", draft));
+    // 판별 실패는 머리 종류·WITHDRAWAL_KEPT로 한 번만(#775 Q3). ACTION 줄은 남기지 않는다(#760 체인 검증)
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM deletion_log WHERE target_id = ? AND target_kind = 'REPAIR_CASE'"
+                + " AND reason = 'WITHDRAWAL_KEPT' AND room_seq IS NULL",
+            draft));
+    assertEquals(1L, count("SELECT count(*) FROM deletion_log WHERE target_id = ?", draft));
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM outbox o JOIN deletion_log d ON o.dedupe_key = 'audit:' || d.id"
+                + " WHERE o.kind = 'AUDIT_WRITE' AND d.target_id = ?",
+            draft));
+  }
+
+  /** 05 2-10 목록에 없던 수리 건 참조(#775 B): 보충(어느 측이든)·링크·다른 건의 재발. 붙어 있으면 FK로도 지울 수 없어 남긴다. */
+  @Test
+  void keepsDraftWithSupplementLinkOrRecurrence() {
+    UUID room = connectedRoom("WITHDRAWN");
+    UUID supplemented = repair(room);
+    jdbc.update(
+        "INSERT INTO supplement (id, room_record_id, repair_case_id, side, description, created_at)"
+            + " VALUES (?, ?, ?, 'TENANT', '더', CURRENT_TIMESTAMP)",
+        UUID.randomUUID(),
+        room,
+        supplemented);
+    UUID linked = repair(room);
+    UUID issuer = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO member (id, email, status, created_at, version)"
+            + " VALUES (?, ?, 'ACTIVE', CURRENT_TIMESTAMP, 0)",
+        issuer,
+        issuer + "@test.local");
+    jdbc.update(
+        "INSERT INTO link (id, room_record_id, kind, party_id, repair_case_id, token_hash,"
+            + " issued_by_member_id, created_at, version)"
+            + " VALUES (?, ?, 'INVITE', ?, ?, ?, ?, CURRENT_TIMESTAMP, 0)",
+        UUID.randomUUID(),
+        room,
+        jdbc.queryForObject(
+            "SELECT id FROM party WHERE room_record_id = ? AND side = 'LANDLORD'",
+            UUID.class,
+            room),
+        linked,
+        UUID.randomUUID().toString(),
+        issuer);
+    UUID recurred = repair(room);
+    UUID later = repair(room);
+    jdbc.update("UPDATE repair_case SET previous_case_id = ? WHERE id = ?", recurred, later);
+
+    assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", supplemented));
+    assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", linked));
+    assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", recurred));
   }
 
   @Test
