@@ -106,6 +106,8 @@ public class HomeService {
             .map(line -> HomeStale.of(room.roomRecordId(), line))
             .forEach(stale::add);
       }
+      // 돈은 처리 완료·종료 확인 대기 수리 건이 있는 호실만 읽는다(#679). 공유를 그만둔 사람(asOf)은 그 시각에 보이던 상태로 보는데,
+      // 남은 상대는 계속 행동해 지금 상태 행이 바뀔 수 있어(종료 확인 대기 → 아직이에요) 상태 행으로 거르지 않는다
       if (room.asOf() != null || moneyCandidates.contains(room.roomRecordId())) {
         moneyLeft.read(room.roomRecordId(), memberId).stream()
             .map(left -> HomeMoney.of(room.roomRecordId(), left))

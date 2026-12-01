@@ -356,18 +356,37 @@ class HomeApiTest {
   }
 
   @Test
-  void 공유를_그만둔_호실은_상태_행이_아니라_그_시각까지_보이는_행동으로_돈이_남은_건을_정한다() throws Exception {
-    // 상태 행만 처리 완료이고 처리 완료 행동은 없다. 공유를 그만둔 뒤에는 그 시각까지의 행동으로 다시 계산하므로 시작 전이고, 담지 않는다
+  void 공유를_그만둔_사람은_그_시각의_종료_확인_대기로_담고_그_뒤_상태_행이_돌아가도_빠지지_않는다() throws Exception {
+    // 공유 중단은 그만둔 사람만 막는다(RoomSeats.sharingStoppedFor). 남은 상대가 행동하면 상태 행은 그 뒤에도 바뀐다.
+    // 그래서 asOf 호실은 상태 행으로 미리 거르지 않는다(HomeService). 이 우회를 지우면 이 시험이 실패한다
     UUID caseId = register();
-    repairStatus(caseId, "DONE");
+    act(caseId, tenant, "start").andExpect(status().isOk());
+    act(caseId, tenant, "request-close").andExpect(status().isOk());
+    clock.advance(Duration.ofMinutes(1));
     jdbc.update(
         "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
             + " WHERE room_record_id = ? AND side = 'TENANT'",
-        Timestamp.from(clock.instant().plusSeconds(60)),
+        Timestamp.from(clock.instant()),
         room);
+    clock.advance(Duration.ofMinutes(1));
+    mvc.perform(
+            post("/api/repair-cases/{id}/not-yet", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "not-yet-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"아직 새요\"}"))
+        .andExpect(status().isOk());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM state.repair_case WHERE id = ?", String.class, caseId))
+        .isEqualTo("IN_PROGRESS");
 
+    home(tenant)
+        .andExpect(jsonPath("$.moneyLeft", hasSize(1)))
+        .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(caseId.toString()))
+        .andExpect(jsonPath("$.moneyLeft[0].reason").value("UNDECIDED"));
+    // 남은 상대는 제한이 없어 지금 상태 행(처리 중)으로 본다
     home(landlord).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
-    home(tenant).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
   }
 
   @Test
