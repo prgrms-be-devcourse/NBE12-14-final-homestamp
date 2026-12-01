@@ -482,24 +482,35 @@ class InspectionAnswerApiTest {
   }
 
   @Test
-  void 퇴거_점검은_아직_잠그지_않는다() throws Exception {
-    // #326 범위는 입주 점검. 퇴거 점검은 거주 종료와 따로 잠기는 규칙과 함께 후속에서 다룬다
-    UUID inspection =
-        created(
-            mvc.perform(
-                post("/api/rooms/{id}/inspections", room)
-                    .with(loginAs(tenant))
-                    .header("Idempotency-Key", "start-out")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"kind\":\"MOVE_OUT\"}")));
+  void 퇴거_점검도_항목이_모두_정리되면_잠긴다() throws Exception {
+    // 03 H "퇴거 점검은 입주 점검과 같은 규칙"(#659)
+    UUID inspection = created(startMoveOut());
     created(addItem(inspection, "out"));
     requestConfirm(inspection);
     UUID item = items(inspection)[0];
 
     respond(landlord, item, "a1", "ACK", null, 1).andExpect(status().isOk());
 
-    assertThat(inspectionRow(inspection)).containsEntry("status", "REQUESTED");
-    assertThat(lockActions(inspection)).isZero();
+    assertThat(inspectionRow(inspection))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "ALL_RESOLVED");
+    assertThat(lockActions(inspection)).isEqualTo(1);
+  }
+
+  @Test
+  void INSP_3a_거주_종료_뒤에도_퇴거_점검은_답으로_잠긴다() throws Exception {
+    UUID inspection = created(startMoveOut());
+    created(addItem(inspection, "out"));
+    requestConfirm(inspection);
+    UUID item = items(inspection)[0];
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+
+    respond(landlord, item, "a1", "ACK", null, 1).andExpect(status().isOk());
+
+    assertThat(inspectionRow(inspection)).containsEntry("status", "LOCKED");
+    assertThat(lockActions(inspection)).isEqualTo(1);
   }
 
   @Test
@@ -877,12 +888,13 @@ class InspectionAnswerApiTest {
     UUID inspection = requestedWith(1);
     UUID item = items(inspection)[0];
 
+    // 종료 확인은 듣는 리스너가 없는 종류다(하자 확인은 repair 리스너가 그 수리 건을 찾는다, #689)
     transactions.executeWithoutResult(ignored ->
         events.publishEvent(
             new RequestUnconfirmed(
                 UUID.randomUUID(),
                 room,
-                RequestKind.DEFECT_CONFIRM,
+                RequestKind.CLOSE_CONFIRM,
                 RequestTarget.of(TargetKind.REPAIR_CASE, UUID.randomUUID()),
                 PartySide.TENANT)));
 

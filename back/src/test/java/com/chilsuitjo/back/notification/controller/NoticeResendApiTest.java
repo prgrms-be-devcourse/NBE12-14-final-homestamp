@@ -2,6 +2,7 @@ package com.chilsuitjo.back.notification.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -182,6 +183,63 @@ class NoticeResendApiTest {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("RESEND_USED"));
     assertThat(actions("RESEND_NOTICE")).isEqualTo(1);
+  }
+
+  // #588 다시 보내기는 묶음(처음 통지와 그 다시 보내기들) 전체에서 두 번까지. 두 번째는 첫 다시 보내기가 확인된 운영 원인으로 실패했을 때만
+
+  @Test
+  void 첫_다시_보내기가_운영_원인으로_실패하면_한_번_더_보내고_그_뒤에는_원인과_상관없이_더_보내지_않는다() throws Exception {
+    UUID request = request("END_REQUEST", "TENANT");
+    UUID failed = notice(request, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID first = resentId(resend(failed, tenant, "a").andExpect(status().isOk()));
+    failWith(first, "OPERATIONAL");
+
+    // 목록과 실행이 같은 판단이다
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(first.toString()));
+    UUID second = resentId(resend(first, tenant, "b").andExpect(status().isOk()));
+    assertThat(resendsOf(first)).isEqualTo(1);
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+
+    // 두 번째도 운영 원인으로 실패해도 더 열지 않는다(묶음 전체 두 번)
+    failWith(second, "OPERATIONAL");
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+    resend(second, tenant, "c")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("RESEND_USED"));
+    // 처음 통지와 첫 다시 보내기도 이미 다시 보냈다
+    resend(failed, tenant, "d").andExpect(jsonPath("$.code").value("RESEND_USED"));
+    resend(first, tenant, "e").andExpect(jsonPath("$.code").value("RESEND_USED"));
+    assertThat(actions("RESEND_NOTICE")).isEqualTo(2);
+  }
+
+  @Test
+  void 첫_다시_보내기가_확인되지_않은_운영_원인으로_실패하면_더_보내지_않는다() throws Exception {
+    UUID failed =
+        notice(request("END_REQUEST", "TENANT"), landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID first = resentId(resend(failed, tenant, "a").andExpect(status().isOk()));
+    failWith(first, "OPERATIONAL_SUSPECTED");
+
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+    resend(first, tenant, "b")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("RESEND_USED"));
+  }
+
+  @Test
+  void 실패_원인은_최종_실패한_통지에만_남는다() {
+    UUID sent =
+        notice(
+            request("END_REQUEST", "TENANT"), landlordParty, null, "REQUEST", "SMS", "REQUESTED");
+
+    assertThatThrownBy(() ->
+            jdbc.update("UPDATE state.notice SET failure_cause = 'OPERATIONAL' WHERE id = ?", sent))
+        .hasMessageContaining("ck_notice_failure_cause");
+    assertThatThrownBy(() ->
+            jdbc.update(
+                "UPDATE state.notice SET status = 'FAILED', failed_at = now(), failure_cause ="
+                    + " 'RECIPIENT' WHERE id = ?",
+                sent))
+        .hasMessageContaining("ck_notice_failure_cause");
   }
 
   @Test
@@ -445,6 +503,15 @@ class NoticeResendApiTest {
         post("/api/notices/{id}/resend", noticeId)
             .with(loginAs(memberId))
             .header("Idempotency-Key", key + "-" + room));
+  }
+
+  /** 다시 보낸 통지가 전달 결과 조회에서 그 원인으로 최종 실패했다. */
+  private void failWith(UUID noticeId, String cause) {
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', failed_at = now(), failure_cause = ?"
+            + " WHERE id = ?",
+        cause,
+        noticeId);
   }
 
   private int resendsOf(UUID noticeId) {

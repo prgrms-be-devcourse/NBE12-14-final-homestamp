@@ -37,6 +37,7 @@ import com.chilsuitjo.back.repair.dto.RepairCaseSummary;
 import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.service.RoomAccessService;
+import com.chilsuitjo.back.room.service.RoomEndActions;
 import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Clock;
 import java.time.Instant;
@@ -75,6 +76,7 @@ public class InspectionQueryService {
   private final InspectionTransitions rules;
   private final InspectionItemTransitions itemRules;
   private final Clock clock;
+  private final RoomEndActions roomEnds;
 
   /**
    * 점검 하나(06 4-7, S-14). 없는 ID, 그 호실 당사자가 아님, 공유를 그만둔 뒤 상대가 시작해 볼 수 없는 점검(불변식 18)은 모두 {@code
@@ -126,7 +128,7 @@ public class InspectionQueryService {
         seen.asOf(),
         shownItems,
         rules.counterpartCanRequestAt(now),
-        actions(row, now, gate, seen),
+        actions(row, gate, seen),
         sideBySide);
   }
 
@@ -322,14 +324,14 @@ public class InspectionQueryService {
    * 지금 이 사람이 누를 수 있는 행동. 실제 요청과 같아야 해서 보이는 범위를 고정한 상태가 아니라 지금 상태로 계산한다(수리 건 상세와 같음): 그만둔 쪽은
    * pipeline이 막아({@code SHARING_STOPPED}) 버튼이 없다.
    */
-  private List<String> actions(
-      Inspection row, InspectionState now, RoomGate gate, InspectionSight.Sight seen) {
+  private List<String> actions(Inspection row, RoomGate gate, InspectionSight.Sight seen) {
     List<String> result = new ArrayList<>();
     if (InspectionItemTransitions.canAdd(row.getStatus(), gate.side())
         && gate.rejection(ActionType.ADD_ITEM).isEmpty()) {
       result.add("items");
     }
-    if (rules.canRequestConfirm(now, gate.side(), clock.instant())
+    if (rules.canRequestConfirm(
+            store.currentForRequest(row, gate.side()), gate.side(), clock.instant())
         && gate.rejection(ActionType.REQUEST_INSPECTION_CONFIRM).isEmpty()) {
       result.add("request-confirm");
     }
@@ -342,6 +344,13 @@ public class InspectionQueryService {
     if (gate.rejection(ActionType.LOCK).isEmpty()
         && rules.canLockAlone(store.currentForLockAlone(row, gate.side()), gate.side())) {
       result.add("lock-alone");
+    }
+    // 점검 마침 뒤 거주 종료 단계는 [이사했어요]·[이사함]과 같아서 호실 상세의 move-out과 같은 판단을 잇는다. 그 행동이 설정
+    // app.room.end.actions-enabled(기본 꺼짐)로 숨겨지면 점검 마침도 숨긴다(거주 종료 요청 문자·안내 연결 전, #445)
+    if (gate.rejection(ActionType.FINISH_INSPECTION).isEmpty()
+        && rules.canFinish(store.currentForFinish(row), gate.side())
+        && roomEnds.actions(row.getRoomRecordId(), gate.side(), gate).contains("move-out")) {
+      result.add("finish");
     }
     return List.copyOf(result);
   }

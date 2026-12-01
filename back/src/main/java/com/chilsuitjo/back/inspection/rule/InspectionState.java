@@ -23,6 +23,9 @@ import java.time.LocalDate;
  * @param canLockAlone 행동하는 측이 지금 [혼자 잠그기]를 할 수 있는지(03 H "잠기는 조건", 06 4-7 {@code lock-alone}, #392).
  *     그 점검에 상대가 요청한 기다리는 확인 요청이 없고 {@code WaitService.canGoSolo}·{@code canGoSoloDirectly}가 허용했는지를
  *     혼자 잠그기 저장 방법이 채운다. 그 밖의 요청과 재계산이면 null이고, 그때는 검사하지 않는다(기록된 행동은 그때 서버가 이미 확인했다)
+ * @param canRerequest 행동하는 측이 지금 자기 방향의 [확인 요청]을 다시 할 수 있는지(#314 Q6, 03 6-6 8번). 그 방향의 마지막 점검 확인
+ *     요청이 공유 중단으로 닫혔고, 다시 공유해 상대에게 물을 수 있으며, 그 방향에 답을 기다리는 것이 남았는지를 확인 요청 저장 방법과 상세가 채운다. 그 밖의 요청과
+ *     재계산이면 null이고, 그때는 검사하지 않는다(기록된 행동은 그때 서버가 이미 확인했다)
  */
 public record InspectionState(
     InspectionKind kind,
@@ -34,16 +37,17 @@ public record InspectionState(
     Boolean canOpenConfirm,
     LocalDate moveInDate,
     Boolean late,
-    Boolean canLockAlone) {
+    Boolean canLockAlone,
+    Boolean canRerequest) {
 
   /** 아직 없는 점검. 재계산의 시작점이다(요청할 때만 아는 값은 모름). */
   public static final InspectionState NONE =
-      new InspectionState(null, null, null, null, null, null, null, null, null, null);
+      new InspectionState(null, null, null, null, null, null, null, null, null, null, null);
 
   /** 아직 없는 점검의 지금 상태. 시작하기 전에 호실 사실만 담는다. 입주일 값은 모른다(늦었는지는 정하지 않음). */
   public static InspectionState notStarted(boolean moveInDateMissing, boolean roomEnded) {
     return new InspectionState(
-        null, null, null, null, moveInDateMissing, roomEnded, null, null, null, null);
+        null, null, null, null, moveInDateMissing, roomEnded, null, null, null, null, null);
   }
 
   /**
@@ -53,7 +57,7 @@ public record InspectionState(
    */
   public static InspectionState notStarted(LocalDate moveInDate, boolean roomEnded) {
     return new InspectionState(
-        null, null, null, null, moveInDate == null, roomEnded, null, moveInDate, null, null);
+        null, null, null, null, moveInDate == null, roomEnded, null, moveInDate, null, null, null);
   }
 
   public boolean exists() {
@@ -86,7 +90,24 @@ public record InspectionState(
         canOpenConfirm,
         moveInDate,
         late,
-        canLockAlone);
+        canLockAlone,
+        canRerequest);
+  }
+
+  /** 점검 마침 저장 방법이 읽은 호실 사실(거주 종료 뒤인가)을 담는다({@link #roomEnded}). */
+  public InspectionState withRoomEnded(boolean ended) {
+    return new InspectionState(
+        kind,
+        status,
+        authorSide,
+        startedAt,
+        moveInDateMissing,
+        ended,
+        canOpenConfirm,
+        moveInDate,
+        late,
+        canLockAlone,
+        canRerequest);
   }
 
   /** [혼자 잠그기]를 지금 할 수 없다고 확인됐나. 모르면(재계산·다른 요청) 거짓이다. */
@@ -106,6 +127,23 @@ public record InspectionState(
         canOpenConfirm,
         moveInDate,
         late,
+        allowed,
+        canRerequest);
+  }
+
+  /** 확인 요청 저장 방법·상세가 읽은 판단을 담는다({@link #canRerequest}). */
+  public InspectionState withCanRerequest(boolean allowed) {
+    return new InspectionState(
+        kind,
+        status,
+        authorSide,
+        startedAt,
+        moveInDateMissing,
+        roomEnded,
+        canOpenConfirm,
+        moveInDate,
+        late,
+        canLockAlone,
         allowed);
   }
 }

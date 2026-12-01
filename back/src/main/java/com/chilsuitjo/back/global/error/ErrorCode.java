@@ -25,7 +25,7 @@ public enum ErrorCode {
   PHOTO_CHECK_FAILED(HttpStatus.UNPROCESSABLE_CONTENT, "이 사진을 다시 올려 주세요"),
   PHOTO_LIMIT(HttpStatus.UNPROCESSABLE_CONTENT, "이 기록에는 사진을 더 붙일 수 없어요"),
   ASKED_RECENTLY(HttpStatus.CONFLICT, "○월 ○일부터 다시 요청할 수 있어요"),
-  RESEND_USED(HttpStatus.CONFLICT, "다시 보내기는 한 번만 할 수 있어요"),
+  RESEND_USED(HttpStatus.CONFLICT, "이 문자는 더 다시 보낼 수 없어요"),
   UPLOAD_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "잠시 뒤에 다시 해 주세요"),
   RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "잠시 뒤에 다시 해 주세요"),
   TERMS_UPDATE_REQUIRED(HttpStatus.FORBIDDEN, "약관이 바뀌었어요. 확인하고 계속해 주세요"),

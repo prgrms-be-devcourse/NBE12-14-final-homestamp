@@ -67,7 +67,7 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       value =
           """
           SELECT id, room_record_id, response_request_id, link_id, recipient_party_id, kind, channel,
-            status, sent_at, delivered_at, viewed_at, failed_at, cancelled_at, provider_message_id,
+            status, sent_at, delivered_at, viewed_at, failed_at, failure_cause, cancelled_at, provider_message_id,
             batch_lead_id, next_poll_at, delivery_poll_token, delivery_poll_started_at,
             delivery_poll_protected_until, delivery_check_due_at, scheduled_for, resend_of_notice_id,
             created_at, version
