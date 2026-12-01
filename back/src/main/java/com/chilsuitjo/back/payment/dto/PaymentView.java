@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /**
  * 보는 사람에게 보이는 지불 하나(읽기 전용, {@code PaymentDetailReader.asSeen}). 수리 건 상세 {@code money.payments}의
- * 재료다(06 4-6). 내용은 지금 판이다.
+ * 재료다(06 4-6). 공유 중단 뒤에는 보이는 행동을 적용한 판이다.
  *
  * @param id 지불 ID
  * @param payerKind 낸 사람 종류
@@ -28,6 +28,7 @@ import java.util.UUID;
  * @param respondedAt 보이는 응답을 남긴 시각. 응답 전이면 null
  * @param respondable 지금 이 측이 맞아요로 답할 수 있는지({@code AnswerSupport.canAnswer}, 지금 상태 기준). 호실 단위 거절은
  *     부르는 쪽이 더 본다
+ * @param currentResponse 지금 응답(보충 가능 여부 판단에 사용)
  * @param createdAt 기록한 시각
  */
 public record PaymentView(
@@ -46,4 +47,5 @@ public record PaymentView(
     String responseReason,
     Instant respondedAt,
     boolean respondable,
+    PaymentResponse currentResponse,
     Instant createdAt) {}

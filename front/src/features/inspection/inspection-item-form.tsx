@@ -287,8 +287,7 @@ export function InspectionItemForm({
                 />
               </div>
               <p className="muted">
-                기존 하자 기록으로 저장해요. 입주 점검 작성을 마친 뒤 ‘점검 확인
-                요청’을 누르면 점검 전체가 상대에게 보여요.
+                ‘점검 확인 요청’을 누르면 상대에게 보여요.
               </p>
             </>
           ) : (

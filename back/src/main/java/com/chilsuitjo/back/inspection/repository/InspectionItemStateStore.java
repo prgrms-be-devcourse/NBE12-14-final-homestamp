@@ -25,7 +25,6 @@ import com.chilsuitjo.back.inspection.entity.InspectionItemVersion;
 import com.chilsuitjo.back.inspection.rule.ConfirmAllState;
 import com.chilsuitjo.back.inspection.rule.InspectionItemState;
 import com.chilsuitjo.back.inspection.rule.InspectionItemTransitions;
-import com.chilsuitjo.back.inspection.rule.InspectionKind;
 import com.chilsuitjo.back.inspection.rule.InspectionLock;
 import com.chilsuitjo.back.inspection.rule.InspectionStatus;
 import com.chilsuitjo.back.inspection.rule.LockReason;
@@ -302,7 +301,8 @@ public class InspectionItemStateStore {
    * InspectionLock#decide}이고, 잠기면 모든 항목의 판에 도장을 찍고(03 G "점검 전체": 상대 미확인 항목도 도장 뒤, 이미 답한 항목은 그 판
    * 그대로) 서버 행동 {@code LOCK}을 딸린 행동으로 남긴다(05 행동 표 {@code LOCK}(서버)).
    *
-   * <p>입주 점검만 잠근다(#326 범위). 퇴거 점검은 거주 종료와 따로 잠기는 규칙(03 H "퇴거 점검")과 함께 후속에서 연결한다.
+   * <p>입주·퇴거 점검 모두 같은 규칙으로 잠근다(03 H "퇴거 점검은 입주 점검과 같은 규칙", #659). 퇴거 점검은 거주 종료와 따로 잠겨 거주 종료 뒤에도 정산
+   * 완료 전이면 잠긴다(INSP-3a, 점검 확인 요청은 거주 종료 뒤에도 열림 {@code RequestOpening}).
    *
    * <p>기준 측 항목이 없는 점검은 기준 측이 아닌 쪽의 "하자 기록 없음" 확인이 있어야 잠긴다(#392 논의 6). 이 단계가 그 확인이 아니면 앞서 남은 {@code
    * CONFIRM_ALL}을 읽는다: 확인을 먼저 하고 상대가 더한 항목에 나중에 답하는 순서도 있다.
@@ -312,9 +312,6 @@ public class InspectionItemStateStore {
    */
   private void lockIfSettled(UUID roomRecordId, UUID inspectionId, boolean confirmingNoItems) {
     Inspection parent = inspection(roomRecordId, inspectionId);
-    if (parent.getKind() != InspectionKind.MOVE_IN) {
-      return;
-    }
     List<InspectionItem> all = items.findByInspectionIdOrderByIdAsc(inspectionId);
     PartySide author = parent.getAuthorSide();
     boolean noAuthorItems = all.stream().noneMatch(item -> item.getAddedBySide() == author);
