@@ -240,6 +240,39 @@ class MemberNoticeOpenApiTest {
     assertThat(waitStartedAt(a)).isEqualTo(started);
   }
 
+  /** D 7299461967 2번: 연 통지 없이 부르면(일반 목록) 서비스 안 알림만 열람이고, 이미 보낸 문자 통지는 증거가 없어 그대로다. */
+  @Test
+  void 연_통지_없이_부르면_보낸_문자_통지는_그대로이고_서비스_안_알림만_열람이다() throws Exception {
+    UUID a = request("WAITING", "CORRECTION_CONFIRM");
+    UUID sms = smsNotice(a, landlordParty, "SENT", null);
+    UUID inApp = inAppNotice(a, landlordParty);
+
+    shown(landlord, null, a).andExpect(status().isOk()).andExpect(jsonPath("$.viewed").value(1));
+
+    assertThat(notice(inApp).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(sms).get("status")).isEqualTo("SENT");
+    assertThat(notice(sms).get("viewed_at")).isNull();
+  }
+
+  /** D 7299461967 2번: 연 통지가 있어도 같은 요청을 다시 보낸 문자(다른 묶음)는 그 링크의 증거가 아니라 그대로다. */
+  @Test
+  void 연_통지가_있어도_다른_묶음으로_다시_보낸_문자_통지는_그대로다() throws Exception {
+    UUID a = request("WAITING", "CORRECTION_CONFIRM");
+    UUID lead = smsNotice(a, landlordParty, "FAILED", null);
+    UUID b = request("WAITING", "CLOSE_CONFIRM");
+    UUID nb = smsNotice(b, landlordParty, "SENT", null);
+    UUID resent = smsNotice(a, landlordParty, "SENT", null);
+    jdbc.update("UPDATE state.notice SET resend_of_notice_id = ? WHERE id = ?", lead, resent);
+    // 처음 묶음(lead·nb)은 실패한 lead 대신 nb가 이끈다. 다시 보낸 문자는 자기 묶음이다
+    jdbc.update("UPDATE state.notice SET batch_lead_id = ? WHERE id IN (?, ?)", nb, lead, nb);
+
+    shown(landlord, nb, a, b).andExpect(status().isOk());
+
+    assertThat(notice(nb).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(resent).get("status")).isEqualTo("SENT");
+    assertThat(notice(lead).get("status")).isEqualTo("FAILED");
+  }
+
   @Test
   void 모은_문자의_다른_통지_ID로_열면_그_통지만_열람이다() throws Exception {
     UUID lead = smsNotice(request("WAITING", "CORRECTION_CONFIRM"), landlordParty, "SENT", null);
