@@ -1,10 +1,10 @@
 import { expect, test, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@testing-library/react"
-import { createLocalAuth, DEV_FIXED_CODE } from "../src/api/auth"
+import { createLocalAuth, DEV_FIXED_CODE } from "./support/fake-auth"
 import { ApiError } from "../src/api/errors"
 import { AuthScreen } from "../src/features/auth/auth-screen"
 
-// 로그인 화면의 비밀번호 재설정(06 S-02, ACC-5b·5c, #416). 서버 없이 개발할 때의 계정(createLocalAuth)으로 돌려요.
+// 로그인 화면의 비밀번호 재설정(06 S-02, ACC-5b·5c, #416). 테스트용 계정 대역(createLocalAuth)으로 돌려요.
 async function verifyPhone(phone: string) {
   fireEvent.click(
     await screen.findByRole("button", { name: "비밀번호를 잊었나요?" }),

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
-import { createDemo, type Repair } from "../src/data/demo"
+import { type Repair } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import {
   answerCorrection,
   CLOSED_BY_BOTH_MESSAGE,

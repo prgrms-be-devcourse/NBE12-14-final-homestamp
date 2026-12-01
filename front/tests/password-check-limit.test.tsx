@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, test, vi } from "vitest"
 import {
   fireEvent,
   render,
@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react"
 import { ApiError } from "../src/api/errors"
-import { createLocalAuth, PASSWORD_CHECK_DAILY_MEMBER } from "../src/api/auth"
+import { PASSWORD_CHECK_DAILY_MEMBER } from "../src/api/auth"
 import App from "../src/App"
 import { WithdrawSection } from "../src/features/member/withdraw-section"
 import {
@@ -15,6 +15,16 @@ import {
   passwordCheckLimitedMessage,
 } from "../src/features/member/password-check-text"
 import { NO_ROOM_IMPACT_MESSAGE } from "../src/features/member/withdraw-text"
+
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+vi.mock("../src/api/auth", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
+  return { ...m, createAuth: fake.createLocalAuth }
+})
 
 // 지금 비밀번호 확인 횟수 제한(06 0-1 password.check.daily.member, #269). 비밀번호 바꾸기·탈퇴를 합쳐 하루 10번,
 // 넘으면 서버가 RATE_LIMITED 429 + Retry-After(다음 날 0시까지)로 답해요.
@@ -74,26 +84,6 @@ test("탈퇴가 확인 한도로 막히면 칸 아래에 알리고 넣은 비밀
     PASSWORD_CHECK_LIMITED,
   )
   expect(input.value).toBe("aaaa1111")
-})
-
-test("서버 없이 개발할 때도 비밀번호 바꾸기와 탈퇴를 합쳐 하루 한도까지만 확인한다", async () => {
-  const auth = createLocalAuth()
-  await auth.login("test@gmail.com", "aaaa1111")
-  for (let i = 0; i < PASSWORD_CHECK_DAILY_MEMBER - 1; i++) {
-    await expect(
-      auth.changePassword("wrong1111", "bbbb2222"),
-    ).rejects.toMatchObject({ code: "PASSWORD_MISMATCH" })
-  }
-  await expect(auth.withdraw("wrong1111")).rejects.toMatchObject({
-    code: "PASSWORD_MISMATCH",
-  })
-
-  const e = await auth.withdraw("aaaa1111").catch((x: unknown) => x)
-  expect(e).toMatchObject({ status: 429, code: "RATE_LIMITED" })
-  expect((e as ApiError).retryAfter).toBeGreaterThan(0)
-  await expect(
-    auth.changePassword("aaaa1111", "bbbb2222"),
-  ).rejects.toMatchObject({ code: "RATE_LIMITED" })
 })
 
 test("내 계정 창의 비밀번호 바꾸기가 한도로 막히면 내일 다시 하라고 알린다", async () => {

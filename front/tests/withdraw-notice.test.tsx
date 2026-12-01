@@ -16,6 +16,16 @@ import {
   withdrawPreviewLines,
 } from "../src/features/member/withdraw-text"
 
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+vi.mock("../src/api/auth", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
+  return { ...m, createAuth: fake.createLocalAuth }
+})
+
 // 탈퇴 전 안내(06 S-18 탈퇴 칸, KEEP-4c·4e, #464). 응답 칸은 06 4-1 GET /api/me/withdraw-preview(#461) 기준이에요.
 const preview = (p: Partial<WithdrawPreview> = {}): WithdrawPreview => ({
   sharedRooms: 0,
