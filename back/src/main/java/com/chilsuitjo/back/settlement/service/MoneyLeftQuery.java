@@ -42,7 +42,8 @@ public class MoneyLeftQuery {
         .toList();
   }
 
-  private static RepairCandidates.RepairMoney money(RepairMoneyFacts facts) {
+  /** repair가 준 돈 사실을 후보 계산의 입력으로. 정산 조회({@code SettlementQueryService})도 같은 변환을 쓴다. */
+  static RepairCandidates.RepairMoney money(RepairMoneyFacts facts) {
     return new RepairCandidates.RepairMoney(
         facts.repairCaseId(),
         statusOf(facts.status()),

@@ -34,6 +34,7 @@ import com.chilsuitjo.back.inspection.rule.InspectionItemTransitions;
 import com.chilsuitjo.back.inspection.rule.InspectionKind;
 import com.chilsuitjo.back.inspection.rule.InspectionState;
 import com.chilsuitjo.back.inspection.rule.InspectionTransitions;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.room.dto.MoveOutResult;
 import com.chilsuitjo.back.room.service.RoomEndService;
 import com.chilsuitjo.back.room.service.RoomMoveInDates;
@@ -63,6 +64,7 @@ public class InspectionService {
   private final InspectionRepository inspections;
   private final InspectionItemRepository items;
   private final SettlementService settlements;
+  private final PhotoService photos;
   private final RoomEndService roomEnds;
 
   /** 보충 설명 길이(06 4-0, 수리 건 보충과 같은 값). */
@@ -141,7 +143,8 @@ public class InspectionService {
                 null,
                 Map.of(InspectionItemStateStore.INSPECTION_ID, inspectionId.toString())),
             itemStore.adding(request.roomPartId(), request.description(), request.uploadTickets()),
-            itemRules);
+            itemRules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new InspectionCreated(result.action().target().id(), result.action().replayed());
   }
 
@@ -332,7 +335,8 @@ public class InspectionService {
                 null,
                 Map.of()),
             itemStore.supplementing(description, request.uploadTickets()),
-            itemRules);
+            itemRules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new AnswerResult(
         itemId, result.state().versionNo(), result.state().status(), result.action().replayed());
   }
