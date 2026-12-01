@@ -28,6 +28,7 @@ import { other } from "@/data/demo"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
 import { SentLine } from "@/components/common/sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
@@ -359,6 +360,12 @@ export function RepairDetail(p: RepairDetailProps) {
                 target={{ kind: "REPAIR_CASE", id: r.id }}
                 className="basis-full"
               />
+              {/* 보류·이견 뒤 등록한 쪽이 덧붙인 설명(#728) */}
+              {r.supplements?.length ? (
+                <div className="basis-full">
+                  <SupplementNotes notes={r.supplements} by={r.author} />
+                </div>
+              ) : null}
             </div>
             {r.ack === "확인됨" && <Stamp seed={r.id} size={36} />}
           </div>

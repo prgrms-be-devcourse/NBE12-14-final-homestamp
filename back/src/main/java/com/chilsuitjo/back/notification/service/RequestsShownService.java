@@ -17,6 +17,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -46,6 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
  *       링크를 열어 그 문자에 담긴 요청 목록을 보여 주면 그 문자의 통지가 모두 열람"). 실패·취소·보내기 전 통지는 바꾸지 않는다
  * </ul>
  *
+ * <p>아직 나가지 않은 첫 요청 문자(모으기 {@code notice.collect}로 미뤄진 것)는, 그 요청의 서비스 안 알림을 이미 본 뒤면 보내기 전 취소로 끝낸다
+ * ({@link SeenSmsCancellation}, #471 7298952277 2번). 이미 본 요청을 문자로 또 알리지 않는다. 기다림 시작은 알림 열람 시각 그대로다.
+ *
  * <p>잠금은 다른 열람과 같다(호실 → 통지 ID 순서 → 요청, 09 3장 "잠금"). 열람 시각은 이 요청을 받은 시각이다.
  */
 @Service
@@ -64,6 +68,7 @@ public class RequestsShownService {
   private final MemberNoticeOpenService opens;
   private final NoticeWaitStart waitStart;
   private final Clock clock;
+  private final SeenSmsCancellation unsentCancel;
   @PersistenceContext private EntityManager entityManager;
 
   public RequestsShownService(
@@ -73,7 +78,8 @@ public class RequestsShownService {
       CounterpartReader counterparts,
       MemberNoticeOpenService opens,
       NoticeWaitStart waitStart,
-      Clock clock) {
+      Clock clock,
+      SeenSmsCancellation unsentCancel) {
     this.notices = notices;
     this.requests = requests;
     this.rooms = rooms;
@@ -81,6 +87,7 @@ public class RequestsShownService {
     this.opens = opens;
     this.waitStart = waitStart;
     this.clock = clock;
+    this.unsentCancel = unsentCancel;
   }
 
   @Transactional
@@ -132,8 +139,25 @@ public class RequestsShownService {
       // 그 사이 바뀌었으면 409가 되므로 떼어 내고 잠그며 새로 읽는다(서비스 안 알림은 호실을 잠근 길만 바꿔 이미 최신)
       entityManager.detach(opened);
     }
+    // 아직 나가지 않은 첫 요청 문자(모으기로 미뤄진 것). 서비스 안 알림으로 이미 봤으면 보내기 전 취소한다(#471)
+    for (UUID requestId : shown.keySet()) {
+      notices
+          .findByRequest(
+              requestId,
+              EnumSet.of(NoticeKind.REQUEST),
+              NoticeChannel.SMS,
+              EnumSet.of(NoticeStatus.REQUESTED))
+          .stream()
+          .filter(n -> myParty.equals(n.getRecipientPartyId()))
+          .forEach(n -> {
+            candidates.add(n.getId());
+            // 작업자가 바꿀 수 있는 문자 통지라 연 통지처럼 떼어 내고 잠그며 새로 읽는다(그 사이 보냈으면 SENT로 보고 취소하지 않음)
+            entityManager.detach(n);
+          });
+    }
     Instant now = clock.instant();
     int viewed = 0;
+    List<Notice> unsent = new ArrayList<>();
     for (Notice notice : notices.lockAllInIdOrder(candidates)) {
       if (!myParty.equals(notice.getRecipientPartyId())
           || !shown.containsKey(notice.getResponseRequestId())) {
@@ -142,6 +166,11 @@ public class RequestsShownService {
       boolean changed;
       if (notice.getChannel() == NoticeChannel.IN_APP) {
         changed = RESPONSE_KINDS.contains(notice.getKind()) && notice.markInAppViewed(now);
+      } else if (notice.getStatus() == NoticeStatus.REQUESTED) {
+        unsent.add(notice);
+        changed = false;
+      } else if (opened == null) {
+        changed = false;
       } else {
         // 같은 문자(묶음)이고 이 열람보다 앞서 보낸 문자만. 열람 뒤에 보낸 것으로 적힌 문자는 증거가 아니다(링크 열람과 같음)
         changed =
@@ -155,6 +184,7 @@ public class RequestsShownService {
         viewed++;
       }
     }
+    unsentCancel.cancelSeen(unsent, myParty, now);
     return new RequestsShown.Result(viewed);
   }
 }
