@@ -202,12 +202,13 @@ export function RepairPayments({
     setMode("add")
   }
   // 홈의 [수리 건에서 기록하기]에서 넘어오면 같은 지불 기록 창을 미리 채워 엽니다.
-  // 서버 수리비 칸(availableActions)을 받은 뒤 payments가 있을 때만 열어요. 받기 전(목록 값)에는 기다려요(#772)
+  // 서버 수리비 칸(availableActions)을 받은 뒤 payments가 있을 때만 열어요. 받기 전(목록 값)에는 기다려요(#772).
+  // 받은 뒤에는 열지 못해도(허용 안 됨·읽기 전용) 다 쓴 것으로 부모에게 알려 버려요.
   // 새 미리 채움 값이 오면 그리는 중에 창을 열고(effect 안 setState 대신), 다 쓴 뒤 부모에게 알려요.
   const [usedPrefill, setUsedPrefill] = useState<typeof prefill>()
-  if (prefill && server && canAdd && prefill !== usedPrefill) {
+  if (prefill && server && prefill !== usedPrefill) {
     setUsedPrefill(prefill)
-    openAdd(prefill.from, prefill.to, String(prefill.amount))
+    if (canAdd) openAdd(prefill.from, prefill.to, String(prefill.amount))
   }
   useEffect(() => {
     if (prefill && prefill === usedPrefill) onPrefillUsed?.()

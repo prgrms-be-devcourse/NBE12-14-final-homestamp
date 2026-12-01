@@ -558,11 +558,15 @@ function HomeStampApp({
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
   // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
   const [shareAskId, setShareAskId] = useState("")
+  // 홈 [수리 건에서 기록하기]가 넘긴 지불 창 미리 채움. 그 수리 건 상세에만 넘기고(다른 수리 건에서 앞 금액으로 열리지 않게),
+  // 상세가 서버 수리비 칸을 받으면 열었든 못 열었든 다 쓴 것으로 버려요(#772)
   const [moneyPrefill, setMoneyPrefill] = useState<{
+    repairId: string
     from: Role
     to: Role
     amount: number
   }>()
+
   // 지금 열린 입력 창(입력 상태는 창 부품마다 따로 가져요)
   const [modal, setModal] = useState<Modal>(null)
   // 방금 연결한 호실: 그 호실의 확인할 것을 "확인할 것 N건"으로 보여요(06 LINK-1e, #751)
@@ -1326,7 +1330,9 @@ function HomeStampApp({
       inspections={visibleInspections}
       renderPartPhoto={photoContent}
       itemMasks={itemMasks}
-      moneyPrefill={moneyPrefill}
+      moneyPrefill={
+        moneyPrefill?.repairId === repairId ? moneyPrefill : undefined
+      }
       onPrefillUsed={() => setMoneyPrefill(undefined)}
       serverOnly={!isGuest && serverOnlyRepair}
     />
@@ -1612,7 +1618,12 @@ function HomeStampApp({
                                   Boolean(db.repairListAsOf?.[room.id])
                                 }
                                 onRecord={(from, to, amount) => {
-                                  setMoneyPrefill({ from, to, amount })
+                                  setMoneyPrefill({
+                                    repairId: r.id,
+                                    from,
+                                    to,
+                                    amount,
+                                  })
                                   detail(r.id)
                                 }}
                               />

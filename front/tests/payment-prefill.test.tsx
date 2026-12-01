@@ -1,4 +1,4 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { type Repair, type Room } from "../src/data/demo"
 import { createDemo } from "./support/demo"
@@ -10,7 +10,10 @@ const prefill = {
   to: "임차인" as const,
   amount: 30000,
 }
-const setup = (moneyServer: Repair["moneyServer"]) => {
+const setup = (
+  moneyServer: Repair["moneyServer"],
+  onPrefillUsed: () => void = () => {},
+) => {
   const demo = createDemo()
   const r: Repair = {
     ...structuredClone(demo.repairs[0]),
@@ -28,6 +31,7 @@ const setup = (moneyServer: Repair["moneyServer"]) => {
       correctionActionsOf={() => []}
       onAction={() => {}}
       prefill={prefill}
+      onPrefillUsed={onPrefillUsed}
     />,
   )
 }
@@ -37,14 +41,18 @@ const server = (actions: ("payments" | "proposals")[]) => ({
   confirmedTotal: 0,
 })
 
-test("서버 수리비 칸을 받기 전(목록 값)에는 미리 채운 창을 열지 않아요", () => {
-  setup(undefined)
+test("서버 수리비 칸을 받기 전(목록 값)에는 미리 채운 창을 열지 않고 버리지도 않아요", () => {
+  const used = vi.fn()
+  setup(undefined, used)
   expect(screen.queryByLabelText("금액 (원)")).toBeNull()
+  expect(used).not.toHaveBeenCalled()
 })
 
-test("서버가 지불 기록을 허용하지 않으면 창을 열지 않아요(공유 중단·정산 등)", () => {
-  setup(server(["proposals"]))
+test("서버가 지불 기록을 허용하지 않으면 창을 열지 않고 미리 채움을 버려요(공유 중단·정산 등)", () => {
+  const used = vi.fn()
+  setup(server(["proposals"]), used)
   expect(screen.queryByLabelText("금액 (원)")).toBeNull()
+  expect(used).toHaveBeenCalledTimes(1)
 })
 
 test("서버가 지불 기록을 허용하면 서버 금액으로 미리 채워 열어요", () => {
