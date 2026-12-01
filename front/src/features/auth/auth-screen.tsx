@@ -21,7 +21,6 @@ import {
 import { Logo } from "@/components/common/blocks"
 import { ApiError, errorMessage } from "@/api/errors"
 import {
-  DEV_FIXED_CODE,
   PASSWORD_RULE,
   SIGNED_UP_LOGIN_FAILED_MESSAGE,
   SignedUpLoginError,
@@ -143,13 +142,6 @@ export function AuthScreen({
             </Tabs>
           )}
           {notice && <Notice>{notice}</Notice>}
-          {auth.mode === "mock" && (
-            <Notice tone="amber">
-              개발 환경 · 서버에 연결되지 않아 계정은 이 브라우저 메모리에만
-              저장되고, 인증 문자를 보내지 않아요. 인증번호는 {DEV_FIXED_CODE}
-              으로 고정돼 있어요.
-            </Notice>
-          )}
           {mode === "login" ? (
             <LoginForm
               auth={auth}
@@ -663,7 +655,7 @@ function PhoneCodeStep({
           <Notice tone={verification.delivered ? "info" : "amber"}>
             {verification.delivered
               ? `${maskPhone(phone)}로 인증번호를 보냈어요 · 5분 안에 넣어 주세요. 문자가 오지 않으면 다시 받아 주세요.`
-              : `개발 환경이라 문자를 보내지 않았어요. 인증번호 ${DEV_FIXED_CODE}을 5분 안에 넣어 주세요.`}
+              : "개발 환경이라 문자를 보내지 않았어요. 받은 인증번호를 5분 안에 넣어 주세요."}
           </Notice>
           <div className="field">
             <label htmlFor={`${idPrefix}-code`}>

@@ -10,8 +10,13 @@ import { ApiError } from "../src/api/errors"
 import type { AccountPatch, PendingAcknowledgement } from "../src/api/auth"
 import App from "../src/App"
 
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+
 // 내 계정 창의 이름·문자 설정·비밀번호 바꾸기(06 S-18 대신 내 계정 창, ACC-4·6, #416).
-// 서버 없이 개발할 때의 계정(createLocalAuth)으로 돌리고, 약관 확인 전 거절만 서버처럼 흉내 내요.
+// 테스트용 계정 대역(createLocalAuth)으로 돌리고, 약관 확인 전 거절만 서버처럼 흉내 내요.
 const ctl = vi.hoisted(() => ({
   pending: [] as PendingAcknowledgement[],
   updates: [] as AccountPatch[],
@@ -19,10 +24,11 @@ const ctl = vi.hoisted(() => ({
 }))
 vi.mock("../src/api/auth", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
   return {
     ...m,
     createAuth: () => {
-      const auth = m.createLocalAuth()
+      const auth = fake.createLocalAuth()
       const update = auth.updateAccount.bind(auth)
       const withPending = <T extends object>(a: T) => ({
         ...a,

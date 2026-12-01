@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react"
 import { expect, test } from "vitest"
 import { RepairCandidates } from "../src/features/settlement/repair-candidates"
-import { createDemo, type Repair } from "../src/data/demo"
+import { type Repair } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 
 // 정산 화면의 수리 건 후보(SET-2a, #487): 서버가 센 후보가 있으면 화면이 다시 계산하지 않아요
 const repair = (patch: Partial<Repair>): Repair => ({

@@ -5,9 +5,8 @@
 FROM --platform=$BUILDPLATFORM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS builder
 ARG REVISION
 WORKDIR /app
-# 실제 API 모드: 같은 출처의 /api(nginx가 앱으로 넘김). 브라우저에 공개되는 값만 둔다(비밀값은 빌드에 넣지 않는다)
-ENV VITE_API_MODE=http \
-    VITE_API_BASE_URL= \
+# API 주소: 같은 출처의 /api(nginx가 앱으로 넘김). 브라우저에 공개되는 값만 둔다(비밀값은 빌드에 넣지 않는다)
+ENV VITE_API_BASE_URL= \
     CI=true \
     npm_config_audit=false \
     npm_config_fund=false \

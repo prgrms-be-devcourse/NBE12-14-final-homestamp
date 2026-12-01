@@ -1,6 +1,7 @@
 import { expect, test } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
-import { createDemo, type Repair } from "../src/data/demo"
+import { type Repair } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import { maskOf, maskPhoto, objectToMask } from "../src/lib/photo-privacy"
 import { PhotoManageList } from "../src/features/photo/photo-masks"
 import { PhotoGallery } from "../src/features/photo/photo-gallery"

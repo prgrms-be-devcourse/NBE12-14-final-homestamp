@@ -33,10 +33,11 @@ vi.mock("../src/api/create-api", async (importOriginal) => {
 })
 vi.mock("../src/api/auth", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
   return {
     ...m,
     createAuth: () => {
-      const auth = m.createLocalAuth()
+      const auth = fake.createLocalAuth()
       const update = auth.updateAccount.bind(auth)
       auth.updateAccount = (patch) => {
         ctl.update(patch)
