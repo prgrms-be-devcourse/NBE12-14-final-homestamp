@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, test, vi } from "vitest"
 import { isConnected } from "../src/api/connected"
 import { endpoints } from "../src/api/endpoints"
@@ -18,9 +18,10 @@ import {
   type RecordRequest,
 } from "../src/api/records"
 import type { Repair } from "../src/data/demo"
+import { erasedPhotoText } from "../src/lib/photos"
 import { PhotoVisibility } from "../src/features/repair/repair-records"
 
-// 수리 건 사진의 링크 숨김·잘못 올림 표시를 서버에 연결(06 4-5 PHO-3·9, #543)
+// 수리 건 사진의 링크 숨김·잘못 올림 표시(06 4-5 PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5)를 서버에 연결
 const card = (patch: Partial<ServerPhotoCard>): ServerPhotoCard => ({
   id: "p1",
   stage: "BEFORE",
@@ -89,11 +90,10 @@ describe("사진 카드의 서버 값을 화면 모델로 옮겨요", () => {
       ]),
     )
     expect(repair.serverPhotos).toEqual({
-      // 화면이 모르는 행동(erase, 아직 연결 전)은 빼요
       "b:0": {
         id: "p-hidden",
         mine: true,
-        availableActions: ["show-on-link", "mark-wrong"],
+        availableActions: ["show-on-link", "mark-wrong", "erase"],
       },
       // 지운 사진(b:1)은 행동이 없어 두지 않아요
       "b:2": {
@@ -124,15 +124,22 @@ describe("사진 카드의 서버 값을 화면 모델로 옮겨요", () => {
     expect(photoIdIn(mock, "b:0")).toBe(photoIdOf("c1", "b:0"))
   })
 
-  test("사진 행동 네 가지는 서버로 보내고, 지우기는 아직", () => {
+  test("사진 행동 다섯 가지(지우기 포함)를 서버로 보내요", () => {
     for (const a of [
       "hide-on-link",
       "show-on-link",
       "mark-wrong",
       "unmark-wrong",
+      "erase",
     ])
       expect(isConnected("POST", `/api/photos/p1/${a}`)).toBe(true)
-    expect(isConnected("POST", "/api/photos/p1/erase")).toBe(false)
+  })
+
+  test("화면이 모르는 행동 이름은 빼요", () => {
+    const { repair } = repairFromDetail(
+      body([card({ id: "p-1", availableActions: ["erase", "redact-later"] })]),
+    )
+    expect(repair.serverPhotos?.["b:0"]?.availableActions).toEqual(["erase"])
   })
 })
 
@@ -177,6 +184,61 @@ describe("내 사진 관리 버튼은 서버가 준 행동으로만 그려요", 
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true)
+  })
+
+  test("지울 수 있으면 [지우기]를 보이고, 확인 창에서 되돌릴 수 없다고 알린 뒤 서버 사진 ID로 지워요", () => {
+    const onAction = show([
+      card({ id: "p-1", availableActions: ["erase"] }),
+      card({ id: "p-2", sortOrder: 1, availableActions: ["mark-wrong"] }),
+    ])
+    const erase = screen.getByRole("button", {
+      name: "지우기",
+    }) as HTMLButtonElement
+    // 고르기 전에는 누를 수 없어요
+    expect(erase.disabled).toBe(true)
+    fireEvent.click(screen.getByRole("checkbox", { name: "전체 선택" }))
+    expect(erase.disabled).toBe(false)
+    fireEvent.click(erase)
+    // 서버가 지우기를 준 사진(p-1)만 지워요
+    expect(screen.getByText("이 사진을 지울까요?")).toBeTruthy()
+    expect(
+      screen.getByText("사진 파일만 지워요. 되돌릴 수 없어요."),
+    ).toBeTruthy()
+    expect(screen.getByText(/지운 흔적\(지운 측·시각\)은 남아요/)).toBeTruthy()
+    expect(onAction).not.toHaveBeenCalled()
+    const dialog = screen.getByRole("dialog")
+    fireEvent.click(within(dialog).getByRole("button", { name: "지우기" }))
+    expect(onAction.mock.calls[0][0]).toEqual([
+      post(endpoints.photoAction("p-1", "erase")),
+    ])
+  })
+
+  test("서버가 지우기를 주지 않으면 [지우기]를 그리지 않아요(예전 [개인정보로 가리기]도 없어요)", () => {
+    show([card({ id: "p-1", availableActions: ["mark-wrong"] })])
+    expect(screen.queryByRole("button", { name: "지우기" })).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "개인정보로 가리기" }),
+    ).toBeNull()
+  })
+
+  test("지운 사진은 내 사진 관리에서 빠지고, 사진 자리에는 측·시각 흔적을 그려요", () => {
+    const { repair } = repairFromDetail(
+      body([
+        card({
+          id: "p-1",
+          erased: {
+            side: "TENANT",
+            at: "2026-11-30T15:30:00Z",
+            reason: "PRIVACY",
+          },
+        }),
+      ]),
+    )
+    expect(repair.serverPhotos).toEqual({})
+    const svg = decodeURIComponent(repair.photos[0])
+    expect(svg).toContain("개인정보 때문에 지운 사진")
+    // 한국 시각으로 12월 1일
+    expect(svg).toContain("세입자 · 12월 1일")
   })
 
   test("상대가 올린 사진은 내 사진 관리에 없어요", () => {
@@ -279,6 +341,18 @@ describe("사진 행동 보내기(http-records)", () => {
     expect(roomGets(calls)).toBe(before + 1)
   })
 
+  test("지우기도 서버 사진 ID로 보내고 호실을 다시 받아요(흔적은 다시 받은 상세로 그려요)", async () => {
+    const { calls, request } = fakeServer()
+    const records = createHttpRecords(request)
+    await records.load(s)
+    const before = roomGets(calls)
+    await records.send(s, change(post(endpoints.photoAction("p-1", "erase"))))
+    expect(calls.filter((c) => c.method === "POST")).toEqual([
+      { method: "POST", path: "/api/photos/p-1/erase" },
+    ])
+    expect(roomGets(calls)).toBe(before + 1)
+  })
+
   test("그사이 지운 사진이라 거절되면(ALREADY_ERASED) 호실을 다시 받아 지금 상태로 그려요", async () => {
     const { calls, request } = fakeServer(
       new ApiError({ status: 409, code: "ALREADY_ERASED" }),
@@ -296,5 +370,23 @@ describe("사진 행동 보내기(http-records)", () => {
       ),
     ).rejects.toMatchObject({ code: "ALREADY_ERASED" })
     expect(roomGets(calls)).toBe(before + 1)
+  })
+})
+
+describe("지운 사진의 흔적 문구는 회원 화면·링크 화면·내려받기가 같이 써요(03 불변식 16)", () => {
+  test("본인이 지운 사진은 측·시각, 다른 사람의 요청은 측 없이, 사유도 측도 모르면 시각만", () => {
+    expect(
+      erasedPhotoText({ side: "LANDLORD", reason: "PRIVACY" }, "12월 1일"),
+    ).toBe("개인정보 때문에 지운 사진 · 집주인 · 12월 1일")
+    expect(
+      erasedPhotoText({ side: "TENANT", reason: "THIRD_PARTY" }, "12월 1일"),
+    ).toBe("다른 사람의 요청으로 지운 사진 · 12월 1일")
+    // 내려받기 기록.json은 측·시각만 줘요. 측이 있으면 올린 사람이 지운 것(ERASE_PHOTO)
+    expect(erasedPhotoText({ side: "TENANT" }, "12월 1일")).toBe(
+      "개인정보 때문에 지운 사진 · 세입자 · 12월 1일",
+    )
+    expect(erasedPhotoText({ side: null }, "12월 1일")).toBe(
+      "지운 사진 · 12월 1일",
+    )
   })
 })

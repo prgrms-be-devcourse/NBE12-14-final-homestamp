@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { EyeOff } from "lucide-react"
+import { EyeOff, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
@@ -14,27 +14,33 @@ export interface ManagedPhoto {
   label: string
   wrong?: boolean
   canWrong?: boolean
+  // 서버가 이 사진에 지우기(erase)를 줬는지(06 4-5 PHO-5). onErase가 있을 때만 봐요
+  canErase?: boolean
   masked?: boolean
   note?: string
   extra?: ReactNode
 }
 
-// 사진 관리: 체크박스로 여러 장을 골라 [잘못 올린 사진 표시 / 표시 떼기]·[개인정보로 가리기]를 한 번에 해요.
-// 가린 사진은 되돌릴 수 없어서 고를 수 없고, 가리기 전에는 한 번 더 물어요.
+// 사진 관리: 체크박스로 여러 장을 골라 [잘못 올린 사진 표시 / 표시 떼기]·[지우기]를 한 번에 해요.
+// HTTP(onErase)는 개인정보 사진 지우기(PHO-5)로 서버가 지우기를 준 사진만 지우고, 지우기 전에 되돌릴 수 없다고 한 번 더 물어요(08 5-4).
+// 목업(onMask)은 예전 [개인정보로 가리기]를 그대로 둬요. 가린 사진은 되돌릴 수 없어서 고를 수 없어요.
 export function PhotoManageList({
   items,
   onWrong,
   onMask,
+  onErase,
 }: {
   items: ManagedPhoto[]
   onWrong: (keys: string[], mark: boolean) => string | void
-  onMask: (keys: string[]) => string | void
+  onMask?: (keys: string[]) => string | void
+  onErase?: (keys: string[]) => string | void
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState("")
   const sel = items.filter((it) => picked.includes(it.key) && !it.masked)
   const wrongable = sel.filter((it) => it.canWrong)
+  const erasable = sel.filter((it) => it.canErase)
   // 고른 사진 중 표시 안 된 게 하나라도 있으면 '표시', 모두 표시돼 있으면 '표시 떼기'
   const mark = wrongable.some((it) => !it.wrong)
   const selectable = items.filter((it) => !it.masked)
@@ -84,15 +90,30 @@ export function PhotoManageList({
           >
             {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!sel.length}
-            onClick={() => setConfirm(true)}
-          >
-            <EyeOff />
-            개인정보로 가리기
-          </Button>
+          {onErase
+            ? // 서버가 지우기를 준 사진이 하나도 없으면 버튼을 그리지 않아요
+              items.some((it) => it.canErase) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!erasable.length}
+                  onClick={() => setConfirm(true)}
+                >
+                  <Trash2 />
+                  지우기
+                </Button>
+              )
+            : onMask && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!sel.length}
+                  onClick={() => setConfirm(true)}
+                >
+                  <EyeOff />
+                  개인정보로 가리기
+                </Button>
+              )}
         </div>
       </div>
       {/* 갤러리처럼 사진을 바둑판으로: 사진을 눌러 고르고, 아래에 '사진 1' 같은 이름과 표시를 붙여요 */}
@@ -147,20 +168,49 @@ export function PhotoManageList({
           {error}
         </p>
       )}
-      <ActionDialog
-        open={confirm}
-        title={`사진 ${sel.length}장을 개인정보 이유로 가릴까요?`}
-        description="사진을 흐리게 가려요. 가린 표시와 시각이 남아요."
-        submitLabel={`${sel.length}장 가리기`}
-        onClose={() => setConfirm(false)}
-        onSubmit={() => done(onMask(sel.map((it) => it.key)))}
-      >
-        <p className="muted text-sm">{sel.map((it) => it.label).join(", ")}</p>
-        <p className="fix-notice">
-          가린 사진은 다시 보이게 할 수 없어요. 상대는 가린 데에 이견을 남길 수
-          있어요.
-        </p>
-      </ActionDialog>
+      {onErase ? (
+        <ActionDialog
+          open={confirm}
+          title={
+            erasable.length > 1
+              ? `사진 ${erasable.length}장을 지울까요?`
+              : "이 사진을 지울까요?"
+          }
+          description="사진 파일만 지워요. 되돌릴 수 없어요."
+          submitLabel={
+            erasable.length > 1 ? `${erasable.length}장 지우기` : "지우기"
+          }
+          onClose={() => setConfirm(false)}
+          onSubmit={() => done(onErase(erasable.map((it) => it.key)))}
+        >
+          <p className="muted text-sm">
+            {erasable.map((it) => it.label).join(", ")}
+          </p>
+          <p className="fix-notice">
+            기록과 지운 흔적(지운 측·시각)은 남아요. 이미 내려받은 사본에는 남아
+            있을 수 있어요.
+          </p>
+        </ActionDialog>
+      ) : (
+        onMask && (
+          <ActionDialog
+            open={confirm}
+            title={`사진 ${sel.length}장을 개인정보 이유로 가릴까요?`}
+            description="사진을 흐리게 가려요. 가린 표시와 시각이 남아요."
+            submitLabel={`${sel.length}장 가리기`}
+            onClose={() => setConfirm(false)}
+            onSubmit={() => done(onMask(sel.map((it) => it.key)))}
+          >
+            <p className="muted text-sm">
+              {sel.map((it) => it.label).join(", ")}
+            </p>
+            <p className="fix-notice">
+              가린 사진은 다시 보이게 할 수 없어요. 상대는 가린 데에 이견을 남길
+              수 있어요.
+            </p>
+          </ActionDialog>
+        )
+      )}
     </div>
   )
 }

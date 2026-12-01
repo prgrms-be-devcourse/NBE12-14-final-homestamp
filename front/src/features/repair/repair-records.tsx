@@ -455,6 +455,7 @@ export function PhotoVisibility({
               return {
                 ...it,
                 canWrong: b >= 0 && can(it.key, "mark-wrong", "unmark-wrong"),
+                canErase: b >= 0 && can(it.key, "erase"),
                 wrong: b >= 0 && Boolean(r.wrongPhotos?.includes(b)),
                 masked: Boolean(maskOf(r, it.key)),
                 note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
@@ -506,19 +507,39 @@ export function PhotoVisibility({
                   ),
               )
             }}
-            onMask={(keys) => {
-              const update = (x: Repair) =>
-                keys.forEach((k) => maskPhoto(x, k, role, uploaderOf(x, k)))
-              const e = tryOn(r, update)
-              if (e) return e
-              onAction(
-                notInSpec(
-                  "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
-                ),
-                `개인정보 이유로 사진 가림 · ${labelOf(keys)}`,
-                update,
-              )
-            }}
+            // HTTP: 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
+            // 지운 뒤에는 호실·상세를 다시 받아 서버의 흔적(측·시각)으로 그려요. 목업은 예전 [개인정보로 가리기]
+            onErase={
+              server
+                ? (keys) =>
+                    onAction(
+                      keys.map((k) =>
+                        post(endpoints.photoAction(photoIdIn(r, k), "erase")),
+                      ),
+                      `개인정보 사진 지우기 · ${labelOf(keys)}`,
+                      () => {},
+                    )
+                : undefined
+            }
+            onMask={
+              server
+                ? undefined
+                : (keys) => {
+                    const update = (x: Repair) =>
+                      keys.forEach((k) =>
+                        maskPhoto(x, k, role, uploaderOf(x, k)),
+                      )
+                    const e = tryOn(r, update)
+                    if (e) return e
+                    onAction(
+                      notInSpec(
+                        "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
+                      ),
+                      `개인정보 이유로 사진 가림 · ${labelOf(keys)}`,
+                      update,
+                    )
+                  }
+            }
           />
         </div>
       ) : (
