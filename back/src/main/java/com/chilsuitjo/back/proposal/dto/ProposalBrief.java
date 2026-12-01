@@ -16,6 +16,8 @@ import java.util.UUID;
  *     여럿이면 null
  * @param exclude 정산 항목 빼기 안인지
  * @param reason 정산 항목 안의 사유. 그 밖에는 null
+ * @param disputeReason 역제안이면 상대 안에 남긴 이견 사유({@code COUNTER} 행동의 {@code reason}, 06 MONEY-4a). 역제안이
+ *     아니면 null
  */
 public record ProposalBrief(
     UUID id,
@@ -24,4 +26,5 @@ public record ProposalBrief(
     Instant createdAt,
     LineKind lineKind,
     boolean exclude,
-    String reason) {}
+    String reason,
+    String disputeReason) {}

@@ -2,6 +2,7 @@ package com.chilsuitjo.back.repair.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -293,6 +294,11 @@ class RepairProposalApiTest {
         .containsEntry("round", 2)
         .containsEntry("proposed_by_side", "TENANT");
     assertThat(action(counter, "COUNTER")).containsEntry("reason", "수리비는 집주인 부담이라고 생각해요");
+    // 역제안의 이견 사유는 상대가 답할 안과 함께 보인다(03 E "이견 + 역제안")
+    mvc.perform(get("/api/repair-cases/{id}", repair).with(loginAs(landlord)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.money.waiting.proposalId").value(counter.toString()))
+        .andExpect(jsonPath("$.money.waiting.disputeReason").value("수리비는 집주인 부담이라고 생각해요"));
 
     propose(tenant, "p2", body)
         .andExpect(status().isCreated())
@@ -645,6 +651,28 @@ class RepairProposalApiTest {
         .contains(ClosedReason.SHARING_STOPPED);
   }
 
+  /**
+   * 상대가 공유를 그만둔 뒤 그 사람이 앞서 낸 안에 역제안하면, 이전 요청은 답했으니 "답함"으로 닫히고 그만둔 사람에게 새 요청은 열지 않는다(03 1-4 ②, 03
+   * B). 남은 사람의 행동은 막지 않으므로 역제안은 남는다.
+   */
+  @Test
+  void 상대가_공유를_그만둔_뒤_역제안하면_이전_요청은_답함으로_닫히고_새_요청은_열지_않는다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    UUID original = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+    stopLandlordSharing();
+
+    UUID counter =
+        idOf(
+            propose(tenant, "p2", countering(split(82_000, 0), original, "집주인 부담이에요"))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", counter);
+    assertThat(proposalRow(counter)).containsEntry("counter_of_id", original);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.ANSWERED);
+  }
+
   @Test
   void 두_측이_동시에_첫_제안을_보내면_먼저_저장된_것만_남고_뒤_것은_409() throws Exception {
     payments.confirmed(room, repair, tenant, landlord, 82_000);
@@ -898,6 +926,15 @@ class RepairProposalApiTest {
   /** 본문에 화면이 본 기다리는 안({@code seenProposalId}, 06 4-6)을 더한다. */
   private static String seen(String body, UUID seenProposalId) {
     return body.substring(0, body.length() - 1) + ",\"seenProposalId\":\"" + seenProposalId + "\"}";
+  }
+
+  /** 상대 안({@code seenProposalId})에 이견 사유({@code disputeReason})를 달아 내는 역제안(06 MONEY-4a). */
+  private static String countering(String body, UUID seenProposalId, String disputeReason) {
+    String withSeen = seen(body, seenProposalId);
+    return withSeen.substring(0, withSeen.length() - 1)
+        + ",\"disputeReason\":\""
+        + disputeReason
+        + "\"}";
   }
 
   /** 집주인·세입자 줄로 나눈 안. 0원 줄은 넣지 않는다. */

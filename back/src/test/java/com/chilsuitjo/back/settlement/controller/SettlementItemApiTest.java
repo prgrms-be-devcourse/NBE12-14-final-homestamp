@@ -281,6 +281,54 @@ class SettlementItemApiTest {
         .andExpect(jsonPath("$.code").value("INVALID_STATE"));
   }
 
+  /**
+   * 상대가 낸 빼기 안에도 금액으로 역제안할 수 있다("빼자"에 "3만 원만 공제하자"). 빼기 안은 상대 안에 낼 수 없지만, 상대의 빼기 안에 금액안으로 답하는 것은 막지
+   * 않는다. 지금 합의는 상대가 역제안에 동의할 때까지 그대로다.
+   */
+  @Test
+  void 상대가_낸_빼기_안에_금액으로_역제안하고_동의하면_그_금액으로_합의된다() throws Exception {
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 찢어짐"));
+    agree(tenant, waitingOf(item), "a1").andExpect(status().isOk());
+    UUID excluding = created(exclude(tenant, item, "ex", "이미 고쳤어요", null));
+    detail(landlord).andExpect(jsonPath("$.items[0].availableActions", contains("proposals")));
+
+    UUID counter =
+        created(
+            send(
+                post("/api/settlement-items/{id}/proposals", item),
+                landlord,
+                "counter",
+                """
+                {
+                  "direction": "DEDUCT",
+                  "amount": 30000,
+                  "reason": "일부만 고쳐졌어요",
+                  "seenProposalId": "%s",
+                  "disputeReason": "빼기보다 일부 공제가 맞아요"
+                }
+                """
+                    .formatted(excluding)));
+
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT counter_of_id, exclude, round FROM record.proposal WHERE id = ?", counter))
+        .containsEntry("counter_of_id", excluding)
+        .containsEntry("exclude", false)
+        .containsEntry("round", 3);
+    detail(tenant)
+        .andExpect(jsonPath("$.items[0].status").value("AGREED"))
+        .andExpect(jsonPath("$.items[0].agreed.amount").value(50_000))
+        .andExpect(jsonPath("$.items[0].waiting.proposalId").value(counter.toString()))
+        .andExpect(jsonPath("$.items[0].waiting.exclude").value(false))
+        .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(30_000))
+        .andExpect(jsonPath("$.items[0].waiting.disputeReason").value("빼기보다 일부 공제가 맞아요"));
+
+    agree(tenant, counter, "a2").andExpect(status().isOk());
+
+    assertThat(itemStatus(item)).isEqualTo("AGREED");
+    detail(landlord).andExpect(jsonPath("$.items[0].agreed.amount").value(30_000));
+  }
+
   @Test
   void 기존_항목에_0원_역제안을_내면_동의할_때_0원_합의로_정산에_남는다() throws Exception {
     UUID deposit =
@@ -315,6 +363,7 @@ class SettlementItemApiTest {
         .andExpect(jsonPath("$.items[0].agreed.amount").value(50_000))
         .andExpect(jsonPath("$.items[0].waiting.proposalId").value(counter.toString()))
         .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(0))
+        .andExpect(jsonPath("$.items[0].waiting.disputeReason").value("입주 전부터 있던 하자입니다"))
         .andExpect(jsonPath("$.sheet.calculatedAmount").value(9_950_000));
 
     UUID revised = created(change(tenant, item, "revise", "DEDUCT", 0, "기존 하자로 공제 없음", counter));
@@ -372,7 +421,10 @@ class SettlementItemApiTest {
   void 방향이_공제_추가가_아니거나_종류가_없거나_금액이_1보다_작으면_VALIDATION_FAILED다() throws Exception {
     addItem(landlord, "a", "DEPOSIT", "벽지", 50_000, "사유").andExpect(status().isBadRequest());
     addItem(landlord, "b", "DEDUCT", " ", 50_000, "사유").andExpect(status().isBadRequest());
-    addItem(landlord, "c", "DEDUCT", "벽지", 0, "사유").andExpect(status().isBadRequest());
+    // 기존 항목의 금액안은 0원도 받지만, 새 항목을 0원으로 넣지는 못한다(decisions 2026-12-01)
+    addItem(landlord, "c", "DEDUCT", "벽지", 0, "사유")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     addItem(landlord, "d", "DEDUCT", "가".repeat(31), 1, "사유").andExpect(status().isBadRequest());
 
     assertThat(count("state.settlement_item")).isZero();

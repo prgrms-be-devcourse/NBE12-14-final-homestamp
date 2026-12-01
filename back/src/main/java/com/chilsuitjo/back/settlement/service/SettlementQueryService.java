@@ -275,6 +275,7 @@ public class SettlementQueryService {
               termsOf(current),
               current.proposedBy(),
               current.createdAt(),
+              current.disputeReason(),
               List.copyOf(answers));
     }
     SettlementDetail.ItemProposal last =

@@ -182,6 +182,7 @@ class RepairMoneyReader {
         shown.proposedBy(),
         shown.createdAt(),
         shown.round(),
+        shown.disputeReason(),
         List.copyOf(answers));
   }
 

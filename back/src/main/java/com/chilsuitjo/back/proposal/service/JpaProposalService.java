@@ -433,7 +433,8 @@ public class JpaProposalService implements ProposalService {
                             line.getLineKind(), line.getThirdPartyLabel(), line.getAmount()))
                     .toList(),
                 p.isNoCost(),
-                p.getCreatedAt()))
+                p.getCreatedAt(),
+                disputeReasonOf(p)))
         .toList();
   }
 
@@ -448,7 +449,23 @@ public class JpaProposalService implements ProposalService {
         p.getCreatedAt(),
         kind,
         p.isExclude(),
-        p.getReason());
+        p.getReason(),
+        disputeReasonOf(p));
+  }
+
+  /**
+   * 역제안에 남긴 이견 사유. 사유는 제안 행이 아니라 그 안을 만든 {@code COUNTER} 행동의 {@code reason}에 있다(05 2-3, decisions
+   * 2026-11-19). 역제안이 아니면({@code counter_of_id} 없음) 행동을 읽지 않고 null이다.
+   */
+  private String disputeReasonOf(Proposal p) {
+    if (p.getCounterOfId() == null) {
+      return null;
+    }
+    return actionReader.findByTarget(ActionTarget.of(TargetKind.PROPOSAL, p.getId())).stream()
+        .filter(entry -> entry.type() == ActionType.COUNTER)
+        .map(ActionEntry::reason)
+        .findFirst()
+        .orElse(null);
   }
 
   /**
