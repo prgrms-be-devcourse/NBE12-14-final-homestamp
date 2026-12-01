@@ -91,8 +91,8 @@ class PhotoVisibilityTransitionsTest {
         .isEmpty();
   }
 
-  private static State tenantPhoto(Instant sharingStoppedAt, boolean erased) {
-    return new State(PartySide.TENANT, RELEASED, sharingStoppedAt, erased, HIDDEN_AND_WRONG);
+  private static State tenantPhoto(Instant counterpartCutoff, boolean erased) {
+    return new State(PartySide.TENANT, RELEASED, counterpartCutoff, erased, HIDDEN_AND_WRONG);
   }
 
   private static RoomGate open() {

@@ -9,7 +9,7 @@
 variable "deploy_script_sha256" {
   description = "EC2에 설치를 승인한 /opt/homestamp/deploy/deploy.sh의 SHA-256. 기본값은 이 커밋의 Git 원본 해시이고 CI deploy-hash가 대조한다. 비어 있으면 문서가 실행을 거절한다(종료 20)"
   type        = string
-  default     = "2dc055ed8e142f382d74bd894d50f9e5998dd2a3d73369eab1e51341753d8820"
+  default     = "4d8b228fc66c40f4a8795fc2f4b5c91c80949f9af66ce383dd2e19fd95ebaaaa"
   validation {
     condition     = can(regex("^([0-9a-f]{64})?$", var.deploy_script_sha256))
     error_message = "deploy_script_sha256는 빈 값이거나 64자리 소문자 16진수여야 합니다."
@@ -43,6 +43,13 @@ resource "aws_ssm_document" "deploy" {
         type              = "String"
         description       = "image digest (sha256:<64 hex>)"
         allowedPattern    = "^sha256:[0-9a-f]{64}$"
+        interpolationType = "ENV_VAR"
+      }
+      # 기본값 없음: 배포마다 이전 판을 되돌려도 되는지 사람이 정한다(04 8장, deploy.sh --previous-rollback)
+      PreviousRollback = {
+        type              = "String"
+        description       = "can the current (previous) release read every value this deploy may write: safe | unsafe"
+        allowedPattern    = "^(safe|unsafe)$"
         interpolationType = "ENV_VAR"
       }
     }

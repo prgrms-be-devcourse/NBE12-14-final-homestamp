@@ -2,10 +2,14 @@ package com.chilsuitjo.back.proposal.rule;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.rule.Transitions;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -40,6 +44,32 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       case WITHDRAW -> withdraw(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
+  }
+
+  /**
+   * 지금 안과 당사자 측을 기준으로 가능한 행동. 호실 단위 거절은 호출자가 {@code RoomGate}로 확인한다. 제안의 줄과 이견 사유는 실제 요청에서 검사한다.
+   */
+  public List<ActionType> available(ProposalState now, PartySide side) {
+    if (now.head() == null || side == null) {
+      return List.of();
+    }
+
+    List<ActionType> result = new ArrayList<>();
+    ProposalState.Waiting waiting = now.waiting();
+    UUID currentId = waiting == null ? null : waiting.id();
+    if (proposeRejection(now, side, currentId) == null) {
+      result.add(ActionType.PROPOSE);
+    }
+    if (waiting != null && isCounterpart(waiting, side)) {
+      if (hasMatchingSum(waiting.noCost(), waiting.total(), now.head().requiredTotal())) {
+        result.add(ActionType.AGREE);
+      }
+      result.add(ActionType.DISPUTE_PROPOSAL);
+    }
+    if (waiting != null && withdrawRejection(now.head(), waiting, side) == null) {
+      result.add(ActionType.WITHDRAW);
+    }
+    return List.copyOf(result);
   }
 
   /**
@@ -101,14 +131,10 @@ public class ProposalTransitions implements Transitions<ProposalState> {
   }
 
   /**
-   * 행동을 다시 쌓을 때({@code ProposalService.statusAsSeen}) 저장된 제안 하나를 적용하기 바로 앞의 상태. 바탕 금액이 바뀌어 안이 내려간 일
-   * ({@link #rebase})은 행동이 없어 다시 쌓기에 보이지 않는다. 그래서 새 제안({@code replaces_id} 없음)인데 기다리는 안이 남아 있으면, 그
-   * 안은 행동 없이 닫힌 것이다: 새 제안은 기다리는 안이 없을 때만 받기 때문이다({@link #propose}). 그 안을 비우고, 합의가 없으면 미정으로 둔다("합의
-   * 대기이면 기다리는 안이 있다").
-   *
-   * <p>금액이 바뀌어 풀린 합의는 이렇게 되살릴 수 없다(기다리는 안과 달리 뒤 행동에서 알 수 없음). 그래서 다시 쌓으면 새 합의가 생길 때까지 합의로 보인다(알려진
-   * 한계, decisions 2026-11-29). 닫힌 기다리던 안도 뒤에 새 제안이 없으면 닫혔다는 단서가 없어, 합의가 없던 건은 미정이 아니라 합의 대기로
-   * 보인다(알려진 한계, #484 리뷰).
+   * 행동을 다시 쌓을 때({@code ProposalService.headAsSeen}) 저장된 제안 하나를 적용하기 바로 앞의 상태. 바탕 금액이 바뀌어 안이 내려간 일은
+   * 보이는 지불 [맞아요] 지점에서 {@link #rebase}로 함께 다시 쌓는다(decisions 2026-11-30). 그래도 새 제안({@code
+   * replaces_id} 없음)인데 기다리는 안이 남아 있으면, 그 안은 보이지 않는 일로 닫힌 것이다: 새 제안은 기다리는 안이 없을 때만 받기 때문이다({@link
+   * #propose}). 그 안을 비우고, 합의가 없으면 미정으로 둔다("합의 대기이면 기다리는 안이 있다").
    *
    * @param now 지금까지 쌓은 상태
    * @param replacesId 적용할 제안 행의 {@code replaces_id}. 바꾸기면 바꾼 안, 새 제안이면 null
@@ -145,26 +171,33 @@ public class ProposalTransitions implements Transitions<ProposalState> {
       throw new IllegalStateException(
           "제안 내용 없이 제안 규칙을 불렀어요. ProposalStateStore.proposing으로 열어 주세요");
     }
-    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다
-    if (now.head().status() == AgendaStatus.EXCLUDED) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
+    ErrorCode rejection = proposeRejection(now, action.actorSide(), draft.seenProposalId());
+    if (rejection != null) {
+      throw new BusinessException(rejection);
     }
     ProposalState.Waiting waiting = now.waiting();
-    UUID currentId = waiting == null ? null : waiting.id();
-    if (!Objects.equals(draft.seenProposalId(), currentId)) {
-      throw new BusinessException(ErrorCode.NOT_CURRENT_PROPOSAL);
-    }
-    if (waiting != null && waiting.proposedBy() != action.actorSide()) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
-    }
     AgendaState head = now.head();
     requireSum(draft.noCost(), draft.total(), head.requiredTotal());
     if (waiting != null) {
       return new ProposalState(
-          withoutWaiting(head, head.status()), null, draft.replacing(currentId));
+          withoutWaiting(head, head.status()), null, draft.replacing(waiting.id()));
     }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.PENDING;
     return new ProposalState(withoutWaiting(head, status), null, draft);
+  }
+
+  private static ErrorCode proposeRejection(
+      ProposalState now, PartySide side, UUID seenProposalId) {
+    // 제외된 정산 항목은 끝난 안건이다(03 I). 다시 넣으려면 새 항목을 만든다.
+    if (now.head().status() == AgendaStatus.EXCLUDED) {
+      return ErrorCode.INVALID_STATE;
+    }
+    ProposalState.Waiting waiting = now.waiting();
+    UUID currentId = waiting == null ? null : waiting.id();
+    if (!Objects.equals(seenProposalId, currentId)) {
+      return ErrorCode.NOT_CURRENT_PROPOSAL;
+    }
+    return waiting != null && isCounterpart(waiting, side) ? ErrorCode.INVALID_STATE : null;
   }
 
   /**
@@ -174,8 +207,8 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    * <ol>
    *   <li>동의한 안이 지금 기다리는 안이 아니면(기다리는 안이 없는 미정·이견 포함) {@code NOT_CURRENT_PROPOSAL}
    *   <li>내가 낸 안이면 {@code OWN_PROPOSAL}(06 MONEY-3c)
-   *   <li>나눈 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은
-   *       보지 않는다
+   *   <li>나눈 금액의 합이 기준 금액과 다르면 {@code SUM_MISMATCH}(06 MONEY-3a). 비용 없음 안은 확인된 합이 0이 아니면 {@code
+   *       SUM_MISMATCH}다({@link #fits}). 기준 금액이 없는 안건(정산 항목·보증금, 빼기 안 포함)은 보지 않는다
    * </ol>
    *
    * <p>합의하면 기다리는 안은 비우고 합의한 안이 이 안이 된다. 합의 뒤 바꾸자는 안에 동의하면 새 합의다(03 1-2). 정산 항목 빼기 안에 동의하면
@@ -185,7 +218,7 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     ProposalState.Waiting waiting = counterpartsWaiting(now, action);
     AgendaState head = now.head();
     Long required = head.requiredTotal();
-    requireSum(waiting.noCost() || waiting.exclude(), waiting.total(), required);
+    requireSum(waiting.noCost(), waiting.total(), required);
     AgendaStatus status =
         waiting.exclude()
             ? AgendaStatus.EXCLUDED
@@ -228,31 +261,47 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    */
   private static ProposalState withdraw(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = currentWaiting(now, action);
-    if (waiting.proposedBy() != action.actorSide()) {
-      throw new BusinessException(ErrorCode.NOT_COUNTERPART_SIDE);
-    }
     AgendaState head = now.head();
-    if (head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM && head.agreedProposalId() == null) {
-      throw new BusinessException(ErrorCode.INVALID_STATE);
+    ErrorCode rejection = withdrawRejection(head, waiting, action.actorSide());
+    if (rejection != null) {
+      throw new BusinessException(rejection);
     }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.NONE;
     return new ProposalState(withoutWaiting(head, status), null);
   }
 
+  private static ErrorCode withdrawRejection(
+      AgendaState head, ProposalState.Waiting waiting, PartySide side) {
+    if (isCounterpart(waiting, side)) {
+      return ErrorCode.NOT_COUNTERPART_SIDE;
+    }
+    if (head.agenda().kind() == AgendaKind.SETTLEMENT_ITEM && head.agreedProposalId() == null) {
+      return ErrorCode.INVALID_STATE;
+    }
+    return null;
+  }
+
   /**
    * 합이 기준 금액과 맞는 안인지. 비용 없음 안은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 맞는다(02 1-I "돈이 들지 않음", #484 리뷰).
-   * 제안·동의({@link #requireSum})는 비용 없음을 확인된 합과 견주지 않으므로, 확인된 합이 있을 때 낸 비용 없음 합의는 다음 rebase에서 금액이
-   * 그대로여도 풀린다(알려진 한계, decisions 2026-11-29).
+   * 제안·동의({@link #requireSum})·버튼({@link #available})·바탕 금액 변경({@link #rebase})이 모두 이 기준을 쓴다(#508).
    */
   private static boolean fits(boolean noCost, long total, long required) {
     return noCost ? required == 0 : total == required;
   }
 
-  /** 나눈 금액의 합이 기준 금액과 같은지(06 MONEY-3a). 비용 없음 안과 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. */
+  /** 합이 기준 금액과 맞지 않으면 {@code SUM_MISMATCH}(06 MONEY-3a). 기준은 {@link #hasMatchingSum}이다. */
   private static void requireSum(boolean noCost, long total, Long required) {
-    if (!noCost && required != null && total != required) {
+    if (!hasMatchingSum(noCost, total, required)) {
       throw new BusinessException(ErrorCode.SUM_MISMATCH);
     }
+  }
+
+  /**
+   * 합이 기준 금액과 맞는지. 기준 금액이 없는 안건(정산 항목·보증금)은 보지 않는다. 빼기 안은 정산 항목에만 있어 여기서 따로 보지 않는다(수리비 안건은 빼기를
+   * {@code VALIDATION_FAILED}로 막음). 기준 금액이 있으면 {@link #fits}로 본다.
+   */
+  private static boolean hasMatchingSum(boolean noCost, long total, Long required) {
+    return required == null || fits(noCost, total, required);
   }
 
   /** 기다리는 안을 비우고 상태를 바꾼 head. 합의·기준 금액은 그대로다. */
@@ -272,10 +321,14 @@ public class ProposalTransitions implements Transitions<ProposalState> {
    */
   private static ProposalState.Waiting counterpartsWaiting(ProposalState now, ActionEntry action) {
     ProposalState.Waiting waiting = currentWaiting(now, action);
-    if (waiting.proposedBy() == action.actorSide()) {
+    if (!isCounterpart(waiting, action.actorSide())) {
       throw new BusinessException(ErrorCode.OWN_PROPOSAL);
     }
     return waiting;
+  }
+
+  private static boolean isCounterpart(ProposalState.Waiting waiting, PartySide side) {
+    return waiting.proposedBy() != side;
   }
 
   /** 행동의 대상 제안이 지금 기다리는 안이면 그 요약. 아니면(기다리는 안이 없는 미정·이견 포함) {@code NOT_CURRENT_PROPOSAL}. */

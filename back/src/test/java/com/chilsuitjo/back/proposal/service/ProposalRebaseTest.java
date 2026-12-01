@@ -186,19 +186,20 @@ class ProposalRebaseTest {
   }
 
   @Test
-  void 합의가_풀리면_비용_없음을_기다리는_안도_닫혀_미정이다() throws Exception {
-    agreedOn(split(82_000, 0));
-    UUID change = f.proposed(f.tenant, "c1", noCost());
+  void 기다리던_비용_없음_안은_지불이_같이_확인되면_닫혀_미정이다() throws Exception {
+    // 확인된 합이 0일 때만 비용 없음을 낼 수 있어(#508) setUp에서 82,000이 확인된 호실 대신 새 호실을 쓴다
+    MoneyAgendaFixture early = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
+    UUID waiting = early.proposed(early.landlord, "p1", noCost());
+    assertThat(early.caseRow()).containsEntry("money_status", "PENDING");
 
-    confirmTotal(92_000);
+    payments.confirmed(early.room, early.repair, early.tenant, early.landlord, 50_000);
 
-    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
-    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
-    assertThat(f.caseRow().get("current_proposal_id")).isNull();
-    assertThat(f.proposalRow(change)).containsEntry("id", change);
-    assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
+    assertThat(early.caseRow()).containsEntry("money_status", "UNDECIDED");
+    assertThat(early.caseRow().get("current_proposal_id")).isNull();
+    assertThat(early.proposalRow(waiting)).containsEntry("id", waiting);
+    assertThat(waits.closedReasonOf(early.agendaRequest(), RequestKind.PROPOSAL))
         .contains(ClosedReason.AMOUNT_CHANGED);
-    assertNotifiedBothOnce(f);
+    assertNotifiedBothOnce(early);
   }
 
   @Test
@@ -295,21 +296,6 @@ class ProposalRebaseTest {
     assertThat(f.proposalRow(change)).containsEntry("id", change);
     assertThat(waits.closedReasonOf(f.agendaRequest(), RequestKind.PROPOSAL))
         .contains(ClosedReason.AMOUNT_CHANGED);
-    assertNotifiedBothOnce(f);
-  }
-
-  @Test
-  void 확인된_합이_있을_때_낸_비용_없음_합의는_다음_확인_때_금액이_그대로여도_풀린다() throws Exception {
-    // 알려진 한계(decisions 2026-11-29): 제안·동의는 비용 없음을 확인된 합과 견주지 않는데(requireSum), rebase는 비용 없음을 확인된
-    // 합이 0일 때만 맞다고 본다(fits). setUp에서 82,000이 이미 확인돼 있다
-    UUID agreed = agreedOn(noCost());
-    assertThat(f.caseRow()).containsEntry("money_status", "NO_COST");
-
-    rebaseNow(); // PaymentAmountConfirmed는 금액이 그대로여도 나온다(decisions 2026-11-24)
-
-    assertThat(f.caseRow()).containsEntry("money_status", "UNDECIDED");
-    assertThat(f.caseRow().get("agreed_proposal_id")).isNull();
-    assertThat(f.actions(agreed, "AGREE")).hasSize(1);
     assertNotifiedBothOnce(f);
   }
 

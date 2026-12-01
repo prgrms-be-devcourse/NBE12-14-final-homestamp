@@ -39,22 +39,34 @@ FAKE
   SHA="$(sha256sum /opt/homestamp/deploy/deploy.sh | cut -d' ' -f1)"
 }
 render() { sed "s/\${expected_sha256}/$1/" "$tpl" >/tmp/cmd.sh; }
-run() { # 이름 기대코드 digest
-  SSM_Digest="$3" bash /tmp/cmd.sh >/tmp/out 2>&1
+run() { # 이름 기대코드 digest (PreviousRollback은 T_PR, 기본 unsafe, T_PR=omit이면 넣지 않음)
+  if [[ ${T_PR-unsafe} == omit ]]; then
+    env -u SSM_PreviousRollback SSM_Digest="$3" bash /tmp/cmd.sh >/tmp/out 2>&1
+  else
+    SSM_PreviousRollback="${T_PR-unsafe}" SSM_Digest="$3" bash /tmp/cmd.sh >/tmp/out 2>&1
+  fi
   local rc=$?
   if [[ $rc == "$2" ]]; then ok "$1 ($rc)"; else bad "$1 (기대 $2, 실제 $rc)"; cat /tmp/out; fi
 }
 
 setup; render "$SHA"
 run "정상" 0 "$D"
-[[ "$(cat /tmp/ran)" == "args: --config /opt/homestamp/deploy/deploy.env ghcr.io/example/app@$D" ]] && ok "deploy.sh에 넘긴 인자" || bad "인자: $(cat /tmp/ran)"
+[[ "$(cat /tmp/ran)" == "args: --config /opt/homestamp/deploy/deploy.env --previous-rollback unsafe ghcr.io/example/app@$D" ]] && ok "deploy.sh에 넘긴 인자" || bad "인자: $(cat /tmp/ran)"
+setup; render "$SHA"; T_PR=safe run "PreviousRollback safe" 0 "$D"
+[[ "$(cat /tmp/ran)" == "args: --config /opt/homestamp/deploy/deploy.env --previous-rollback safe ghcr.io/example/app@$D" ]] && ok "safe를 그대로 넘김" || bad "safe 인자: $(cat /tmp/ran)"
+setup; render "$SHA"; T_PR=omit run "PreviousRollback 없음(set -u로 멈춤, SSM 문서는 필수 입력)" 1 "$D"
+[[ -e /tmp/ran ]] && bad "PreviousRollback 없이 실행됨" || ok "PreviousRollback 없으면 실행 안 됨"
+for v in "" maybe "safe;id" "unsafe --x"; do
+  setup; render "$SHA"; T_PR="$v" run "PreviousRollback 거절('$v')" 2 "$D"
+  [[ -e /tmp/ran ]] && bad "PreviousRollback '$v'인데 실행됨" || ok "PreviousRollback '$v'이면 실행 안 됨"
+done
 setup; render "$SHA"; FAKE_EXIT=14 run "deploy.sh 종료 코드 전파" 14 "$D"
 setup; render "$SHA"; FAKE_EXIT=17 run "종료 17 전파" 17 "$D"
 setup; render "$SHA"; FAKE_BIG=1 FAKE_EXIT=11 run "긴 출력에서도 종료 코드 전파" 11 "$D"
 size="$(wc -c </tmp/out)"; ((size <= 20200)) && ok "출력은 문서 머리줄 + deploy.sh 끝 20,000바이트 이하($size)" || bad "출력 크기 $size"
 tail -n 1 /tmp/out | grep -q '끝: result=success exit=11' && ok "마지막 결과 줄이 남음(SSM 24,000자 제한에 잘리지 않음)" || bad "결과 줄: $(tail -n 1 /tmp/out | cut -c1-80)"
 setup; render "$SHA"
-FAKE_SLEEP=30 SSM_Digest="$D" bash /tmp/cmd.sh >/tmp/out 2>&1 &
+FAKE_SLEEP=30 SSM_PreviousRollback=unsafe SSM_Digest="$D" bash /tmp/cmd.sh >/tmp/out 2>&1 &
 p=$!; sleep 2; kill -TERM $p; wait $p; rc=$?
 [[ $rc == 143 && -e /tmp/got-term ]] && ok "SSM의 TERM을 deploy.sh에 넘기고 그 코드(143)로 끝남" || bad "신호 전달(rc=$rc, term=$([[ -e /tmp/got-term ]] && echo y || echo n))"
 grep -q 'result=interrupted' /tmp/out && ok "신호로 멈춰도 deploy.sh 출력이 남음" || bad "신호 뒤 출력"

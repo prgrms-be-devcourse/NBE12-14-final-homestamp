@@ -39,6 +39,6 @@ public class JpaRoomAccessService implements RoomAccessService {
         room.getStatus(),
         room.getJoinedIntoId(),
         seats.counterpartOf(mine).getStatus(),
-        seats.earliestSharingStoppedAt());
+        seats.counterpartCutoffFor(mine));
   }
 }

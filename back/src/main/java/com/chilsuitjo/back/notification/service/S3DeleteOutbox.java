@@ -8,9 +8,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -96,7 +98,7 @@ public class S3DeleteOutbox {
     }
     List<DueDelete> due = new ArrayList<>();
     // 같은 트랜잭션에서 다시 잠그면 이미 잡은 줄도 다시 나온다(SKIP LOCKED는 남의 잠금만 건너뜀). 담은 줄은 건너뛰고 그만큼 더 꺼낸다
-    java.util.Set<UUID> taken = new java.util.HashSet<>();
+    Set<UUID> taken = new HashSet<>();
     boolean progressed = true;
     while (due.size() < limit && progressed) {
       progressed = false;
