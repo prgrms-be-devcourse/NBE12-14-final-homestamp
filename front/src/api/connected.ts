@@ -94,7 +94,7 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/settlements\/[^/]+$/ },
-  // 보증금 금액 적기·정산 항목 직접 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607). 수리 건 후보 넣기는 후보 계산(#487) 뒤에 보내요
+  // 보증금 금액 적기·정산 항목 직접 넣기·수리 건 후보 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607·#513)
   {
     method: "POST",
     path: /^\/api\/settlements\/[^/]+\/(deposit-proposals|items)$/,
@@ -147,12 +147,17 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
   { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },
+  // 확인할 것 목록·모은 문자의 남은 한 건을 그린 뒤 열람 적기(06 4-1 `POST /api/rooms/{id}/requests/shown`, #678)
+  { method: "POST", path: /^\/api\/rooms\/[^/]+\/requests\/shown$/ },
   // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
   { method: "GET", path: /^\/api\/me\/home$/ },
   // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303)
   { method: "POST", path: /^\/api\/public\/links\/view$/ },
   // 문자 그만 받기(06 4-4 `POST /api/public/links/stop`, NOTI-8a, #531)
   { method: "POST", path: /^\/api\/public\/links\/stop$/ },
+  // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, NOTI-4·6b, #536). 버튼은 줄의 resend가 있을 때만 보여요
+  { method: "GET", path: /^\/api\/rooms\/[^/]+\/sent-requests$/ },
+  { method: "POST", path: /^\/api\/notices\/[^/]+\/resend$/ },
 ]
 
 export const NOT_CONNECTED_MESSAGE = "아직 서버에 연결되지 않은 기능이에요."

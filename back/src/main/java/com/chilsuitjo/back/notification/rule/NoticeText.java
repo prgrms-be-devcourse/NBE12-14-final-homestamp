@@ -41,6 +41,20 @@ public final class NoticeText {
     return of(kind) + "\n" + address + MEMBER_HINT;
   }
 
+  /**
+   * 연결된 회원에게 여러 확인 요청을 한 통으로 보내는 문자(03 1-4 "문자 모으기"). 건수만 적고 기록 내용은 담지 않는다. {@code address}는 묶음을 이끈
+   * 통지의 {@code /r/} 주소다.
+   */
+  public static String ofMemberBatch(int count, String address) {
+    if (count < 2) {
+      throw new IllegalArgumentException("count");
+    }
+    if (address == null || address.isBlank()) {
+      throw new IllegalArgumentException("address");
+    }
+    return "[홈스탬프] 확인할 일 " + count + "건이 있어요.\n" + address + MEMBER_HINT;
+  }
+
   /** 링크 주소를 붙인 문자. {@code address}는 {@code LinkAddresses}가 만든 그 통지의 주소다. */
   public static String of(NoticeKind kind, String address) {
     if (address == null || address.isBlank()) {

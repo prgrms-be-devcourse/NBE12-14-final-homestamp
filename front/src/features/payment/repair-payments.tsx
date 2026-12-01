@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel, Status } from "@/components/common/blocks"
 import { WaitStatus } from "@/components/common/wait-status"
+import { SentLine } from "@/components/common/sent-line"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
 import {
@@ -366,6 +367,15 @@ export function RepairPayments({
                       ) : null}
                     </div>
                   ) : null}
+                  {/* 내가 남긴 지불의 금액 확인·고친 내용 확인 요청의 통지 상태(NOTI-4a) */}
+                  <SentLine
+                    kind="AMOUNT_CONFIRM"
+                    target={{ kind: "PAYMENT", id: p.id }}
+                  />
+                  <SentLine
+                    kind="CORRECTION_CONFIRM"
+                    target={{ kind: "PAYMENT", id: p.id }}
+                  />
                   {p.photos?.length ? (
                     <PhotoGallery
                       title={`${won(p.amount)} 지불 증빙`}
