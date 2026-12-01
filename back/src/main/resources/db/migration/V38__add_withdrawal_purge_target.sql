@@ -28,3 +28,42 @@ CREATE TABLE state.withdrawal_purge_target (
 
 -- 삭제 작업이 아직 남은 줄을 ID 순으로 쪽 단위로 읽는다.
 CREATE INDEX ix_withdrawal_purge_target_pending ON state.withdrawal_purge_target (id) WHERE status = 'PENDING';
+
+-- backfill:begin
+-- V38 전에 탈퇴한 자리도 목록에 넣는다(#775 D 7311073035: party WITHDRAWN 기준, 기한은 등록 시각이 아니라 회원의 실제 탈퇴 시각부터).
+-- 탈퇴 저장(RoomWithdrawalService.leave, WithdrawalFate)과 같은 기준: 합류 전 기록·상대가 연결된 적 없음·상대도 탈퇴면 호실 한 줄,
+-- 그 밖(공동 기록)은 탈퇴한 측이 만든 first_shown_at IS NULL 머리마다 한 줄. 지울지는 삭제 작업이 V37 함수로 다시 확인한다.
+WITH gone AS (
+    SELECT p.member_id, p.room_record_id, p.side, m.withdrawn_at,
+           (r.joined_into_id IS NOT NULL
+            OR r.counterpart_first_connected_at IS NULL
+            OR EXISTS (SELECT 1 FROM state.party o
+                       WHERE o.room_record_id = p.room_record_id AND o.side <> p.side
+                         AND o.status = 'WITHDRAWN')) AS whole
+    FROM state.party p
+    JOIN state.member m ON m.id = p.member_id
+    JOIN state.room_record r ON r.id = p.room_record_id
+    WHERE p.status = 'WITHDRAWN' AND m.withdrawn_at IS NOT NULL
+)
+INSERT INTO state.withdrawal_purge_target
+    (id, member_id, room_record_id, target_kind, target_id, withdrawn_at, created_at)
+SELECT pg_catalog.uuidv7(), g.member_id, g.room_record_id, t.kind, t.id, g.withdrawn_at, now()
+FROM gone g
+CROSS JOIN LATERAL (
+    SELECT 'ROOM_RECORD', g.room_record_id WHERE g.whole
+    UNION ALL
+    SELECT 'REPAIR_CASE', c.id FROM state.repair_case c
+    WHERE NOT g.whole AND c.room_record_id = g.room_record_id AND c.created_by_side = g.side
+      AND c.first_shown_at IS NULL
+    UNION ALL
+    SELECT 'PAYMENT', pay.id FROM state.payment pay
+    JOIN record.payment_version v ON v.payment_id = pay.id AND v.room_record_id = pay.room_record_id AND v.no = 1
+    WHERE NOT g.whole AND pay.room_record_id = g.room_record_id AND v.recorded_by_side = g.side
+      AND pay.first_shown_at IS NULL
+    UNION ALL
+    SELECT 'INSPECTION', i.id FROM state.inspection i
+    WHERE NOT g.whole AND i.room_record_id = g.room_record_id AND i.author_side = g.side
+      AND i.first_shown_at IS NULL
+) AS t(kind, id)
+ON CONFLICT DO NOTHING;
+-- backfill:end
