@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.auth.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -10,8 +11,10 @@ import java.util.UUID;
  * @param verificationId verify 주소의 {@code {id}}
  * @param phone 정규화한 번호(숫자만)
  * @param code 원문 6자리
+ * @param countedOn {@code sms-total}을 센 한국 날짜. 요청이 나가지 않았으면 이 날짜 줄을 되돌린다(자정을 넘겨 실패해도 셀 때의 날짜)
  */
-public record IssuedCode(UUID verificationId, String phone, @JsonIgnore String code) {
+public record IssuedCode(
+    UUID verificationId, String phone, @JsonIgnore String code, LocalDate countedOn) {
 
   @Override
   public String toString() {

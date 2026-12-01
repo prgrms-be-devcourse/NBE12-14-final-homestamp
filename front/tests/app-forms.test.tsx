@@ -1,6 +1,16 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import App from "../src/App"
+
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+vi.mock("../src/api/auth", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
+  return { ...m, createAuth: fake.createLocalAuth }
+})
 
 // App에서 입력 창을 열고 닫는 흐름(창 부품은 features/*/…-form). 개발용 확인 계정·호실로 시작해요.
 async function login() {
@@ -30,7 +40,7 @@ test("하자 등록 창: 홈에서 열고, 사진 없이 보내면 안내하고,
   fireEvent.change(within(dialog).getByLabelText("기록 제목"), {
     target: { value: "천장 물 자국" },
   })
-  fireEvent.change(within(dialog).getByLabelText("상태 설명"), {
+  fireEvent.change(within(dialog).getByLabelText(/^상태 설명/), {
     target: { value: "얼룩이 있어요" },
   })
   fireEvent.click(within(dialog).getByRole("button", { name: /기록 남기기/ }))

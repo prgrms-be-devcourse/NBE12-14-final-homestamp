@@ -28,6 +28,33 @@ public final class NoticeText {
     };
   }
 
+  /** 회원 주소 줄 뒤에 붙이는 안내(08 13장 ③④). 회원 문자는 수신 거부가 아니라 문자 설정 끄기라 수신 거부 안내를 붙이지 않는다. */
+  static final String MEMBER_HINT = " (로그인 후 확인)";
+
+  /**
+   * 연결된 회원에게 가는 문자(#533). {@code address}는 {@code LinkAddresses#memberAddress}가 만든 {@code /r/} 주소다.
+   */
+  public static String ofMember(NoticeKind kind, String address) {
+    if (address == null || address.isBlank()) {
+      throw new IllegalArgumentException("address");
+    }
+    return of(kind) + "\n" + address + MEMBER_HINT;
+  }
+
+  /**
+   * 연결된 회원에게 여러 확인 요청을 한 통으로 보내는 문자(03 1-4 "문자 모으기"). 건수만 적고 기록 내용은 담지 않는다. {@code address}는 묶음을 이끈
+   * 통지의 {@code /r/} 주소다.
+   */
+  public static String ofMemberBatch(int count, String address) {
+    if (count < 2) {
+      throw new IllegalArgumentException("count");
+    }
+    if (address == null || address.isBlank()) {
+      throw new IllegalArgumentException("address");
+    }
+    return "[홈스탬프] 확인할 일 " + count + "건이 있어요.\n" + address + MEMBER_HINT;
+  }
+
   /** 링크 주소를 붙인 문자. {@code address}는 {@code LinkAddresses}가 만든 그 통지의 주소다. */
   public static String of(NoticeKind kind, String address) {
     if (address == null || address.isBlank()) {

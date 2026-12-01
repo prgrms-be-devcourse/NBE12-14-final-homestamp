@@ -25,6 +25,7 @@ export type PhotoAction =
   | "show-on-link" // 링크에 다시 공개
   | "mark-wrong" // 잘못 올린 사진 표시(PHO-9)
   | "unmark-wrong" // 잘못 올린 사진 표시 떼기
+  | "erase" // 개인정보 사진 지우기(PHO-5): 파일만 지우고 되돌릴 수 없어요. 흔적은 남아요(불변식 16)
 
 // 지불 하나(수리 건 상세 응답 안의 지불마다, POST /api/payments/{id}/respond · /supplement, POST /api/corrections)
 export type PaymentAction =
@@ -40,6 +41,7 @@ export type InspectionAction =
   | "confirm-all" // 남은 항목 모두 맞아요(하자 기록 없음 확인 포함)
   | "finish-alone" // 상대 없이 혼자 마치기(06 4장 API 표에는 아직 없음)
   | "lock-alone" // 확인 요청 중 상대 사정으로 혼자 잠그기(POST /api/inspections/{id}/lock-alone, INSP-1g)
+  | "finish" // 퇴거 점검 마침: 세입자는 거주 종료, 집주인은 거주 종료 요청(POST /api/inspections/{id}/finish, INSP-3)
 
 // 점검 항목 하나(POST /api/inspection-items/{id}/respond · /supplement, POST /api/corrections)
 export type InspectionItemAction =
@@ -77,8 +79,10 @@ export type SettlementItemAction =
   | "exclude-dispute" // 빼기 제안에 동의하지 않음
   | "exclude-withdraw" // 내 빼기 제안 거두기
 
-// 정산 송금 하나(POST /api/settlement-transfers/{id}/respond)
-export type TransferAction = "respond"
+// 정산 송금 하나(POST /api/settlement-transfers/{id}/respond, 금액·날짜 고치기는 POST /api/corrections)
+export type TransferAction =
+  | "respond" // 받았어요·맞아요 / 더 필요해요 / 금액이 달라요
+  | "corrections" // 고치기(기록한 측, SET-4c·4d)
 
 // 호실 기록(S-06, GET /api/rooms/{id})
 export type RoomAction =

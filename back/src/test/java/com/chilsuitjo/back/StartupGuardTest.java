@@ -40,6 +40,8 @@ class StartupGuardTest {
     }
     all.add("--spring.main.banner-mode=off");
     all.add("--app.outbox.worker.enabled=false");
+    // 사진 파일 삭제 작업자 검사(S3DeleteWorkerGuard)가 다른 검사를 가리지 않게 켜 둔다. 기동하지 않으므로 돌지 않는다
+    all.add("--app.photo-erase.worker.enabled=true");
     all.addAll(List.of(args));
     try (ConfigurableApplicationContext ignored =
         new SpringApplicationBuilder(BackApplication.class)
@@ -95,6 +97,15 @@ class StartupGuardTest {
                 "--app.sms.solapi.sender=01000000000",
                 "--app.sms.solapi.base-url=https://example.com"))
         .hasStackTraceContaining("prod 솔라피 주소는 공식 주소만 받는다");
+  }
+
+  @Test
+  void prod에서_가짜_사진_창구거나_값이_비면_시작하지_않는다() {
+    for (String service : new String[] {"fake", ""}) {
+      assertThatThrownBy(() -> start("--spring.profiles.active=prod", "--photo.service=" + service))
+          .as(service)
+          .hasStackTraceContaining("photo.service");
+    }
   }
 
   @Test

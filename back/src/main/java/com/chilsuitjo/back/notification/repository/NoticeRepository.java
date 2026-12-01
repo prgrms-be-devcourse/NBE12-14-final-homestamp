@@ -12,9 +12,15 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+/**
+ * 네이티브 쿼리는 {@code SELECT *}가 아니라 엔티티의 열을 이름으로 적는다(#624). 열을 더하는 Migration이 도는 동안 이전 앱의 서버 준비 문장이 결과
+ * 모양이 바뀌어 {@code cached plan must not change result type}으로 한 번 실패하기 때문이다. 엔티티에 열을 더하면 여기에도
+ * 더한다(빠뜨리면 이 쿼리를 쓰는 테스트가 열을 못 찾아 실패한다).
+ */
 public interface NoticeRepository extends JpaRepository<Notice, UUID> {
 
   /** 작업자가 결과를 적을 때. 통지는 작업자도 바꾸는 행이라 version 대신 행 잠금으로 막는다(04 "동시에 누름"). */
@@ -61,7 +67,12 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
   @Query(
       value =
           """
-          SELECT * FROM state.notice
+          SELECT id, room_record_id, response_request_id, link_id, recipient_party_id, kind, channel,
+            status, sent_at, delivered_at, viewed_at, failed_at, failure_cause, cancelled_at, provider_message_id,
+            batch_lead_id, next_poll_at, delivery_poll_token, delivery_poll_started_at,
+            delivery_poll_protected_until, delivery_check_due_at, scheduled_for, resend_of_notice_id,
+            created_at, version
+          FROM state.notice
           WHERE status = 'SENT' AND next_poll_at <= :now AND delivery_check_due_at IS NOT NULL
           ORDER BY next_poll_at
           LIMIT :limit
@@ -76,6 +87,18 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
           "SELECT count(*) FROM state.notice WHERE status = 'SENT' AND delivery_check_due_at IS NULL",
       nativeQuery = true)
   long countSentWithoutDeliveryCheckDue();
+
+  /**
+   * 보낸(SENT) 통지 가운데 다음 조회 시각이 {@code before} 이전인 것의 수. 결과 조회 작업자가 돌면 가져갈 때 다음 시각을 옮기므로 거의 0이고, 작업자가
+   * 멈추면 늘어난다 ({@code DeliveryPollBacklog}, 부분 인덱스 {@code ix_notice_poll}). 작업자가 가져가는 줄({@link
+   * #lockDuePolls})과 같게 기한 없는 줄은 뺀다.
+   */
+  @Query(
+      value =
+          "SELECT count(*) FROM state.notice WHERE status = 'SENT' AND next_poll_at < :before"
+              + " AND delivery_check_due_at IS NOT NULL",
+      nativeQuery = true)
+  long countPollOverdue(@Param("before") Instant before);
 
   /**
    * 이 링크로 보낸 문자 통지 가운데 상태가 {@code status}이고 {@code at} 이전에 보낸 것의 ID(ID 순서). 잠그지 않는다(링크 열람의 최근 열람 예외
@@ -179,4 +202,41 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       @Param("requestId") UUID requestId,
       @Param("createdAt") Instant createdAt,
       @Param("id") UUID id);
+
+  /**
+   * 이 요청에 마지막으로 만든 문자 통지(보내기 전 취소 제외, 요청·재통지·초대). 보낸 측 한 줄과 같은 "마지막으로 만든 것"이다. 다시 보낸 통지가 최종
+   * 실패했는지(03 1-1 ⑤)를 볼 때 쓴다.
+   */
+  @Query(
+      """
+      SELECT n FROM Notice n
+      WHERE n.responseRequestId = :requestId AND n.channel = com.chilsuitjo.back.notification.rule.NoticeChannel.SMS
+        AND n.kind IN (com.chilsuitjo.back.notification.rule.NoticeKind.REQUEST,
+                       com.chilsuitjo.back.notification.rule.NoticeKind.RENOTIFY,
+                       com.chilsuitjo.back.notification.rule.NoticeKind.INVITE)
+        AND n.status <> com.chilsuitjo.back.notification.rule.NoticeStatus.CANCELLED
+      ORDER BY n.createdAt DESC, n.id DESC
+      LIMIT 1
+      """)
+  Optional<Notice> findLastSms(@Param("requestId") UUID requestId);
+
+  /**
+   * 업체를 부르기 전에 묶음을 남긴다(NOTI-1): 이 통지들의 {@code batch_lead_id}를 이끄는 통지로 둔다. 발송 요청됨인 통지만 바꾼다. 결과를 적기
+   * 전에 앱이 멈추면 멈춘 줄 복구가 이 값을 그대로 둔다.
+   */
+  @Modifying
+  @Query(
+      value =
+          "UPDATE state.notice SET batch_lead_id = :leadId WHERE id IN (:ids) AND status = 'REQUESTED'",
+      nativeQuery = true)
+  int assignBatch(@Param("ids") Collection<UUID> ids, @Param("leadId") UUID leadId);
+
+  /** 이 통지가 이끈 문자에 담긴 같은 받는 자리의 통지 ID(이끈 통지 포함, 잠그지 않음). 혼자 보낸 문자면 자기 하나다. */
+  @Query(
+      value =
+          "SELECT id FROM state.notice WHERE batch_lead_id = :leadId"
+              + " AND recipient_party_id = :recipientPartyId",
+      nativeQuery = true)
+  List<UUID> findBatchMemberIds(
+      @Param("leadId") UUID leadId, @Param("recipientPartyId") UUID recipientPartyId);
 }

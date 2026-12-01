@@ -30,9 +30,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 고아 사진 파일 확인 줄({@code outbox} ORPHAN_CHECK, 05 불변식 17, 04 5-1 "고아 파일 확인"). 사진을 {@code photos/}로
- * 복사하기 전에 파일마다 한 줄을 커밋하고, 카드를 저장하는 트랜잭션에서 지운다. 남은 줄만 확인 작업(OPS-2, photo의 {@code
- * PhotoOrphans.sweep}과 {@code global/scheduler}, #370 Q8)이 {@link #lockDue}·{@link #markDone}으로 돌며,
- * 줄을 잠근 채 카드가 정말 없는지 다시 보고 파일을 지운다.
+ * 복사하기 전에 파일마다 한 줄을 커밋하고, 카드를 저장하는 트랜잭션에서 지운다. 남은 줄만 확인 작업({@link OrphanCheckWorker}와 photo의 {@link
+ * OrphanPhotoFiles} 구현, OPS-2, #554)이 {@link #lockDue}·{@link #claim}·{@link #markDone}으로 돌며, 지우기
+ * 직전에 카드가 정말 없는지 다시 보고 파일을 지운다.
  *
  * <p>상태: 대기({@code PENDING}) → 카드가 있으면 바로 끝남({@code DONE}), 없으면 지우는 중({@code SENDING}, {@link
  * #claim})을 커밋하고 그 뒤 파일을 지운 다음 끝남. 지우는 중에는 카드 저장({@link #clear})도 같은 사진의 재등록({@link #schedule})도
@@ -137,20 +137,36 @@ public class OrphanCheckOutbox {
   public record DueCheck(UUID checkId, PhotoFiles files, Instant checkAt) {}
 
   /**
-   * 확인할 시각({@code next_attempt_at})이 지난 줄을 {@code limit}개까지 잠가 꺼낸다(#370 Q8, C 7257288679: photo의
-   * {@code PhotoOrphans.sweep}이 부른다). 부르는 트랜잭션이 끝날 때까지 잠금이 이어지므로, 그 안에서 카드가 정말 없는지 보고 {@link
-   * #markDone}(카드가 있음)이나 {@link #claim}(카드가 없음)을 부른다. 순서(#541 A 리뷰):
+   * 아직 끝나지 않은(대기·지우는 중) 줄 가운데 {@code createdBefore} 전에 생긴 수. 계속 실패해도 줄을 끝내지 않으므로(개인정보 사진이 남으면 안 됨)
+   * 이 수가 경고·사람 확인의 근거다({@link OrphanCheckBacklog}). 개인정보 없는 지표용이다.
+   */
+  @Transactional(readOnly = true)
+  public long countOverdue(Instant createdBefore) {
+    return outbox.countOpenOrphanChecksCreatedBefore(Objects.requireNonNull(createdBefore));
+  }
+
+  /** 지울 키를 몰라 실패로 둔 줄 수(손으로 확인). */
+  @Transactional(readOnly = true)
+  public long countFailed() {
+    return outbox.countFailedOrphanChecks();
+  }
+
+  /**
+   * 확인할 시각({@code next_attempt_at})이 지난 줄을 {@code limit}개까지 잠가 꺼낸다. {@link OrphanCheckWorker}가 한
+   * 줄씩({@code limit} 1, 줄마다 시각을 새로 읽음) 부른다. 순서(#541 A 리뷰, #554 C 7298590886):
    *
    * <ol>
-   *   <li>이 트랜잭션: 카드가 있으면 {@link #markDone}, 없으면 {@link #claim}으로 지우는 중을 커밋한다
-   *   <li>커밋 뒤 두 파일을 지운다(다시 지워도 같다)
+   *   <li>이 트랜잭션: 꺼낸 값으로 {@link #claim}해 지우는 중을 커밋한다
+   *   <li>커밋 뒤 트랜잭션 밖에서 {@link OrphanPhotoFiles#sweep}이 카드를 다시 보고 두 파일을 지운다(카드가 있으면 지우지 않음, 다시 지워도
+   *       같다)
    *   <li>새 트랜잭션에서 {@link #claim}이 준 값으로 {@link #markDone}
    * </ol>
    *
-   * <p>지우기가 실패하거나 그 사이 앱이 멈추면 줄은 지우는 중 그대로 남고, 가져간 지 {@code app.outbox.recovery.stale-after}가 지나면 이
-   * 메서드가 다시 꺼낸다(대기로 되돌리지 않음: 반쯤 지운 파일을 카드가 가리키지 않게). 지우는 중에는 카드 저장이 거절되므로 다시 꺼낸 줄에는 카드가 없다. 같은 사진의
-   * 재등록은 잡힌 줄을 기다린다(04 5-1). 다른 확인 작업이 잡은 줄은 건너뛴다. 끝낸 줄({@code DONE})은 다시 꺼내지 않는다. payload가 망가졌거나
-   * 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code FAILED}로 둔다(지울 키를 모르면 지우지 않음).
+   * <p>지우기가 실패하거나 멈추거나 그 사이 앱이 멈추면 줄은 지우는 중 그대로 남고, 가져간 지 {@code app.outbox.recovery.stale-after}가
+   * 지나면 이 메서드가 다시 꺼낸다(대기로 되돌리지 않음: 반쯤 지운 파일을 카드가 가리키지 않게). 지우는 중에는 카드 저장이 거절되므로 다시 꺼낸 줄에는 카드가 없다.
+   * 같은 사진의 재등록은 지우는 중인 줄이 있으면 복사 전에 거절된다({@code PHOTO_CHECK_FAILED}, #370 Q8, #715). 다른 확인 작업이 잡은
+   * 줄은 건너뛴다. 끝낸 줄({@code DONE})은 다시 꺼내지 않는다. payload가 망가졌거나 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code
+   * FAILED}로 둔다(지울 키를 모르면 지우지 않음).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<DueCheck> lockDue(Instant now, int limit) {
@@ -190,10 +206,10 @@ public class OrphanCheckOutbox {
   }
 
   /**
-   * 확인을 끝냈다고 적는다. 두 경우다: 카드가 있어 지우지 않았다({@link #lockDue}와 같은 트랜잭션, 대기 줄), 파일을 다 지웠다({@link #claim}이
-   * 준 값, 새 트랜잭션, 지우는 중인 줄). 줄을 잠가 다시 읽고 시각·파일이 그 값과 같을 때만 {@code DONE}으로 바꾼다. 그 사이 같은 사진이 다시 등록됐거나
-   * 다른 확인 작업이 다시 가져갔으면(시각이 바뀜) 바꾸지 않고 false다. 줄이 지워졌거나(그 사이 카드를 저장) 이미 끝냈어도 false다. 같은 사진을 뒤에 다시
-   * 등록하면 {@link #schedule}이 줄을 다시 대기로 돌린다.
+   * 확인을 끝냈다고 적는다. {@link #claim}이 준 값으로 새 트랜잭션에서 부른다: 파일을 다 지웠거나 카드가 있어 지우지 않았다({@link
+   * OrphanPhotoFiles.Swept}). 줄을 잠가 다시 읽고 시각·파일이 그 값과 같을 때만 {@code DONE}으로 바꾼다. 그 사이 같은 사진이 다시
+   * 등록됐거나 다른 확인 작업이 다시 가져갔으면(시각이 바뀜) 바꾸지 않고 false다. 줄이 지워졌거나(그 사이 카드를 저장) 이미 끝냈어도 false다. 같은 사진을 뒤에
+   * 다시 등록하면 {@link #schedule}이 줄을 다시 대기로 돌린다.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public boolean markDone(DueCheck check) {

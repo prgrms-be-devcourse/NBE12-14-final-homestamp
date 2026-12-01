@@ -3,6 +3,7 @@ package com.chilsuitjo.back;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.Recipient;
 import com.chilsuitjo.back.notification.dto.SmsNoticeCommand;
 import com.chilsuitjo.back.notification.dto.SmsSendResult;
@@ -11,6 +12,7 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeOutbox;
@@ -90,7 +92,10 @@ class SmsSendGateTest {
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private SmsSendGate sendGate;
+  @Autowired private io.micrometer.core.instrument.MeterRegistry meters;
   @Autowired private SmsQuotaCleanup quotaCleanup;
+  @Autowired private com.chilsuitjo.back.notification.repository.SmsQuotaRepository quotaRepository;
+  @Autowired private com.chilsuitjo.back.notification.service.CounterpartReader counterparts;
   @Autowired private com.chilsuitjo.back.notification.service.SendingRecovery recovery;
 
   private UUID room;
@@ -101,6 +106,7 @@ class SmsSendGateTest {
 
   @BeforeEach
   void setUp() {
+    jdbc.update("DELETE FROM sms_send_hold");
     gateway.reset();
     recipients.reset();
     jdbc.update(
@@ -148,11 +154,12 @@ class SmsSendGateTest {
     // 이 테스트의 날짜(그날과 다음 날)만 쓰는 하루 횟수 줄을 지운다. 지난 날짜라 다른 테스트·실제 발송과 겹치지 않고, 같은 컨테이너를 다시 써도 쌓이지 않는다
     jdbc.update(
         "DELETE FROM rate_counter WHERE window_date IN (?, ?)"
-            + " AND counter_key IN ('sms-total', ?, ?)",
+            + " AND counter_key IN ('sms-total', ?, ?, ?)",
         day,
         day.plusDays(1),
         "sms:" + phoneHmacs.phoneHmac(phone),
-        "sms-member:" + sender);
+        "sms-member:" + sender,
+        "sms-member-notice:" + sender);
     jdbc.update(
         "UPDATE outbox SET status = 'DONE' WHERE status = 'PENDING' AND dedupe_key IN"
             + " (SELECT 'sms:' || id FROM notice WHERE room_record_id = ?)",
@@ -337,6 +344,37 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 업체_접점에서_운영_문자_범위_밖으로_막히면_센_세_키를_모두_되돌리고_취소한다() {
+    String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
+    gateway.respondWith(SmsSendResult.Outcome.SUPPRESSED);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(count(recipientKey, day)).isZero();
+    assertThat(count("sms-member:" + sender, day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+    assertThat(outbox(notice)).containsEntry("status", "CANCELLED");
+    assertThat(notice(notice)).containsEntry("status", "CANCELLED");
+  }
+
+  @Test
+  void 업체가_우리_설정_탓으로_받지_않으면_센_세_키를_모두_되돌린다() {
+    // #623 A 답: 설정 오류(HELD)는 인증·권한 단계 거절이라 접수되지 않았다. 세면 설정을 고칠 때까지 한도가 바닥난다
+    String recipientKey = "sms:" + phoneHmacs.phoneHmac(phone);
+    gateway.respondWith(SmsSendResult.Outcome.HELD);
+    UUID notice = enqueueDueAt(kst(9, 0));
+
+    worker(kst(9, 0)).runOnce();
+
+    assertThat(count(recipientKey, day)).isZero();
+    assertThat(count("sms-member:" + sender, day)).isZero();
+    assertThat(count("sms-total", day)).isZero();
+    assertThat(outbox(notice)).containsEntry("status", "PENDING");
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+  }
+
+  @Test
   void 계정_한도에_세지_않은_재통지가_나가지_않으면_센_두_키만_되돌리고_계정_줄은_그대로다() {
     jdbc.update(
         "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 3)",
@@ -518,6 +556,213 @@ class SmsSendGateTest {
   }
 
   @Test
+  void 계정_한도에_닿으면_보낸_사람에게_하루_한_번만_서비스_안_알림을_남기고_문자는_보내지_않는다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID first = enqueueDueAt(kst(10, 0));
+    UUID second = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(first, second);
+    // 두 통이 모두 미뤄져도 알림은 하나(06 NOTI-9b, 하루 한 번)
+    assertThat(limitNotices()).isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT kind FROM in_app_notification WHERE member_id = ? AND topic = ?",
+                String.class,
+                sender,
+                "SMS_DAILY_LIMIT_REACHED"))
+        .isEqualTo("SERVICE");
+    // 계정 알림이라 호실·대상이 없다(어느 호실·누구에게 가는 문자인지 담지 않음)
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM in_app_notification WHERE member_id = ? AND topic = ?"
+                    + " AND room_record_id IS NULL AND target_id IS NULL",
+                Integer.class,
+                sender,
+                "SMS_DAILY_LIMIT_REACHED"))
+        .isEqualTo(1);
+    assertThat(count("sms-member-notice:" + sender, day)).isEqualTo(1);
+  }
+
+  @Test
+  void 탈퇴한_보낸_사람에게는_계정_한도_알림을_만들지_않는다() {
+    jdbc.update(
+        "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE id = ?",
+        sender);
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(limitNotices()).isZero();
+  }
+
+  @Test
+  void 받는_번호와_전체_한도는_보낸_사람에게_알리지_않고_전체_한도는_숫자_지표만_올린다() {
+    double before = totalReached();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES ('sms-total', ?, 30)",
+        day);
+    enqueueDueAt(kst(12, 0));
+
+    worker(kst(12, 0)).runOnce();
+
+    assertThat(totalReached()).isEqualTo(before + 1);
+    assertThat(meters.find("homestamp.sms.daily.total.reached").counter().getId().getTags())
+        .isEmpty();
+    assertThat(limitNotices()).isZero();
+
+    jdbc.update(
+        "DELETE FROM rate_counter WHERE counter_key = 'sms-total' AND window_date = ?", day);
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 5)",
+        "sms:" + phoneHmacs.phoneHmac(phone),
+        day);
+    enqueueDueAt(kst(12, 30));
+    worker(kst(12, 30)).runOnce();
+    assertThat(limitNotices()).isZero();
+    assertThat(totalReached()).isEqualTo(before + 1);
+  }
+
+  @Test
+  void 받는_번호_한도와_함께_차도_계정_알림과_전체_지표를_각각_낸다() {
+    double before = totalReached();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 5), ('sms-total', ?, 30)",
+        "sms:" + phoneHmacs.phoneHmac(phone),
+        day,
+        day);
+    UUID first = enqueueDueAt(kst(10, 0));
+
+    worker(kst(10, 0)).runOnce();
+
+    // 받는 번호 한도에 먼저 닿아도 전체 한도를 마저 본다. 계정 한도는 남아 알림이 없다(받는 번호 한도는 알리지 않음)
+    assertThat(gateway.sentBatchIds()).doesNotContain(first);
+    assertThat(time(outbox(first), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(totalReached()).isEqualTo(before + 1);
+    assertThat(limitNotices()).isZero();
+
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    enqueueDueAt(kst(10, 30));
+    worker(kst(10, 30)).runOnce();
+
+    // 세 한도가 모두 차면 계정 알림과 전체 지표를 둘 다 낸다
+    assertThat(limitNotices()).isEqualTo(1);
+    assertThat(totalReached()).isEqualTo(before + 2);
+    // 닿은 것을 보느라 센 것은 모두 되돌렸다
+    assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isEqualTo(5);
+    assertThat(count("sms-member:" + sender, day)).isEqualTo(20);
+    assertThat(count("sms-total", day)).isEqualTo(30);
+  }
+
+  @Test
+  void 미루기를_저장하지_못하면_한도_알림과_지표를_남기지_않고_다시_미룰_때_남긴다() {
+    double before = totalReached();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20), ('sms-total', ?, 30)",
+        "sms-member:" + sender,
+        day,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+    AtomicBoolean failOnce = new AtomicBoolean(true);
+    NoticeRepository failingOnce =
+        org.mockito.Mockito.mock(
+            NoticeRepository.class,
+            invocation -> {
+              if (invocation.getMethod().getName().equals("findForUpdate")
+                  && failOnce.getAndSet(false)) {
+                throw new IllegalStateException("미루기 저장 실패");
+              }
+              try {
+                return invocation.getMethod().invoke(noticeRepository, invocation.getArguments());
+              } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+
+    worker(kst(10, 0), 50, "fake", failingOnce).runOnce();
+
+    assertThat(failOnce).isFalse();
+    assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+    // 미루기가 커밋되지 않았으니 "내일 아침에 보내요" 알림도 지표도 없다
+    assertThat(limitNotices()).isZero();
+    assertThat(count("sms-member-notice:" + sender, day)).isZero();
+    assertThat(totalReached()).isEqualTo(before);
+
+    // 다시 시도(1분 뒤)에서 미루기가 커밋되면 그때 남긴다
+    worker(kst(10, 2)).runOnce();
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(limitNotices()).isEqualTo(1);
+    assertThat(totalReached()).isEqualTo(before + 1);
+  }
+
+  @Test
+  void 계정_한도_알림이_실패해도_커밋한_미루기는_그대로다() {
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
+        "sms-member:" + sender,
+        day);
+    UUID notice = enqueueDueAt(kst(10, 0));
+    InAppNotifier failing = org.mockito.Mockito.mock(InAppNotifier.class);
+    org.mockito.Mockito.doThrow(new IllegalStateException("알림 저장 실패"))
+        .when(failing)
+        .notify(org.mockito.ArgumentMatchers.any(InfoCommand.class));
+    SmsSendGate gate =
+        new SmsSendGate(
+            quotaRepository,
+            phoneHmacs,
+            counterparts,
+            transactionManager,
+            SEOUL,
+            java.time.LocalTime.of(21, 0),
+            java.time.LocalTime.of(8, 0),
+            5,
+            20,
+            40,
+            10,
+            true,
+            new org.springframework.mock.env.MockEnvironment(),
+            failing,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+
+    worker(kst(10, 0), 50, "fake", noticeRepository, gate).runOnce();
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(notice);
+    assertThat(outbox(notice)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+    assertThat(time(outbox(notice), "next_attempt_at")).isEqualTo(kstNext(8, 0));
+    assertThat(notice(notice)).containsEntry("status", "REQUESTED");
+    // 알림을 실제로 부른 뒤 실패했다
+    org.mockito.Mockito.verify(failing).notify(org.mockito.ArgumentMatchers.any(InfoCommand.class));
+    // 알림과 하루 한 번 세기는 같이 되돌려져 다음 미루기 때 다시 남긴다
+    assertThat(count("sms-member-notice:" + sender, day)).isZero();
+  }
+
+  private int limitNotices() {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM in_app_notification WHERE member_id = ? AND topic = ?",
+        Integer.class,
+        sender,
+        "SMS_DAILY_LIMIT_REACHED");
+  }
+
+  private double totalReached() {
+    io.micrometer.core.instrument.Counter c =
+        meters.find("homestamp.sms.daily.total.reached").counter();
+    return c == null ? 0 : c.count();
+  }
+
+  @Test
   void 재통지는_서버가_보내_보낸_사람_계정_한도에_세지_않는다() {
     jdbc.update(
         "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 20)",
@@ -616,6 +861,13 @@ class SmsSendGateTest {
     assertThat(count(key, today.minusDays(1))).isEqualTo(1);
     assertThat(count(key, today.minusDays(2))).isZero();
     assertThat(count(other, today.minusDays(2))).isEqualTo(1);
+    String notice = "sms-member-notice:" + UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO rate_counter (counter_key, window_date, count) VALUES (?, ?, 1)",
+        notice,
+        today.minusDays(2));
+    quotaCleanup.purge();
+    assertThat(count(notice, today.minusDays(2))).isZero();
     jdbc.update("DELETE FROM rate_counter WHERE counter_key IN (?, ?)", key, other);
   }
 
@@ -697,7 +949,9 @@ class SmsSendGateTest {
         40,
         reserve,
         enabled,
-        new org.springframework.mock.env.MockEnvironment());
+        new org.springframework.mock.env.MockEnvironment(),
+        null,
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
   }
 
   private OutboxWorker worker(Instant now) {

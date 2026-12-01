@@ -10,6 +10,7 @@ import com.chilsuitjo.back.notification.rule.RequestStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -116,6 +117,24 @@ class ResponseRequestLookupImpl implements ResponseRequestLookup {
   }
 
   @Override
+  public List<ResponseRequest> findOpenIn(Collection<UUID> roomRecordIds) {
+    if (roomRecordIds.isEmpty()) {
+      return List.of();
+    }
+    return entityManager
+        .createQuery(
+            """
+            select r from ResponseRequest r
+            where r.roomRecordId in :roomRecordIds and r.status in :statuses
+            order by r.createdAt, r.id
+            """,
+            ResponseRequest.class)
+        .setParameter("roomRecordIds", roomRecordIds)
+        .setParameter("statuses", EnumSet.of(RequestStatus.WAITING, RequestStatus.UNCONFIRMED))
+        .getResultList();
+  }
+
+  @Override
   public List<ResponseRequest> findOpenRequestedBy(UUID roomRecordId, PartySide requestedBySide) {
     return entityManager
         .createQuery(
@@ -173,6 +192,25 @@ class ResponseRequestLookupImpl implements ResponseRequestLookup {
       throw new IllegalArgumentException("점검 확인은 방향이 둘이라 가장 최근 하나가 정해지지 않아요");
     }
     return byTarget(kind, target, EnumSet.allOf(RequestStatus.class), "desc")
+        .setMaxResults(1)
+        .getResultStream()
+        .findFirst();
+  }
+
+  @Override
+  public Optional<ResponseRequest> findLatestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide) {
+    return entityManager
+        .createQuery(
+            """
+            select r from ResponseRequest r
+            where r.kind = :kind and r.inspectionId = :inspectionId and r.requestedBySide = :side
+            order by r.createdAt desc, r.id desc
+            """,
+            ResponseRequest.class)
+        .setParameter("kind", RequestKind.INSPECTION_CONFIRM)
+        .setParameter("inspectionId", Objects.requireNonNull(inspectionId))
+        .setParameter("side", Objects.requireNonNull(requestedBySide))
         .setMaxResults(1)
         .getResultStream()
         .findFirst();

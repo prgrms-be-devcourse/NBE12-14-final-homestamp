@@ -19,6 +19,8 @@ import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.RecipientDirectory;
 import com.chilsuitjo.back.notification.service.VerificationSmsSender;
+import com.chilsuitjo.back.photo.service.JpaPhotoService;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.room.service.JpaRecipientDirectory;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +51,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 않는다. prod 앱은 Flyway를 돌리지 않으므로 DB는 배포 순서처럼 스키마를 먼저 적용해 둔다({@link ProdTestSchema}, #173).
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
-@SpringBootTest(properties = {"app.outbox.worker.enabled=false"})
+// 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
+@SpringBootTest(
+    properties = {
+      "app.outbox.worker.enabled=false",
+      "app.photo-erase.worker.enabled=true",
+      "app.photo-erase.worker.interval-ms=86400000"
+    })
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 @ExtendWith(OutputCaptureExtension.class)
@@ -79,6 +87,12 @@ class ProdDisabledContextTest {
   void clean() {
     jdbc.update("DELETE FROM state.phone_verification");
     jdbc.update("DELETE FROM state.rate_counter");
+  }
+
+  /** prod yml의 사진 창구는 실제 구현이다(값이 없으면 가짜가 떠 붙인 사진이 메모리에만 남음, PhotoServiceGuard). */
+  @Test
+  void prod는_실제_사진_창구로_뜬다() {
+    assertThat(context.getBean(PhotoService.class)).isInstanceOf(JpaPhotoService.class);
   }
 
   @Test

@@ -7,15 +7,18 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +61,7 @@ public class DeliveryResultPoller {
   private final TransactionTemplate transaction;
   private final Duration protectFor;
   private final NoticeWaitStart waitStart;
+  private final MeterRegistry meters;
 
   public DeliveryResultPoller(
       DeliveryPollClaimer claimer,
@@ -66,7 +70,8 @@ public class DeliveryResultPoller {
       Clock clock,
       PlatformTransactionManager transactionManager,
       @Value("${app.delivery.poller.protect-for:2m}") Duration protectFor,
-      NoticeWaitStart waitStart) {
+      NoticeWaitStart waitStart,
+      MeterRegistry meters) {
     if (protectFor == null
         || protectFor.isNegative()
         || protectFor.isZero()
@@ -84,6 +89,11 @@ public class DeliveryResultPoller {
     this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     this.protectFor = protectFor;
     this.waitStart = waitStart;
+    this.meters = meters;
+    // 0으로 미리 등록해 증가율 경보를 걸 수 있게 한다
+    for (String step : new String[] {"begin", "query", "record"}) {
+      meters.counter(DeliveryPollBacklog.FAILED, "step", step);
+    }
   }
 
   /** 많아야 {@code limit}개를 가져가 묻고, 가져간 통지 수를 돌려준다. 한 통지에서 예외가 나도 나머지는 적는다. */
@@ -92,11 +102,18 @@ public class DeliveryResultPoller {
     if (claimed.isEmpty()) {
       return 0;
     }
-    StartedBatch started = beginBatch(claimed);
+    StartedBatch started;
+    try {
+      started = beginBatch(claimed);
+    } catch (RuntimeException e) {
+      // 가져갈 때 다음 조회 시각은 이미 옮겨졌다. 계속 실패하면 밀림 지표에 보이지 않고 기한에 한꺼번에 실패가 된다
+      failed("begin");
+      throw e;
+    }
     if (started.polls().isEmpty()) {
       return claimed.size();
     }
-    QueriedResults queried = query(started.queries());
+    QueriedResults queried = query(recoverMessageIds(started));
     for (ClaimedDeliveryPoll poll : started.polls()) {
       try {
         // 업체가 이 묶음 ID를 빠뜨렸으면 결과 없음과 같다. 조회 자체가 실패했으면 결과 맵이 null이라 이번에는 아무 결과도 모른다
@@ -104,10 +121,15 @@ public class DeliveryResultPoller {
             queried.results() == null ? null : queried.results().get(poll.query().batchLeadId());
         record(poll, outcome, queried.observedAt());
       } catch (RuntimeException e) {
+        failed("record");
         log.error("전달 결과 저장 실패: notice={}, error={}", poll.noticeId(), e.getClass().getName());
       }
     }
     return claimed.size();
+  }
+
+  private void failed(String step) {
+    meters.counter(DeliveryPollBacklog.FAILED, "step", step).increment();
   }
 
   /**
@@ -147,6 +169,72 @@ public class DeliveryResultPoller {
 
   private record PollCandidate(ClaimedDeliveryPoll poll, Notice notice) {}
 
+  /**
+   * 메시지 ID 없이 보낸 통지(OPS-1)가 있으면 업체에서 찾은 ID를 짧은 트랜잭션으로 적고, 그 ID로 결과를 묻게 바꾼 질문을 돌려준다. 업체에 찾는 동안에는
+   * 트랜잭션·잠금이 없다(가져갈 때 이미 커밋). 찾지 못하면(없음·여럿·실패·꺼짐) 지금처럼 결과 없음으로 묻는다. 찾은 ID를 적지 못한 통지(그사이 끝남·회수됨)는 그
+   * ID로 묻지 않는다.
+   */
+  private List<DeliveryQuery> recoverMessageIds(StartedBatch started) {
+    List<DeliveryQuery> missing =
+        started.queries().stream()
+            .filter(q -> q.providerMessageId() == null || q.providerMessageId().isBlank())
+            .toList();
+    if (missing.isEmpty()) {
+      return started.queries();
+    }
+    Map<UUID, String> found;
+    try {
+      found = gateway.findMessageIds(missing);
+    } catch (RuntimeException e) {
+      log.warn("메시지 ID 없는 문자 찾기 실패: error={}", e.getClass().getName());
+      return started.queries();
+    }
+    if (found == null || found.isEmpty()) {
+      return started.queries();
+    }
+    Map<UUID, ClaimedDeliveryPoll> byId = new HashMap<>();
+    for (ClaimedDeliveryPoll poll : started.polls()) {
+      if (found.containsKey(poll.query().batchLeadId())) {
+        byId.put(poll.noticeId(), poll);
+      }
+    }
+    Set<UUID> saved;
+    try {
+      saved =
+          transaction.execute(status -> {
+            Instant now = clock.instant();
+            Set<UUID> leads = new HashSet<>();
+            for (Notice notice : notices.lockAllInIdOrder(byId.keySet())) {
+              ClaimedDeliveryPoll poll = byId.get(notice.getId());
+              UUID lead = poll.query().batchLeadId();
+              if (notice.recoverMessageId(found.get(lead), poll.token(), now)) {
+                leads.add(lead);
+              }
+            }
+            return leads;
+          });
+    } catch (RuntimeException e) {
+      log.error("찾은 메시지 ID 저장 실패: error={}", e.getClass().getName());
+      return started.queries();
+    }
+    if (saved == null || saved.isEmpty()) {
+      return started.queries();
+    }
+    log.info("메시지 ID 없이 보낸 문자 {}통의 메시지 ID를 찾아 적음(결과는 지금의 조회로 물음)", saved.size());
+    List<DeliveryQuery> queries = new ArrayList<>(started.queries().size());
+    for (DeliveryQuery query : started.queries()) {
+      boolean recovered =
+          (query.providerMessageId() == null || query.providerMessageId().isBlank())
+              && saved.contains(query.batchLeadId());
+      queries.add(
+          recovered
+              ? new DeliveryQuery(
+                  query.batchLeadId(), found.get(query.batchLeadId()), query.sentAt())
+              : query);
+    }
+    return queries;
+  }
+
   private record StartedBatch(List<ClaimedDeliveryPoll> polls, List<DeliveryQuery> queries) {}
 
   /** 한 번의 묶음 응답을 확인한 서버 시각. 결과 조회 실패에는 전달 관측 시각이 없다. */
@@ -158,6 +246,8 @@ public class DeliveryResultPoller {
     try {
       results = gateway.queryResults(queries);
     } catch (RuntimeException e) {
+      // 조회가 계속 실패하면 가져간 통지의 다음 조회 시각은 옮겨지는데 결과가 없어, 기한(3일)에 한꺼번에 실패가 된다(문자가 가지 않음 근거, #370 Q10)
+      failed("query");
       log.warn("전달 결과 조회 실패: count={}, error={}", queries.size(), e.getClass().getName());
       return new QueriedResults(null, null);
     }
@@ -193,9 +283,9 @@ public class DeliveryResultPoller {
         waitStart.reached(notice, observedAt);
         return;
       }
-      if (outcome == DeliveryOutcome.FAILED) {
-        // 같은 조회의 명시적 최종 실패는 기한 만료 보호를 위한 예약 시각 이동과 무관하다.
-        notice.markDeliveryFailed(now);
+      if (outcome != null && outcome.failed()) {
+        // 같은 조회의 명시적 최종 실패는 기한 만료 보호를 위한 예약 시각 이동과 무관하다. 받는 사람 탓이 아닌 원인이면 함께 남긴다(#588)
+        notice.markDeliveryFailed(now, outcome.failureCause());
         return;
       }
       // 기한은 보낼 때 저장한 값이다. 지금 설정으로 다시 계산하지 않는다(06 0-1)

@@ -16,6 +16,7 @@ import com.chilsuitjo.back.correction.dto.AppliedVersion;
 import com.chilsuitjo.back.correction.dto.CorrectableSnapshot;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.correction.entity.CorrectionRequest;
+import com.chilsuitjo.back.correction.rule.CorrectionResult;
 import com.chilsuitjo.back.correction.rule.CorrectionState;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
@@ -23,6 +24,7 @@ import com.chilsuitjo.back.correction.service.Correctable;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.Answer;
 import com.chilsuitjo.back.global.common.ClosedReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
@@ -40,6 +42,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -147,9 +150,27 @@ public class CorrectionStateStore {
     return corrections.findIdsByTargetKey(targetKey);
   }
 
-  /** 지금 호실 단계에서 고친 내용 확인 요청을 열 수 있나(03 K). 상세에서 고친 내용마다 다시 묻지 않게 한 번 읽는다. */
-  public boolean canOpenConfirm(UUID roomRecordId) {
-    return waits.canOpen(roomRecordId, RequestKind.CORRECTION_CONFIRM);
+  /** 응답으로 도장 찍힌 뒤에도 이미 처리한 지불 고치기는 처음 행동으로 재생한다. */
+  @Transactional(readOnly = true)
+  public boolean wasPaymentApplied(UUID paymentId, UUID memberId, String idempotencyKey) {
+    return actions.findByTarget(ActionTarget.payment(paymentId)).stream()
+        .anyMatch(entry ->
+            entry.type() == ActionType.CORRECT
+                && entry.actorKey().equals(memberId.toString())
+                && entry.idempotencyKey().equals(idempotencyKey)
+                && CorrectionResult.APPLIED.name().equals(entry.payload().get("result")));
+  }
+
+  /**
+   * 이 측이 지금 상대에게 고친 내용 확인을 물을 수 있나(03 K 호실 단계 + #569 D 공통 판단 {@code WaitService.canAsk}: 양쪽 공유 중단
+   * 제한·받을 자리). 고친 내용은 같이 확인한 기록에만 생겨 상대는 연결된 적이 있다. 상대가 공유를 그만뒀거나 탈퇴했으면 거짓이다(#314 B 답 4번). 상세에서 고친
+   * 내용마다 다시 묻지 않게 측마다 한 번 읽는다.
+   *
+   * @param requestedBySide 고친 측(확인 요청을 여는 측)
+   */
+  public boolean canAskConfirm(UUID roomRecordId, PartySide requestedBySide) {
+    return waits.canOpen(roomRecordId, RequestKind.CORRECTION_CONFIRM)
+        && waits.canAsk(roomRecordId, RequestKind.CORRECTION_CONFIRM, requestedBySide);
   }
 
   private CorrectionState resubmitState(
@@ -163,7 +184,7 @@ public class CorrectionStateStore {
         row.getClosedReason() == ClosedReason.CLOSED_BY_BOTH || recordClosedByBoth,
         answerOf(row),
         latestOfField(row),
-        canOpenConfirm(row.getRoomRecordId()),
+        canAskConfirm(row.getRoomRecordId(), row.getRequestedBySide()),
         lastRerequestAt,
         sameValue);
   }
@@ -261,7 +282,8 @@ public class CorrectionStateStore {
     @Override
     public SavedState save(ActionCommand command, CorrectionState next) {
       AppliedVersion applied = target.applyNow(targetId, normalized, command.actor().side());
-      return new SavedState(command.target(), applied.digest());
+      return withAppliedVersion(
+          new SavedState(command.target(), applied.digest()), target, applied);
     }
   }
 
@@ -336,12 +358,16 @@ public class CorrectionStateStore {
                   command.actor().side(),
                   reason,
                   requestContext.at()));
-      waits.restart(
-          new OpenRequestCommand(
-              command.roomRecordId(),
-              RequestKind.CORRECTION_CONFIRM,
-              recordRequest(kind, targetId),
-              command.actor().side()));
+      // 상대가 공유를 그만뒀거나 탈퇴했으면 고친 내용(사실)은 남기고 확인 요청만 열지 않는다(#314 (iii), B 답 4번, #569).
+      // 상대가 다시 공유하면 03 1-4 "그 판에 요청이 없었으면 만든다"로 열린다
+      if (canAskConfirm(command.roomRecordId(), command.actor().side())) {
+        waits.restart(
+            new OpenRequestCommand(
+                command.roomRecordId(),
+                RequestKind.CORRECTION_CONFIRM,
+                recordRequest(kind, targetId),
+                command.actor().side()));
+      }
       target.pendingChanged(targetId);
       return new SavedState(ActionTarget.correctionRequest(row.getId()), digest(row));
     }
@@ -488,8 +514,12 @@ public class CorrectionStateStore {
     @Override
     public SavedState save(ActionCommand command, CorrectionState next) {
       CorrectionRequest row = row(command);
+      SavedState saved = SavedState.unchanged();
       if (next.answer() == AckState.ACK) {
-        target.mergeConfirmed(row.targetId(), row.getBaseVersionId(), row.getField(), valueOf(row));
+        AppliedVersion applied =
+            target.mergeConfirmed(
+                row.targetId(), row.getBaseVersionId(), row.getField(), valueOf(row));
+        saved = withAppliedVersion(saved, target, applied);
         row.accept();
         merged++;
       } else {
@@ -503,8 +533,25 @@ public class CorrectionStateStore {
             RequestKind.CORRECTION_CONFIRM,
             command.actor().side());
       }
-      return SavedState.unchanged();
+      return saved;
     }
+  }
+
+  private static SavedState withAppliedVersion(
+      SavedState saved, Correctable target, AppliedVersion applied) {
+    return target.kind() == CorrectionTargetKind.PAYMENT
+        ? saved.withPayload(AppliedVersion.APPLIED_VERSION_NO, applied.no())
+        : saved;
+  }
+
+  public Map<UUID, UUID> paymentIdsByCorrection(List<UUID> paymentIds) {
+    Map<UUID, UUID> result = new HashMap<>();
+    if (!paymentIds.isEmpty()) {
+      for (CorrectionRequest row : corrections.findByPaymentIdIn(paymentIds)) {
+        result.put(row.getId(), row.getPaymentId());
+      }
+    }
+    return Map.copyOf(result);
   }
 
   private final class Resubmitting implements StateStore<CorrectionState> {

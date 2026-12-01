@@ -2,7 +2,9 @@ package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.service.CounterpartWithdrawalNotices;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
 import com.chilsuitjo.back.notification.service.WaitService;
@@ -12,12 +14,12 @@ import com.chilsuitjo.back.room.repository.RoomRecordRepository;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import java.time.Instant;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -32,8 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 창구({@code ActionRequestContext})가 열려 있지 않다. 그래서 열린 요청 닫기·발급 링크 무효·보내지 않은 문자 취소는 D가 둔 시각을 받는
  * 입구(#435)를 탈퇴 시각으로 부른다({@link #leave}).
  *
- * <p><b>잠금 순서</b>(#424 D 제안): 호실(ID 순) → 회원 행 → 리프레시 토큰. 연결처럼 호실을 먼저 잠그는 흐름과 같은 방향이다. 그래서 두 단계로
- * 나눈다.
+ * <p><b>잠금 순서</b>(#424 D 제안): 호실(ID 순) → 탈퇴자 회원 행(쓰기) → 남은 회원 행({@code FOR SHARE}, {@link #leave}의
+ * 상대 탈퇴 알림) → 리프레시 토큰. 연결처럼 호실을 먼저 잠그는 흐름과 같은 방향이다. 그래서 두 단계로 나눈다.
  *
  * <ol>
  *   <li>{@link #lockRoomsOf}: 회원을 잠그기 전에 자리 목록을 읽고 그 호실을 ID 순으로 잠근다
@@ -47,23 +49,24 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class RoomWithdrawalService {
 
-  private static final EnumSet<PartyStatus> OCCUPIED =
-      EnumSet.of(PartyStatus.CONNECTED, PartyStatus.SHARING_STOPPED);
-
   private final PartyRepository parties;
   private final RoomRecordRepository rooms;
+  private final WithdrawalRooms withdrawalRooms;
   private final WaitService waits;
   private final InviteLinks inviteLinks;
   private final SmsCancellation smsCancellation;
+  private final List<ShownOnWithdrawal> shownOnWithdrawal;
+  private final CounterpartWithdrawalNotices withdrawalNotices;
 
   /**
-   * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다.
+   * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다. 범위는 탈퇴 전 안내와 같은 {@link
+   * WithdrawalRooms#occupiedRoomIds}다(#461).
    *
    * @return 잠근 호실 ID(오름차순)
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<UUID> lockRoomsOf(UUID memberId) {
-    List<UUID> roomIds = occupiedRooms(memberId);
+    List<UUID> roomIds = withdrawalRooms.occupiedRoomIds(memberId);
     for (UUID roomId : roomIds) {
       rooms.findByIdForUpdate(roomId).orElseThrow();
     }
@@ -74,13 +77,20 @@ public class RoomWithdrawalService {
    * 잠근 호실의 이 회원 자리를 모두 탈퇴함으로 바꾸고, 그 호실마다 같은 탈퇴 시각으로 차례로 한다(#424 합의, #435 계약). 공유를 그만둔 시각은 지우지
    * 않는다({@link Party#withdraw}). 회원 행을 잠근 뒤 부른다.
    *
+   * <p>자리를 바꾸기 전에, 상대가 지금 공유를 그만둔 호실이면 모든 {@link ShownOnWithdrawal}로 그동안 탈퇴자가 만든 기록의 공개 시각을
+   * 채운다(#580, 탈퇴 삭제 ①보다 먼저). 아래 임시 막음이 있는 동안은 그 호실이 먼저 거절되어 닿지 않는다.
+   *
    * <ol>
    *   <li>열린 확인 요청을 양방향·모든 종류 닫는다({@code COUNTERPART_WITHDRAWN})
    *   <li>이 회원이 그 호실에서 발급한 초대·정산 초대 링크를 무효로 한다({@code ISSUER_WITHDRAWN})
    *   <li>2가 돌려준 링크가 담긴 보내지 않은({@code PENDING}) 문자를 취소한다
+   *   <li>남은 사람에게 상대 탈퇴 서비스 안 알림을 남긴다({@link CounterpartWithdrawalNotices}, 06 KEEP-4b, #601).
+   *       받을지(연결된 회원인지·탈퇴 중인지)는 알림 쪽이 본다. 이때 남은 회원 행을 {@code FOR SHARE}로 잠근다({@code
+   *       ActiveRecipients.holdActive}): 잠금 순서는 호실 → 탈퇴자 회원 행(쓰기, 부르는 쪽) → 남은 회원 행이다. 같은 호실의 두 사람이
+   *       동시에 탈퇴해도 호실 잠금에서 차례가 정해지고, 뒤에 온 쪽은 남은 사람이 이미 탈퇴함이라 알림을 만들지 않는다
    * </ol>
    *
-   * <p>셋 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
+   * <p>넷 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
    *
    * <p><b>임시 막음(#314)</b>: 잠근 호실의 어느 자리에든 공유를 그만둔 시각({@code sharing_stopped_at})이 있으면 아무것도 바꾸지 않고
    * {@link IllegalStateException}을 던져 탈퇴 전체를 되돌린다. 그 호실은 탈퇴자가 중단 동안 남긴 행동을 상태 행에서도 빼야 하는데(03 6-4,
@@ -99,7 +109,7 @@ public class RoomWithdrawalService {
   public boolean leave(UUID memberId, Collection<UUID> locked, Instant at) {
     Objects.requireNonNull(memberId, "memberId");
     Objects.requireNonNull(at, "at");
-    List<UUID> now = occupiedRooms(memberId);
+    List<UUID> now = withdrawalRooms.occupiedRoomIds(memberId);
     if (!locked.containsAll(now)) {
       return false;
     }
@@ -111,6 +121,13 @@ public class RoomWithdrawalService {
       }
       seats.put(roomId, ofRoom);
     }
+    // 자리를 바꾸기 전에, 탈퇴 삭제 ①보다 먼저 공개 시각을 채운다(#580). 지금은 위 임시 막음 때문에 닿지 않는다
+    seats.forEach((roomId, ofRoom) ->
+        revealingSeat(ofRoom, memberId)
+            .ifPresent(withdrawer ->
+                shownOnWithdrawal.forEach(each ->
+                    each.markShownOnWithdrawal(
+                        roomId, withdrawer.getSide(), withdrawer.getSharingStoppedAt(), at))));
     seats.values().stream()
         .flatMap(List::stream)
         .filter(party -> memberId.equals(party.getMemberId()))
@@ -123,19 +140,36 @@ public class RoomWithdrawalService {
       List<UUID> links =
           inviteLinks.invalidateIssuedBy(roomId, memberId, LinkInvalidReason.ISSUER_WITHDRAWN, at);
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
+      withdrawalNotices.counterpartWithdrew(roomId, withdrawerSide(seats.get(roomId), memberId));
     }
     return true;
   }
 
+  /** 이 호실에서 탈퇴하는 회원의 자리. {@link #leave}는 그 회원이 앉아 있는 호실만 돌므로 늘 있다. */
+  private static PartySide withdrawerSide(List<Party> ofRoom, UUID memberId) {
+    return ofRoom.stream()
+        .filter(party -> memberId.equals(party.getMemberId()))
+        .findFirst()
+        .orElseThrow()
+        .getSide();
+  }
+
   /**
-   * 이 회원이 앉아 있는 호실, ID 순. 순서는 PostgreSQL {@code uuid} 순서(바이트 순서)와 같은 16진 글자 순이다. {@link
-   * UUID#compareTo}는 부호 있는 비교라 DB의 {@code ORDER BY room_record_id}와 다를 수 있어 쓰지 않는다.
+   * 이 호실에서 공개 시각을 채울 탈퇴자 자리({@link ShownOnWithdrawal}): 상대 자리가 지금 공유를 그만둔 채면 탈퇴하는 자리, 아니면 없음. 상대가
+   * 그만두지 않았으면 탈퇴자의 보인 적 없는 머리는 초안이고(05 2-10 ①), 상대가 그만뒀다가 다시 공유했으면 그때 이미 채워졌다(05 2-10
+   * "`first_shown_at`은 실제로 보이게 된 시각에 채운다"). 탈퇴자도 그만둔 채면 그 시각({@code sharing_stopped_at})이 탈퇴 기준
+   * 시각으로 구현에 간다.
    */
-  private List<UUID> occupiedRooms(UUID memberId) {
-    return parties.findByMemberIdAndStatusIn(memberId, OCCUPIED).stream()
-        .map(Party::getRoomRecordId)
-        .distinct()
-        .sorted(Comparator.comparing(UUID::toString))
-        .toList();
+  static Optional<Party> revealingSeat(List<Party> ofRoom, UUID memberId) {
+    Optional<Party> mine =
+        ofRoom.stream()
+            .filter(party -> memberId.equals(party.getMemberId()))
+            .filter(Party::isOccupied)
+            .findFirst();
+    return mine.filter(withdrawer ->
+        ofRoom.stream()
+            .anyMatch(party ->
+                party.getSide() != withdrawer.getSide()
+                    && party.getStatus() == PartyStatus.SHARING_STOPPED));
   }
 }

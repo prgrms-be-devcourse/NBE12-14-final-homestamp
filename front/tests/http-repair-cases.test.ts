@@ -5,11 +5,13 @@ import { ApiError } from "../src/api/errors"
 import type { HttpRequest } from "../src/api/http-client"
 import { createHttpRepairCases } from "../src/api/http-repair-cases"
 import {
+  FIRST_STAMPED,
+  photoIdsOf,
   repairFromDetail,
   type ServerPhotoCard,
   type RepairCaseDetailBody,
 } from "../src/api/http-repair-view"
-import { ERASED_PHOTO, UNAVAILABLE_PHOTO } from "../src/lib/photos"
+import { erasedPhoto, UNAVAILABLE_PHOTO } from "../src/lib/photos"
 
 // 수리 건 상세(06 4-6 GET /api/repair-cases/{id})의 서버 모양 → 화면 모델(#179)
 const body = (
@@ -171,6 +173,7 @@ describe("수리 건 상세 응답을 화면 모델로 바꿔요", () => {
           "ask-progress",
           "progress-notes",
           "cause-notes",
+          "corrections",
           "accept-all",
         ],
       }),
@@ -180,7 +183,133 @@ describe("수리 건 상세 응답을 화면 모델로 바꿔요", () => {
       "ask-progress",
       "progress-notes",
       "cause-notes",
+      "corrections",
     ])
+  })
+
+  test("고친 내용: 칸 이름·상태·응답 종류·사유·근거 사진·버튼을 화면 모양으로, 이전 값은 앞서 확인된 값(#345)", () => {
+    type ServerCorrection = NonNullable<
+      RepairCaseDetailBody["corrections"]
+    >[number]
+    const c = (patch: Partial<ServerCorrection>): ServerCorrection => ({
+      id: "x",
+      field: "title",
+      newValue: "새 제목",
+      newPartName: null,
+      requestedBy: "TENANT",
+      reason: "오타",
+      status: "WAITING",
+      answer: "PENDING",
+      answerReason: null,
+      answeredAt: null,
+      closedReason: null,
+      createdAt: "2026-11-26T01:00:00Z",
+      photos: [],
+      availableActions: [],
+      ...patch,
+    })
+    const evidence = (id: string, sortOrder: number): ServerPhotoCard => ({
+      id,
+      stage: "EVIDENCE",
+      uploadedBy: "TENANT",
+      sortOrder,
+      createdAt: "2026-11-26T03:00:00Z",
+      hiddenOnLink: false,
+      markedWrongAt: null,
+      erased: null,
+      availableActions: [],
+    })
+    const b = body({
+      content: {
+        no: 3,
+        roomPartId: "p1",
+        partName: "세면대",
+        title: "확인된 제목",
+        description: "물이 새요",
+      },
+      corrections: [
+        c({
+          id: "a",
+          newValue: "확인된 제목",
+          status: "ACCEPTED",
+          answer: "ACK",
+          answeredAt: "2026-11-26T02:00:00Z",
+        }),
+        c({
+          id: "b",
+          field: "description",
+          newValue: "물이 많이 새요",
+          status: "REJECTED",
+          answer: "NEED_MORE",
+          answerReason: "사진이 더 필요해요",
+          photos: [evidence("ph2", 1), evidence("ph1", 0)],
+          availableActions: ["resubmit", "unknown"],
+        }),
+        c({
+          id: "d",
+          field: "roomPartId",
+          newValue: "p2",
+          newPartName: "벽",
+          availableActions: ["withdraw"],
+        }),
+        c({ id: "e", newValue: "더 새 제목", status: "CLOSED" }),
+      ],
+    })
+    const { repair } = repairFromDetail(
+      b,
+      new Map([
+        ["ph1", "u1"],
+        ["ph2", "u2"],
+      ]),
+    )
+    expect(repair.corrections).toMatchObject([
+      // 이 칸은 이미 한 번 확인돼 처음 모습을 알 수 없어요
+      {
+        id: "a",
+        field: "제목",
+        from: FIRST_STAMPED,
+        to: "확인된 제목",
+        status: "반영",
+        by: "임차인",
+        decidedBy: "임대인",
+        decidedAt: "2026-11-26T02:00:00Z",
+        mode: "상대 확인",
+        availableActions: [],
+      },
+      {
+        id: "b",
+        field: "설명",
+        from: "물이 새요",
+        to: "물이 많이 새요",
+        status: "거절",
+        answerKind: "보류",
+        rejectReason: "사진이 더 필요해요",
+        evidencePhotos: ["u1", "u2"],
+        availableActions: ["resubmit"],
+      },
+      {
+        id: "d",
+        field: "부위",
+        from: "세면대",
+        to: "벽",
+        status: "확인 대기",
+        availableActions: ["withdraw"],
+      },
+      // 확인된 뒤 같은 칸을 고친 것은 그 확인된 값에서 바뀐 것으로 보여요
+      {
+        id: "e",
+        from: "확인된 제목",
+        to: "더 새 제목",
+        status: "처리 완료로 닫힘",
+      },
+    ])
+    // 근거 사진 주소도 함께 받아요
+    expect(photoIdsOf(b)).toEqual(expect.arrayContaining(["ph1", "ph2"]))
+  })
+
+  test("고친 내용이 없는 응답(옛 모양)이면 빈 목록", () => {
+    const { repair } = repairFromDetail(body())
+    expect(repair.corrections).toEqual([])
   })
 })
 
@@ -194,7 +323,8 @@ function fakeRequest() {
   ) => {
     sent.push({ method, path, body: opts?.body })
     if (method === "GET") return body()
-    return undefined
+    // 하자 등록은 201 {id}로 답해요. 다른 행동은 응답 본문을 쓰지 않아요
+    return { id: "c1" }
   }) as unknown as HttpRequest
   return { request, sent }
 }
@@ -287,6 +417,78 @@ describe("수리 건 행동은 06 4-6 본문 모양으로 보내고 상세를 �
     expect(posts[1].body).toMatchObject({ uploadTickets: ["t0"] })
   })
 
+  test("하자 등록은 그 호실에 사진을 올리고 {roomPartId, title, description, uploadTickets}로 보내요(재발 칸은 빼요)", async () => {
+    const { request, sent } = fakeRequest()
+    const uploads: { roomId: string; photos: readonly string[] }[] = []
+    const api = createHttpRepairCases(request, {
+      upload: async (roomId, photos) => {
+        uploads.push({ roomId, photos })
+        return photos.map((_, i) => `t${i}`)
+      },
+    })
+    const view = await api.create(session, "r9", {
+      roomPartId: "p1",
+      title: "수전에서 물이 새요",
+      description: "",
+      photos: ["data:a", "data:b"],
+      recurrenceOf: "c0",
+    })
+    expect(uploads).toEqual([{ roomId: "r9", photos: ["data:a", "data:b"] }])
+    expect(sent[0]).toEqual({
+      method: "POST",
+      path: endpoints.repairCases("r9"),
+      body: {
+        roomPartId: "p1",
+        title: "수전에서 물이 새요",
+        description: "",
+        uploadTickets: ["t0", "t1"],
+      },
+    })
+    // 만든 수리 건의 상세를 다시 받아 돌려줘요
+    expect(sent[1]).toMatchObject({
+      method: "GET",
+      path: endpoints.repairCase("c1"),
+    })
+    expect(view.repair.title).toBe("수전에서 물이 새요")
+  })
+
+  test("사진 추가는 {uploadTickets}만 보내고 수리 후 기록 제목·설명은 빼요", async () => {
+    const { request, sent } = fakeRequest()
+    const api = createHttpRepairCases(request, {
+      upload: async (_roomId, photos) => photos.map((_, i) => `t${i}`),
+    })
+    await api.addPhotos(session, "c1", {
+      photos: ["data:a"],
+      afterRecord: { title: "수리 후 상태", description: "고쳤어요" },
+    })
+    const posts = sent.filter((x) => x.method === "POST")
+    expect(posts).toEqual([
+      {
+        method: "POST",
+        path: endpoints.repairAction("c1", "photos"),
+        body: { uploadTickets: ["t0"] },
+      },
+    ])
+  })
+
+  test("사진을 올리지 못하면 하자 등록을 보내지 않아요", async () => {
+    const { request, sent } = fakeRequest()
+    const api = createHttpRepairCases(request, {
+      upload: async () => {
+        throw new ApiError({ status: 429, code: "UPLOAD_LIMIT" })
+      },
+    })
+    await expect(
+      api.create(session, "r1", {
+        roomPartId: "p1",
+        title: "제목",
+        description: "",
+        photos: ["data:a"],
+      }),
+    ).rejects.toMatchObject({ code: "UPLOAD_LIMIT" })
+    expect(sent).toEqual([])
+  })
+
   test("사진을 올리지 못하면 행동을 보내지 않아요", async () => {
     const { request, sent } = fakeRequest()
     const api = createHttpRepairCases(request, {
@@ -342,7 +544,7 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     )
     expect(repair.photos).toEqual([
       "https://s3/b",
-      ERASED_PHOTO,
+      erasedPhoto({ side: "TENANT", reason: "PRIVACY" }, "11월 26일"),
       "https://s3/e",
     ])
     expect(repair.afterPhotos).toEqual(["https://s3/a", UNAVAILABLE_PHOTO])
@@ -432,7 +634,7 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     const api = createHttpRepairCases(request)
     expect((await api.get(session, "c1")).repair.photos).toEqual([
       "https://s3/b",
-      ERASED_PHOTO,
+      erasedPhoto({ side: null, reason: "THIRD_PARTY" }, "11월 26일"),
     ])
     expect(sent[1]).toEqual({
       path: endpoints.photoViewUrls,
@@ -441,7 +643,7 @@ describe("수리 건 사진(06 4-5 PhotoCard + view-urls, #366)", () => {
     fail = true
     expect((await api.get(session, "c1")).repair.photos).toEqual([
       UNAVAILABLE_PHOTO,
-      ERASED_PHOTO,
+      erasedPhoto({ side: null, reason: "THIRD_PARTY" }, "11월 26일"),
     ])
   })
 })
@@ -463,9 +665,20 @@ describe("수리 건 API 중 연결한 것만 서버로 보내요", () => {
     expect(isConnected("POST", "/api/cause-notes/n1/respond")).toBe(true)
   })
 
-  test("하자 등록·사진 추가·다시 열기는 아직", () => {
-    expect(isConnected("POST", "/api/rooms/r1/repair-cases")).toBe(false)
-    expect(isConnected("POST", "/api/repair-cases/c1/photos")).toBe(false)
+  test("고친 내용의 고치기·응답·다시 요청·거두기·모두 확인(#345)", () => {
+    expect(isConnected("POST", "/api/corrections")).toBe(true)
+    for (const a of ["respond", "resubmit", "withdraw"])
+      expect(isConnected("POST", `/api/corrections/x1/${a}`)).toBe(true)
+    expect(isConnected("POST", "/api/corrections/accept-all")).toBe(true)
+    expect(isConnected("POST", "/api/corrections/x1/other")).toBe(false)
+  })
+
+  test("하자 등록·사진 추가", () => {
+    expect(isConnected("POST", "/api/rooms/r1/repair-cases")).toBe(true)
+    expect(isConnected("POST", "/api/repair-cases/c1/photos")).toBe(true)
+  })
+
+  test("다시 열기는 서버에 없어 보내지 않아요", () => {
     expect(isConnected("POST", "/api/repair-cases/c1/reopen")).toBe(false)
     expect(isConnected("GET", "/api/repair-cases/c1/extra")).toBe(false)
   })

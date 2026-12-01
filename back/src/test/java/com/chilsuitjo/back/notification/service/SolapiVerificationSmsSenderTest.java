@@ -38,6 +38,44 @@ class SolapiVerificationSmsSenderTest {
   }
 
   @Test
+  void 설정_오류면_전체_보류를_시작하고_그_밖의_거절은_시작하지_않는다() {
+    int[] started = {0};
+    SmsSendHold hold =
+        new SmsSendHold() {
+          @Override
+          public boolean isHeld() {
+            return false;
+          }
+
+          @Override
+          public void startForProviderConfig() {
+            started[0]++;
+          }
+        };
+    SolapiVerificationSmsSender withHold =
+        new SolapiVerificationSmsSender(
+            new SolapiClient(
+                new SolapiSettings(
+                    solapi.baseUrl(),
+                    "k",
+                    "s",
+                    "0212345678",
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(2)),
+                Clock.systemUTC()),
+            hold);
+
+    solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
+    assertThat(withHold.send(PHONE, CODE)).isEqualTo(VerificationSendResult.NOT_SENT);
+    assertThat(started[0]).isEqualTo(1);
+
+    // 서명 재사용은 결과 모름이라 보류를 시작하지 않는다
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+    withHold.send(PHONE, CODE);
+    assertThat(started[0]).isEqualTo(1);
+  }
+
+  @Test
   void 접수되면_SENT이고_본문에_인증번호가_있지만_로그에는_번호도_인증번호도_없다(CapturedOutput output) {
     solapi.reply(
         SEND, 200, "{\"groupInfo\":{\"groupId\":\"G1\"},\"messageList\":[{\"messageId\":\"M1\"}]}");
@@ -46,6 +84,43 @@ class SolapiVerificationSmsSenderTest {
         .isEqualTo(VerificationSendResult.SENT);
     assertThat(solapi.received().getFirst().body()).contains(CODE).contains(PHONE);
     assertThat(output).doesNotContain(CODE).doesNotContain(PHONE);
+  }
+
+  @Test
+  void 계정_보안_문자도_같은_결과로_나누고_로그에_번호를_남기지_않는다(CapturedOutput output) {
+    solapi.reply(
+        SEND, 200, "{\"groupInfo\":{\"groupId\":\"G1\"},\"messageList\":[{\"messageId\":\"M1\"}]}");
+    SolapiVerificationSmsSender sender = sender(Duration.ofSeconds(2));
+
+    assertThat(sender.sendAccountSecurity(PHONE)).isEqualTo(VerificationSendResult.SENT);
+    assertThat(solapi.received().getFirst().body()).contains(PHONE).contains("비밀번호가 바뀌었어요");
+
+    // 설정 오류는 나가지 않음(sms-total을 되돌림), 서명 재사용은 결과 모름(#261 합의)
+    solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
+    assertThat(sender.sendAccountSecurity(PHONE)).isEqualTo(VerificationSendResult.NOT_SENT);
+    solapi.reply(SEND, 403, "{\"errorCode\":\"DuplicatedSignature\"}");
+    assertThat(sender.sendAccountSecurity(PHONE)).isEqualTo(VerificationSendResult.UNKNOWN);
+    assertThat(output).doesNotContain(PHONE);
+  }
+
+  @Test
+  void 운영_문자_범위_밖_번호는_솔라피_접점에서도_보내지_않는다() {
+    // 부르는 쪽이 먼저 거르지만, 새로 부르는 코드가 생겨도 업체로 나가지 않게 접점에서 한 번 더 본다(#588)
+    SolapiVerificationSmsSender scoped =
+        new SolapiVerificationSmsSender(
+            new SolapiClient(
+                new SolapiSettings(
+                    solapi.baseUrl(),
+                    "k",
+                    "s",
+                    "0212345678",
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(2)),
+                Clock.systemUTC(),
+                phone -> false));
+
+    assertThat(scoped.send(PHONE, CODE)).isEqualTo(VerificationSendResult.NOT_SENT);
+    assertThat(solapi.received()).isEmpty();
   }
 
   @Test
@@ -63,6 +138,14 @@ class SolapiVerificationSmsSenderTest {
 
     assertThat(sender(Duration.ofSeconds(2)).send(PHONE, CODE))
         .isEqualTo(VerificationSendResult.UNKNOWN);
+  }
+
+  @Test
+  void 공식_문서의_403_인증_오류는_접수되지_않아_NOT_SENT이고_전체_한도도_되돌린다() {
+    solapi.reply(SEND, 403, "{\"errorCode\":\"InvalidAPIKey\"}");
+
+    assertThat(sender(Duration.ofSeconds(2)).send(PHONE, CODE))
+        .isEqualTo(VerificationSendResult.NOT_SENT);
   }
 
   @Test

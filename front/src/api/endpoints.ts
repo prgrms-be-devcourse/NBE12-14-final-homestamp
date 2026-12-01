@@ -15,6 +15,9 @@ export const endpoints = {
   me: "/api/me",
   // 비밀번호 변경(ACC-4a)
   password: "/api/me/password",
+  // 탈퇴·탈퇴 전 안내(KEEP-4c·4e)
+  withdraw: "/api/me/withdraw",
+  withdrawPreview: "/api/me/withdraw-preview",
   // 바뀐 약관·확인 항목 다시 확인(CONS-4)
   agreements: "/api/me/agreements",
   // 4-2 홈·알림
@@ -22,11 +25,18 @@ export const endpoints = {
   notifications: "/api/me/notifications",
   unreadCount: "/api/me/notifications/unread-count",
   readNotification: (nid: string) => `/api/me/notifications/${id(nid)}/read`,
+  // 회원 문자 링크 /r/{통지 ID} 열기(NOTI-3c, #548)
+  openNotice: (nid: string) => `/api/me/notices/${id(nid)}/open`,
+  // 확인 카드 목록을 그린 뒤(#471·#678)
+  requestsShown: (rid: string) => `/api/rooms/${id(rid)}/requests/shown`,
+  // 4-9 보낸 쪽 통지 상태 한 줄(NOTI-4, #536)과 최종 실패 뒤 다시 보내기(NOTI-6b)
+  sentRequests: (rid: string) => `/api/rooms/${id(rid)}/sent-requests`,
+  resendNotice: (nid: string) => `/api/notices/${id(nid)}/resend`,
   sharing: "/api/me/sharing",
   // 4-3 호실과 참여
   // 법정동 찾기·단계 선택(호실 만들기, ROOM-1)
   regionSearch: (q: string) => `/api/regions/search?q=${id(q)}`,
-  // parent가 없을 때만 시·도 주소. 빈 글자도 그대로 보내 서버가 VALIDATION_FAILED로 막게 해요(mock과 같게)
+  // parent가 없을 때만 시·도 주소. 빈 글자도 그대로 보내 서버가 VALIDATION_FAILED로 막게 해요
   regions: (parent?: string) =>
     parent === undefined ? "/api/regions" : `/api/regions?parent=${id(parent)}`,
   rooms: "/api/rooms",

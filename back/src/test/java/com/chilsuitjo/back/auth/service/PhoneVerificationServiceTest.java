@@ -65,6 +65,7 @@ class PhoneVerificationServiceTest {
   @Autowired private TransactionTemplate transaction;
   @Autowired private MutableClock clock;
   @Autowired private VerificationKeys keys;
+  @Autowired private PasswordCheckQuotaCleanup cleanup;
 
   private final ExecutorService pool = Executors.newFixedThreadPool(2);
 
@@ -250,16 +251,87 @@ class PhoneVerificationServiceTest {
             });
   }
 
+  // 실패·미발송으로 행을 지워도 다시 받기 간격은 센다(#638, #571 (나))
+
   @Test
-  void 직전_발송이_실패했으면_바로_다시_받을_수_있다() {
+  void 업체가_실패로_답해도_간격_안에_다시_받으면_RATE_LIMITED() {
     IssuedCode failed = service.issue(PHONE, SIGNUP);
     service.forgetFailedSend(failed.verificationId());
+    clock.advance(Duration.ofSeconds(20));
 
+    assertRateLimited(() -> service.issue(PHONE, SIGNUP), Duration.ofSeconds(40));
+    assertThat(verifications.count()).isZero();
+
+    clock.advance(Duration.ofSeconds(40));
     IssuedCode again = service.issue(PHONE, SIGNUP);
-
     assertThat(verifications.findAll())
         .extracting(PhoneVerification::getId)
         .containsExactly(again.verificationId());
+  }
+
+  @Test
+  void 요청이_나가지_않았어도_간격_안에_다시_받으면_RATE_LIMITED() {
+    service.forgetUnsentSend(service.issue(PHONE, SIGNUP));
+
+    assertRateLimited(() -> service.issue(PHONE, SIGNUP), Duration.ofSeconds(60));
+    // 목적이 다르면 다른 진행이라 걸리지 않는다
+    assertThat(service.issue(PHONE, RESET)).isNotNull();
+  }
+
+  @Test
+  void 자정_직전에_실패해도_자정_뒤_간격을_지킨다() {
+    clock.set(Instant.parse("2026-11-19T14:59:30Z")); // 한국 23:59:30
+    service.forgetFailedSend(service.issue(PHONE, SIGNUP).verificationId());
+    clock.set(Instant.parse("2026-11-19T15:00:10Z")); // 한국 다음 날 00:00:10
+
+    assertRateLimited(() -> service.issue(PHONE, SIGNUP), Duration.ofSeconds(20));
+  }
+
+  @Test
+  void 초_아래_자리는_올려_담아_간격이_짧아지지_않는다() {
+    clock.set(START.plusMillis(500));
+    service.forgetFailedSend(service.issue(PHONE, SIGNUP).verificationId());
+    clock.set(START.plusSeconds(60).plusMillis(400));
+
+    assertCode(() -> service.issue(PHONE, SIGNUP), ErrorCode.RATE_LIMITED);
+  }
+
+  @Test
+  void 지운_시도를_다시_처리해도_간격_기록은_늦은_시각을_남긴다() {
+    IssuedCode first = service.issue(PHONE, SIGNUP);
+    service.forgetFailedSend(first.verificationId());
+    clock.advance(RESEND);
+    service.forgetFailedSend(service.issue(PHONE, SIGNUP).verificationId());
+
+    // 이미 지운 첫 시도를 다시 처리해도 기록이 앞당겨지지 않는다
+    service.forgetFailedSend(first.verificationId());
+    service.forgetUnsentSend(first);
+    clock.advance(Duration.ofSeconds(30));
+
+    assertRateLimited(() -> service.issue(PHONE, SIGNUP), Duration.ofSeconds(30));
+  }
+
+  @Test
+  void 간격_기록은_어제보다_앞_날짜_줄을_지운다() {
+    service.forgetFailedSend(service.issue(PHONE, SIGNUP).verificationId());
+    jdbc.update(
+        "INSERT INTO state.rate_counter (counter_key, window_date, count)"
+            + " VALUES (?, ?, 0), (?, ?, 0)",
+        "verify-resend:old",
+        LocalDate.of(2026, 11, 17),
+        "verify-resend:yesterday",
+        LocalDate.of(2026, 11, 18));
+
+    cleanup.purge();
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT counter_key FROM state.rate_counter"
+                    + " WHERE counter_key LIKE 'verify-resend:%'",
+                String.class))
+        .hasSize(2)
+        .contains("verify-resend:yesterday")
+        .doesNotContain("verify-resend:old");
   }
 
   // ACC-1j 발송이 실패하면 세지 않고, 결과를 모르면 보낸 것으로 본다
@@ -268,6 +340,7 @@ class PhoneVerificationServiceTest {
   void 발송이_실패한_번호는_하루_횟수에_세지_않고_전체_한도는_되돌리지_않는다() {
     for (int i = 0; i < 5; i++) {
       service.forgetFailedSend(service.issue(PHONE, SIGNUP).verificationId());
+      clock.advance(RESEND);
     }
 
     IssuedCode code = service.issue(PHONE, SIGNUP);
@@ -294,6 +367,67 @@ class PhoneVerificationServiceTest {
     service.forgetFailedSend(UUID.randomUUID());
 
     assertThat(verifications.findById(code.verificationId())).isPresent();
+  }
+
+  // 요청이 나가지 않은 것이 확실하면 그 시도에 센 sms-total을 되돌린다(decisions 2026-11-29 문자 한도 ②)
+
+  @Test
+  void 나가지_않은_발송은_행을_지우고_전체_한도를_되돌린다() {
+    service.issue("01099998888", SIGNUP);
+    IssuedCode unsent = service.issue(PHONE, SIGNUP);
+    assertThat(smsTotalToday()).isEqualTo(2);
+
+    service.forgetUnsentSend(unsent);
+
+    assertThat(verifications.findById(unsent.verificationId())).isEmpty();
+    assertThat(smsTotalToday()).isEqualTo(1);
+    // 실패와 같이 하루 횟수에는 세지 않고 다시 받기 간격은 센다(#638)
+    assertCode(() -> service.issue(PHONE, SIGNUP), ErrorCode.RATE_LIMITED);
+    clock.advance(RESEND);
+    assertThat(service.issue(PHONE, SIGNUP)).isNotNull();
+  }
+
+  @Test
+  void 나가지_않은_발송을_두_번_처리해도_한_번만_되돌린다() {
+    service.issue("01099998888", SIGNUP);
+    IssuedCode unsent = service.issue(PHONE, SIGNUP);
+
+    service.forgetUnsentSend(unsent);
+    service.forgetUnsentSend(unsent);
+
+    assertThat(smsTotalToday()).isEqualTo(1);
+  }
+
+  @Test
+  void 자정_전에_세고_자정_뒤에_나가지_않았으면_센_날짜_줄을_되돌린다() {
+    clock.set(Instant.parse("2026-11-19T14:59:59Z")); // 한국 23:59:59
+    IssuedCode unsent = service.issue(PHONE, SIGNUP);
+    clock.set(Instant.parse("2026-11-19T15:00:01Z")); // 한국 다음 날 00:00:01
+    service.issue("01099998888", SIGNUP);
+
+    service.forgetUnsentSend(unsent);
+
+    assertThat(unsent.countedOn()).isEqualTo(LocalDate.of(2026, 11, 19));
+    assertThat(smsTotalOn(LocalDate.of(2026, 11, 19))).isZero();
+    assertThat(smsTotalOn(LocalDate.of(2026, 11, 20))).isEqualTo(1);
+  }
+
+  @Test
+  void 인증한_행과_0인_줄은_되돌리지_않는다() {
+    IssuedCode verified = service.issue(PHONE, SIGNUP);
+    service.verify(verified.verificationId(), verified.code());
+
+    service.forgetUnsentSend(verified);
+    assertThat(smsTotalToday()).isEqualTo(1);
+
+    // 줄이 이미 0이면 0 밑으로 내리지 않는다
+    clock.advance(RESEND);
+    IssuedCode unsent = service.issue(PHONE, RESET);
+    jdbc.update("UPDATE state.rate_counter SET count = 0 WHERE counter_key = 'sms-total'");
+    service.forgetUnsentSend(unsent);
+
+    assertThat(verifications.findById(unsent.verificationId())).isEmpty();
+    assertThat(smsTotalToday()).isZero();
   }
 
   // ACC-1k 서비스 전체 한도(sms.daily.total)
@@ -730,6 +864,16 @@ class PhoneVerificationServiceTest {
         throw new IllegalStateException(e);
       }
     });
+  }
+
+  private static void assertRateLimited(ThrowingCallable call, Duration retryAfter) {
+    assertThatThrownBy(call)
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> {
+              assertThat(e.errorCode()).isEqualTo(ErrorCode.RATE_LIMITED);
+              assertThat(e.retryAfter()).contains(retryAfter);
+            });
   }
 
   private int smsTotalToday() {

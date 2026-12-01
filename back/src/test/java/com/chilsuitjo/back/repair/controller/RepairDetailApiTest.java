@@ -85,7 +85,13 @@ class RepairDetailApiTest {
         .andExpect(
             jsonPath("$.availableActions")
                 .value(
-                    contains("start", "ask-progress", "progress-notes", "cause-notes", "photos")));
+                    contains(
+                        "start",
+                        "ask-progress",
+                        "progress-notes",
+                        "cause-notes",
+                        "photos",
+                        "corrections")));
   }
 
   @Test
@@ -175,7 +181,8 @@ class RepairDetailApiTest {
   @Test
   void 탈퇴_뒤_남은_사람이_행동해도_상세가_열린다() throws Exception {
     // #294 리뷰 1: 줄어든 이력([등록, 종료 요청]) 위에 남은 사람의 행동을 다시 쌓으면 시작 전에서 종료 요청이라 INVALID_STATE가 나
-    // 상세가 열리지 않던 경우. 리뷰 예시의 혼자 종료는 상대 탈퇴로는 아직 열리지 않아(SoloRule) 종료 요청으로 본다
+    // 상세가 열리지 않던 경우. 리뷰 예시는 혼자 종료였고, 여기서는 같은 경우를 종료 요청으로 본다. 답할 상대가 탈퇴했으니 요청한 세입자에게는
+    // 혼자 종료가 보인다(#551, 혼자 종료 자체는 RepairCloseAloneApiTest)
     UUID caseId = register();
     stopSharing(PartySide.TENANT, caseCreatedAt(caseId));
     act(caseId, landlord, "start").andExpect(status().isOk());
@@ -185,7 +192,8 @@ class RepairDetailApiTest {
     detail(caseId, tenant)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CLOSE_WAIT"))
-        .andExpect(jsonPath("$.closeRequestedBy").value("TENANT"));
+        .andExpect(jsonPath("$.closeRequestedBy").value("TENANT"))
+        .andExpect(jsonPath("$.availableActions", hasItem("close-alone")));
   }
 
   @Test
@@ -383,7 +391,8 @@ class RepairDetailApiTest {
                         "ask-progress",
                         "progress-notes",
                         "cause-notes",
-                        "photos")));
+                        "photos",
+                        "corrections")));
     detail(caseId, landlord)
         .andExpect(
             jsonPath("$.availableActions")
@@ -395,6 +404,18 @@ class RepairDetailApiTest {
                         "progress-notes",
                         "cause-notes",
                         "photos")));
+  }
+
+  @Test
+  void 고치기는_등록한_쪽에만_있고_양측_처리_완료면_없다() throws Exception {
+    // 고치기 규칙(CorrectionTransitions)과 같은 판단: 원래 기록한 측만, 처리 완료(양측)면 CLOSED_BY_BOTH(REP-7k)
+    UUID caseId = register();
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", hasItem("corrections")));
+    detail(caseId, landlord).andExpect(jsonPath("$.availableActions", not(hasItem("corrections"))));
+
+    jdbc.update(
+        "UPDATE state.repair_case SET status = 'DONE', closed_by = 'BOTH' WHERE id = ?", caseId);
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", not(hasItem("corrections"))));
   }
 
   @Test
@@ -412,7 +433,13 @@ class RepairDetailApiTest {
         .andExpect(
             jsonPath("$.availableActions")
                 .value(
-                    contains("start", "ask-progress", "progress-notes", "cause-notes", "photos")));
+                    contains(
+                        "start",
+                        "ask-progress",
+                        "progress-notes",
+                        "cause-notes",
+                        "photos",
+                        "corrections")));
   }
 
   @Test
@@ -437,9 +464,42 @@ class RepairDetailApiTest {
         .andExpect(
             jsonPath("$.availableActions")
                 .value(
-                    contains("start", "ask-progress", "progress-notes", "cause-notes", "photos")));
+                    contains(
+                        "start",
+                        "ask-progress",
+                        "progress-notes",
+                        "cause-notes",
+                        "photos",
+                        "corrections")));
     // 실제 요청도 같은 판단으로 거절된다
     supplement(caseId, tenant, "한 번 더 찍었어요").andExpect(jsonPath("$.code").value("ASKED_RECENTLY"));
+  }
+
+  @Test
+  void 하자에_보충한_설명은_상대에게_보이고_공유를_그만둔_시각_뒤의_보충은_그만둔_사람에게_보이지_않는다() throws Exception {
+    UUID caseId = register();
+    detail(caseId, landlord).andExpect(jsonPath("$.defect.supplements.length()").value(0));
+    respond(caseId, landlord, "NEED_MORE", "사진이 흐려요").andExpect(status().isOk());
+    supplement(caseId, tenant, "밝은 데서 다시 찍었어요").andExpect(status().isOk());
+
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.defect.supplements.length()").value(1))
+        .andExpect(jsonPath("$.defect.supplements[0].side").value("TENANT"))
+        .andExpect(jsonPath("$.defect.supplements[0].description").value("밝은 데서 다시 찍었어요"))
+        .andExpect(jsonPath("$.defect.supplements[0].createdAt").exists());
+
+    // 보충보다 앞선 시각에 집주인이 공유를 그만둔 것으로 두면, 그 뒤의 세입자 보충은 집주인에게 보이지 않는다(불변식 18)
+    Timestamp supplementedAt =
+        jdbc.queryForObject(
+            "SELECT created_at FROM record.action WHERE repair_case_id = ? AND type = 'SUPPLEMENT'",
+            Timestamp.class,
+            caseId);
+    stopSharing(PartySide.LANDLORD, Timestamp.from(supplementedAt.toInstant().minusMillis(1)));
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.asOf").exists())
+        .andExpect(jsonPath("$.defect.supplements.length()").value(0));
+    detail(caseId, tenant)
+        .andExpect(jsonPath("$.defect.supplements[0].description").value("밝은 데서 다시 찍었어요"));
   }
 
   @Test
@@ -450,9 +510,11 @@ class RepairDetailApiTest {
         "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
         room);
 
-    // 수리 시작·진행 상황 묻기는 거주 종료 뒤 막히고 남기기만 된다(03 A·D, #177 리뷰)
+    // 수리 시작·진행 상황 묻기는 거주 종료 뒤 막히고 남기기만 된다(03 A·D, #177 리뷰). 고치기는 거주 종료 뒤에도 된다
     detail(caseId, tenant)
-        .andExpect(jsonPath("$.availableActions").value(contains("progress-notes", "cause-notes")));
+        .andExpect(
+            jsonPath("$.availableActions")
+                .value(contains("progress-notes", "cause-notes", "corrections")));
     detail(caseId, landlord)
         .andExpect(
             jsonPath("$.availableActions")

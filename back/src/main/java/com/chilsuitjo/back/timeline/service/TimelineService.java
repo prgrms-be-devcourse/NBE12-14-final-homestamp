@@ -4,6 +4,7 @@ import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.rule.ActionPhotos;
 import com.chilsuitjo.back.action.rule.ActionVisibility;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
@@ -30,6 +31,7 @@ public class TimelineService {
   private final RoomAccessService access;
   private final CounterpartReader parties;
   private final ActionReader actions;
+  private final SupplementReader supplements;
 
   /** 그 호실 회원의 경과. 당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a). 거주 종료·정산 완료·공유를 그만둔 뒤에도 본다. */
   @Transactional(readOnly = true)
@@ -40,18 +42,24 @@ public class TimelineService {
         ActionVisibility.cutoff(
             room.mine().sharingStoppedAt(),
             room.counterpart().sharingStoppedAt(),
-            room.counterpart().withdrawn());
+            room.counterpart().withdrawn(),
+            room.departedCutoff());
     List<ActionEntry> all = actions.findByRoom(roomRecordId);
     // 지운 사진은 기준 시각 뒤에 지웠어도 고정 표시다(불변식 16). 그래서 걸러지기 전 전체에서 찾는다
     Map<UUID, ActionPhotos.Erased> erased = ActionPhotos.erased(all);
+    // 보충 행동의 reason은 그때 덧붙인 설명이다(06 4-3, #728)
+    SupplementReader.Descriptions descriptions = supplements.descriptions(roomRecordId);
     List<RoomTimeline.Item> items =
         ActionVisibility.select(all, viewer.side(), cutoff).stream()
-            .map(entry -> item(entry, erased))
+            .map(entry -> item(entry, erased, descriptions))
             .toList();
     return new RoomTimeline(viewer.side(), cutoff.shared(), items);
   }
 
-  private static RoomTimeline.Item item(ActionEntry entry, Map<UUID, ActionPhotos.Erased> erased) {
+  private static RoomTimeline.Item item(
+      ActionEntry entry,
+      Map<UUID, ActionPhotos.Erased> erased,
+      SupplementReader.Descriptions descriptions) {
     List<RoomTimeline.Photo> photos =
         ActionPhotos.attached(entry).stream()
             .map(p -> new RoomTimeline.Photo(p.photoId(), trace(erased.get(p.photoId()))))
@@ -62,7 +70,7 @@ public class TimelineService {
         entry.type(),
         entry.actorSide(),
         target(entry),
-        entry.reason(),
+        descriptions.reasonOf(entry),
         ActionPhotos.payloadWithoutPhotos(entry),
         photos);
   }

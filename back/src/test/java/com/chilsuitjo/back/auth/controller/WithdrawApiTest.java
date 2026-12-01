@@ -251,6 +251,36 @@ class WithdrawApiTest {
         .isZero();
   }
 
+  @Test
+  void KEEP_4e_탈퇴_전_안내가_센_호실과_탈퇴가_자리를_바꾸는_호실이_같다() throws Exception {
+    UUID shared = room();
+    seat(shared, "TENANT", me, "CONNECTED");
+    seat(shared, "LANDLORD", member(newEmail(), newPhone()), "CONNECTED");
+    connectedOnce(shared);
+    UUID solo = room();
+    seat(solo, "TENANT", me, "CONNECTED");
+    seatInvited(solo, "LANDLORD", newPhone());
+    UUID bothWithdrawn = room();
+    seat(bothWithdrawn, "TENANT", me, "CONNECTED");
+    seat(bothWithdrawn, "LANDLORD", member(newEmail(), newPhone()), "WITHDRAWN");
+    connectedOnce(bothWithdrawn);
+
+    mvc.perform(get("/api/me/withdraw-preview").with(loginAs(me)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.sharedRooms").value(1))
+        .andExpect(jsonPath("$.soloRooms").value(1))
+        .andExpect(jsonPath("$.deletedOnBothWithdrawn").value(1));
+    withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
+
+    // 안내의 세 칸 합(3)이 탈퇴가 자리를 바꾼 호실과 같다(같은 WithdrawalRooms 범위, #461)
+    assertThat(
+            jdbc.queryForList(
+                "SELECT room_record_id FROM state.party WHERE member_id = ? AND status = 'WITHDRAWN'",
+                UUID.class,
+                me))
+        .containsExactlyInAnyOrder(shared, solo, bothWithdrawn);
+  }
+
   // ---- 임시 막음: 공유를 그만둔 적 있는 호실(#314) ----
 
   @Test
@@ -329,7 +359,9 @@ class WithdrawApiTest {
     withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
 
     assertThat(notificationsOf(me)).isZero();
-    assertThat(notificationsOf(landlord)).isOne();
+    // 상대가 받은 알림은 남고, 상대 탈퇴 알림(KEEP-4b, #601)이 하나 더해진다
+    assertThat(topicsOf(landlord))
+        .containsExactlyInAnyOrder("REPAIR_PHOTO_ADDED", "COUNTERPART_WITHDRAWN");
   }
 
   // ---- 번호 HMAC(#466) ----
@@ -489,6 +521,11 @@ class WithdrawApiTest {
         memberId);
   }
 
+  private List<String> topicsOf(UUID memberId) {
+    return jdbc.queryForList(
+        "SELECT topic FROM state.in_app_notification WHERE member_id = ?", String.class, memberId);
+  }
+
   private void acknowledge(UUID memberId) {
     jdbc.update(
         "INSERT INTO record.member_acknowledgement (id, member_id, kind, text_version, agreed_at,"
@@ -520,6 +557,14 @@ class WithdrawApiTest {
         id,
         REGION);
     return id;
+  }
+
+  /** 상대 측 회원이 연결된 적 있는 호실로 만든다(06 KEEP-4a의 반대). */
+  private void connectedOnce(UUID room) {
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP"
+            + " WHERE id = ?",
+        room);
   }
 
   private void seat(UUID room, String side, UUID memberId, String seatStatus) {

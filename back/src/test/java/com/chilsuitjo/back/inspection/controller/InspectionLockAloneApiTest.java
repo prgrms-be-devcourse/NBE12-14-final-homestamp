@@ -205,20 +205,49 @@ class InspectionLockAloneApiTest {
   }
 
   @Test
-  void 작성_중이거나_퇴거_점검이면_INVALID_STATE() throws Exception {
+  void 작성_중이면_INVALID_STATE() throws Exception {
     seatWithoutMember(PartySide.LANDLORD, "EMPTY", null);
     UUID draft = created(start("MOVE_IN", "start-in"));
+    UUID moveOutDraft = created(start("MOVE_OUT", "start-out"));
 
-    lockAlone(draft, "solo-draft")
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    for (UUID inspection : new UUID[] {draft, moveOutDraft}) {
+      lockAlone(inspection, "solo-" + inspection)
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+      assertThat(inspectionRow(inspection)).containsEntry("status", "DRAFT");
+    }
+  }
 
+  @Test
+  void 퇴거_점검도_상대가_없으면_혼자_잠근다() throws Exception {
+    // 03 H "퇴거 점검은 입주 점검과 같은 규칙"(#659)
+    seatWithoutMember(PartySide.LANDLORD, "EMPTY", null);
     UUID moveOut = created(start("MOVE_OUT", "start-out"));
     requestConfirm(moveOut, "request-out");
+    detail(moveOut).andExpect(jsonPath("$.availableActions", hasItem("lock-alone")));
+
     lockAlone(moveOut, "solo-out")
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
-    assertThat(inspectionRow(moveOut)).containsEntry("status", "REQUESTED");
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("LOCKED"));
+
+    assertThat(inspectionRow(moveOut))
+        .containsEntry("status", "LOCKED")
+        .containsEntry("lock_reason", "SOLO");
+  }
+
+  @Test
+  void INSP_3a_거주_종료_뒤에도_퇴거_점검을_혼자_잠근다() throws Exception {
+    seatWithoutMember(PartySide.LANDLORD, "EMPTY", null);
+    UUID moveOut = created(start("MOVE_OUT", "start-out"));
+    requestConfirm(moveOut, "request-out");
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    detail(moveOut).andExpect(jsonPath("$.availableActions", hasItem("lock-alone")));
+
+    lockAlone(moveOut, "solo-out").andExpect(status().isOk());
+
+    assertThat(inspectionRow(moveOut)).containsEntry("lock_reason", "SOLO");
   }
 
   // ---- 상대 공유 중단(since = 그만둔 시각) ----

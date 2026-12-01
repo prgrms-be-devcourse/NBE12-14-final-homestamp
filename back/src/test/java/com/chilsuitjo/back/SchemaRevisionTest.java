@@ -12,7 +12,7 @@ class SchemaRevisionTest extends SchemaTestSupport {
   @Test
   void tablesAndHistoryAreInTheirAssignedSchemas() {
     assertEquals(12L, tableCount("record")); // V8 record.supplement
-    assertEquals(26L, tableCount("state")); // V9 state.action_chain_head
+    assertEquals(27L, tableCount("state")); // V33 state.sms_send_hold
     assertEquals(1L, tableCount("log"));
     assertEquals(1L, tableCount("public"));
     assertEquals(

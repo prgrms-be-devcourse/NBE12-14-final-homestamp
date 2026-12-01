@@ -161,7 +161,7 @@ deploy() { # 출력은 $W/out/N(번호는 파일로 센다: $(...) 안에서도 
   local i
   i=$(($(cat "$W/n") + 1))
   echo "$i" >"$W/n"
-  runner bash "$SRC/infra/deploy/deploy.sh" --config "$W/deploy.env" "$@" >"$W/out/$i" 2>&1
+  runner bash "$SRC/infra/deploy/deploy.sh" --config "$W/deploy.env" --previous-rollback safe "$@" >"$W/out/$i" 2>&1
   echo $?
 }
 out() { cat "$W/out/$(cat "$W/n")"; }
@@ -224,7 +224,7 @@ expect "A4c 답한 앱 green 그대로" "$(probe)" 127.0.0.1:18182
 expect "A4d 다시 v2 → blue, 0" "$(deploy "$IMG_v2")" 0
 # A4e 되돌리기 실패: 새 앱(404)이 확인에 실패하는 사이 이전 앱(blue)이 사라지면 되돌린 뒤 확인도 실패 → 17, 컨테이너는 지우지 않음
 i=$(($(cat "$W/n") + 1)); echo "$i" >"$W/n"
-runner bash "$SRC/infra/deploy/deploy.sh" --config "$W/deploy.env" "$IMG_api404" >"$W/out/$i" 2>&1 &
+runner bash "$SRC/infra/deploy/deploy.sh" --config "$W/deploy.env" --previous-rollback safe "$IMG_api404" >"$W/out/$i" 2>&1 &
 dpid=$!
 for _ in $(seq 1 120); do grep -q '헬스 체크 통과' "$W/out/$i" 2>/dev/null && break; sleep 0.5; done
 docker stop -t 2 "$T-app-blue" >/dev/null

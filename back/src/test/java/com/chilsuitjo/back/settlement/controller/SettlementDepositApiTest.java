@@ -178,6 +178,17 @@ class SettlementDepositApiTest {
     deposit(tenant, "d2", 9_000_000).andExpect(status().isConflict());
   }
 
+  /** 보증금은 역제안이 없다: 상대가 적은 금액을 보고 다른 금액을 적으면 거절하고, [아니에요] 뒤 다시 적는다(06 4-8, SET-1b). */
+  @Test
+  void 상대가_적은_금액을_보고_다른_금액을_적으면_역제안_없이_INVALID_STATE다() throws Exception {
+    UUID first = created(deposit(landlord, "d1", 10_000_000));
+
+    postDeposit(tenant, "d2", "{\"amount\":9000000,\"seenProposalId\":\"" + first + "\"}")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    detail(tenant).andExpect(jsonPath("$.deposit.waiting.proposalId").value(first.toString()));
+  }
+
   @Test
   void 답_전에_내가_적은_금액을_바꾸면_같은_회차의_새_안이_기다린다() throws Exception {
     UUID first = created(deposit(landlord, "d1", 10_000_000));

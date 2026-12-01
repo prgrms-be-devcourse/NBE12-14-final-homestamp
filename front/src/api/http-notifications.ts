@@ -11,6 +11,8 @@ export interface InAppNotificationBody {
   target: { kind: string; id: string } | null
   createdAt: string
   read: boolean
+  // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
+  count?: number | null
 }
 
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
@@ -33,19 +35,33 @@ const TOPIC_TITLE: Record<string, string> = {
   REPAIR_PHOTO_ADDED: "상대가 수리 건에 사진을 더했어요",
   // 상대가 자기가 올린 사진에 "잘못 올린 사진" 표시를 붙였어요(03 1-3 PHO-9, 08 "덧붙이기", #485). 응답이 필요 없는 안내예요
   PHOTO_MARKED_WRONG: "상대가 사진에 잘못 올린 사진 표시를 붙였어요",
+  // 같이 확인한 지불 합계가 바뀌어 합의가 풀렸거나 기다리던 안이 닫혔어요(03 E "(자동) 지불 합계 변경", 06 MONEY-3b, #549). 응답이 필요 없는 안내예요
+  REPAIR_TOTAL_CHANGED: "전체 금액이 바뀌었어요",
   // 초대받은 사람이 문자 링크에서 그만 받기를 눌러 초대 번호가 비었어요(03 K, NOTI-8a, #531). 응답이 필요 없는 안내예요
   COUNTERPART_OPTED_OUT: "상대가 문자를 그만 받기로 했어요",
   REQUEST_UNCONFIRMED: "확인 요청에 72시간 동안 답이 오지 않았어요",
   PRIVACY_POLICY_CHANGED: "개인정보 처리 안내가 바뀌었어요",
+  // 초대받은 사람이 연결했어요(03 1-4, 06 LINK-1g). 이름은 담지 않아요(#116)
+  COUNTERPART_CONNECTED: "상대가 연결했어요 · 이제 함께 확인할 수 있어요",
   // 내 계정의 하루 문자 한도에 닿아 문자를 내일 아침으로 미뤘어요(06 NOTI-9b, #540). 하루 한 번, 계정 알림이에요
   SMS_DAILY_LIMIT_REACHED:
     "오늘 보낼 수 있는 문자를 다 써서 내일 아침에 보내요",
+  // 함께 쓰던 상대가 탈퇴했어요(03 6-4, 06 KEEP-4b). 건수·이름은 담지 않아요(#370 Q11, #601 A 답). 남은 기록은 혼자 이어 갈 수 있어요
+  COUNTERPART_WITHDRAWN: "상대가 탈퇴했어요",
+  // 이 계정의 비밀번호가 바뀌었어요(03 L, 06 ACC-4a·5b, #606). 내가 하지 않은 변경을 알아채게 하는 계정 알림이에요
+  PASSWORD_CHANGED: "비밀번호가 바뀌었어요",
 }
 
 export function noticeTitle(b: InAppNotificationBody): string {
   if (b.kind === "RESPONSE") {
     const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
     return `${name}에 확인할 일이 있어요`
+  }
+  // 상대가 개인정보 때문에 사진을 지웠어요(03 6-1 PHO-5, 06 NOTI-7b). 같은 날 같은 호실이면 한 줄에 개수만 늘어요
+  if (b.topic === "PHOTO_ERASED") {
+    return b.count && b.count > 1
+      ? `상대가 개인정보 때문에 사진 ${b.count}장을 지웠어요`
+      : "상대가 개인정보 때문에 사진을 지웠어요"
   }
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
   if (known) return known

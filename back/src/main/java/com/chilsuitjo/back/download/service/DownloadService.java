@@ -5,6 +5,7 @@ import com.chilsuitjo.back.action.dto.PhotoDigest;
 import com.chilsuitjo.back.action.rule.ActionPhotos;
 import com.chilsuitjo.back.action.rule.ActionVisibility;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.download.dto.RoomDownload;
 import com.chilsuitjo.back.download.dto.RoomDownload.ActionPhoto;
 import com.chilsuitjo.back.download.dto.RoomDownload.Erased;
@@ -31,7 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 내려받기 목록(06 DL-1). 행동 기록만으로 만든다: 사진 지문값은 행동 payload의 {@code photos}(05 2-3 "사진 지문은 행동 payload에"),
  * 지운 사진은 {@code ERASE_PHOTO} 행동에서 읽는다({@link ActionPhotos}). 그래서 사진 창구를 부르지 않는다. 보이는 범위는
  * 경과(REP-11)와 같은 {@link ActionVisibility}다. 원본 5분 주소는 화면이 묶음마다 {@code POST
- * /api/photos/view-urls}({@code variant: ORIGINAL})로 받는다(#246).
+ * /api/photos/view-urls}({@code variant: ORIGINAL})로 받는다(#246). 보충 행동의 {@code reason}만 보충 기록에서 덧붙인
+ * 설명을 읽어 채운다({@link SupplementReader}, 06 4-3, #728).
  */
 @Service
 @RequiredArgsConstructor
@@ -48,6 +50,7 @@ public class DownloadService {
   private final RoomAccessService access;
   private final CounterpartReader parties;
   private final ActionReader actions;
+  private final SupplementReader supplements;
   private final PendingCorrections pendingCorrections;
   private final Clock clock;
 
@@ -63,12 +66,14 @@ public class DownloadService {
         ActionVisibility.cutoff(
             room.mine().sharingStoppedAt(),
             room.counterpart().sharingStoppedAt(),
-            room.counterpart().withdrawn());
+            room.counterpart().withdrawn(),
+            room.departedCutoff());
     List<ActionEntry> all = actions.findByRoom(roomRecordId);
     List<ActionEntry> visible = ActionVisibility.select(all, viewer.side(), cutoff);
 
     // 지운 사진은 기준 시각 뒤에 지웠어도 양쪽에 고정 표시다(03 3-1 "지운 사진", 불변식 16). 그래서 걸러지기 전 전체에서 찾는다
     Map<UUID, ActionPhotos.Erased> erased = ActionPhotos.erased(all);
+    SupplementReader.Descriptions descriptions = supplements.descriptions(roomRecordId);
     List<RecordAction> recordActions = new ArrayList<>();
     Map<UUID, RecordPhoto> photos = new LinkedHashMap<>();
     for (ActionEntry entry : visible) {
@@ -95,7 +100,7 @@ public class DownloadService {
               entry.type(),
               entry.actorSide(),
               target(entry),
-              entry.reason(),
+              descriptions.reasonOf(entry),
               ActionPhotos.payloadWithoutPhotos(entry),
               List.copyOf(attached)));
     }

@@ -23,6 +23,8 @@ import java.util.Objects;
  *     PHONE_OPTED_OUT}). 재계산이거나 보지 않는 행동이면 null
  * @param currentInvite 받은 초대에 답한 요청이 지금 초대 회차의 것인지({@code party.invite_id}, #437). 연결·거절만 본다(X → Y
  *     → X로 다시 초대했을 때 예전 초대 화면의 늦은 요청을 막음, #370 ①). 재계산이거나 보지 않는 행동이면 null
+ * @param counterpartStatus 상대 자리 상태. 공유 그만두기·다시 공유하기만 본다(그만두기는 보여 줄 상대가 있을 때만, 다시 공유는 상대가 탈퇴하지 않았을
+ *     때만, {@code PartyTransitions}). 재계산이거나 보지 않는 행동이면 null
  */
 public record PartyState(
     PartyStatus status,
@@ -32,10 +34,47 @@ public record PartyState(
     Boolean phoneMatches,
     Boolean alreadyInRoom,
     Boolean optedOut,
-    Boolean currentInvite) {
+    Boolean currentInvite,
+    PartyStatus counterpartStatus) {
 
   public PartyState {
     Objects.requireNonNull(status, "status");
+  }
+
+  /** {@code counterpartStatus}를 보지 않는 행동(연결·거절 등)의 상태. */
+  public PartyState(
+      PartyStatus status,
+      Boolean byCreatorSide,
+      Boolean living,
+      Boolean selfInvite,
+      Boolean phoneMatches,
+      Boolean alreadyInRoom,
+      Boolean optedOut,
+      Boolean currentInvite) {
+    this(
+        status,
+        byCreatorSide,
+        living,
+        selfInvite,
+        phoneMatches,
+        alreadyInRoom,
+        optedOut,
+        currentInvite,
+        null);
+  }
+
+  /** 공유 그만두기·다시 공유하기의 상태: 내 자리 상태와 상대 자리 상태만 본다. */
+  public static PartyState ofSharing(PartyStatus status, PartyStatus counterpartStatus) {
+    return new PartyState(
+        status,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        Objects.requireNonNull(counterpartStatus));
   }
 
   /** {@code currentInvite}를 보지 않는 행동(초대·번호 고치기)의 상태. */

@@ -13,10 +13,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
 import java.util.Map;
 import java.util.UUID;
@@ -154,6 +156,98 @@ class RepairCloseAloneApiTest {
     act(caseId, tenant, "request-close", null).andExpect(status().isOk());
     waits.markUnconfirmed(caseRequest(caseId), RequestKind.CLOSE_CONFIRM);
 
+    act(caseId, tenant, "close-alone", null)
+        .andExpect(jsonPath("$.code").value("SOLO_NOT_ALLOWED"));
+    assertThat(caseRow(caseId)).containsEntry("status", "CLOSE_WAIT");
+  }
+
+  // ---- #551: 종료 확인 대기 중 상대가 탈퇴하면 ----
+
+  @Test
+  void 종료_확인_대기_중_요청받은_상대가_탈퇴하면_요청한_측이_혼자_종료한다() throws Exception {
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = started();
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", not(hasItem("close-alone"))));
+    withdrawn(PartySide.LANDLORD);
+
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", hasItem("close-alone")));
+    act(caseId, tenant, "close-alone", null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DONE"))
+        .andExpect(jsonPath("$.closedBy").value("TENANT"));
+
+    assertThat(caseRow(caseId))
+        .containsEntry("status", "DONE")
+        .containsEntry("closed_by", "TENANT");
+    assertThat(soloReason(caseId)).isEqualTo("COUNTERPART_WITHDRAWN");
+    // 탈퇴 처리(closeAll)를 흉내 내지 않았으니, 열려 있던 종료 확인 요청은 혼자 종료가 상대 탈퇴로 닫는다
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(ClosedReason.COUNTERPART_WITHDRAWN);
+  }
+
+  @Test
+  void 상대가_탈퇴한_뒤_연_종료_요청도_혼자_종료하면_요청이_남지_않는다() throws Exception {
+    // 탈퇴 뒤에 연 요청은 탈퇴의 closeAll이 닫지 못한다. 혼자 종료가 닫지 않으면 처리 완료인데 요청이 기다림으로 남는다(#560 리뷰)
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = started();
+    withdrawn(PartySide.LANDLORD);
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(RequestStatus.WAITING);
+
+    act(caseId, tenant, "close-alone", null).andExpect(status().isOk());
+
+    assertThat(caseRow(caseId)).containsEntry("status", "DONE");
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM))
+        .contains(ClosedReason.COUNTERPART_WITHDRAWN);
+    detail(caseId, tenant).andExpect(jsonPath("$.closeRequest.status").value("CLOSED"));
+  }
+
+  @Test
+  void 처리_중에_혼자_종료하면_종료_확인_요청을_건드리지_않는다() throws Exception {
+    // 처리 중에는 열린 종료 확인 요청이 없다. 닫기는 종료 확인 대기에서 끝낼 때만이다
+    emptySeat(PartySide.LANDLORD);
+    UUID caseId = started();
+
+    act(caseId, tenant, "close-alone", null).andExpect(status().isOk());
+
+    assertThat(waits.statusOf(caseRequest(caseId), RequestKind.CLOSE_CONFIRM)).isEmpty();
+  }
+
+  @Test
+  void 종료를_요청한_측이_탈퇴하면_남은_상대는_혼자_종료가_아니라_종료_확인으로_끝낸다() throws Exception {
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = started();
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+    withdrawn(PartySide.TENANT);
+
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.availableActions", hasItems("confirm-close", "not-yet")))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("close-alone"))));
+    act(caseId, landlord, "close-alone", null)
+        .andExpect(jsonPath("$.code").value("SOLO_NOT_ALLOWED"));
+    act(caseId, landlord, "confirm-close", null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.closedBy").value("BOTH"));
+  }
+
+  @Test
+  void 종료_확인_대기에서는_상대_탈퇴가_아니면_혼자_종료하지_않는다() throws Exception {
+    // 종료를 물을 상대가 있었던 건이라 그 뒤 자리가 비어도 "상대 없음"으로 열지 않는다(#551)
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = started();
+    act(caseId, tenant, "request-close", null).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE state.party SET status = 'EMPTY', member_id = NULL, connected_at = NULL"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+
+    detail(caseId, tenant).andExpect(jsonPath("$.availableActions", not(hasItem("close-alone"))));
     act(caseId, tenant, "close-alone", null)
         .andExpect(jsonPath("$.code").value("SOLO_NOT_ALLOWED"));
     assertThat(caseRow(caseId)).containsEntry("status", "CLOSE_WAIT");
@@ -408,6 +502,14 @@ class RepairCloseAloneApiTest {
         room,
         side.name(),
         memberId);
+  }
+
+  /** 연결돼 있던 자리가 탈퇴한 모양(KEEP-4: 회원 ID는 남고 자리만 {@code WITHDRAWN}). */
+  private void withdrawn(PartySide side) {
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = ?",
+        room,
+        side.name());
   }
 
   private void emptySeat(PartySide side) {

@@ -38,6 +38,9 @@ public final class RepairCandidates {
    *     없음이면 빈 목록
    * @param confirmedPayments 상대가 확인한 지불(같이 확인한 판의 금액)
    * @param anyPayment 확인 전 지불까지 포함해 지불 기록이 하나라도 있는지({@code PaymentService.hasMoney})
+   * @throws IllegalArgumentException 비용 없음인데 상대 당사자에게 준 돈 말고 확인된 지불의 합이 0이 아니면. 비용 없음은 그 합(기준 금액,
+   *     {@code PaymentService.confirmedTotal})이 0일 때만 제안·동의되고, 지불이 확인되면 합의가 풀리므로({@code
+   *     ProposalTransitions.fits}) 이 상태는 연결 코드의 버그다(#508)
    */
   public record RepairMoney(
       UUID repairCaseId,
@@ -57,6 +60,20 @@ public final class RepairCandidates {
       if (!anyPayment && !confirmedPayments.isEmpty()) {
         throw new IllegalArgumentException("확인된 지불이 있으면 지불 기록이 있어요");
       }
+      if (status == AgendaStatus.NO_COST && requiredTotal(confirmedPayments) != 0) {
+        throw new IllegalArgumentException("비용 없음인데 확인된 지불이 있어요: " + repairCaseId);
+      }
+    }
+
+    /** 수리비 나누기 기준 금액과 같은 합: 받는 사람이 상대 당사자인 지불은 당사자끼리 주고받은 돈이라 뺀다. */
+    private static long requiredTotal(List<ConfirmedPayment> payments) {
+      long sum = 0;
+      for (ConfirmedPayment payment : payments) {
+        if (payment.payee() != PayeeKind.COUNTERPART) {
+          sum = Math.addExact(sum, payment.amount());
+        }
+      }
+      return sum;
     }
   }
 
@@ -84,7 +101,13 @@ public final class RepairCandidates {
    * @param kind {@link LineKind#ADD}(집주인 → 세입자) 또는 {@link LineKind#DEDUCT}(세입자 → 집주인)
    * @param amount 0보다 큰 금액
    */
-  public record Amount(UUID repairCaseId, LineKind kind, long amount) implements Candidate {}
+  public record Amount(UUID repairCaseId, LineKind kind, long amount) implements Candidate {
+
+    /** 이 후보를 정산 항목 안의 금액 줄로(후보 넣기의 첫 안, 수리 건 금액이 바뀐 뒤 다시 묻는 안). */
+    public MoneyLine line() {
+      return new MoneyLine(kind, null, amount);
+    }
+  }
 
   /** 돈이 아직 정해지지 않은 수리 건(미정·합의 대기·이견이고 지불 기록이 있음). */
   public record Undecided(UUID repairCaseId) implements Candidate {}

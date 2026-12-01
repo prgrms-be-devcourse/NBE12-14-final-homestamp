@@ -11,10 +11,10 @@ import com.chilsuitjo.back.action.rule.AnswerPayload;
 import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
-import com.chilsuitjo.back.correction.rule.CorrectionTransitions;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.Answer;
@@ -31,9 +31,6 @@ import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.chilsuitjo.back.photo.service.PhotoService;
-import com.chilsuitjo.back.proposal.dto.AgendaRef;
-import com.chilsuitjo.back.proposal.rule.AgendaKind;
-import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.repair.dto.RepairCaseDetail;
 import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.ProgressNote;
@@ -42,14 +39,12 @@ import com.chilsuitjo.back.repair.entity.RepairContent;
 import com.chilsuitjo.back.repair.repository.CauseNoteRepository;
 import com.chilsuitjo.back.repair.repository.CauseNoteStateStore;
 import com.chilsuitjo.back.repair.repository.ProgressNoteRepository;
-import com.chilsuitjo.back.repair.repository.RepairAgendaHeadStore;
 import com.chilsuitjo.back.repair.repository.RepairCaseRepository;
 import com.chilsuitjo.back.repair.repository.RepairContentRepository;
 import com.chilsuitjo.back.repair.repository.RepairStateStore;
 import com.chilsuitjo.back.repair.repository.SituationStateStore;
 import com.chilsuitjo.back.repair.rule.CauseNoteTransitions;
 import com.chilsuitjo.back.repair.rule.ClosedBy;
-import com.chilsuitjo.back.repair.rule.MoneyStatus;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.RepairStatus;
@@ -70,6 +65,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -104,11 +100,15 @@ public class RepairQueryService {
    */
   static final String PHOTOS = "photos";
 
+  /**
+   * 내용(부위·제목·설명) 고치기의 {@code availableActions} 이름(06 4-6 {@code POST /api/corrections}, REP-7). 고치기
+   * 규칙({@code CorrectionTransitions})과 같은 판단이다: 등록한 측만, 처리 완료(양측)가 아닐 때.
+   */
+  static final String CORRECTIONS = "corrections";
+
   /** 고친 내용의 버튼 이름(06 4-6 {@code corrections/{id}/respond}·{@code withdraw}·{@code accept-all}). */
   static final String RESPOND = "respond";
 
-  static final String WITHDRAW = "withdraw";
-  static final String RESUBMIT = "resubmit";
   static final String ACCEPT_ALL = "accept-all";
 
   private final RepairCaseRepository cases;
@@ -127,8 +127,10 @@ public class RepairQueryService {
   private final SituationStateStore situationStore;
   private final SituationTransitions situationRules;
   private final CorrectionReader correctionReader;
-  private final ProposalService proposalService;
+  private final RepairMoneyReader money;
+  private final RepairCorrectionsReader correctionsReader;
   private final WaitQuery waits;
+  private final SupplementReader supplementReader;
   private final Clock clock;
 
   /**
@@ -185,14 +187,17 @@ public class RepairQueryService {
    *
    * <p><b>상대가 탈퇴했으면</b>({@link RepairSight#departed}) 다시 계산하지 않는다: 남은 사람은 제한이 풀려(06 CONS-3p) 실제
    * 상태에서 행동하므로 상태·{@code closeRequestedBy}·버튼은 모두 지금 값이고 {@code asOf}는 null이다(호실 상세 {@code GET
-   * /api/rooms/{id}}와 같음). 중단 동안 탈퇴자가 남긴 <b>내용</b>(원인 설명·진행 상황·고친 내용·사진)만 가린다(03 6-4). 그래서 남은 사람이
-   * 공유를 그만뒀던 쪽이면 탈퇴자가 중단 동안 바꾼 상태가 지금 값에 섞여 보인다. 탈퇴 처리가 그 행동을 상태에서도 빼면 없어지는 알려진 한계다(decisions
-   * 2026-11-27).
+   * /api/rooms/{id}}와 같음). 탈퇴자가 자기가 그만둔 뒤 남긴 <b>내용</b>(원인 설명·진행 상황·고친 내용·사진)만 가린다(03 6-4). 그만둔 사람은
+   * 공동 상태를 바꾸지 못하므로(03 B) 가린 행동이 지금 상태에 섞이지 않는다. 남은 사람이 공유를 그만뒀던 동안 탈퇴자가 남긴 기록과 바꾼 상태는 공동 기록으로
+   * 보인다(decisions 2026-11-30 (라)).
    *
    * <p>사진({@code photos})은 수리 건에 붙은 사진이다(하자 등록·보충). 보이는 범위(공유 중단 뒤 고정, 지운 사진 흔적)는 사진 창구가 03 3-1대로
    * 거른다({@code PhotoService.cards}, #175).
+   *
+   * <p>한 응답이 한 시점을 읽도록 읽기 전용 {@code REPEATABLE_READ}로 읽는다: 지불 [맞아요]와 그에 딸린 부담안 바꿈(rebase)이 조회 도중
+   * 커밋돼도 확인된 합계·부담 상태·버튼이 서로 다른 시점을 보이지 않는다.
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public RepairCaseDetail detail(UUID repairCaseId, UUID memberId) {
     UUID roomRecordId =
         cases
@@ -212,9 +217,15 @@ public class RepairQueryService {
     List<ActionEntry> visible = visibleActions(row, sight);
     // 탈퇴(departed)면 asOf가 null이라 다시 쌓지 않는다: 남은 사람의 행동이 기댄 실제 상태가 줄어든 이력 위에서 깨지지 않게(#294 리뷰)
     RepairState shown = asOf == null ? state : Replay.fold(rules, visible);
-    if (state.status() == RepairStatus.IN_PROGRESS) {
-      // 혼자 종료 버튼은 실제 혼자 종료와 같은 판단(06 4-0). 측마다 달라 상세에서만 채운다
+    if (state.status() == RepairStatus.IN_PROGRESS
+        || (state.status() == RepairStatus.CLOSE_WAIT && gate.side() == state.closeRequestedBy())) {
+      // 혼자 종료 버튼은 실제 혼자 종료와 같은 판단(06 4-0). 측마다 달라 상세에서만 채운다.
+      // 종료 확인 대기면 요청한 측만 본다(답할 상대가 탈퇴했을 때만 열림, #551)
       state = state.withCanCloseAlone(store.canCloseAlone(row, gate.side()));
+    }
+    if (gate.side() != null) {
+      // 진행 상황 묻기 버튼도 실제 묻기와 같은 판단(06 4-0): 상대가 공유를 그만뒀거나 물을 수 있는 상대가 없으면 뺀다(#569)
+      state = state.withCanOpenProgressCheck(store.canAskProgress(row, gate.side()));
     }
     RepairContent content =
         contents
@@ -239,9 +250,23 @@ public class RepairQueryService {
         && store.canAddPhotos(row, gate.side())) {
       actions.add(PHOTOS);
     }
+    // 고치기도 수리 진행과 따로다. 등록한 측만, 호실 단위 거절(공유를 그만둔 사람 포함)과 처리 완료(양측, REP-7k)를 실제 요청과 같게 본다
+    if (gate.side() != null
+        && gate.side() == row.getCreatedBySide()
+        && gate.rejection(ActionType.CORRECT).isEmpty()
+        && !(row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH)) {
+      actions.add(CORRECTIONS);
+    }
     RoomAccess viewer = access.require(roomRecordId, memberId);
     List<RepairCaseDetail.Correction> corrections =
-        correctionsOf(row, gate, memberId, sight, viewer);
+        correctionsReader.read(
+            CorrectionTargetKind.REPAIR_CASE,
+            row.getId(),
+            row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH,
+            () -> store.lastRerequestAt(row),
+            gate,
+            sight,
+            viewer);
     if (corrections.stream()
         .anyMatch(c ->
             c.status() == CorrectionStatus.WAITING && c.availableActions().contains(RESPOND))) {
@@ -268,8 +293,16 @@ public class RepairQueryService {
             content.getTitle(),
             content.getDescription()),
         new RepairCaseDetail.Defect(
-            shown.defectAck(), rules.nextRerequestAt(shown), ackAt(shown, visible)),
-        new RepairCaseDetail.Money(moneyAsSeen(row, sight, shown)),
+            shown.defectAck(),
+            rules.nextRerequestAt(shown),
+            ackAt(shown, visible),
+            // 보충 설명은 그 보충 행동과 같은 경계로 거른다(06 4-6 defect.supplements, #728)
+            supplementReader
+                .read(roomRecordId, TargetKind.REPAIR_CASE, List.of(row.getId()), sight::sees)
+                .getOrDefault(row.getId(), List.of())),
+        // 공유를 그만둔 뒤에는 부담 제안 행동이 제안을 대상으로 해서 RepairTransitions로 다시 계산되지 않으므로
+        // 돈 안건 장치가 보이는 제안 행동만으로 다시 쌓은 head를 쓴다(03 3-1 "돈 포함 모든 줄", 목록과 같은 함수)
+        money.read(row, gate, sight, shown.moneyStatus(), viewer),
         photoCards,
         causeNotesOf(row, gate, viewer),
         progressNotesOf(row, gate, viewer),
@@ -326,105 +359,6 @@ public class RepairQueryService {
   /** 이 시각이나 그 전에 닫힌 요청인가({@code CLOSED}만 닫힌 시각이 있다, V1 CHECK). */
   private static boolean closedBy(RequestView view, Instant at) {
     return view.status() == RequestStatus.CLOSED && !view.closedAt().isAfter(at);
-  }
-
-  /**
-   * 보는 사람에게 보이는 수리비 부담 상태. 고정되지 않았으면 지금 값이다. 공유를 그만둔 뒤({@code asOf})에는 부담 제안 행동이 수리 건이 아니라 제안을 대상으로
-   * 해서 {@code RepairTransitions}로는 다시 계산되지 않으므로, 돈 안건 장치가 보이는 제안 행동만으로 다시 계산한 값을 쓴다({@code
-   * ProposalService.statusAsSeen}, 03 3-1 "돈 포함 모든 줄"). 수리 건 목록도 같은 함수를 쓴다(06 4-6 "상세와 같음").
-   */
-  private MoneyStatus moneyAsSeen(RepairCase row, RepairSight sight, RepairState shown) {
-    if (sight.asOf() == null) {
-      return shown.moneyStatus();
-    }
-    return RepairAgendaHeadStore.toMoneyStatus(
-        proposalService.statusAsSeen(
-            row.getRoomRecordId(),
-            new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId()),
-            sight::sees));
-  }
-
-  /**
-   * 내용의 고친 내용(06 REP-7). 버튼은 실제 요청과 같은 판단이다: 호실 단위 거절은 {@code RoomGate.rejection}, 고친 내용 규칙은 {@code
-   * CorrectionTransitions.canRespond}·{@code canWithdraw}이고 지금 상태로 계산한다(상세의 {@code
-   * availableActions}와 같음). 처리 완료(양측)된 수리 건이면 보류·이견이던 것도 맞아요로 바꾸지 못해 응답 버튼이 없다(REP-7k, #287 리뷰).
-   *
-   * <p>다시 보낼 때 더한 근거 사진은 그 고친 내용({@code CORRECTION_REQUEST})에 붙어 있어 고친 내용마다 {@code photos}로 준다(원인
-   * 설명과 같이 한 번에 부름, #296 리뷰).
-   *
-   * <p>공유를 그만둔 뒤({@code asOf})에는 그 시각까지 고친 것과 보는 사람 자신이 고친 것만 보이고, 응답도 그 시각까지의 응답과 보는 사람 자신의 응답 중
-   * 마지막으로 보여 준다(03 6-6 9번, 불변식 18). 그래서 그만두기 전에 보류·이견이었고 그 뒤 상대가 맞아요로 바꿨으면 보류·이견과 그 사유가 그대로 보인다.
-   * 상대가 탈퇴했으면 중단 동안 탈퇴자가 고친 것만 빼고 응답은 지금 값이다({@link RepairSight}, 상세 Javadoc).
-   */
-  private List<RepairCaseDetail.Correction> correctionsOf(
-      RepairCase row, RoomGate gate, UUID memberId, RepairSight sight, RoomAccess access) {
-    Instant asOf = sight.asOf();
-    PartySide viewer = gate.side();
-    boolean closedByBoth =
-        row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH;
-    boolean respondable = !closedByBoth && gate.rejection(ActionType.RESPOND_CORRECTION).isEmpty();
-    boolean withdrawable = gate.rejection(ActionType.WITHDRAW_CORRECTION).isEmpty();
-    boolean resubmittable =
-        !closedByBoth && gate.rejection(ActionType.RESUBMIT_CORRECTION).isEmpty();
-    List<CorrectionView> all =
-        correctionReader.findByRecord(CorrectionTargetKind.REPAIR_CASE, row.getId());
-    Set<UUID> canResubmit =
-        resubmittable && all.stream().anyMatch(v -> v.status() == CorrectionStatus.REJECTED)
-            ? correctionReader.resubmittable(
-                row.getRoomRecordId(), all, viewer, store.lastRerequestAt(row), clock.instant())
-            : Set.of();
-    List<CorrectionView> visible =
-        all.stream().filter(view -> sight.sees(view.requestedBySide(), view.createdAt())).toList();
-    if (visible.isEmpty()) {
-      return List.of();
-    }
-    List<PhotoTarget> targets =
-        visible.stream()
-            .<PhotoTarget>map(
-                view -> new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, view.id()))
-            .toList();
-    Map<PhotoTarget, List<PhotoCard>> cards = photos.cards(access, targets);
-    List<RepairCaseDetail.Correction> result = new ArrayList<>();
-    for (CorrectionView view : visible) {
-      Shown shown = shownAnswer(view, viewer, asOf);
-      List<String> buttons = new ArrayList<>();
-      if (respondable
-          && CorrectionTransitions.canRespond(view.status(), view.requestedBySide(), viewer)) {
-        buttons.add(RESPOND);
-      }
-      if (withdrawable
-          && CorrectionTransitions.canWithdraw(view.status(), view.requestedBySide(), viewer)) {
-        buttons.add(WITHDRAW);
-      }
-      if (canResubmit.contains(view.id())) {
-        buttons.add(RESUBMIT);
-      }
-      String newPartName =
-          RepairCorrectable.ROOM_PART_ID.equals(view.field()) && view.newValue() != null
-              ? rooms
-                  .findPartAsSeenBy(
-                      row.getRoomRecordId(), UUID.fromString(view.newValue().toString()), memberId)
-                  .name()
-              : null;
-      result.add(
-          new RepairCaseDetail.Correction(
-              view.id(),
-              view.field(),
-              view.newValue(),
-              newPartName,
-              view.requestedBySide(),
-              view.reason(),
-              shown.status(),
-              shown.answer(),
-              shown.reason(),
-              shown.at(),
-              view.closedReason(),
-              view.createdAt(),
-              cards.getOrDefault(
-                  new PhotoTarget.Ref(PhotoTargetType.CORRECTION_REQUEST, view.id()), List.of()),
-              List.copyOf(buttons)));
-    }
-    return List.copyOf(result);
   }
 
   /** 보이는 응답 상태. 링크 열람({@link JpaRepairLinkQuery})도 같은 값을 쓴다. */

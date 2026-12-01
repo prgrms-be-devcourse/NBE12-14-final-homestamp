@@ -1,4 +1,5 @@
 import { post, proposalIdOf, type RecordRequest } from "@/api/records"
+import { proposalBody } from "@/api/repair-money-bodies"
 import { endpoints } from "@/api/endpoints"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -65,7 +66,7 @@ function ProposalCard({ p, title }: { p: Proposal; title: string }) {
         p.round,
         sideText(p.by),
         p.at,
-        p.withdrawn ? "거둠" : p.status,
+        p.withdrawn ? "거둠" : p.closed ? "닫힘" : p.status,
       )}
     >
       <p>
@@ -91,12 +92,15 @@ export function CostAgreement({
   role,
   readOnly,
   onAction,
+  bare = false,
 }: {
   repair: Repair
   room: Room
   role: Role
   readOnly: boolean
   onAction: OnAction
+  // 수리비 카드 안의 한 칸으로 그려요(테스트 피드백 8)
+  bare?: boolean
 }) {
   const [mode, setMode] = useState<
     "propose" | "counter" | "dispute" | "change-dispute" | "disagree" | null
@@ -107,12 +111,45 @@ export function CostAgreement({
   const p = r.proposal
   const prevAgreement = lastAgreement(r)
   const stage = r.waits?.proposal
+  // HTTP: 서버가 준 수리비 칸(06 4-6 money). 있으면 버튼은 서버 availableActions로만 그리고,
+  // 안 ID는 서버가 준 기다리는 안 ID로 보내요(정산 항목 proposalOf·seen과 같은 방식). 목업에는 없어요
+  const server = r.moneyServer
+  const can = (a: "agree" | "dispute" | "withdraw") =>
+    Boolean(server?.proposalActions.includes(a))
+  const proposalOf = (which: "current" | "change" = "current") =>
+    server?.proposalId ?? proposalIdOf(r.id, which)
+  // [바꾸기]·역제안에 화면이 본 기다리는 안(06 4-6 seenProposalId). 없었으면 보내지 않아요
+  const seen = server?.proposalId ? { seenProposalId: server.proposalId } : {}
+  // 버튼 판단: 서버 값이 있으면 그 값, 없으면(목업) 화면이 상태로 세요
+  const mainWaiting = !r.changeProposal
+  const showAgree = server
+    ? mainWaiting && can("agree")
+    : p?.status === "합의 대기" && p.by !== role && !proposalTotalMismatch(r)
+  const showDisagree = server
+    ? mainWaiting && can("dispute")
+    : p?.status === "합의 대기" && p.by !== role
+  const showWithdraw = server
+    ? mainWaiting && can("withdraw")
+    : p?.status === "합의 대기" && p.by === role && !p.totalChanged
+  const showPropose = server
+    ? server.actions.includes("proposals")
+    : (p?.status !== "합의 대기" || p.totalChanged) &&
+      !(
+        (p?.status === "합의됨" || p?.status === "비용 없음") &&
+        r.changeProposal
+      )
+  const changeAgree = server ? can("agree") : r.changeProposal?.by !== role
+  const changeDispute = server ? can("dispute") : r.changeProposal?.by !== role
+  const changeWithdraw = server
+    ? can("withdraw")
+    : r.changeProposal?.by === role
   const run = (
     request: RecordRequest,
     text: string,
     update: (x: Repair) => void,
   ) => {
-    const e = tryOn(r, update)
+    // 서버 값이면 규칙은 서버가 검사해요(화면 규칙으로 막지 않아요)
+    const e = server ? "" : tryOn(r, update)
     if (e) {
       setError(e)
       return e
@@ -161,24 +198,25 @@ export function CostAgreement({
       status: "합의 대기",
       by: role,
     } as Proposal
+    // 수리비 제안 본문에는 사유를 넣지 않아요(06 4-6: reason은 정산 항목에만). 역제안은 서버에 없고
+    // 이견은 `/dispute`라 이견 사유도 보내지 않아요(서버 모드에선 다른 안 칸이 숨겨져요)
     return run(
-      counter
-        ? post(endpoints.proposalAction(proposalIdOf(r.id), "counter"), {
-            lines: l,
-            reason,
-            disputeReason: counter.disputeReason,
-          })
-        : post(endpoints.proposals(r.id), { lines: l, reason }),
+      post(endpoints.proposals(r.id), proposalBody(l, seen)),
       `${counter ? `부담 이견 + 다른 안 제안 ·${counter.disputeReason} · ` : "부담 제안 · "}${proposalText(preview)}`,
       (x) => makeProposal(x, role, l, reason, counter),
     )
   }
   return (
-    <Panel title="수리비 나누기">
-      <p className="muted">
-        하자 사실·원인 설명·수리 진행과 독립적인 비용 합의입니다. 금액만 적고
-        비율은 쓰지 않아요.
-      </p>
+    <Panel
+      title={bare ? "나누기 · 누가 얼마나 낼까" : "수리비 나누기"}
+      bare={bare}
+    >
+      {!bare && (
+        <p className="muted">
+          하자 사실·원인 설명·수리 진행과 독립적인 비용 합의입니다. 금액만 적고
+          비율은 쓰지 않아요.
+        </p>
+      )}
       <div className="badges">
         <Status>{p?.status || "미정"}</Status>
         <WaitStatus stage={stage} />
@@ -236,36 +274,34 @@ export function CostAgreement({
             상대가 동의할 때까지 지금 합의가 그대로 쓰여요. 이견·응답 없음이면
             지금 합의가 유지돼요.
           </small>
-          {!readOnly && (
+          {!readOnly && (changeAgree || changeDispute || changeWithdraw) && (
             <div className="actions mt-2">
-              {r.changeProposal.by !== role ? (
-                <>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      run(
-                        post(
-                          endpoints.proposalAction(
-                            proposalIdOf(r.id, "change"),
-                            "agree",
-                          ),
-                        ),
-                        `바꾸자는 안 동의 · ${proposalText(r.changeProposal!)}`,
-                        (x) => answerChangeProposal(x, role, true),
-                      )
-                    }
-                  >
-                    동의
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setMode("change-dispute")}
-                  >
-                    이견
-                  </Button>
-                </>
-              ) : (
+              {changeAgree && (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    run(
+                      post(
+                        endpoints.proposalAction(proposalOf("change"), "agree"),
+                      ),
+                      `바꾸자는 안 동의 · ${proposalText(r.changeProposal!)}`,
+                      (x) => answerChangeProposal(x, role, true),
+                    )
+                  }
+                >
+                  동의
+                </Button>
+              )}
+              {changeDispute && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setMode("change-dispute")}
+                >
+                  이견
+                </Button>
+              )}
+              {changeWithdraw && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -273,7 +309,7 @@ export function CostAgreement({
                     run(
                       post(
                         endpoints.proposalAction(
-                          proposalIdOf(r.id, "change"),
+                          proposalOf("change"),
                           "withdraw",
                         ),
                       ),
@@ -320,46 +356,40 @@ export function CostAgreement({
       )}
       {!readOnly && (
         <div className="actions">
-          {p?.status === "합의 대기" && p.by !== role && (
-            <>
-              {!proposalTotalMismatch(r) && (
-                <Button
-                  className="flex-1"
-                  onClick={() =>
-                    run(
-                      post(
-                        endpoints.proposalAction(proposalIdOf(r.id), "agree"),
-                      ),
-                      `부담 제안 동의 · ${proposalText(p)}`,
-                      (x) => agreeProposal(x, role),
-                    )
-                  }
-                >
-                  동의
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => {
-                  setWithCounter(false)
-                  setPlan("나눠서")
-                  setMode("disagree")
-                }}
-              >
-                아니에요 · 다른 안
-              </Button>
-            </>
+          {p && showAgree && (
+            <Button
+              className="flex-1"
+              onClick={() =>
+                run(
+                  post(endpoints.proposalAction(proposalOf(), "agree")),
+                  `부담 제안 동의 · ${proposalText(p)}`,
+                  (x) => agreeProposal(x, role),
+                )
+              }
+            >
+              동의
+            </Button>
           )}
-          {p?.status === "합의 대기" && p.by === role && !p.totalChanged && (
+          {showDisagree && (
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => {
+                setWithCounter(false)
+                setPlan("나눠서")
+                setMode("disagree")
+              }}
+            >
+              {server ? "아니에요" : "아니에요 · 다른 안"}
+            </Button>
+          )}
+          {showWithdraw && (
             <>
               <Button
                 variant="outline"
                 onClick={() =>
                   run(
-                    post(
-                      endpoints.proposalAction(proposalIdOf(r.id), "withdraw"),
-                    ),
+                    post(endpoints.proposalAction(proposalOf(), "withdraw")),
                     "부담 제안 철회",
                     (x) => withdrawProposal(x, role),
                   )
@@ -367,31 +397,27 @@ export function CostAgreement({
               >
                 제안 거두기
               </Button>
-              <p className="muted">
-                내 제안입니다. 상대가 같은 안에 동의해야 합의돼요. 응답 전에는
-                거둘 수 있어요.
-              </p>
+              <p className="muted">내 제안이에요. 상대가 동의하면 합의돼요.</p>
             </>
           )}
-          {(p?.status !== "합의 대기" || p.totalChanged) &&
-            !(
-              (p?.status === "합의됨" || p?.status === "비용 없음") &&
-              r.changeProposal
-            ) && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setPlan("집주인 전부")
-                  setMode("propose")
-                }}
-              >
-                {!p
-                  ? "수리비 나누기 제안"
+          {showPropose && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPlan("집주인 전부")
+                setMode("propose")
+              }}
+            >
+              {!p
+                ? "수리비 나누기 제안"
+                : server &&
+                    (showWithdraw || (r.changeProposal && changeWithdraw))
+                  ? "바꾸기"
                   : p.status === "합의됨" || p.status === "비용 없음"
                     ? "바꾸자는 새 제안"
                     : "수리비 다시 제안"}
-              </Button>
-            )}
+            </Button>
+          )}
         </div>
       )}
       {error && (
@@ -463,10 +489,13 @@ export function CostAgreement({
             />
           </div>
         )}
-        <div className="field">
-          <label htmlFor="burden-reason">제안 사유 · 선택</label>
-          <Textarea id="burden-reason" name="reason" />
-        </div>
+        {/* 서버는 수리비 제안 사유를 받지 않아요(06 4-6: reason은 정산 항목에만). 적어도 남지 않으니 서버 값일 때는 칸을 두지 않아요 */}
+        {!server && (
+          <div className="field">
+            <label htmlFor="burden-reason">제안 사유 · 선택</label>
+            <Textarea id="burden-reason" name="reason" />
+          </div>
+        )}
       </ActionDialog>
       <ActionDialog
         open={mode === "change-dispute"}
@@ -476,10 +505,9 @@ export function CostAgreement({
         onClose={() => setMode(null)}
         onSubmit={(f) =>
           run(
-            post(
-              endpoints.proposalAction(proposalIdOf(r.id, "change"), "dispute"),
-              { reason: String(f.get("reason") || "") },
-            ),
+            post(endpoints.proposalAction(proposalOf("change"), "dispute"), {
+              reason: String(f.get("reason") || ""),
+            }),
             `바꾸자는 안 이견 · ${String(f.get("reason") || "")}`,
             (x) =>
               answerChangeProposal(
@@ -498,7 +526,7 @@ export function CostAgreement({
       </ActionDialog>
       <ActionDialog
         open={mode === "disagree"}
-        title="아니에요 · 다른 안"
+        title={server ? "아니에요" : "아니에요 · 다른 안"}
         description={
           p ? `${sideName(p.by)} 제안: ${proposalText(p)}` : undefined
         }
@@ -509,7 +537,7 @@ export function CostAgreement({
           if (!reason.trim()) return "이유를 입력해 주세요."
           if (!withCounter)
             return run(
-              post(endpoints.proposalAction(proposalIdOf(r.id), "dispute"), {
+              post(endpoints.proposalAction(proposalOf(), "dispute"), {
                 reason,
               }),
               `부담 제안 이견 · ${reason}`,
@@ -524,11 +552,10 @@ export function CostAgreement({
             status: "합의 대기",
             by: role,
           } as Proposal
+          // 역제안은 서버에 없어요(상대 안이 기다리는 중엔 proposals가 INVALID_STATE, 이견은 `/dispute`, 06 4-6·decisions 2026-11-29).
+          // 서버 모드에선 이 칸이 숨겨져 닿지 않고, 이견 사유는 제안 본문에 넣지 않아요
           return run(
-            post(endpoints.proposalAction(proposalIdOf(r.id), "counter"), {
-              lines: l,
-              disputeReason: reason,
-            }),
+            post(endpoints.proposals(r.id), proposalBody(l, seen)),
             `부담 이견 + 다른 안 · ${reason} · ${proposalText(preview)}`,
             (x) => makeProposal(x, role, l, "", { disputeReason: reason }),
           )
@@ -543,15 +570,17 @@ export function CostAgreement({
             placeholder="예: 출장비 영수증이 빠져 있어요."
           />
         </div>
-        {!p?.totalChanged && (
-          <label className="consent">
-            <Checkbox
-              checked={withCounter}
-              onCheckedChange={(v) => setWithCounter(Boolean(v))}
-            />
-            다른 안 제안하기 (선택)
-          </label>
-        )}
+        {/* 서버에는 역제안이 아직 없어요(상대 안이 기다리는 중엔 proposals를 주지 않음). 그동안은 이유만 보내요 */}
+        {!p?.totalChanged &&
+          (!server || server.actions.includes("proposals")) && (
+            <label className="consent">
+              <Checkbox
+                checked={withCounter}
+                onCheckedChange={(v) => setWithCounter(Boolean(v))}
+              />
+              다른 안 제안하기 (선택)
+            </label>
+          )}
         {withCounter && (
           <div className="svc-summary space-y-3">
             <div className="field">
@@ -622,7 +651,7 @@ export function CostAgreement({
         onClose={() => setMode(null)}
         onSubmit={(f) =>
           run(
-            post(endpoints.proposalAction(proposalIdOf(r.id), "dispute"), {
+            post(endpoints.proposalAction(proposalOf(), "dispute"), {
               reason: String(f.get("reason") || ""),
             }),
             `부담 제안 이견 · ${String(f.get("reason") || "")}`,

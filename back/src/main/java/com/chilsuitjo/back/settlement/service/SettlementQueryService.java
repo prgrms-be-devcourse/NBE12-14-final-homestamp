@@ -19,6 +19,7 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
@@ -33,8 +34,10 @@ import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferVersionRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.RepairCandidates;
 import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
 import com.chilsuitjo.back.settlement.rule.SettlementItemStatus;
+import com.chilsuitjo.back.settlement.rule.SettlementSheet;
 import com.chilsuitjo.back.settlement.rule.SettlementState;
 import com.chilsuitjo.back.settlement.rule.SettlementTransitions;
 import com.chilsuitjo.back.settlement.rule.TransferDirection;
@@ -74,6 +77,7 @@ public class SettlementQueryService {
   private final ActionReader actions;
   private final ProposalService proposals;
   private final SettlementItemRepository items;
+  private final SettlementCandidateReader candidateReader;
 
   /**
    * 정산 화면(06 4-8 {@code GET /api/settlements/{id}}). 없는 정산·당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a).
@@ -89,7 +93,7 @@ public class SettlementQueryService {
         settlements
             .findById(settlementId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-    return detailOf(row, gate);
+    return detailOf(row, gate, memberId);
   }
 
   /**
@@ -103,10 +107,10 @@ public class SettlementQueryService {
         settlements
             .findByRoomRecordId(roomRecordId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-    return detailOf(row, gate);
+    return detailOf(row, gate, memberId);
   }
 
-  private SettlementDetail detailOf(Settlement row, RoomGate gate) {
+  private SettlementDetail detailOf(Settlement row, RoomGate gate, UUID memberId) {
     PartySide viewer = gate.side();
     int unanswered = waits.awaiting(row.getRoomRecordId(), viewer).size();
     Instant cutoff = sharingCutoff(parties.read(row.getRoomRecordId(), viewer));
@@ -144,6 +148,20 @@ public class SettlementQueryService {
     for (SettlementItem item : items.findBySettlementIdOrderByCreatedAtAscIdAsc(row.getId())) {
       itemViews.add(itemOf(item, gate, cutoff));
     }
+    List<RepairCandidates.Candidate> candidates =
+        candidateReader.all(row.getRoomRecordId(), memberId);
+    Set<UUID> undecidedRepairs =
+        candidates.stream()
+            .filter(RepairCandidates.Undecided.class::isInstance)
+            .map(RepairCandidates.Candidate::repairCaseId)
+            .collect(Collectors.toSet());
+    SettlementSheet.Sheet sheet =
+        SettlementSheet.of(
+            new SettlementSheet.Deposit(
+                deposit.agreedAmount(),
+                deposit.waiting() == null ? null : deposit.waiting().amount()),
+            itemViews.stream().map(v -> sheetItem(v, undecidedRepairs)).toList(),
+            candidates);
     // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions
     SettlementState state = settlementStore.current(row, viewer);
     if (gate.rejection(ActionType.PROPOSE_FINISH).isEmpty()
@@ -166,6 +184,18 @@ public class SettlementQueryService {
         row.getDepositStatus(),
         deposit,
         List.copyOf(itemViews),
+        sheet.candidates().stream()
+            .map(c -> new SettlementDetail.Candidate(c.repairCaseId(), c.kind(), c.amount()))
+            .toList(),
+        new SettlementDetail.Sheet(
+            idsOf(sheet.agreed()),
+            idsOf(sheet.pending()),
+            sheet.undecidedRepairs(),
+            idsOf(sheet.dispute()),
+            sheet.calculatedAmount(),
+            sheet.referenceAmount(),
+            sheet.openDeduct(),
+            sheet.openAdd()),
         row.getSnapshotNo(),
         row.getCreatedAt(),
         state.settled(),
@@ -178,9 +208,40 @@ public class SettlementQueryService {
   }
 
   /**
+   * 화면 항목을 세 칸 계산의 입력으로. 정해지지 않은 금액은 기다리는 금액 안, 없으면 마지막 금액 안이다(이견 뒤 "무엇에 이견인지"와 같은 안). 빼기 안은 금액이 없어
+   * 세지 않는다. 수리 건 돈이 다시 정해지지 않아 합의가 풀린 수리 건 출처 항목(기다리는 안 없음, SET-2c)은 금액 미정이라 마지막 안의 금액을 세지 않는다.
+   *
+   * @param undecidedRepairs 돈이 정해지지 않은 수리 건
+   */
+  static SettlementSheet.Item sheetItem(SettlementDetail.Item view, Set<UUID> undecidedRepairs) {
+    if (view.status() == SettlementItemStatus.EXCLUDED) {
+      // 제외된 항목의 합의는 빼기 안이라 금액 줄이 없다. 어느 칸에도 들지 않는다
+      return new SettlementSheet.Item(view.id(), view.repairCaseId(), view.status(), null, null);
+    }
+    SettlementDetail.ItemTerms open = null;
+    if (view.waiting() != null && !view.waiting().exclude()) {
+      open = view.waiting().terms();
+    } else if (view.waiting() == null
+        && view.last() != null
+        && !view.last().exclude()
+        && !undecidedRepairs.contains(view.repairCaseId())) {
+      open = view.last().terms();
+    }
+    return new SettlementSheet.Item(
+        view.id(), view.repairCaseId(), view.status(), lineOf(view.agreed()), lineOf(open));
+  }
+
+  private static MoneyLine lineOf(SettlementDetail.ItemTerms terms) {
+    return terms == null ? null : new MoneyLine(terms.direction(), null, terms.amount());
+  }
+
+  private static List<UUID> idsOf(List<SettlementSheet.Item> list) {
+    return list.stream().map(SettlementSheet.Item::id).toList();
+  }
+
+  /**
    * 정산 항목 하나(SET-2). 합의·기다리는 안은 head가 가리키는 안에서 읽는다. 공유를 그만둔 뒤에는 그 시각 뒤에 상대가 낸 기다리는 안을 보이지 않는다(보증금과
-   * 같은 기준·같은 한계). 버튼은 실제 요청과 같은 판단이다: 제외됐으면 없고, 상대가 낸 안이 기다리면 빼기·바꾸기가 없다(역제안 없음, {@code
-   * INVALID_STATE}).
+   * 같은 기준·같은 한계). 제외된 항목은 제안을 받지 않는다. 직접 입력 항목의 상대 안이 보이고 기다리면 금액 역제안을 할 수 있다.
    */
   private SettlementDetail.Item itemOf(SettlementItem item, RoomGate gate, Instant cutoff) {
     PartySide viewer = gate.side();
@@ -214,6 +275,7 @@ public class SettlementQueryService {
               termsOf(current),
               current.proposedBy(),
               current.createdAt(),
+              current.disputeReason(),
               List.copyOf(answers));
     }
     SettlementDetail.ItemProposal last =
@@ -225,9 +287,14 @@ public class SettlementQueryService {
             && gate.rejection(ActionType.PROPOSE).isEmpty();
     if (open) {
       actions.add("exclude");
-      if (item.getSource() == SettlementItemSource.MANUAL) {
-        actions.add("proposals");
-      }
+    }
+    boolean canCounter =
+        item.getStatus() != SettlementItemStatus.EXCLUDED
+            && waiting != null
+            && current.proposedBy() != viewer
+            && gate.rejection(ActionType.COUNTER).isEmpty();
+    if (item.getSource() == SettlementItemSource.MANUAL && (open || canCounter)) {
+      actions.add("proposals");
     }
     return new SettlementDetail.Item(
         item.getId(),

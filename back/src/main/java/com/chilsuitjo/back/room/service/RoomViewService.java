@@ -50,10 +50,18 @@ public class RoomViewService {
    * invite}, #163) 등은 그 API를 만드는 PR에서 더한다(decisions 2026-11-24). 거주 종료({@code move-out}·{@code
    * confirm}·{@code reject})는 측과 요청 상태로 갈려서 {@link RoomEndActions}가 따로 더한다(#445).
    *
-   * <p>{@code inspections}는 지금 <b>입주 점검 시작만</b> 뜻한다(#357). 같은 주소({@code POST
-   * /api/rooms/{id}/inspections})를 쓰는 퇴거 점검 시작은 이 이름에 들어가지 않고, 퇴거 점검 작업 때 이름을 따로 정한다.
+   * <p>{@code inspections}는 <b>입주 점검 시작만</b> 뜻한다(#357). 같은 주소({@code POST
+   * /api/rooms/{id}/inspections}, 본문 {@code kind: MOVE_OUT})를 쓰는 퇴거 점검 시작은 이름 하나에 두 행동을 담을 수 없어
+   * {@link #MOVE_OUT_INSPECTION}으로 따로 더한다(#660).
    */
   private static final Map<ActionType, String> ACTION_NAMES = actionNames();
+
+  /**
+   * 퇴거 점검 시작 버튼의 이름({@code POST /api/rooms/{id}/inspections}에 {@code kind: MOVE_OUT}, 06 4-3,
+   * #660). 실제 시작과 같은 판단이다: 호실 단위 거절({@code START_INSPECTION})이 없고 그 호실에 퇴거 점검이 없을 때. 거주 종료 뒤에도 정산
+   * 완료 전이면 들어간다(03 A "퇴거 점검 시작").
+   */
+  static final String MOVE_OUT_INSPECTION = "move-out-inspections";
 
   private final RoomRecordRepository rooms;
   private final PartyRepository parties;
@@ -122,6 +130,10 @@ public class RoomViewService {
         .filter(action -> allowedByDomain(action.getKey(), roomRecordId, mine))
         .map(Map.Entry::getValue)
         .forEach(available::add);
+    if (gate.rejection(ActionType.START_INSPECTION).isEmpty()
+        && inspectionStarts.canStartMoveOut(roomRecordId, mine.getSide())) {
+      available.add(MOVE_OUT_INSPECTION);
+    }
     available.addAll(endActions.actions(roomRecordId, mine.getSide(), gate));
     // 행동 기록은 필요한 칸(공유 중단 뒤 입주일, 답한 거주 종료 요청, 거주 종료 이유)이 있을 때만 한 번 읽는다
     Supplier<List<ActionEntry>> roomActions = once(() -> actions.findByRoom(roomRecordId));
@@ -157,8 +169,8 @@ public class RoomViewService {
    * 보는 사람에게 보이는 입주일(불변식 18, #190). 비어 있던 입주일은 입주 점검 시작이 채우고, 그 사실은 그 행동의 payload {@value
    * RoomMoveInDates#FILLED_PAYLOAD_KEY}에 남는다({@link RoomMoveInDates}). 보이는 범위가 고정된 뒤({@code
    * cutoff}) 상대 측이 채운 입주일이면 보는 사람에게는 비어 있는 것으로 준다. 호실을 만들 때 적은 입주일은 공유 중단보다 늘 먼저라 그대로 보인다. 상대가
-   * 탈퇴했으면 {@code cutoff} 대신 남은 중단 시각({@link RoomSeats#departedCutoffFor})으로 본다: 중단 동안 탈퇴자가 채운 입주일은
-   * 계속 비어 있다(03 6-4, #288).
+   * 탈퇴했으면 {@code cutoff} 대신 탈퇴 기준 시각({@link RoomSeats#departedCutoffFor})으로 본다: 탈퇴자 자신의 공유 중단 뒤 채운
+   * 입주일은 계속 비어 있고, 내가 그만둔 동안 탈퇴자가 채운 입주일은 보인다(03 6-4, decisions 2026-11-30 (라)).
    */
   private static LocalDate visibleMoveInDate(
       RoomRecord room, Party mine, Instant cutoff, Supplier<List<ActionEntry>> roomActions) {

@@ -2,7 +2,7 @@ import type { NewRoomPart, RoomPart, RoomPartList } from "@/lib/room-parts"
 import type { Session } from "./types"
 
 // 호실 부위 API(06 4-3 `/api/rooms/{id}/parts`). 화면은 이 인터페이스만 불러요.
-// 뒤에는 목업(api/mock/parts.ts) 또는 HTTP(api/http-parts.ts)가 들어가요.
+// 뒤에는 HTTP(api/http-parts.ts)가 들어가요.
 // 바꾸는 요청(더하기·숨김·다시 보이기·켜고 끔)을 누를 수 있는지는 호실 상세의 availableActions `parts`로 정해요(#456).
 export interface RoomPartsApi {
   // GET /api/rooms/{id}/parts: 숨긴 부위도 hidden: true로 들어 있어요(ROOM-3a). 고르는 칸에서 빼는 것은 화면이 해요

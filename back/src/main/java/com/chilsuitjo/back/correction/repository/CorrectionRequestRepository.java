@@ -31,6 +31,10 @@ public interface CorrectionRequestRepository extends JpaRepository<CorrectionReq
   List<CorrectionRequest> findByRoomRecordIdAndStatusIn(
       UUID roomRecordId, Collection<CorrectionStatus> statuses);
 
+  /** 이 호실에서 이 상태인 고친 내용 모두(만든 순서, 같은 시각이면 ID 순). */
+  List<CorrectionRequest> findByRoomRecordIdAndStatusOrderByCreatedAtAscIdAsc(
+      UUID roomRecordId, CorrectionStatus status);
+
   /** 그 기록에서 이 상태인 고친 내용 모두(처리 완료 등으로 닫을 때). */
   List<CorrectionRequest> findByTargetKeyAndStatus(String targetKey, CorrectionStatus status);
 
@@ -40,6 +44,9 @@ public interface CorrectionRequestRepository extends JpaRepository<CorrectionReq
   /** 그 기록의 고친 내용 ID 모두(사진 한도를 셀 때처럼 ID만 필요할 때). */
   @Query("SELECT c.id FROM CorrectionRequest c WHERE c.targetKey = :targetKey")
   List<UUID> findIdsByTargetKey(@Param("targetKey") String targetKey);
+
+  /** 이 지불들을 고친 행. 행동 기록의 고친 내용 ID를 지불 ID와 연결할 때 읽는다. */
+  List<CorrectionRequest> findByPaymentIdIn(Collection<UUID> paymentIds);
 
   /** 그 기록에서 고친 내용을 마지막으로 다시 보낸 시각({@code retry_of_id}가 있는 행의 만든 시각 중 가장 늦은 것). 없으면 null. */
   @Query(

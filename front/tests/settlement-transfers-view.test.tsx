@@ -99,6 +99,69 @@ test("합계는 서버가 센 확인된 송금이고, 상태는 기록한 측과
   expect(screen.getByText(/계산한 금액을 보여 드리지 않아요/)).toBeTruthy()
 })
 
+const sheet = (over: Partial<NonNullable<DetailBody["sheet"]>> = {}) => ({
+  agreedItemIds: [],
+  pendingItemIds: [],
+  undecidedRepairCaseIds: [],
+  disputeItemIds: [],
+  calculatedAmount: null,
+  referenceAmount: null,
+  openDeduct: 0,
+  openAdd: 0,
+  ...over,
+})
+
+test("SET-3a 서버가 센 계산 금액을 보이고 차액은 확인된 송금으로 센다", () => {
+  view(
+    "임차인",
+    serverOf([], {
+      confirmedRefund: 10_000_000,
+      sheet: sheet({ calculatedAmount: 10_065_000 }),
+    }),
+  )
+  expect(screen.getByText("10,065,000원")).toBeTruthy()
+  expect(screen.getByText("차액")).toBeTruthy()
+  expect(screen.getByText("65,000원")).toBeTruthy()
+})
+
+test("SET-1a 보증금 확인 전이면 참고값을 보이고 그렇다고 적는다", () => {
+  view(
+    "임차인",
+    serverOf([], {
+      depositStatus: "PENDING",
+      confirmedRefund: 0,
+      sheet: sheet({ referenceAmount: 9_500_000 }),
+    }),
+  )
+  expect(screen.getAllByText("9,500,000원").length).toBeGreaterThan(0)
+  expect(screen.getByText(/보증금 확인 전 기준 참고값/)).toBeTruthy()
+})
+
+test("돈이 정해지지 않은 수리 건은 확인 대기 칸과 정해지지 않은 금액에 금액 미정으로 보여요", () => {
+  render(
+    <RoomFinancials
+      room={room}
+      role="임차인"
+      items={[]}
+      onAction={() => {}}
+      onAdd={() => {}}
+      actions={[]}
+      itemActionsOf={() => []}
+      transferActionsOf={() => []}
+      server={serverOf([], {
+        sheet: sheet({
+          undecidedRepairCaseIds: ["r-1"],
+          calculatedAmount: 10_000_000,
+        }),
+      })}
+      repairTitleOf={(id) => (id === "r-1" ? "욕실 누수" : "?")}
+    />,
+  )
+  expect(screen.getAllByText("욕실 누수")).toHaveLength(2)
+  expect(screen.getAllByText("금액 미정")).toHaveLength(2)
+  expect(screen.getByText(/확인 대기·이견 1건/)).toBeTruthy()
+})
+
 test("서버 정산에서 끝내기를 제안한 측에게는 상대 확인을 기다린다고 보여요(finishRequestedBy, #453 리뷰)", () => {
   view(
     "임대인",
@@ -212,4 +275,96 @@ test("묶어 적은 받은 금액은 보낸 쪽 기록 아래에 함께 보이�
   expect(screen.getByText(/받은 금액 9,800,000원\(세입자 기록\)/)).toBeTruthy()
   expect(screen.getByText("집주인 확인 기다림")).toBeTruthy()
   expect(screen.queryByRole("button", { name: "받았어요(혼자)" })).toBeNull()
+})
+
+// 송금 [고치기](SET-4c·4d, 06 4-6 POST /api/corrections). 서버가 송금에 corrections를 줄 때만 그려요
+test("서버가 송금에 corrections를 주면 [고치기]를 그리고, 바꾼 칸만 SETTLEMENT_TRANSFER로 보내요", () => {
+  const onAction = view(
+    "임대인",
+    serverOf(
+      [
+        {
+          ...base,
+          id: "t-1",
+          amount: 9_485_000,
+          response: "PENDING",
+          availableActions: ["corrections"],
+        },
+      ],
+      { mySide: "LANDLORD" },
+    ),
+  )
+  fireEvent.click(screen.getByRole("button", { name: "고치기" }))
+  fireEvent.change(screen.getByLabelText("금액 (원)"), {
+    target: { value: "9,845,000" },
+  })
+  fireEvent.click(
+    screen
+      .getAllByRole("button", { name: "고치기" })
+      .find((b) => b.getAttribute("type") === "submit")!,
+  )
+  expect(onAction.mock.calls[0][0]).toMatchObject({
+    path: "/api/corrections",
+    body: {
+      targetKind: "SETTLEMENT_TRANSFER",
+      targetId: "t-1",
+      changes: [{ field: "amount", newValue: 9_845_000 }],
+      reason: null,
+    },
+  })
+})
+
+test("서버가 corrections를 주지 않으면 [고치기]를 그리지 않아요", () => {
+  view(
+    "임차인",
+    serverOf([
+      {
+        ...base,
+        id: "t-1",
+        amount: 9_485_000,
+        response: "PENDING",
+        availableActions: ["respond"],
+      },
+    ]),
+  )
+  expect(screen.queryByRole("button", { name: "고치기" })).toBeNull()
+})
+
+test("송금의 고친 내용은 확인 기다림으로 보이고, 서버가 행동을 주지 않으면 답 버튼이 없어요", () => {
+  view(
+    "임차인",
+    serverOf([
+      {
+        ...base,
+        id: "t-1",
+        amount: 9_845_000,
+        confirmedAmount: 9_845_000,
+        response: "ACK",
+        corrections: [
+          {
+            id: "c-1",
+            field: "amount",
+            newValue: 9_485_000,
+            requestedBySide: "LANDLORD",
+            reason: "잘못 적었어요",
+            status: "WAITING",
+            answer: "PENDING",
+            answerReason: null,
+            answeredAt: null,
+            closedReason: null,
+            createdAt: "2026-11-28T01:00:00Z",
+          },
+        ],
+        availableActions: [],
+      },
+    ]),
+  )
+  // 고친 내용 상자(접힌 상태): 고치기 요청 · 금액 변경 · 지금 상태
+  expect(screen.getByText("고치기 요청")).toBeTruthy()
+  expect(screen.getByText("금액 변경")).toBeTruthy()
+  expect(screen.queryByText("내 확인 필요")).toBeNull()
+  fireEvent.click(screen.getByText("고치기 요청"))
+  expect(screen.getByText(/잘못 적었어요/)).toBeTruthy()
+  expect(screen.queryByRole("button", { name: /맞아요/ })).toBeNull()
+  expect(screen.queryByRole("button", { name: /거두기/ })).toBeNull()
 })

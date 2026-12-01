@@ -3,7 +3,7 @@ import type { RepairAction } from "./actions"
 import type { Session } from "./types"
 
 // 수리 건 API(06 4장 `/api/repair-cases/{id}` …). 화면은 이 인터페이스만 불러요.
-// 뒤에는 목업(api/mock/repair-cases.ts) 또는 HTTP(api/http-repair-cases.ts)가 들어가요.
+// 뒤에는 HTTP(api/http-repair-cases.ts)가 들어가요.
 // 응답 본문 형식이 명세에 아직 없어 화면 모델(Repair)을 그대로 쓰고, 백엔드가 생기면 변환 함수만 바꿔요.
 
 // GET /api/repair-cases/{id}: 수리 건 상세 + 지금 이 사람이 누를 수 있는 행동
@@ -15,8 +15,8 @@ export interface RepairCaseView {
 // 응답 두 버튼(08 2장): ACK = 맞아요, NEED_MORE = 보류, DISPUTE = 이견(사실과 달라요)
 export type RespondAnswer = "ACK" | "NEED_MORE" | "DISPUTE"
 
-// 하자 등록 본문(POST /api/rooms/{id}/repair-cases). 사진은 지금 화면 값(data URL)이고,
-// 백엔드가 생기면 업로드 표(upload-tickets, PHO-1) 번호로 바뀌어요.
+// 하자 등록 본문(POST /api/rooms/{id}/repair-cases). 사진은 화면 값(data URL)이고,
+// HTTP 구현이 먼저 올려 업로드 표(upload-tickets, PHO-1)로 바꿔 보내요.
 export interface NewRepairCase {
   title: string
   // 그 호실의 부위(06 4-6 roomPartId). 숨긴 부위·꺼 둔 설비·가전은 VALIDATION_FAILED

@@ -400,6 +400,51 @@ class RenotifyWorkerTest {
   }
 
   @Test
+  void 공유를_그만둔_사람에게도_거주_종료_요청은_재통지하고_닿으면_미확인_기한이_생긴다() {
+    // 03 B: 그만둔 사람도 답하는 거주 종료 요청만 예외(#603 D 답). 다른 종류는 위 테스트대로 그대로 막는다
+    UUID member = member();
+    jdbc.update(
+        "UPDATE party SET status = 'SHARING_STOPPED', member_id = ?, sharing_stopped_at = ?"
+            + " WHERE id = ?",
+        member,
+        Timestamp.from(now.minusSeconds(30)),
+        landlord);
+    UUID endRequest =
+        request(
+            room,
+            "END_REQUEST",
+            "TENANT",
+            "WAITING",
+            now.minus(Duration.ofHours(49)),
+            now.minusSeconds(60));
+    UUID correction = startedRequest(room, "TENANT", "WAITING", now.minusSeconds(60));
+    reachedNotice(endRequest, landlord, null, "REQUEST", "DELIVERED");
+    reachedNotice(correction, landlord, null, "REQUEST", "DELIVERED");
+
+    worker.runOnce(50);
+
+    // 연결된 회원이라 서비스 안 알림과 문자 두 통(ConnectedRenotifyTest와 같음)
+    assertThat(renotices(endRequest))
+        .extracting(r -> r.get("channel"))
+        .containsExactlyInAnyOrder("IN_APP", "SMS");
+    assertThat(renotices(correction)).isEmpty();
+    assertThat(renotifyActions(room)).hasSize(1);
+    assertThat(requestRow(endRequest))
+        .containsEntry("status", "WAITING")
+        .containsEntry("unconfirmed_due_at", null);
+    reach(
+        (UUID)
+            renotices(endRequest).stream()
+                .filter(r -> "SMS".equals(r.get("channel")))
+                .findFirst()
+                .orElseThrow()
+                .get("id"),
+        now);
+    assertThat(((Timestamp) requestRow(endRequest).get("unconfirmed_due_at")).toInstant())
+        .isEqualTo(now.plus(UNCONFIRMED));
+  }
+
+  @Test
   void 번호를_고쳐_무효가_된_옛_링크로는_재통지하지_않는다() {
     // #370 T-2: 옛 번호로 간 문자의 링크다. 새 링크 통지가 닿으면 그 링크로 간다
     UUID oldLink = inviteLink(room, landlord, "REINVITED");

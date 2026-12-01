@@ -1,4 +1,5 @@
-import { post, type RecordRequest } from "@/api/records"
+import { post, postWithPhotos, type RecordRequest } from "@/api/records"
+import { paymentParties } from "@/api/repair-money-bodies"
 import { endpoints } from "@/api/endpoints"
 import { useEffect, useState } from "react"
 import { ArrowRight, Plus, Wallet } from "lucide-react"
@@ -7,23 +8,41 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel, Status } from "@/components/common/blocks"
 import { WaitStatus } from "@/components/common/wait-status"
+import { SentLine } from "@/components/common/sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
-import { CorrectionRow } from "@/components/common/correction-box"
+import {
+  CorrectionHistory,
+  CorrectionPanel,
+} from "@/components/common/correction-box"
 import { MoneyInput } from "@/components/common/money-input"
 import { RespondButtons } from "@/components/common/respond-buttons"
 import { SupplementRequest } from "@/components/common/supplement-request"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { MoneyLeftNotice } from "@/features/payment/money-left"
-import { hasAction, type PaymentAction } from "@/api/actions"
+import {
+  acceptAllRequest,
+  evidenceRequest,
+  paymentEditRequest,
+  respondRequest,
+  resubmitRequest,
+} from "@/features/repair/correction-requests"
+import {
+  hasAction,
+  type CorrectionAction,
+  type PaymentAction,
+} from "@/api/actions"
 import {
   uid,
   won,
+  type FactCorrection,
   type Payment,
   type Repair,
   type Role,
   type Room,
 } from "@/data/demo"
+import { pendingValue } from "@/lib/corrections"
 import { parseMoney } from "@/lib/money"
 import { readPhotos } from "@/lib/photos"
 import { assertSeenVersion, versionOf } from "@/lib/versions"
@@ -32,9 +51,12 @@ import {
   clearWait,
   duplicateCheck,
   openPaymentDispute,
+  AMOUNT_FIELD,
+  PAID_ON_FIELD,
   paymentStamped,
   reaskWaitDays,
   respondPayment,
+  resubmitRepairCorrection,
   supplementPayment,
   recheckAgreement,
   recordDateText,
@@ -72,6 +94,10 @@ const fromName = (v: string) =>
   Object.keys(NAME).find((k) => NAME[k] === v) ?? v
 // 누가 → 누구에게의 이름 꼬리표
 const flowName = "rounded-full bg-tag px-2.5 py-0.5 [overflow-wrap:anywhere]"
+// 고친 내용의 값: 금액(숫자만)은 원 단위로, 낸 날짜·"처음 확인한 모습"은 글자 그대로
+const fixValue = (v: string | number) =>
+  /^\d+$/.test(String(v)) ? won(Number(v)) : String(v)
+type Fix = FactCorrection<string | number>
 
 // 실제 지불 기록(요구사항명세 S-13, 상태와 규칙 F). 지불 사실은 부담 합의와 별개이며, 실제 송금은 하지 않아요.
 export function RepairPayments({
@@ -81,8 +107,10 @@ export function RepairPayments({
   readOnly,
   onAction,
   actionsOf,
+  correctionActionsOf,
   prefill,
   onPrefillUsed,
+  bare = false,
 }: {
   r: Repair
   room: Room
@@ -91,10 +119,17 @@ export function RepairPayments({
   onAction: OnAction
   // 지불마다 서버가 준 지금 누를 수 있는 행동(availableActions)
   actionsOf: (p: Payment) => readonly PaymentAction[]
+  // 지불의 고친 내용마다 서버가 준 행동(수리 건 고친 내용과 같음)
+  correctionActionsOf: (
+    c: Fix,
+    list: readonly Fix[],
+  ) => readonly CorrectionAction[]
   prefill?: { from: Role; to: Role; amount: number }
   onPrefillUsed?: () => void
+  // 수리비 카드 안의 한 칸으로 그려요(테스트 피드백 8)
+  bare?: boolean
 }) {
-  const [mode, setMode] = useState<"add" | "fix" | "reject" | null>(null)
+  const [mode, setMode] = useState<"add" | "fix" | null>(null)
   const [target, setTarget] = useState("")
   const [payer, setPayer] = useState<Payer>(role)
   const [payee, setPayee] = useState<Payee>("업체")
@@ -105,12 +140,17 @@ export function RepairPayments({
   // 같은 돈(상대가 남긴 확인 전 기록)이 있으면 새로 만들지 않고 그 기록을 보여 줘요(S-13 '같은 돈 같아요').
   const [dupId, setDupId] = useState("")
   const [error, setError] = useState("")
+  // HTTP: 서버가 준 수리비 칸(06 4-6 money). 있으면 [지불 기록]은 서버 availableActions(payments)로만 그려요. 목업에는 없어요
+  const server = r.moneyServer
+  const canAdd =
+    !readOnly && (server ? server.actions.includes("payments") : true)
   const run = (
     request: RecordRequest,
     text: string,
     update: (x: Repair) => void,
   ) => {
-    const e = tryOn(r, update)
+    // 서버 값이면 규칙은 서버가 검사해요(화면 규칙으로 막지 않아요)
+    const e = server ? "" : tryOn(r, update)
     if (e) {
       setError(e)
       return e
@@ -120,9 +160,22 @@ export function RepairPayments({
   }
   const pay = (x: Repair, id: string) => x.payments!.find((v) => v.id === id)!
   const list = r.payments || []
-  // 고치려는 지불이 이미 상대 도장(확인·이견)을 받았는지(상태와 규칙 G)
+  // 고치려는 지불이 이미 상대 도장(확인·보류·이견)을 받았는지(상태와 규칙 G).
+  // 서버 값이면 결과(바로 바뀜·확인 요청)는 서버가 정해요. 보충하고 다시 요청한 뒤에는 응답이 확인 전이어도 도장이 남는데
+  // 상세에 그 칸이 없어, 도장이 확실할 때만 사유를 필수로 받고 나머지는 서버 판단(REASON_REQUIRED)에 맡겨요.
+  // 서버는 도장 뒤에 고친 것만 고친 내용 행으로 줘요(도장 전은 바로 바뀌어 행이 없음). 그래서 행이 있으면 도장이 있어요
   const fixTarget = list.find((p) => p.id === target)
-  const fixStamped = fixTarget ? paymentStamped(fixTarget) : true
+  const fixList = fixTarget?.corrections || []
+  const fixStamped = fixTarget
+    ? paymentStamped(fixTarget) || Boolean(server && fixList.length)
+    : true
+  // 고치기 창에 채울 값: 확인 전 고친 내용이 있으면 그 값
+  const fixAmount = fixTarget
+    ? String(pendingValue(fixList, AMOUNT_FIELD) ?? fixTarget.amount)
+    : ""
+  const fixPaidOn = fixTarget
+    ? String(pendingValue(fixList, PAID_ON_FIELD) ?? fixTarget.paidOn ?? "")
+    : ""
   const confirmAmount = (p: Payment) =>
     run(
       post(endpoints.paymentAction(p.id, "respond"), {
@@ -151,7 +204,7 @@ export function RepairPayments({
   // 홈의 '돌려줬다면 기록하기'에서 넘어오면 같은 지불 기록 창을 미리 채워 엽니다.
   // 새 미리 채움 값이 오면 그리는 중에 창을 열고(effect 안 setState 대신), 다 쓴 뒤 부모에게 알려요.
   const [usedPrefill, setUsedPrefill] = useState<typeof prefill>()
-  if (prefill && !readOnly && prefill !== usedPrefill) {
+  if (prefill && canAdd && prefill !== usedPrefill) {
     setUsedPrefill(prefill)
     openAdd(prefill.from, prefill.to, String(prefill.amount))
   }
@@ -194,26 +247,34 @@ export function RepairPayments({
           ? String(f.get("payerLabel") || "").trim() || undefined
           : undefined,
       payeeLabel:
-        payee === "제3자" || payee === "업체"
+        payee === "제3자" || (payee === "업체" && !server)
           ? String(f.get("payeeLabel") || "").trim() || undefined
           : undefined,
     }
+    const parties = paymentParties(
+      payer,
+      payee,
+      record.payerLabel,
+      record.payeeLabel,
+    )
+    if (typeof parties === "string") return parties
     const probe = structuredClone(r)
     probe.payments = [...(probe.payments || []), record]
     const changed = recheckAgreement(probe)
+    // 06 4-6 payments 본문. 증빙 사진은 업로드 표로 올려 uploadTickets로 보내요(http-records)
     return run(
-      post(endpoints.payments(r.id), {
-        payer,
-        payee,
-        payerLabel: record.payerLabel,
-        payeeLabel: record.payeeLabel,
-        amount,
-        paidOn,
-        evidence: record.evidence,
-        photos: record.photos,
-        // 06 MONEY-1a·1c: 비슷한 기록이 있다고 물은 뒤 한 번 더 눌러 남기면 similarConfirmed
-        similarConfirmed: recent ? true : undefined,
-      }),
+      postWithPhotos(
+        endpoints.payments(r.id),
+        {
+          ...parties,
+          amount,
+          paidOn,
+          ...(record.evidence ? { evidenceKind: record.evidence } : {}),
+          // 06 MONEY-1a·1c: 비슷한 기록이 있다고 물은 뒤 한 번 더 눌러 남기면 similarConfirmed
+          ...(recent ? { similarConfirmed: true } : {}),
+        },
+        record.photos ?? [],
+      ),
       `지불 기록 · ${who(payer, record.payerLabel)} → ${who(payee, record.payeeLabel)} ${won(amount)} · ${strength(record)}${changed ? " · 지불 합계가 바뀌어 부담 합의가 합의 대기로" : ""}`,
       (x) => {
         x.payments = [...(x.payments || []), record]
@@ -224,12 +285,12 @@ export function RepairPayments({
   const dup = list.find((p) => p.id === dupId)
 
   return (
-    <Panel title="지불 기록">
+    <Panel title={bare ? "낸 돈 · 지불 기록" : "지불 기록"} bare={bare}>
       <div className="mb-4">
         <MoneyLeftNotice
           r={r}
           role={role}
-          readOnly={readOnly}
+          readOnly={!canAdd}
           onRecord={(from, to, amount) => openAdd(from, to, String(amount))}
         />
       </div>
@@ -244,7 +305,7 @@ export function RepairPayments({
           <p className="text-[15px] font-semibold text-ink">
             누가 얼마를 냈는지 남겨 두면 정산이 쉬워져요
           </p>
-          {!readOnly && (
+          {canAdd && (
             <Button onClick={() => openAdd()}>
               <Plus />
               지불 기록
@@ -256,9 +317,7 @@ export function RepairPayments({
           <div className="flex flex-col gap-2.5">
             {list.map((p) => {
               const stage = r.waits?.[`pay:${p.id}`]
-              const pending = p.corrections?.find(
-                (c) => c.status === "확인 대기",
-              )
+              const fixes = p.corrections || []
               const theirs = p.by !== role && !p.confirmed
               // 지금 열려 있는 보류·이견(보충하고 다시 요청하면 지난 것이 돼요, MONEY-2)
               const open = openPaymentDispute(p)
@@ -309,6 +368,15 @@ export function RepairPayments({
                       ) : null}
                     </div>
                   ) : null}
+                  {/* 내가 남긴 지불의 금액 확인·고친 내용 확인 요청의 통지 상태(NOTI-4a) */}
+                  <SentLine
+                    kind="AMOUNT_CONFIRM"
+                    target={{ kind: "PAYMENT", id: p.id }}
+                  />
+                  <SentLine
+                    kind="CORRECTION_CONFIRM"
+                    target={{ kind: "PAYMENT", id: p.id }}
+                  />
                   {p.photos?.length ? (
                     <PhotoGallery
                       title={`${won(p.amount)} 지불 증빙`}
@@ -324,20 +392,84 @@ export function RepairPayments({
                       {sideText(d.by)} ·{" "}
                       {d.kind === "보류"
                         ? "보충 요청됨 · 더 필요한 게 있어요"
-                        : "이견 · 금액이 달라요"}{" "}
-                      · {d.at}
+                        : "이견 · 금액이 달라요"}
+                      {d.at ? ` · ${d.at}` : ""}
                       {d.closed ? " · 보충하고 다시 요청함" : ""}
-                      <p>{d.reason}</p>
+                      {d.reason && <p>{d.reason}</p>}
                     </div>
                   ))}
-                  {p.corrections?.map((c) => (
-                    <CorrectionRow
-                      key={c.id}
-                      c={c}
-                      stage={r.waits?.[`fix:${c.id}`]}
-                      format={(v) => won(Number(v))}
-                    />
-                  ))}
+                  {/* 보류·이견 뒤 기록한 쪽이 덧붙인 설명(#728) */}
+                  <SupplementNotes notes={p.supplements} by={p.by} />
+                  {/* 고친 내용: 수리 건 내용과 같은 상자(확인 기다림·동의하지 않음은 위, 끝난 것은 고친 이력) */}
+                  <CorrectionPanel
+                    list={fixes}
+                    stageOf={(c) => r.waits?.[`fix:${c.id}`]}
+                    role={role}
+                    readOnly={readOnly}
+                    format={fixValue}
+                    actionsOf={(c) => correctionActionsOf(c, fixes)}
+                    onRespond={(c, answer, reason) =>
+                      run(
+                        respondRequest(
+                          c.id,
+                          answer,
+                          versionOf(p),
+                          answer === "ACK" ? undefined : reason,
+                        ),
+                        answer === "ACK"
+                          ? `지불 고친 내용 확인(${c.field}) · 본 모습 ${versionOf(p)}번`
+                          : `지불 고친 내용 ${answer === "NEED_MORE" ? "보충 요청" : "이견"}(${c.field}) · ${reason}`,
+                        (x) =>
+                          answerCorrection(
+                            x,
+                            role,
+                            c.id,
+                            answer === "ACK",
+                            reason,
+                            answer === "NEED_MORE" ? "보류" : "이견",
+                          ),
+                      )
+                    }
+                    onResubmit={(c, data) =>
+                      run(
+                        resubmitRequest(c.id, data),
+                        `지불 고친 내용 사진 더해서 다시 요청(${c.field})${data.text ? ` · ${data.text}` : ""}${data.photos.length ? ` · 사진 ${data.photos.length}장` : ""}`,
+                        (x) => resubmitRepairCorrection(x, role, c.id, data),
+                      )
+                    }
+                    onWithdraw={(c) =>
+                      run(
+                        post(endpoints.correctionAction(c.id, "withdraw")),
+                        `지불 고친 내용 거둠(${c.field})`,
+                        (x) => withdrawCorrection(x, role, c.id),
+                      )
+                    }
+                    onAcceptAll={() =>
+                      run(
+                        acceptAllRequest(
+                          p.id,
+                          fixes,
+                          role,
+                          versionOf(p),
+                          "PAYMENT",
+                        ),
+                        "지불 고친 내용 모두 확인",
+                        (x) =>
+                          fixes
+                            .filter(
+                              (c) => c.status === "확인 대기" && c.by !== role,
+                            )
+                            .forEach((c) =>
+                              answerCorrection(x, role, c.id, true),
+                            ),
+                      )
+                    }
+                  />
+                  <CorrectionHistory
+                    list={fixes}
+                    stageOf={(c) => r.waits?.[`fix:${c.id}`]}
+                    format={fixValue}
+                  />
                   {theirs && !readOnly && (
                     <p className="text-sm text-warn-ink">
                       상대가 남긴 기록이에요 · <strong>확인 전</strong>
@@ -380,7 +512,7 @@ export function RepairPayments({
                       waitDays={reaskWaitDays(p.reaskedAt)}
                       onSupplement={(data) =>
                         run(
-                          post(
+                          evidenceRequest(
                             endpoints.paymentAction(p.id, "supplement"),
                             data,
                           ),
@@ -390,74 +522,19 @@ export function RepairPayments({
                       }
                     />
                   )}
-                  {!readOnly && (
+                  {hasAction(acts, "corrections") && (
                     <div className="actions">
-                      {hasAction(acts, "corrections") && !pending && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setTarget(p.id)
-                            setMode("fix")
-                          }}
-                        >
-                          금액 고치기
-                        </Button>
-                      )}
-                      {pending && pending.by !== role && (
-                        <>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              run(
-                                post(
-                                  endpoints.correctionAction(
-                                    pending.id,
-                                    "respond",
-                                  ),
-                                  { answer: "ACK" },
-                                ),
-                                `지불 금액 고친 내용 확인 · ${won(Number(pending.to))}`,
-                                (x) => {
-                                  answerCorrection(x, role, pending.id, true)
-                                },
-                              )
-                            }
-                          >
-                            고친 금액 확인
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setTarget(pending.id)
-                              setMode("reject")
-                            }}
-                          >
-                            거절
-                          </Button>
-                        </>
-                      )}
-                      {pending && pending.by === role && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            run(
-                              post(
-                                endpoints.correctionAction(
-                                  pending.id,
-                                  "withdraw",
-                                ),
-                              ),
-                              "지불 금액 고친 내용 거둠",
-                              (x) => withdrawCorrection(x, role, pending.id),
-                            )
-                          }
-                        >
-                          거두기
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setTarget(p.id)
+                          setError("")
+                          setMode("fix")
+                        }}
+                      >
+                        고치기
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -471,7 +548,7 @@ export function RepairPayments({
               {won(workTotal(r))}
             </strong>
           </p>
-          {!readOnly && (
+          {canAdd && (
             <Button variant="outline" onClick={() => openAdd()}>
               <Plus />
               지불 기록
@@ -530,7 +607,8 @@ export function RepairPayments({
             <small className="muted">연락처는 적지 않아요.</small>
           </div>
         )}
-        {(payee === "제3자" || payee === "업체") && (
+        {/* 서버는 업체 이름을 받지 않아요(관계 설명은 제3자만, 06 MONEY-1b) */}
+        {(payee === "제3자" || (payee === "업체" && !server)) && (
           <div className="field">
             <label htmlFor="payee-label">
               {payee === "업체" ? "업체 이름 · 선택" : "누구인가요 · 관계만"}
@@ -637,82 +715,106 @@ export function RepairPayments({
       </ActionDialog>
       <ActionDialog
         open={mode === "fix"}
-        title="금액 고치기"
+        title="지불 고치기"
         description={
           fixStamped
-            ? "고친 금액은 상대가 확인해야 바뀌어요. 그전까지는 지금 금액이 그대로 쓰여요."
-            : "상대가 아직 확인하기 전이라 바로 고쳐져요. 고친 이력은 남아요."
+            ? "고친 내용은 상대가 확인해야 바뀌어요. 그전까지는 지금 기록이 그대로 쓰여요."
+            : server
+              ? "상대가 확인하기 전이면 바로 고쳐지고, 확인한 뒤면 상대가 확인해야 바뀌어요. 고친 이력은 남아요."
+              : "상대가 아직 확인하기 전이라 바로 고쳐져요. 고친 이력은 남아요."
         }
         submitLabel={fixStamped ? "확인 요청" : "고치기"}
         onClose={() => setMode(null)}
         onSubmit={(f) => {
-          const to = parseMoney(String(f.get("amount") || ""))
-          if (!Number.isSafeInteger(to) || to <= 0)
-            return "고친 금액을 입력해 주세요."
-          const from = list.find((p) => p.id === target)?.amount ?? 0
+          if (!fixTarget) return "고칠 지불을 찾을 수 없어요."
+          const amount = parseMoney(String(f.get("amount") || ""))
+          if (!Number.isSafeInteger(amount) || amount < 0)
+            return "고친 금액을 0원 이상으로 입력해 주세요."
+          const paidOn = String(f.get("paidOn") || "")
+          if (!paidOn) return "낸 날짜를 골라 주세요."
+          if (paidOn > todayKey()) return "낸 날짜는 오늘이나 그 전이어야 해요."
+          if (String(amount) === fixAmount && paidOn === fixPaidOn)
+            return "바뀐 내용이 없어요."
+          const reason = String(f.get("reason") || "")
+          const changed = [
+            String(amount) !== fixAmount &&
+              `${won(Number(fixAmount))} → ${won(amount)}`,
+            paidOn !== fixPaidOn && `${fixPaidOn} → ${paidOn}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")
           return run(
-            post(endpoints.corrections, {
-              target: { kind: "payment", id: target },
-              field: "amount",
-              value: to,
-              reason: String(f.get("reason") || ""),
-            }),
+            paymentEditRequest(fixTarget, fixList, { amount, paidOn }, reason),
             fixStamped
-              ? `지불 금액 고친 내용 남김 · ${won(from)} → ${won(to)}`
-              : `지불 금액 고쳤어요 · ${won(from)} → ${won(to)}`,
+              ? `지불 고친 내용 남김 · ${changed}`
+              : `지불 고쳤어요 · ${changed}`,
             (x) => {
-              requestCorrection(
-                x,
-                room,
-                role,
-                "금액",
-                from,
-                to,
-                String(f.get("reason") || ""),
-                pay(x, target),
-              )
+              const now = pay(x, target)
+              if (String(amount) !== fixAmount)
+                requestCorrection(
+                  x,
+                  room,
+                  role,
+                  AMOUNT_FIELD,
+                  now.amount,
+                  amount,
+                  reason,
+                  now,
+                )
+              if (paidOn !== fixPaidOn)
+                requestCorrection(
+                  x,
+                  room,
+                  role,
+                  PAID_ON_FIELD,
+                  now.paidOn ?? "",
+                  paidOn,
+                  reason,
+                  now,
+                )
             },
           )
         }}
       >
-        <div className="field">
-          <label htmlFor="fix-amount">고친 금액 (원)</label>
-          <MoneyInput id="fix-amount" name="amount" required />
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="fix-amount">금액 (원)</label>
+            <MoneyInput
+              key={`a:${target}:${fixAmount}`}
+              id="fix-amount"
+              name="amount"
+              defaultValue={fixAmount}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="fix-paid-on">낸 날짜</label>
+            <Input
+              key={`d:${target}:${fixPaidOn}`}
+              id="fix-paid-on"
+              name="paidOn"
+              type="date"
+              defaultValue={fixPaidOn}
+              max={todayKey()}
+              required
+            />
+          </div>
         </div>
         <div className="field">
           <label htmlFor="fix-pay-reason">
-            왜 바꾸나요{fixStamped ? " · 필수" : " · 선택"}
+            왜 바꾸나요
+            {fixStamped
+              ? " · 필수"
+              : server
+                ? " · 상대가 확인한 뒤면 필수"
+                : " · 선택"}
           </label>
-          <Textarea id="fix-pay-reason" name="reason" required={fixStamped} />
-        </div>
-      </ActionDialog>
-      <ActionDialog
-        open={mode === "reject"}
-        title="고친 금액 거절"
-        description="거절하면 지금 금액은 그대로 두고, 고친 내용과 거절 사유가 나란히 남아요."
-        submitLabel="거절 남기기"
-        onClose={() => setMode(null)}
-        onSubmit={(f) =>
-          run(
-            post(endpoints.correctionAction(target, "respond"), {
-              answer: "DISPUTE",
-              reason: String(f.get("reason") || ""),
-            }),
-            "지불 금액 고친 내용 거절",
-            (x) =>
-              answerCorrection(
-                x,
-                role,
-                target,
-                false,
-                String(f.get("reason") || ""),
-              ),
-          )
-        }
-      >
-        <div className="field">
-          <label htmlFor="pay-reject">거절 사유 · 필수</label>
-          <Textarea id="pay-reject" name="reason" required />
+          <Textarea
+            id="fix-pay-reason"
+            name="reason"
+            maxLength={2000}
+            required={fixStamped}
+          />
         </div>
       </ActionDialog>
     </Panel>

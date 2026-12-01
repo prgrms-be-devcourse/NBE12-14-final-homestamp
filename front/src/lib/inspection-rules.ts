@@ -568,20 +568,18 @@ const sessionKey = (kind: Kind) =>
 export const sessionOf = (room: Room, kind: Kind) => room[sessionKey(kind)]
 export const kindLabel = (kind: Kind) => (kind === "in" ? "입주" : "퇴거")
 // 잠기기 전 하자 더하기 버튼이 '빠뜨린 하자 더하기' 창(부위·설명·사진)을 여는지. 아니면 기록 창(부위 사진·하자)이에요.
-// HTTP: 서버는 점검이 있는 동안 누구든 항목을 더하게 해요(06 4-7 INSP-1d·1e). 작성 중 기준 측만 기록 창을 쓰고,
-// 작성 중 상대와 확인 요청 뒤 양쪽은 이 창을 써요. 목업: 확인 요청 뒤 상대만(작성 중 상대에게는 목업이 버튼을 주지 않아요)
+// 서버는 점검이 있는 동안 누구든 항목을 더하게 해요(06 4-7 INSP-1d·1e). 작성 중 기준 측만 기록 창을 쓰고,
+// 작성 중 상대와 확인 요청 뒤 양쪽은 이 창을 써요
 export function addsMissingDefect(
   status: ReturnType<typeof inspectionStatus>,
   mine: boolean,
-  http: boolean,
 ) {
-  if (status === "확인 요청") return http || !mine
-  return http && status === "작성 중" && !mine
+  return status === "확인 요청" || (status === "작성 중" && !mine)
 }
 // 더한 항목(·확인 요청)에 답할 상대가 있는지. 백엔드 InspectionSight.reachable과 같은 기준이에요:
 // 공유 중단이 없고(어느 쪽이든) 상대가 연결됨(connected)이거나 초대됨(invited)일 때만 확인 요청이 열려요.
 // 상대 없음·거절·탈퇴·공유 중단이면 none(06 4-7 items·request-confirm "받을 상대가 없으면 열지 않음", 03 1-4 ⑥).
-// 서버 값(room.server)이 없는 목업은 화면 연결 상태로 봐요
+// 서버 값(room.server)이 없으면 화면 연결 상태로 봐요
 export type ConfirmReach = "connected" | "invited" | "none"
 export function confirmReach(room: Room): ConfirmReach {
   const s = room.server
@@ -612,6 +610,12 @@ export function addedItemAnswerText(reach: ConfirmReach) {
     return "초대한 상대는 연결 전에도 기록 링크로 볼 수 있고, 연결한 뒤에 맞아요·보류·이견으로 답할 수 있어요."
   // 지금 상태만 말해요. 앞서 보낸 확인 요청이 갔는지는 지금 상태로 알 수 없어요(공유 중단 전에 갔을 수 있음)
   return "지금은 확인을 받을 상대가 없어, 지금 더하는 하자에는 확인 요청이 가지 않아요. 기록은 그대로 남아요."
+}
+// 빠뜨린 하자 창의 짧은 한 줄(테스트 피드백 16). 상대가 없으면 말하지 않아요(머리말 "혼자 기록"이 알려요)
+export function addedItemShortText(reach: ConfirmReach) {
+  if (reach === "connected") return "상대가 확인해요."
+  if (reach === "invited") return "상대가 연결하면 확인해요."
+  return ""
 }
 // 잠김: 확인 요청 뒤 모든 하자 항목이 확인·이견·상대 미확인으로 정리되거나, 하자 없이 요청해 '하자 기록 없음'으로 잠긴 경우
 export function inspectionStatus(

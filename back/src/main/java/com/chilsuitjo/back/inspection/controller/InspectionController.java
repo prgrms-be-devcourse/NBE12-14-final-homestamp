@@ -14,6 +14,7 @@ import com.chilsuitjo.back.inspection.dto.InspectionStatusResponse;
 import com.chilsuitjo.back.inspection.dto.StartInspectionRequest;
 import com.chilsuitjo.back.inspection.service.InspectionQueryService;
 import com.chilsuitjo.back.inspection.service.InspectionService;
+import com.chilsuitjo.back.room.dto.MoveOutResult;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -42,8 +43,6 @@ public class InspectionController {
    * Idempotent-Replayed: true}를 붙인다(06 4-0). 입주일보다 늦게 시작한 입주 점검에는 {@code late}가 붙는다(INSP-2a).
    *
    * <p>퇴거 점검을 시작하면 같은 요청에서 정산이 열린다({@code OPEN_SETTLEMENT}, 이미 있으면 그대로, #320).
-   *
-   * <p><b>현재 구현 범위의 한계</b>(06과 다른 점): 퇴거 점검 마침({@code finish})은 거주 종료(ROOM-9)와 함께 따로 만든다.
    */
   @PostMapping("/api/rooms/{roomId}/inspections")
   public ResponseEntity<CreatedResponse> start(
@@ -128,7 +127,7 @@ public class InspectionController {
   }
 
   /**
-   * 혼자 잠그기(06 4-7, INSP-1g). 본문 없음. 상대 사정으로 혼자 진행할 수 있을 때만(지금은 상대 없음) 확인 요청 중인 입주 점검을 "단독
+   * 혼자 잠그기(06 4-7, INSP-1g). 본문 없음. 상대 사정으로 혼자 진행할 수 있을 때만(지금은 상대 없음) 확인 요청 중인 입주·퇴거 점검을 "단독
    * 기록"({@code SOLO})으로 잠근다. 처음 성공과 다시 온 요청 모두 200과 점검의 상태다.
    */
   @PostMapping("/api/inspections/{id}/lock-alone")
@@ -139,6 +138,20 @@ public class InspectionController {
     InspectionStatusChanged changed = inspections.lockAlone(id, memberId, idempotencyKey);
     return withReplayed(changed.replayed())
         .body(new InspectionStatusResponse(changed.id(), changed.status()));
+  }
+
+  /**
+   * 퇴거 점검 마침(06 4-7, INSP-3, ROOM-9). 본문 없음. 퇴거 점검의 기준 측만: 세입자 측이면 바로 거주 종료, 집주인 측이면 세입자에게 거주 종료
+   * 요청(물을 세입자가 없으면 바로 거주 종료). 점검은 잠그지 않는다. 처음 성공과 다시 온 요청 모두 200과 {@code [이사했어요]}와 같은 {@code
+   * {roomRecordId, status, endRequested}}다.
+   */
+  @PostMapping("/api/inspections/{id}/finish")
+  public ResponseEntity<MoveOutResult> finish(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey) {
+    MoveOutResult.Result result = inspections.finish(id, memberId, idempotencyKey);
+    return withReplayed(result.replayed()).body(result.body());
   }
 
   /**

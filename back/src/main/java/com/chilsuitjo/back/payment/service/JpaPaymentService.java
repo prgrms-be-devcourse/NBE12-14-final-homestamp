@@ -5,11 +5,13 @@ import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.PipelineResult;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.AnswerSupport;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.ResidentIdGuard;
 import com.chilsuitjo.back.global.common.dto.AnswerResult;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
+import com.chilsuitjo.back.global.common.dto.SupplementRequest;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.payment.dto.PaymentCreateRequest;
@@ -20,6 +22,7 @@ import com.chilsuitjo.back.payment.rule.PayeeKind;
 import com.chilsuitjo.back.payment.rule.PayerKind;
 import com.chilsuitjo.back.payment.rule.PaymentState;
 import com.chilsuitjo.back.payment.rule.PaymentTransitions;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import java.util.List;
 import java.util.Map;
@@ -43,10 +46,13 @@ public class JpaPaymentService implements PaymentService {
   /** 한 번에 붙이는 증빙 사진 수(하자 보충·원인 설명과 같음, 06 4-5). */
   static final int MAX_PHOTOS = 10;
 
+  private static final int MAX_DESCRIPTION = 2_000;
+
   private final ActionPipeline pipeline;
   private final PaymentStateStore store;
   private final PaymentTransitions rules;
   private final PaymentRepository payments;
+  private final PhotoService photos;
 
   /**
    * {@inheritDoc}
@@ -77,7 +83,8 @@ public class JpaPaymentService implements PaymentService {
                 null,
                 payload),
             store.recording(repairCaseId, req),
-            rules);
+            rules,
+            () -> photos.prepare(access.roomRecordId(), access.memberId(), req.uploadTickets()));
     return new PaymentRecordResult(result.action().target().id(), result.action().replayed());
   }
 
@@ -112,6 +119,43 @@ public class JpaPaymentService implements PaymentService {
     return new AnswerResult(
         paymentId,
         request.seenVersionNo(),
+        AckState.valueOf(result.state().response().name()),
+        result.action().replayed());
+  }
+
+  @Override
+  public AnswerResult supplement(
+      UUID paymentId, UUID memberId, String idempotencyKey, SupplementRequest request) {
+    if (request == null
+        || !ticketsFit(request.uploadTickets())
+        || (request.description() != null && request.description().length() > MAX_DESCRIPTION)) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    String description =
+        request.description() == null || request.description().isBlank()
+            ? null
+            : request.description();
+    ResidentIdGuard.check(description);
+    AnswerSupport.requireEvidence(request.hasEvidence());
+    UUID roomRecordId = store.roomOf(paymentId);
+    PipelineResult<PaymentState> result =
+        pipeline.execute(
+            new ActionCommand(
+                roomRecordId,
+                Actor.member(memberId),
+                ActionType.SUPPLEMENT_PAYMENT,
+                idempotencyKey,
+                ActionTarget.payment(paymentId),
+                null,
+                null,
+                null,
+                Map.of()),
+            store.supplementing(description, request.uploadTickets()),
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
+    return new AnswerResult(
+        paymentId,
+        null,
         AckState.valueOf(result.state().response().name()),
         result.action().replayed());
   }

@@ -51,16 +51,8 @@ export function roomSoloReason(room: Room): SoloReason | undefined {
     return "상대 없음"
   return undefined
 }
-export function soloReasonFor(
-  room: Room,
-  repair: Repair,
-  key: string,
-): SoloReason | undefined {
-  return (
-    roomSoloReason(room) ??
-    (repair.waits?.[key] === "미확인" ? "상대 미확인" : undefined)
-  )
-}
+// 아직 상대가 없어 혼자 기록 중(초대 전·거절). 상대의 확인을 기다린다는 표시는 이때 의미가 없어 숨기고, 연결되면 다시 보여요(테스트 피드백 13)
+export const isAlone = (room: Room) => roomSoloReason(room) === "상대 없음"
 // 혼자 진행할 수 있는 이유의 화면 문장(08-화면-기본-틀 8장: "○○ 님 확인 없음 · 이유", 판정하지 않는 말)
 export const soloReasonText: Record<SoloReason, string> = {
   "상대 미확인": "확인 없음 · 72시간 동안 답이 오지 않았어요",
@@ -99,6 +91,21 @@ export const recordDateText = (text?: string) => {
   return ms === undefined
     ? text || "날짜 모름"
     : new Date(ms).toLocaleDateString("ko-KR")
+}
+// 서버 시각(ISO, UTC)을 한국 시각 "2026. 12. 1. 오전 11:16"으로 보여요. 목업이 남긴 글자(nowText)는 이미 읽기 쉬워 그대로 둬요
+export const recordTimeText = (text?: string) => {
+  if (!text || !/^\d{4}-\d{2}-\d{2}T/.test(text)) return text ?? ""
+  const ms = Date.parse(text)
+  return Number.isNaN(ms)
+    ? text
+    : new Date(ms).toLocaleString("ko-KR", {
+        timeZone: "Asia/Seoul",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
 }
 
 export interface PendingRequest {
@@ -363,16 +370,6 @@ export function soloClose(r: Repair, role: Role, reason: SoloReason) {
   r.closeBy = undefined
   clearWait(r, "close")
 }
-// 한쪽 확인으로 끝난 건: 확인하지 않은 쪽이 확인하거나(→ 양측 확인), 사유를 달아 다시 엽니다.
-export function confirmSoloClosed(r: Repair, role: Role) {
-  if (r.status !== "처리 완료" || !r.soloClosed || r.soloClosed === role)
-    throw new Error("상대가 혼자 종료한 건만 확인할 수 있어요.")
-  r.soloClosed = undefined
-  r.soloReason = undefined
-  r.confirmRequested = false
-  clearWait(r, "soloclose")
-  closeContentCorrections(r)
-}
 export function reopen(r: Repair, role: Role, reason: string) {
   if (r.status !== "처리 완료" || !r.soloClosed || r.soloClosed === role)
     throw new Error(
@@ -390,7 +387,6 @@ export function reopen(r: Repair, role: Role, reason: string) {
     { kind: "다시 열기", by: role, text: reason.trim(), at: nowText() },
   ]
 }
-export const canRecur = (r: Repair) => r.status === "처리 완료" && !r.soloClosed
 
 /* ── E 돈 상태 (1-2 제안 기계) ── */
 export function burden(
@@ -813,6 +809,10 @@ function findCorrection(
     if (pc) return { c: pc, pay }
   }
 }
+// 지불 고친 내용의 칸 이름(금액이 아니면 낸 날짜예요). 서버 칸 이름을 바꾸는 곳(http-repair-view)·
+// 고치기 요청(correction-requests)·고치기 창(repair-payments)이 모두 이 글자를 써요(한 곳만 바뀌면 칸을 못 찾아서)
+export const AMOUNT_FIELD = "금액"
+export const PAID_ON_FIELD = "낸 날짜"
 function applyCorrection(
   r: Repair,
   c: FactCorrection<string | number>,
@@ -841,7 +841,8 @@ function applyCorrection(
     r.ackDispute = undefined
     clearWait(r, "ack")
   }
-  if (pay) {
+  if (pay && c.field === PAID_ON_FIELD) pay.paidOn = String(c.to)
+  else if (pay) {
     pay.amount = Number(c.to)
     recheckAgreement(r)
   } else if (c.field === "부위") r.zone = String(c.to)
@@ -892,8 +893,7 @@ export function requestCorrection(
     status: "확인 대기",
     baseVersion: versionOf(pay ?? r),
   }
-  if (pay)
-    pay.corrections = [...(pay.corrections || []), c as FactCorrection<number>]
+  if (pay) pay.corrections = [...(pay.corrections || []), c]
   else r.corrections = [...(r.corrections || []), c as FactCorrection<string>]
   if (!stamped) {
     // 도장 전: 바로 바뀌고 확인 요청은 생기지 않아요(REP-7a).
@@ -985,24 +985,6 @@ export function withdrawCorrection(r: Repair, role: Role, id: string) {
 }
 
 /* ── 덧붙이기: 사진 추가와 잘못 올린 사진 표시(G·PHO-9) ── */
-// 사진은 바꾸지 않고 더하기만 해요. 같이 확인한 내용을 바꾸지 않으니 상대 확인 없이 남고 '확인 뒤 추가'로 표시돼요.
-export function addRepairPhotos(r: Repair, role: Role, photos: string[]) {
-  if (r.author !== role)
-    throw new Error("처음 기록한 쪽만 이 기록에 사진을 더할 수 있어요.")
-  if (!photos.length) throw new Error("더할 사진을 골라 주세요.")
-  const afterConfirm =
-    r.ack === "확인됨" || (r.status === "처리 완료" && !r.soloClosed)
-  r.photos = [...r.photos, ...photos]
-  r.notes = [
-    ...(r.notes || []),
-    {
-      kind: afterConfirm ? "사진 추가 · 확인 뒤 추가" : "사진 추가",
-      by: role,
-      text: `사진 ${photos.length}장을 더했어요. 기존 사진은 그대로 남아요.`,
-      at: nowText(),
-    },
-  ]
-}
 export function toggleWrongPhoto(r: Repair, role: Role, index: number) {
   if (r.author !== role)
     throw new Error("올린 사람만 잘못 올린 사진 표시를 붙이거나 뗄 수 있어요.")
@@ -1209,7 +1191,7 @@ export function respondCauseNote(
   })
 }
 
-// 진행 상황(REP-6, 08 5-2). 목업은 서버 대신 같은 규칙을 짧게 따라요(화면 확인은 HTTP 모드로)
+// 진행 상황(REP-6, 08 5-2). 진행 상황을 묻는 간격(7일에 한 번)
 const PROGRESS_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
 export function addProgressNote(
   r: Repair,
@@ -1262,3 +1244,11 @@ export function respondProgressNote(
     at: new Date().toISOString(),
   }
 }
+
+// 원인 설명의 근거 종류(REP-8, 06 4-6 basis). 원인 설명 칸과 하자 등록 창이 같이 써요
+export const CAUSE_BASES = [
+  "내 추측",
+  "직접 봤어요",
+  "업체·전문가 소견",
+  "다른 사람에게 들었어요",
+]

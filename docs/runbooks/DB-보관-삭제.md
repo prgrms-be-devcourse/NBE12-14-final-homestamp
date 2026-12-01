@@ -150,8 +150,92 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 
 호실 직접 소유 FK는 CASCADE지만 `joined_into_id`는 NO ACTION이다. 다른 호실이 합치기 대상으로 참조하면 삭제를 거절하며 참조 정리 정책을 먼저 적용해야 한다. 삭제 감사·아웃박스·계정·지역·템플릿은 호실과 함께 지워지지 않는다.
 
+## 사진 파일 삭제 (`S3_DELETE`, #618)
+
+개인정보로 지운 사진(06 PHO-5b)의 원본·썸네일은 작업자 `S3DeleteWorker`가 지운다. 지운 사실은 `ERASE_PHOTO` 행동이 원본이고, 파일을 다 지운 것은 그 줄의 `DONE`이다. 행을 지우지 않으므로 `deletion_log`·`audit/deletions/`에는 남기지 않는다(#618 D 추천, C가 #622 리뷰에서 확인).
+
+**배포 전 설정 검사** (시작 단계)
+- 사진 지우기는 설정 없이 열려 있다. 그래서 `prod`에서 `app.photo-erase.worker.enabled`가 정확히 `true`가 아니면 앱이 시작하지 않는다(`S3DeleteWorkerGuard`, 오류 "사진 파일 삭제 작업자 … 꺼져 있어 시작하지 않는다"). 블루/그린 상태 확인을 통과하지 못해 새 판은 트래픽을 받지 않고 이전 판이 그대로 받는다
+- 이 판의 `application.yml` prod 구역에 `app.photo-erase.worker.enabled: true`·`paused: false`가 들어 있다(운영 문자 스위치와 같이 새 이미지로만 바뀜, SSM은 받지 않음). 그래서 이 판을 운영에 배포하면 작업자가 켜진다. 배포 여부는 운영 주인이 정하고, 배포 전 확인(권한·시험 버킷)을 먼저 마친다
+- 넣기 전 확인: 앱 역할의 사진 버킷 `s3:DeleteObject`(`infra/terraform/iam_web.tf`), 사진 버킷 버전 관리 `Disabled`(`s3.tf`). 실제 삭제는 운영 버킷에서 시험하지 않았다(인프라 세션과 협의)
+- local·test는 막지 않는다. 버킷이 있는데 꺼져 있으면 error 로그 "사진 파일 삭제 작업자가 꺼져 있음"과 지표 `homestamp.photo.erase.worker.off = 1`만 남는다
+
+**실행 중 장애 대응** (시작한 뒤)
+- **저장소 장애 때 스스로 쉼**: 사진 저장소 삭제가 실패하면 그 판을 멈추고, 그 앱의 작업자는 다시 시도 간격(1분부터 두 배, 1시간 상한)만큼 판 전체를 건너뛴다(warn 로그 "사진 파일 삭제를 잠시 쉼"). 한 번 성공하면 처음부터 센다. 판 간격(60초)이 첫 쉼과 같아 실제로 판을 거르는 것은 두 번째 실패부터다. 공용 스케줄러가 판마다 S3 제한 시간(호출당 30초)을 기다려 문자 작업이 막히지 않게 하는 것이다. 앱을 다시 띄우면 바로 다시 시도한다. 사람이 할 일은 없고, 오래 이어지면 `overdue` 경보로 드러난다
+- **느린 저장소**: S3가 느리지만 성공하면 한 판은 50줄을 다 채우지 않고 새 줄을 꺼내는 시간 예산(`app.photo-erase.worker.run-budget`, 10초)이 지나면 멈춘다. 예산은 판의 최대 실행 시간이 아니다: 이미 꺼낸 줄은 S3 호출과 결과 저장까지 마쳐서, 한 판은 예산 + 줄 하나(호출 두 번, 호출당 제한 30초)까지 걸린다. 남은 줄은 대기 그대로 다음 판(1분 뒤)이 꺼낸다
+- **긴급 중단**: `prod`는 작업자가 꺼진 채로 시작하지 않으므로 끄지 않고 멈춘다. `app.photo-erase.worker.paused: true`를 넣은 판을 배포한다(`enabled: true`는 그대로). 멈춘 동안 줄은 `PENDING`으로 남고(가져가지 않음, 시도 수도 늘지 않음) error 로그 "사진 파일 삭제 작업자가 멈춰 있음"과 지표 `homestamp.photo.erase.worker.off = 1`이 남는다. 이미 가져간 줄은 그 시도를 끝낸다(지운 파일은 되돌릴 수 없음, 버전 관리 꺼짐). 다시 켜려면 `paused`를 빼고 배포한다. 이전 판으로 되돌리기(블루/그린)도 같은 효과지만 그 판의 작업자 설정을 따른다
+- 배포 뒤 확인: `homestamp.photo.erase.worker.off = 0`, `homestamp.photo.erase.overdue = 0`, `homestamp.photo.erase.failed = 0`
+
+**추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
+```sql
+SELECT status, count(*), min(created_at), max(attempts)
+FROM state.outbox WHERE kind = 'S3_DELETE' GROUP BY status;
+
+SELECT id, status, attempts, created_at, next_attempt_at
+FROM state.outbox
+WHERE kind = 'S3_DELETE' AND status <> 'DONE' AND created_at < now() - interval '24 hours'
+ORDER BY created_at;
+```
+- `PENDING`이 오래 남음: 지우기가 계속 실패한다(권한·버킷 정책·S3 장애). 앱 로그 "사진 파일을 지우지 못해 다시 시도함"의 `error` 종류를 본다. 원인을 고치면 작업자가 다음 시도에서 지운다(포기하지 않음, 간격 1분 → 최대 1시간)
+- `SENDING`이 오래 남음: 가져간 작업자가 멈췄다. `app.outbox.recovery.stale-after`(10분) 뒤 다시 가져가 다시 지운다. 그보다 오래면 작업자가 꺼졌는지 본다
+- `FAILED`: 다시 대기로 돌리지 않는다(작업자가 다시 꺼내도 같은 키 검사에서 또 `FAILED`가 된다). 지울 키를 알 수 없는 줄이라 작업자가 지우지 않았다(지표 `homestamp.photo.erase.failed`). 사람이 `ERASE_PHOTO` 행동의 사진 ID로 사진 카드의 두 키를 찾아 payload와 비교한다. 다른 파일을 가리킬 수 있으니 payload를 고쳐 되살리지 않는다
+
+**복구** (운영 DB 쓰기라 두 사람 확인)
+- `FAILED` 줄: **payload의 키를 믿고 지우지 않는다.** 대상은 사진 카드(`record.photo`)에서만 정한다: 그 사진에 `ERASE_PHOTO` 행동이 있고, 카드의 `original_key`(UNIQUE)와 같은 폴더의 썸네일인지 확인한 두 키만 지운다. 사람 역할에는 S3 삭제 권한이 없으므로 직접 지우는 권한·실행자는 인프라 세션의 별도 긴급 운영 계약으로 정한다(정하기 전에는 줄을 `FAILED`로 두고 이슈로만 추적). 지운 뒤에도 줄은 `FAILED` 그대로 두고, 이슈에 줄 ID·사진 ID·확인한 것·지운 사람·시각을 남긴다(키·번호는 적지 않음)
+- `PENDING`·`SENDING`은 고치지 않는다(작업자가 처리)
+- 기록 보존: `S3_DELETE` 줄은 끝나도(`DONE`·`FAILED`) 지우지 않는다. 지금 아웃박스를 정리하는 작업은 없다. 정리 작업을 더하게 되면 파일 삭제 완료 기록을 어디에 남길지(감사 사본 등)를 먼저 정한다(#618, C 답 대기)
+
+## 고아 사진 파일 확인 (`ORPHAN_CHECK`, OPS-2, #554·#699)
+
+복사한 뒤 카드가 저장되지 않은 정식 사진 파일은 확인 작업자 `OrphanCheckWorker`가 확인 시각(복사 뒤 1시간)에 카드를 다시 보고, 카드가 없을 때만 지운다(사진 구현 `OrphanPhotoFiles`, C #715). 기본은 꺼져 있다(`app.orphan-check.worker.enabled: false`). 켜는 판은 운영 주인이 정한다(#699 ③, 실제 팀원 사진을 쓰는 전체 내부 시험 전).
+
+**스케줄러 줄**
+- `OrphanCheckPoller`가 공용 스케줄러에서 켜진 뒤 60초, 그 뒤 60초마다(`interval-ms`) 한 판을 돈다. 한 판은 한 줄씩 꺼내 최대 50줄(`batch-size`)이고, 새 줄을 꺼내는 시간 예산은 10초(`run-budget`)다
+- 저장소가 실패하거나 절반 확인에 걸려 멈추면 그 판을 멈추고, 이어진 실패만큼 1분부터 두 배·1시간 상한으로 그 앱의 판을 건너뛴다
+
+**배포 전 설정 검사** (시작 단계)
+- `prod`에서 `app.orphan-check.worker.enabled`가 `true`인데 사진 저장소 구현이 없으면(사진 버킷 설정이 비었거나 photo 구현이 없는 판) 앱이 시작하지 않는다(`OrphanCheckWorkerGuard`, 오류 "고아 사진 확인 작업자 … 사진 저장소 구현(OrphanPhotoFiles)이 없어 시작하지 않는다"). 켰다고 믿는 동안 아무것도 지우지 않는 판을 막는다
+- 꺼 두는 것은 막지 않는다. local·test는 막지 않고 warn 로그 "고아 사진 확인 작업자를 켰지만 사진 저장소 구현이 없어"만 남긴다
+
+**계속 실패하는 줄** (끝내지 않음)
+- 지우기가 계속 실패해도 줄은 지우는 중(`SENDING`)으로 남고 `stale-after`(10분) 뒤 다시 꺼낸다. 포기하거나 `DONE`·`FAILED`로 끝내지 않는다: 카드 없는 개인정보 사진이 남으면 안 된다
+- 그래서 상한은 경고와 사람 확인으로만 쓴다. 지표 `homestamp.photo.orphan.check.overdue`(생긴 지 `app.orphan-check.overdue-after` 24시간이 지났는데 끝나지 않은 줄 수)가 0이 아니면 저장소 권한(`s3:DeleteObject`)·버킷·로그(`homestamp.photo.orphan.check` `result=failed`·`stopped`)를 본다
+- `homestamp.photo.orphan.check.failed`는 지울 키를 몰라 실패로 둔 줄이다(payload 망가짐). 손으로 확인한다
+- 배포 뒤 확인(켰을 때): `homestamp.photo.orphan.check.overdue = 0`, `homestamp.photo.orphan.check.failed = 0`. 작업자를 꺼 둔 판(기본)에서도 카드 저장 전에 멈춘 줄이 24시간 넘게 남으면 overdue가 그만큼 오른다(켜기 전 쌓인 양)
+- 끝난 줄과 같은 사진을 다시 등록하면 줄은 다시 대기가 되지만 만든 시각은 처음 그대로라, 처음 만든 지 24시간이 지났으면 확인 시각(1시간 뒤)까지 overdue에 잠깐 잡힐 수 있다
+
+**추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
+```sql
+SELECT status, count(*), min(created_at), max(attempts)
+FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
+```
+
 ## 배포 검증
 
 일회용 PostgreSQL 테스트에서는 일반 역할의 플래그 우회 거절, 기본 함수 실행 거절, 전용 역할의 함수 실행, 감사 기록 누락·불일치 거절, 지문 수정·TRUNCATE 거절, 호실 연쇄 삭제와 다른 호실 보존을 확인한다. 운영에서도 앱 역할이 소유자가 아닌지와 함수 EXECUTE 권한 분리를 읽기 전용 권한 조회로 확인한 뒤 삭제 작업자를 연결한다.
 
 추가할 회귀 시나리오는 앱에 잘못 부여된 부모 DELETE + purge 플래그의 우회 거절, 수신 거부 해제·감사 저장의 원자성, 활성 회원의 약관 기록 삭제 거절, 탈퇴한 회원의 확인 기록만 삭제, 다른 회원의 확인 기록·공동 호실의 공유 동의 보존이다.
+
+## 전체 문자 보류 (`state.sms_send_hold`, #623)
+
+- **보고 아는 것**: 지표 `homestamp.sms.send.hold = 1`(보류 중), `homestamp.sms.send.hold.read.failed`(상태를 못 읽어 보류로 본 횟수)., `homestamp.sms.send.hold.unsaved = 1`(설정 오류 보류를 DB에 저장하지 못해 **그 앱만** 멈춘 상태. 다시 저장될 때까지 그 앱은 아웃박스·인증 문자를 보내지 않음. 전체 보류가 걸린 것이 아니므로 DB 연결을 먼저 본다) 보류 중에는 아웃박스 문자가 `PENDING`으로 쌓이고(시도 수 그대로) 인증 문자는 `SMS_SEND_FAILED`로 거절된다. 이미 업체에 넘긴 문자의 전달 결과 조회는 계속 돈다
+- **확인 SQL**(사람 읽기 역할): `SELECT reason, started_at, released_at FROM state.sms_send_hold ORDER BY started_at DESC LIMIT 5;`
+- **시작**: 업체가 운영 설정 오류(`Refused(CONFIG)`: 403 인증 코드 셋·권한·IP 문구)로 거절하면 앱이 `PROVIDER_CONFIG`로 스스로 시작한다(아웃박스·인증 문자 모두). 서명 재사용·결과 모름·그 밖 거절·운영 문자 범위 밖 차단은 시작하지 않는다. 손으로 멈출 때는 운영 이미지 일회성 실행 `--sms-hold-start`(`MANUAL`, 이미 걸려 있으면 그대로). `disabled` 재배포는 대기 줄을 끝내 버리므로 긴급 중단으로 쓰지 않는다
+- **푸는 법**: 원인을 고친 판의 배포가 끝나고 **운영이 정상인 것을 확인한 뒤**, `--sms-hold-status`로 지금 걸린 보류 ID를 보고 `--sms-hold-release=<그 ID>`를 돌린다(두 번째 사람이 상태 출력과 ID를 함께 확인하고 이슈에 남김). 앱은 기동할 때 보류를 풀지 않는다(새 판이 실패해도 발송이 다시 시작되지 않음). 그 ID가 이미 풀렸거나 그 뒤 새 보류가 걸렸으면 아무것도 바꾸지 않고 종료 3. DB에 닿지 못하면 종료 1이고 보류는 그대로다. 일회성 실행은 앱과 같은 이미지·같은 DB 설정(SSM)으로 돌리고 웹·작업자를 띄우지 않는다(정확한 실행 줄은 인프라 세션)
+- **푼 뒤**: 쌓인 줄은 차례대로 꺼내지며 보내기 직전 검사(요청 상태·번호·수신 거부·링크·한도·밤 보류)를 모두 다시 거친다. 결과를 모르는(`UNKNOWN`) 문자는 다시 보내지 않는다. 요청의 기다림 기한은 보류 동안 멈추지 않는다
+- **배포 순서·이전 판**: `GRANT UPDATE (released_at)`는 `--apply-grants`로 들어가므로 Migration → grants → 새 앱 순서를 지킨다(grants 없이 풀면 해제 명령이 권한 오류로 끝나고 보류는 남음). 이 표를 모르는 이전 판(v0.1 포함)은 보류 중에도 보낸다: 보류 중에는 이전 판으로 되돌리지 않고, 블루/그린 전환이 끝나 이전 판이 꺼진 뒤를 보류가 지켜지는 시점으로 본다
+- **포기 기한**: 보류 동안 꺼내지 않은 줄은 포기 기한이 보류 시간만큼 늦어진다(줄이 생긴 뒤 겹친 보류만 셈). 설정 오류(`HELD`)를 받은 줄은 그 시각으로 기준을 옮기므로(#623) 보류가 풀린 뒤 업체 장애 기한을 새로 쓴다
+
+## 묶음 ID 찾기 확인 (`--sms-lookup-check`, #686)
+
+메시지 ID 없이 보낸 문자를 묶음 ID로 찾는 길(`app.sms.solapi.batch-lookup.enabled`, 기본 꺼짐)을 켜기 전에, 실제 업체 목록에서 그 문자를 찾는지 한 통으로 확인하는 일회성 읽기 명령이다. 실제 업체에 붙는 실행은 **매번 사용자 승인 뒤**에 한다.
+
+- **돌리는 법**: 승인한 판 이미지로 `--sms-hold-status`처럼 `docker run --rm … --sms-lookup-check=<통지 ID>`. 인자는 이것 하나만 받는다(DB·업체 설정을 인자로 바꾸지 못함). 통지 ID는 업체에 보낸 시험 문자의 문자 통지 ID다. 묶음의 한 통이면 이끈 통지로 바꿔 본다
+- **하지 않는 것**: 문자 보내기, DB 쓰기(읽기 전용 트랜잭션의 SELECT만), 작업자·스케줄러·Migration, 다시 시도. 업체에는 목록 조회만 한 번(최대 2쪽) 간다. 범위·쪽 수·예산은 조회기와 같은 코드다(보낸 시각 앞 `lookback`부터 뒤 10분)
+- **출력**(한 줄): `lead=self|other found=<찾은 메시지 수> statuses=<결과 코드:수> stored_id=present|absent match=yes|no|n/a incomplete=true|false`. 번호·본문·키·메시지 ID는 쓰지 않고, `stored_id`는 저장된 메시지 ID가 있는지만 알린다. 다 보지 못함·한도·업체 오류(종료 5)면 `found=? statuses=?`로 찾은 것을 알리지 않는다
+- **종료 코드**: 0 정확히 한 통을 찾았고 저장된 메시지 ID와 같음(또는 저장된 ID 없음), 3 조회기가 쓰지 않을 결과(찾은 한 통이 저장된 ID와 다름, 또는 같은 묶음 ID가 여러 통: 조회기는 한 통일 때만 씀), 4 다 보았지만 못 찾음, 5 다 보지 못함·호출 한도·업체 오류, 2 인자 오류·대상 아님(문자 통지가 아님, 보냄·전달됨·실패가 아님, 보낸 시각·묶음 ID 없음)·`app.sms.mode`가 `solapi`가 아니거나 솔라피 설정이 빔, 1 DB 오류
+- **읽는 법**: 종료 0은 둘로 나눠 읽는다.
+  - `stored_id=present match=yes`: 찾은 한 통이 결과 조회기가 저장한 메시지 ID와 정확히 같다. 찾기가 맞는 문자를 골랐다는 **확인**이다.
+  - `stored_id=absent match=n/a`: 저장된 ID가 없어 비교하지 못했고, 같은 묶음 ID로 한 통을 찾았다는 것까지만 안다. 찾기를 켤 근거로는 `match=yes` 한 번을 먼저 본다.
+  - 4·3이면 켜지 않고 범위(날짜 끝 포함·밀리초 형식)와 사용자 정의 칸을 업체 콘솔에서 본다.
+- **호출 한도와 다시 시도**: 이 명령과 결과 조회기(#653)는 같은 솔라피 계정의 호출 한도를 함께 쓴다. 조회기가 돌고 있는 판에서 돌리면 서로의 한도를 줄인다. 429(호출 한도)나 다 보지 못한 조회는 종료 5이고 명령은 **스스로 다시 시도하지 않는다**. 다시 돌릴지는 사람이 정하고, 돌리기 전에 한도 창(5초)을 기다린다

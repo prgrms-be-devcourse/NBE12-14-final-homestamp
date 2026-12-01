@@ -399,6 +399,32 @@ class FakeWaitServiceTest {
   }
 
   @Test
+  void 공유_중단은_운영과_같이_기다리던_요청만_닫고_거주_종료_요청은_남긴다() {
+    RequestTarget progressNote = RequestTarget.of(TargetKind.PROGRESS_NOTE, UUID.randomUUID());
+    waits.open(defectConfirm());
+    waits.open(
+        new OpenRequestCommand(
+            roomRecordId, RequestKind.SITUATION_CHECK, progressNote, PartySide.TENANT));
+    waits.open(
+        new OpenRequestCommand(
+            roomRecordId,
+            RequestKind.END_REQUEST,
+            RequestTarget.roomRecord(roomRecordId),
+            PartySide.TENANT));
+
+    int closed =
+        waits.closeAll(
+            roomRecordId, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
+
+    assertThat(closed).isEqualTo(2);
+    assertThat(waits.closedReasonOf(repairCase, RequestKind.DEFECT_CONFIRM))
+        .contains(ClosedReason.SHARING_STOPPED);
+    assertThat(
+            waits.closedReasonOf(RequestTarget.roomRecord(roomRecordId), RequestKind.END_REQUEST))
+        .isEmpty();
+  }
+
+  @Test
   void 탈퇴는_호실의_열린_요청을_모두_닫고_정하지_않은_이유는_운영과_같이_예외다() {
     RequestTarget progressNote = RequestTarget.of(TargetKind.PROGRESS_NOTE, UUID.randomUUID());
     waits.open(defectConfirm());
@@ -408,7 +434,7 @@ class FakeWaitServiceTest {
 
     assertThatThrownBy(() ->
             waits.closeAll(
-                roomRecordId, ClosedReason.SHARING_STOPPED, Set.of(RequestKind.DEFECT_CONFIRM)))
+                roomRecordId, ClosedReason.CLOSED_BY_BOTH, Set.of(RequestKind.DEFECT_CONFIRM)))
         .isInstanceOf(UnsupportedOperationException.class);
     int closed =
         waits.closeAll(
@@ -589,5 +615,19 @@ class FakeWaitServiceTest {
   private OpenRequestCommand defectConfirm() {
     return new OpenRequestCommand(
         roomRecordId, RequestKind.DEFECT_CONFIRM, repairCase, PartySide.TENANT);
+  }
+
+  @Test
+  void 상대가_탈퇴한_호실에는_새_요청을_만들지_않는다() {
+    UUID room = UUID.randomUUID();
+    waits.counterpartWithdrawn(room);
+    RequestHandle handle =
+        waits.open(
+            new OpenRequestCommand(
+                room,
+                RequestKind.CLOSE_CONFIRM,
+                RequestTarget.of(TargetKind.REPAIR_CASE, UUID.randomUUID()),
+                PartySide.TENANT));
+    assertThat(handle.opened()).isFalse();
   }
 }

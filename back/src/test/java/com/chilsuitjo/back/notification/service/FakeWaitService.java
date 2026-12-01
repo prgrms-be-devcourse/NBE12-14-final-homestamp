@@ -2,6 +2,7 @@ package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestHandle;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
@@ -61,6 +62,7 @@ public class FakeWaitService implements WaitService, WaitQuery {
 
   private final Map<Key, Request> requests = new ConcurrentHashMap<>();
   private final Set<Key> blocked = ConcurrentHashMap.newKeySet();
+  private final Set<UUID> gone = ConcurrentHashMap.newKeySet();
   private final Map<Key, SoloCheck> soloChecks = new ConcurrentHashMap<>();
   private final CounterpartReader counterparts;
   private final Clock clock;
@@ -82,6 +84,9 @@ public class FakeWaitService implements WaitService, WaitQuery {
             "상대 쪽 제안 요청이 열려 있어요. 역제안이면 먼저 answered로 닫아 주세요(05 proposal ③)");
       }
       return new RequestHandle(existing.id(), false);
+    }
+    if (gone.contains(command.roomRecordId())) {
+      return RequestHandle.notOpened(); // 운영과 같이 탈퇴한 상대에게는 만들지 않는다(#314)
     }
     Request created =
         new Request(
@@ -225,6 +230,12 @@ public class FakeWaitService implements WaitService, WaitQuery {
     return !blocked.contains(Key.opening(roomRecordId, kind));
   }
 
+  /** 운영은 자리를 읽어 판단한다({@code RequestReach}). 가짜는 {@link #blockOpening}으로 막은 종류만 묻지 않는다. */
+  @Override
+  public boolean canAsk(UUID roomRecordId, RequestKind kind, PartySide requestedBySide) {
+    return canOpen(roomRecordId, kind);
+  }
+
   @Override
   public SoloCheck canGoSolo(SoloQuery query) {
     Key key = Key.of(query.target(), query.kind(), query.requestedBySide());
@@ -263,6 +274,16 @@ public class FakeWaitService implements WaitService, WaitQuery {
     }
     // 키마다 가장 최근에 연 요청 하나만 남는다(닫힌 뒤 새로 열면 덮어씀)
     return Optional.ofNullable(requests.get(Key.of(target, kind, null))).map(Request::view);
+  }
+
+  @Override
+  public Optional<RequestView> latestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide) {
+    // 키마다 가장 최근에 연 요청 하나만 남는다(닫힌 뒤 새로 열면 덮어씀)
+    RequestTarget target = RequestTarget.of(TargetKind.INSPECTION, inspectionId);
+    return Optional.ofNullable(
+            requests.get(Key.of(target, RequestKind.INSPECTION_CONFIRM, requestedBySide)))
+        .map(Request::view);
   }
 
   // ---- 테스트·로컬에서 상황을 만드는 도구 ----
@@ -307,6 +328,14 @@ public class FakeWaitService implements WaitService, WaitQuery {
             request.status() == RequestStatus.WAITING
                 ? request.with(RequestStatus.UNCONFIRMED)
                 : request);
+  }
+
+  /**
+   * 이 호실의 상대가 탈퇴한 것으로 둔다. 새 요청을 만들지 않고 {@link RequestHandle#notOpened()}를 돌려준다(운영 {@code
+   * RequestReach.receiverGone}).
+   */
+  public void counterpartWithdrawn(UUID roomRecordId) {
+    gone.add(roomRecordId);
   }
 
   /**

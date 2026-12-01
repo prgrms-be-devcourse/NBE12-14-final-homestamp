@@ -21,7 +21,6 @@ import {
 import { Logo } from "@/components/common/blocks"
 import { ApiError, errorMessage } from "@/api/errors"
 import {
-  DEV_FIXED_CODE,
   PASSWORD_RULE,
   SIGNED_UP_LOGIN_FAILED_MESSAGE,
   SignedUpLoginError,
@@ -50,12 +49,15 @@ export function AuthScreen({
   auth,
   onDone,
   onBack,
+  backLabel = "공유받은 기록으로",
   initialMode = "login",
   notice,
 }: {
   auth: AuthApi
   onDone: (a: Account) => void
   onBack?: () => void
+  // 뒤로 가기 버튼 문구. 회원 문자 링크(/r/)는 "문자 링크 화면으로"
+  backLabel?: string
   initialMode?: Exclude<Mode, "reset">
   notice?: string
 }) {
@@ -102,7 +104,7 @@ export function AuthScreen({
               onClick={onBack}
             >
               <ArrowLeft />
-              공유받은 기록으로
+              {backLabel}
             </Button>
           )}
           <CardTitle className="text-2xl font-bold">
@@ -140,13 +142,6 @@ export function AuthScreen({
             </Tabs>
           )}
           {notice && <Notice>{notice}</Notice>}
-          {auth.mode === "mock" && (
-            <Notice tone="amber">
-              개발 환경 · 서버에 연결되지 않아 계정은 이 브라우저 메모리에만
-              저장되고, 인증 문자를 보내지 않아요. 인증번호는 {DEV_FIXED_CODE}
-              으로 고정돼 있어요.
-            </Notice>
-          )}
           {mode === "login" ? (
             <LoginForm
               auth={auth}
@@ -603,9 +598,9 @@ function PhoneCodeStep({
           setResendAt(
             Date.now() + (e.retryAfter ?? VERIFY_RESEND_INTERVAL_S) * 1000,
           )
-        // 보내지 못했으면 바로 다시 받을 수 있어요(ACC-1j)
+        // 보내지 못해도 다시 받기 간격은 서버가 세요(ACC-1i, #638)
         if (e instanceof ApiError && e.code === "SMS_SEND_FAILED")
-          setResendAt(0)
+          setResendAt(Date.now() + VERIFY_RESEND_INTERVAL_S * 1000)
         if (e instanceof ApiError && e.code === "DAILY_LIMIT")
           setDailyLimit(true)
         setNow(Date.now())
@@ -660,7 +655,7 @@ function PhoneCodeStep({
           <Notice tone={verification.delivered ? "info" : "amber"}>
             {verification.delivered
               ? `${maskPhone(phone)}로 인증번호를 보냈어요 · 5분 안에 넣어 주세요. 문자가 오지 않으면 다시 받아 주세요.`
-              : `개발 환경이라 문자를 보내지 않았어요. 인증번호 ${DEV_FIXED_CODE}을 5분 안에 넣어 주세요.`}
+              : "개발 환경이라 문자를 보내지 않았어요. 받은 인증번호를 5분 안에 넣어 주세요."}
           </Notice>
           <div className="field">
             <label htmlFor={`${idPrefix}-code`}>

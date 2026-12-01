@@ -7,9 +7,9 @@ import java.util.UUID;
  * 돈 안건 규칙({@code ProposalTransitions.apply}·{@code rebase})이 보는 지금 상태. {@code
  * ProposalStateStore.load}가 호실을 잠근 뒤에 만든다.
  *
- * <p>행동에서 오는 값(누가·어느 제안에·언제·사유)은 {@code ActionEntry}에 있어서 여기에 두지 않는다. 다만 제안({@code PROPOSE})은 아직
- * 저장되지 않은 안이라 {@code load}가 DB에서 읽을 수 없어서, 규칙이 볼 요약({@link Draft})을 요청에서 받아 여기에 둔다. 금액 줄은 행동
- * payload에 넣지 않는다(05 2-3 "작은 부가 값만", 원본은 {@code proposal_line} 하나).
+ * <p>행동에서 오는 값(누가·어느 제안에·언제·사유)은 {@code ActionEntry}에 있어서 여기에 두지 않는다. 다만 제안·역제안은 아직 저장되지 않은 안이라
+ * {@code load}가 DB에서 읽을 수 없어서, 규칙이 볼 요약({@link Draft})을 요청에서 받아 여기에 둔다. 금액 줄은 행동 payload에 넣지 않는다(05
+ * 2-3 "작은 부가 값만", 원본은 {@code proposal_line} 하나).
  *
  * @param head 안건 head(상태·기다리는 안·합의한 안·기준 금액). {@code AgendaHeadStore.load}가 읽은 그대로다
  * @param waiting {@code head.currentProposalId()}가 가리키는 기다리는 안의 요약. 기다리는 안이 없으면 null
@@ -65,24 +65,25 @@ public record ProposalState(AgendaState head, Waiting waiting, Draft draft, Agre
    * @param seenProposalId 화면이 본 기다리는 안({@code seenProposalId}, 06 4-6). 없었으면 null. 규칙이 지금 기다리는 안과
    *     비교한다(03 1-3)
    * @param replacesId 규칙이 [바꾸기]로 정했을 때 바뀐 내 안(05 {@code proposal.replaces_id}). 요청에서 오지 않고 {@link
-   *     #replacing}으로만 채운다. 새 제안이면 null. 지금은 바꾸기에서 {@code seenProposalId}와 같지만, 역제안이 제안 경로로
-   *     오면(#224) 본 안은 상대 안이고 바꾼 안은 없어 둘을 나눠 둔다
+   *     #replacing}으로만 채운다. 역제안이면 본 안은 상대 안이고 바꾼 안은 없다
+   * @param exclude 정산 항목을 빼기로 제안하는지. 빼기 경로는 상대 안에 대한 역제안을 받지 않는다
    */
-  public record Draft(long total, boolean noCost, UUID seenProposalId, UUID replacesId) {
+  public record Draft(
+      long total, boolean noCost, UUID seenProposalId, UUID replacesId, boolean exclude) {
 
     /** 본 안이 없는 제안(기다리는 안을 보지 못한 화면). */
     public Draft(long total, boolean noCost) {
-      this(total, noCost, null, null);
+      this(total, noCost, null, null, false);
     }
 
     /** 화면이 본 기다리는 안과 함께 온 제안. 바꾸기인지는 규칙이 정한다. */
     public Draft(long total, boolean noCost, UUID seenProposalId) {
-      this(total, noCost, seenProposalId, null);
+      this(total, noCost, seenProposalId, null, false);
     }
 
     /** 이 제안이 {@code previous}를 바꾸는 [바꾸기]라고 정한 요약. */
     public Draft replacing(UUID previous) {
-      return new Draft(total, noCost, seenProposalId, previous);
+      return new Draft(total, noCost, seenProposalId, previous, exclude);
     }
   }
 }

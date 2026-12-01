@@ -2,12 +2,14 @@ package com.chilsuitjo.back.repair.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
@@ -19,6 +21,7 @@ import com.jayway.jsonpath.JsonPath;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -49,8 +52,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>기대값: 06 4-0(만드는 행동은 201 + 만든 ID만, 같은 키면 처음과 같은 응답 + {@code Idempotent-Replayed}), 06 4-6
  * {@code proposals} 줄(본 안 {@code seenProposalId}), 03 E 표 "부담 제안"·"바꾸자는 새 제안"·"바꾸기(내 안)", 03 1-3,
- * 06 MONEY-3f, decisions 2026-11-29(본 안이 지금 기다리는 안과 다르면 {@code NOT_CURRENT_PROPOSAL}, 상대 안이 기다리면
- * {@code INVALID_STATE}).
+ * 06 MONEY-3f·4a, decisions 2026-11-29(본 안이 지금 기다리는 안과 다르면 {@code NOT_CURRENT_PROPOSAL}, 상대 안이면 이견
+ * 사유와 함께 역제안).
  *
  * <p>응답 요청은 가짜({@code FakeWaitService})라 상태만 확인하고, 기준 금액은 세입자가 지불을 남기고 집주인이 맞아요를 눌러 만든다({@code
  * PaymentFixtures}). pipeline이 바깥 트랜잭션을 거절해서 {@code @Transactional}로 되돌리지 않는다. 테스트마다 새 호실을 만든다.
@@ -253,19 +256,76 @@ class RepairProposalApiTest {
   }
 
   @Test
-  void 상대_안이_기다리는_중이면_그_안을_보고_제안해도_아직_INVALID_STATE() throws Exception {
-    // 역제안을 제안 경로로 합칠지는 #224에서 정한다(06 4-6 proposals, decisions 2026-11-29)
+  void 상대_안을_보고도_역제안_사유가_없으면_REASON_REQUIRED() throws Exception {
     payments.confirmed(room, repair, tenant, landlord, 82_000);
     UUID waiting = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
 
     propose(tenant, "p2", seen(split(82_000, 0), waiting))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("REASON_REQUIRED"));
 
     assertThat(countProposals()).isEqualTo(1);
     assertThat(caseRow()).containsEntry("current_proposal_id", waiting);
     assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
         .contains(RequestStatus.WAITING);
+  }
+
+  @Test
+  void MONEY_4a_상대_안에_이견과_다른_안을_내면_새_안이_기다리고_회차가_오른다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    UUID original = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+    String body =
+        """
+        {
+          "lines": [{"kind": "LANDLORD", "amount": 82000}],
+          "seenProposalId": "%s",
+          "disputeReason": "수리비는 집주인 부담이라고 생각해요"
+        }
+        """
+            .formatted(original);
+
+    UUID counter = idOf(propose(tenant, "p2", body).andExpect(status().isCreated()).andReturn());
+
+    assertThat(caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", counter);
+    assertThat(proposalRow(counter))
+        .containsEntry("counter_of_id", original)
+        .containsEntry("round", 2)
+        .containsEntry("proposed_by_side", "TENANT");
+    assertThat(action(counter, "COUNTER")).containsEntry("reason", "수리비는 집주인 부담이라고 생각해요");
+    // 역제안의 이견 사유는 상대가 답할 안과 함께 보인다(03 E "이견 + 역제안")
+    mvc.perform(get("/api/repair-cases/{id}", repair).with(loginAs(landlord)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.money.waiting.proposalId").value(counter.toString()))
+        .andExpect(jsonPath("$.money.waiting.disputeReason").value("수리비는 집주인 부담이라고 생각해요"));
+
+    propose(tenant, "p2", body)
+        .andExpect(status().isCreated())
+        .andExpect(header().string(RepairController.REPLAYED, "true"))
+        .andExpect(jsonPath("$.id").value(counter.toString()));
+    assertThat(countActions("COUNTER")).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   "})
+  void 빈_이견_사유는_첫_제안과_내_안_바꾸기에서_생략한_것과_같다(String disputeReason) throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    String proposalBody =
+        """
+        {"lines":[{"kind":"LANDLORD","amount":%d},{"kind":"TENANT","amount":%d}],"disputeReason":"%s"}
+        """;
+    UUID first =
+        idOf(
+            propose(landlord, "p1", proposalBody.formatted(60_000, 22_000, disputeReason))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    String changed = seen(proposalBody.formatted(50_000, 32_000, disputeReason).strip(), first);
+    UUID second =
+        idOf(propose(landlord, "p2", changed).andExpect(status().isCreated()).andReturn());
+
+    agree(second, tenant, "a1").andExpect(status().isOk());
   }
 
   @Test
@@ -376,21 +436,31 @@ class RepairProposalApiTest {
   }
 
   @Test
-  void MONEY_3f_줄_안을_비용_없음으로_바꿀_수_있다() throws Exception {
+  void 확인된_지불이_있으면_줄_안을_비용_없음으로_바꿀_수_없고_기다리는_안은_그대로다() throws Exception {
+    // 비용 없음은 돈이 들지 않았다는 안이라 확인된 합이 0일 때만 받는다(#508)
     payments.confirmed(room, repair, tenant, landlord, 82_000);
     UUID before = idOf(propose(landlord, "p1", split(82_000, 0)).andReturn());
 
-    UUID after =
-        idOf(
-            propose(landlord, "p2", seen("{\"lines\":[],\"noCost\":true}", before))
-                .andExpect(status().isCreated())
-                .andReturn());
+    propose(landlord, "p2", seen("{\"lines\":[],\"noCost\":true}", before))
+        .andExpect(status().is(422))
+        .andExpect(jsonPath("$.code").value("SUM_MISMATCH"));
 
-    assertThat(proposalRow(after))
-        .containsEntry("no_cost", true)
-        .containsEntry("replaces_id", before);
-    assertThat(lines(after)).isEmpty();
-    assertThat(caseRow()).containsEntry("money_status", "PENDING");
+    assertThat(caseRow())
+        .containsEntry("money_status", "PENDING")
+        .containsEntry("current_proposal_id", before);
+    assertThat(countProposals()).isEqualTo(1);
+  }
+
+  @Test
+  void 확인된_지불이_있으면_비용_없음_제안은_SUM_MISMATCH() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+
+    propose(tenant, "p1", "{\"lines\":[],\"noCost\":true}")
+        .andExpect(status().is(422))
+        .andExpect(jsonPath("$.code").value("SUM_MISMATCH"));
+
+    assertThat(countProposals()).isZero();
+    assertThat(caseRow()).containsEntry("money_status", "UNDECIDED");
   }
 
   @Test
@@ -560,7 +630,8 @@ class RepairProposalApiTest {
    * 닫히지 않으니(A-6은 기다림만 닫음) 그대로 남는다.
    */
   @Test
-  void MONEY_3f_상대가_공유를_그만둔_뒤_미확인_안을_바꾸면_요청은_미확인_그대로다() throws Exception {
+  void MONEY_3f_상대가_공유를_그만둔_뒤_미확인_안을_바꾸면_남은_요청은_공유_중단으로_닫힌다() throws Exception {
+    // CONS-3 병합 조건 2(#471): 바꾸기 전 안의 요청은 더 답할 안이 아니다. 바뀐 안은 다시 공유할 때 새 요청으로 묻는다
     payments.confirmed(room, repair, tenant, landlord, 82_000);
     UUID before = idOf(propose(tenant, "p1", split(82_000, 0)).andReturn());
     waits.markUnconfirmed(agendaRequest(), RequestKind.PROPOSAL);
@@ -575,29 +646,116 @@ class RepairProposalApiTest {
     assertThat(caseRow()).containsEntry("current_proposal_id", after);
     assertThat(proposalRow(after)).containsEntry("replaces_id", before);
     assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
-        .contains(RequestStatus.UNCONFIRMED);
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.SHARING_STOPPED);
+  }
+
+  /**
+   * 상대가 공유를 그만둔 뒤 그 사람이 앞서 낸 안에 역제안하면, 이전 요청은 답했으니 "답함"으로 닫히고 그만둔 사람에게 새 요청은 열지 않는다(03 1-4 ②, 03
+   * B). 남은 사람의 행동은 막지 않으므로 역제안은 남는다.
+   */
+  @Test
+  void 상대가_공유를_그만둔_뒤_역제안하면_이전_요청은_답함으로_닫히고_새_요청은_열지_않는다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    UUID original = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+    stopLandlordSharing();
+
+    UUID counter =
+        idOf(
+            propose(tenant, "p2", countering(split(82_000, 0), original, "집주인 부담이에요"))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+    assertThat(caseRow()).containsEntry("current_proposal_id", counter);
+    assertThat(proposalRow(counter)).containsEntry("counter_of_id", original);
+    assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(RequestStatus.ANSWERED);
   }
 
   @Test
   void 두_측이_동시에_첫_제안을_보내면_먼저_저장된_것만_남고_뒤_것은_409() throws Exception {
     payments.confirmed(room, repair, tenant, landlord, 82_000);
-    CountDownLatch release = holdRoomLock();
-
-    Future<MvcResult> byLandlord =
-        pool.submit(() -> propose(landlord, "c1", split(60_000, 22_000)).andReturn());
-    Future<MvcResult> byTenant =
-        pool.submit(() -> propose(tenant, "c2", split(82_000, 0)).andReturn());
-    awaitLockWaiters(2); // 두 요청이 모두 호실 잠금에서 기다린다
-    release.countDown();
-
-    List<Integer> statuses =
-        List.of(
-            byLandlord.get(10, TimeUnit.SECONDS).getResponse().getStatus(),
-            byTenant.get(10, TimeUnit.SECONDS).getResponse().getStatus());
-    assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+    assertThat(
+            race(
+                () -> propose(landlord, "c1", split(60_000, 22_000)).andReturn(),
+                () -> propose(tenant, "c2", split(82_000, 0)).andReturn()))
+        .extracting(result -> result.getResponse().getStatus())
+        .containsExactlyInAnyOrder(201, 409);
     assertThat(countProposals()).isEqualTo(1);
     assertThat(countActions("PROPOSE")).isEqualTo(1);
     assertThat(caseRow()).containsEntry("money_status", "PENDING");
+  }
+
+  @Test
+  void 동의와_역제안이_같은_안에_경합하면_성공한_행동만_저장된다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    UUID original = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+    String body =
+        """
+        {
+          "lines": [{"kind": "LANDLORD", "amount": 82000}],
+          "seenProposalId": "%s",
+          "disputeReason": "전액 집주인 부담으로 제안합니다"
+        }
+        """
+            .formatted(original);
+
+    List<MvcResult> results =
+        race(
+            () -> agree(original, tenant, "approve").andReturn(),
+            () -> propose(tenant, "counter", body).andReturn());
+    MvcResult approval = results.getFirst();
+    MvcResult counter = results.getLast();
+    if (approval.getResponse().getStatus() == 200) {
+      assertNotCurrent(counter);
+      assertThat(countProposals()).isEqualTo(1);
+      assertThat(caseRow())
+          .containsEntry("money_status", "AGREED")
+          .containsEntry("agreed_proposal_id", original)
+          .containsEntry("current_proposal_id", null);
+    } else {
+      assertNotCurrent(approval);
+      assertThat(counter.getResponse().getStatus()).isEqualTo(201);
+      assertThat(countProposals()).isEqualTo(2);
+      assertThat(caseRow())
+          .containsEntry("money_status", "PENDING")
+          .containsEntry("current_proposal_id", idOf(counter))
+          .containsEntry("agreed_proposal_id", null);
+    }
+    assertThat(countActions("AGREE") + countActions("COUNTER")).isEqualTo(1);
+  }
+
+  @Test
+  void 동의와_철회가_같은_안에_경합하면_성공한_행동만_저장된다() throws Exception {
+    payments.confirmed(room, repair, tenant, landlord, 82_000);
+    UUID original = idOf(propose(landlord, "p1", split(60_000, 22_000)).andReturn());
+
+    List<MvcResult> results =
+        race(
+            () -> agree(original, tenant, "approve").andReturn(),
+            () ->
+                mvc.perform(
+                        post("/api/proposals/{id}/withdraw", original)
+                            .with(loginAs(landlord))
+                            .header("Idempotency-Key", "withdraw"))
+                    .andReturn());
+    MvcResult approval = results.getFirst();
+    MvcResult withdrawal = results.getLast();
+    if (approval.getResponse().getStatus() == 200) {
+      assertNotCurrent(withdrawal);
+      assertThat(caseRow())
+          .containsEntry("money_status", "AGREED")
+          .containsEntry("agreed_proposal_id", original);
+    } else {
+      assertNotCurrent(approval);
+      assertThat(withdrawal.getResponse().getStatus()).isEqualTo(200);
+      assertThat(caseRow())
+          .containsEntry("money_status", "UNDECIDED")
+          .containsEntry("agreed_proposal_id", null);
+    }
+    assertThat(caseRow().get("current_proposal_id")).isNull();
+    assertThat(countActions("AGREE") + countActions("WITHDRAW")).isEqualTo(1);
   }
 
   @Test
@@ -770,6 +928,15 @@ class RepairProposalApiTest {
     return body.substring(0, body.length() - 1) + ",\"seenProposalId\":\"" + seenProposalId + "\"}";
   }
 
+  /** 상대 안({@code seenProposalId})에 이견 사유({@code disputeReason})를 달아 내는 역제안(06 MONEY-4a). */
+  private static String countering(String body, UUID seenProposalId, String disputeReason) {
+    String withSeen = seen(body, seenProposalId);
+    return withSeen.substring(0, withSeen.length() - 1)
+        + ",\"disputeReason\":\""
+        + disputeReason
+        + "\"}";
+  }
+
   /** 집주인·세입자 줄로 나눈 안. 0원 줄은 넣지 않는다. */
   private static String split(long landlordAmount, long tenantAmount) {
     StringBuilder lines = new StringBuilder();
@@ -787,6 +954,25 @@ class RepairProposalApiTest {
 
   private static UUID idOf(MvcResult result) throws Exception {
     return UUID.fromString(JsonPath.read(result.getResponse().getContentAsString(), "$.id"));
+  }
+
+  private static void assertNotCurrent(MvcResult result) throws Exception {
+    assertThat(result.getResponse().getStatus()).isEqualTo(409);
+    String code = JsonPath.read(result.getResponse().getContentAsString(), "$.code");
+    assertThat(code).isEqualTo("NOT_CURRENT_PROPOSAL");
+  }
+
+  private List<MvcResult> race(Callable<MvcResult> first, Callable<MvcResult> second)
+      throws Exception {
+    CountDownLatch release = holdRoomLock();
+    Future<MvcResult> firstResult = pool.submit(first);
+    Future<MvcResult> secondResult = pool.submit(second);
+    try {
+      awaitLockWaiters(2);
+    } finally {
+      release.countDown();
+    }
+    return List.of(firstResult.get(10, TimeUnit.SECONDS), secondResult.get(10, TimeUnit.SECONDS));
   }
 
   /** 다른 트랜잭션에서 호실 행을 잠가 둔다. 돌려준 래치를 내리면 커밋해 잠금을 푼다. */

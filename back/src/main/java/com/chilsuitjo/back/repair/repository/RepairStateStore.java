@@ -15,6 +15,7 @@ import com.chilsuitjo.back.action.service.SupplementWriter;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
 import com.chilsuitjo.back.correction.service.CorrectionCloser;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
@@ -31,6 +32,7 @@ import com.chilsuitjo.back.notification.dto.SoloQuery;
 import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.WaitService;
@@ -267,10 +269,28 @@ public class RepairStateStore {
     if (room.mySharingStoppedApplies()) {
       return SituationOpening.SHARING_STOPPED;
     }
-    if (sharingCutoff(room) != null || !canOpen(room, roomRecordId, RequestKind.SITUATION_CHECK)) {
+    // 상대가 탈퇴했으면 답할 사람이 없어 요청이 생기지 않는다(#590). 켜 두면 답 없는 "확인 기다림"이 남아 막는다(#569)
+    if (sharingCutoff(room) != null
+        || room.counterpart().withdrawn()
+        || !canOpen(room, roomRecordId, RequestKind.SITUATION_CHECK)) {
       return SituationOpening.BLOCKED;
     }
     return SituationOpening.OPEN;
+  }
+
+  /**
+   * 이 측이 지금 진행 상황을 물을 수 있나(06 REP-6b, #569). 호실 단계({@link #canOpen}) 위에 D 공통 판단({@code
+   * WaitService.canAsk}: 양쪽 공유 중단 제한·받을 자리)을 더한다. [진행 상황 묻기]는 남기는 사실이 없는 순수한 물음이라, 물을 수 없으면 행동 자체를
+   * 막고 버튼도 뺀다(#314 B 답 3번). 상대가 연결되지 않았거나(초대만·없음) 탈퇴했으면 답할 사람이 없어 묻지 않는다. 상세의 버튼과 실제 묻기가 같은 판단을
+   * 쓴다(06 4-0).
+   */
+  public boolean canAskProgress(RepairCase row, PartySide side) {
+    if (side == null) {
+      return false;
+    }
+    UUID roomRecordId = row.getRoomRecordId();
+    return canOpen(parties.read(roomRecordId, side), roomRecordId, RequestKind.PROGRESS_CHECK)
+        && waits.canAsk(roomRecordId, RequestKind.PROGRESS_CHECK, side);
   }
 
   /**
@@ -283,7 +303,7 @@ public class RepairStateStore {
 
   /**
    * 바로 혼자 진행 판단({@code WaitService.canGoSoloDirectly}, 대신하는 요청은 {@code CLOSE_CONFIRM}). 수리는 이 결과의
-   * 이유를 다시 거르지 않는다(#113 ③', 03 1-1 "함수 하나").
+   * 이유를 다시 거르지 않는다(#113 ③', 03 1-1 "함수 하나"). 예외는 종료 확인 대기 하나다({@link #soloAllowed}, #551).
    */
   private SoloCheck soloCheck(RepairCase row, PartySide side) {
     return waits.canGoSoloDirectly(
@@ -298,9 +318,17 @@ public class RepairStateStore {
    * 허용이고, 이유가 성립한 시각({@code SoloCheck.since})이 있으면 그 뒤 이 건에 행동하는 측에게 보이는 상대 행동이 없을 때만 참이다(03 1-4 "그
    * 뒤로 이 건에 상대 행동이 없으면", {@code SoloCheck} 설명). 이 건의 행동은 수리 건 대상 행동(진행 상황 포함)과 그 건의 원인 설명 대상 행동이다.
    * 보이는 범위는 상세와 같이 공유 중단 시각으로 고정한다(3-1). 서버 행동은 상대 행동이 아니다.
+   *
+   * <p>종료 확인 대기면 이유가 상대 탈퇴({@code COUNTERPART_WITHDRAWN})일 때만 참이다(#551, decisions 2026-11-30). 종료를
+   * 물을 상대가 있었던 건이라 "물을 상대가 처음부터 없음"은 성립하지 않고, 탈퇴만 기다릴 답을 없앤다. 수리가 판단 결과의 이유를 보는 곳은 여기 하나다. 누가 할 수
+   * 있는지(요청한 측)는 {@code RepairTransitions}가 본다.
    */
   private boolean soloAllowed(RepairCase row, PartySide side, SoloCheck check) {
     if (side == null || !check.allowed()) {
+      return false;
+    }
+    if (row.getStatus() == RepairStatus.CLOSE_WAIT
+        && check.reason() != SoloReason.COUNTERPART_WITHDRAWN) {
       return false;
     }
     if (check.since() == null) {
@@ -359,17 +387,29 @@ public class RepairStateStore {
   /**
    * 상대 측이 이 기록을 볼 수 없나(03 불변식 18): 제한이 살아 있는 공유 중단 시각 중 이른 것보다 뒤에 등록한 기록이면 참이다. 공유 중단은 양방향이라 어느 쪽이
    * 그만뒀든 같다. 상대가 탈퇴해 풀린 공유 중단은 보지 않는다({@code RoomParties}의 판단, 06 CONS-3p·3q). 연결 전에 남긴 기록은 연결하면
-   * 보이므로(03 1-4) 연결 여부는 보지 않는다.
+   * 보이므로(03 1-4) 연결 여부는 보지 않는다. 등록한 측이 탈퇴했으면 {@link #hiddenCutoff}대로 그 측 자신의 공유 중단 시각만 본다.
    */
   private static boolean hiddenFromCounterpart(RoomParties room, RepairCase row) {
-    Instant stopped = sharingCutoff(room);
+    Instant stopped = hiddenCutoff(room);
     return stopped != null && row.getCreatedAt().isAfter(stopped);
   }
 
   /**
+   * 등록한 측에서 읽은 자리({@code registrantSide})로, 그 측이 이 시각보다 뒤에 등록한 기록은 상대가 볼 수 없다. 등록한 측이 탈퇴했으면 상대가 보는
+   * 탈퇴 기준 시각({@link RoomParties#departedCutoff(boolean, Instant)}, 탈퇴자 자신의 공유 중단 시각)이다: 상대가 그만둔 동안
+   * 탈퇴자가 등록한 건은 공동 기록으로 보인다(decisions 2026-11-30 (라)). 아니면 제한이 살아 있는 공유 중단 시각 중 이른 것이다. 보는 쪽의
+   * {@link RepairSight#sees}와 같은 경계다.
+   */
+  private static Instant hiddenCutoff(RoomParties registrantSide) {
+    return registrantSide.mine().withdrawn()
+        ? RoomParties.departedCutoff(true, registrantSide.mine().sharingStoppedAt())
+        : sharingCutoff(registrantSide);
+  }
+
+  /**
    * 보는 사람에게 이 호실 수리 기록이 어디까지 보이나({@link RepairSight}, 03 6-6 9번 "그만둔 시각 기준으로 고정", 3-1 "모든 줄에 같게",
-   * 6-4). 탈퇴로 풀리는지는 <b>보는 사람 기준</b>이다({@code RoomParties}가 "내 측"에서 판단, #175). 상대가 탈퇴했으면 남아 있는 공유 중단
-   * 시각 뒤의 그 측 기록은 계속 보이지 않는다(#288).
+   * 6-4). 탈퇴로 풀리는지는 <b>보는 사람 기준</b>이다({@code RoomParties}가 "내 측"에서 판단, #175). 상대가 탈퇴했으면 탈퇴 기준
+   * 시각({@link RoomParties#departedCutoff()}) 뒤의 그 측 기록은 계속 보이지 않는다(#288, decisions 2026-11-30 (라)).
    *
    * @param viewer 보는 사람의 측
    */
@@ -384,12 +424,12 @@ public class RepairStateStore {
 
   /**
    * 이 측이 이 시각보다 뒤에 등록한 수리 건은 상대 측이 볼 수 없다(03 불변식 18). 상세의 {@code hiddenFromCounterpart}와 같은
-   * 판단이다(등록한 측에서 본 공유 중단 시각). 숨는 기록이 없으면 비어 있다.
+   * 판단이다({@link #hiddenCutoff}). 숨는 기록이 없으면 비어 있다.
    *
    * @param registrant 등록한 측
    */
   public Optional<Instant> hiddenAfter(UUID roomRecordId, PartySide registrant) {
-    return Optional.ofNullable(sharingCutoff(parties.read(roomRecordId, registrant)));
+    return Optional.ofNullable(hiddenCutoff(parties.read(roomRecordId, registrant)));
   }
 
   /**
@@ -404,6 +444,26 @@ public class RepairStateStore {
     return cases
         .findByIdAndRoomRecordId(command.target().id(), command.roomRecordId())
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+  }
+
+  /**
+   * 하자 확인 요청이 미확인이 됐다(#689, 03 D 하자 인정 "상대 미확인"): 확인 기다림이면 하자 인정을 상대 미확인으로 바꾼다. 판단은 재계산의 {@link
+   * RepairTransitions#apply}({@code MARK_UNCONFIRMED})와 같다({@link
+   * RepairTransitions#becomesUnconfirmed}).
+   *
+   * <p>D 미확인 작업자의 {@code MARK_UNCONFIRMED} 단계 {@code save} 안에서 동기로 도는 repair 리스너만 부른다. 호실은 그 단계가 이미
+   * 잠갔다. 실패하면 요청의 미확인·행동·알림이 함께 되돌아간다. 요청은 미확인으로 열린 채 늦은 답을 받는다(맞아요·보류·이견).
+   */
+  public void markDefectUnconfirmed(UUID roomRecordId, UUID repairCaseId) {
+    RepairCase row =
+        cases
+            .findByIdAndRoomRecordId(repairCaseId, roomRecordId)
+            // 하자 확인 요청은 늘 그 호실의 수리 건을 가리킨다(defectRequest). 아니면 기록이 어긋났다
+            .orElseThrow(() -> new IllegalStateException("하자 확인 요청의 수리 건이 없어요: " + repairCaseId));
+    if (RepairTransitions.becomesUnconfirmed(row.getDefectAck())) {
+      row.changeDefectAck(AckState.UNCONFIRMED);
+      cases.flush();
+    }
   }
 
   /**
@@ -441,14 +501,22 @@ public class RepairStateStore {
    * 없다(#219).
    */
   private void answerProgressCheck(ActionCommand command) {
-    answerProgressCheck(command.target().id(), command.actor().side());
+    answerProgressCheck(command.roomRecordId(), command.target().id(), command.actor().side());
   }
 
   /**
-   * 행동 대상이 수리 건이 아닌 저장 방법(원인 설명 남기기·응답, {@code CauseNoteStateStore})이 부모 수리 건의 진행 상황 묻기를 닫을 때 쓴다(06
-   * REP-6c). 규칙은 {@link #answerProgressCheck(ActionCommand)}와 같다.
+   * 행동 대상이 수리 건이 아닌 저장 방법(원인 설명 남기기·응답 {@code CauseNoteStateStore}, 바뀐 상황 응답 {@code
+   * SituationStateStore})이 부모 수리 건의 진행 상황 묻기를 닫을 때 쓴다(06 REP-6c). 규칙은 {@link
+   * #answerProgressCheck(ActionCommand)}와 같다.
+   *
+   * <p><b>공유를 그만둔 사람이 남긴 것은 답이 아니다</b>(#314 B 답 5번, #569). 그만둔 동안 남긴 진행 상황·사진 등은 그 사람만 보는 기록이라(03 B
+   * "그만둔 사람이 할 수 있는 것") 물은 상대는 볼 수 없다. 그래서 행동한 측의 공유 중단 제한이 살아 있으면 요청을 닫지 않는다. 부르는 저장 방법이 여럿이라 빠뜨리지
+   * 않게 여기 한 곳에서 막는다. 상대가 탈퇴해 제한이 풀렸으면({@code RoomParties#mySharingStoppedApplies}) 평소처럼 닫는다.
    */
-  void answerProgressCheck(UUID repairCaseId, PartySide side) {
+  void answerProgressCheck(UUID roomRecordId, UUID repairCaseId, PartySide side) {
+    if (parties.read(roomRecordId, side).mySharingStoppedApplies()) {
+      return;
+    }
     waits.answered(
         RequestTarget.of(TargetKind.REPAIR_CASE, repairCaseId), RequestKind.PROGRESS_CHECK, side);
   }
@@ -593,10 +661,19 @@ public class RepairStateStore {
     /**
      * 처리 완료(○○ 확인)로 바꾸고 혼자 진행 이유를 payload {@code solo_reason}에 남긴다(05 2-3, {@code SoloReason}). 요청은
      * 만들지 않는다. 상대에게 가는 서비스 안 알림(문자 없음)은 알리기 PR에서 붙인다. 보류·이견이 열린 채면 강행 표시도 남긴다.
+     *
+     * <p>종료 확인 대기에서 끝내면(답할 상대가 탈퇴함, #551) 아직 열린 종료 확인 요청을 상대 탈퇴로 닫는다. 보통은 탈퇴의 {@code closeAll}이 이미
+     * 닫아 아무것도 하지 않는다. 상대가 탈퇴한 뒤 연 종료 요청은 닫는 곳이 없어 여기서 닫는다(그대로 두면 처리 완료인데 요청이 기다림으로 남음).
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
-      row(command).changeProgress(next.status(), next.closedBy());
+      RepairCase row = row(command);
+      boolean fromCloseWait = row.getStatus() == RepairStatus.CLOSE_WAIT;
+      row.changeProgress(next.status(), next.closedBy());
+      if (fromCloseWait) {
+        waits.close(
+            closeRequest(command), RequestKind.CLOSE_CONFIRM, ClosedReason.COUNTERPART_WITHDRAWN);
+      }
       answerProgressCheck(command);
       SavedState saved = SavedState.unchanged().withPayload(SOLO_REASON, check.reason().name());
       return RepairTransitions.openObjection(command.type(), next)
@@ -622,13 +699,19 @@ public class RepairStateStore {
       row(command).changeProgress(next.status(), next.closedBy());
       PartySide side = command.actor().side();
       switch (command.type()) {
-        case REQUEST_CLOSE ->
+        case REQUEST_CLOSE -> {
+          // 상대가 공유를 그만둔 동안에는 "종료 요청됨"(종료 확인 대기)으로 남기고 확인 요청만 열지 않는다(#314 (iii), B 답 2번, #569).
+          // 상대가 다시 공유하면 03 1-4 "그 판에 요청이 없었으면 만든다"로 열린다. 상대 탈퇴는 open이 거른다(#590).
+          // 상대가 없거나 초대만 했으면 지금처럼 열어 두어, 초대 때 InviteRequestLinker가 통지를 붙인다(#558)
+          if (!parties.read(command.roomRecordId(), side).counterpartSharingStoppedApplies()) {
             waits.open(
                 new OpenRequestCommand(
                     command.roomRecordId(),
                     RequestKind.CLOSE_CONFIRM,
                     closeRequest(command),
                     side));
+          }
+        }
         case CONFIRM_CLOSE -> {
           waits.answered(closeRequest(command), RequestKind.CLOSE_CONFIRM, side);
           // 처리 완료(양측 확인)가 되면 내용의 확인 전 고친 내용과 그 확인 요청을 닫는다(06 REP-7l). 지불 고친 내용은 그대로다
@@ -750,9 +833,17 @@ public class RepairStateStore {
 
   private final class AskingProgress implements StateStore<RepairState> {
 
+    /**
+     * 물을 수 있는지는 행동하는 측 기준이라 이때 채운다({@link #canAskProgress}). 같은 키로 다시 온 요청은 측을 모르는 채 지나므로 채우지 않는다.
+     */
     @Override
     public RepairState load(ActionCommand command) {
-      return RepairStateStore.this.load(command);
+      RepairState state = RepairStateStore.this.load(command);
+      PartySide side = command.actor().side();
+      if (side == null) {
+        return state;
+      }
+      return state.withCanOpenProgressCheck(canAskProgress(row(command), side));
     }
 
     /**
