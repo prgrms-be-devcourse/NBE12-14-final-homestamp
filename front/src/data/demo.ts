@@ -518,6 +518,19 @@ export interface SettlementServerState {
   depositWaiting: AmountOffer | null
   // 정산 항목(SET-2). 넣은 순서예요. 화면은 이 목록을 정산 항목으로 써요(http-records가 state.settlements로 옮겨요)
   items: Settlement[]
+  // 아직 넣지 않은 수리 건 후보(SET-2a). 서버가 순 지출로 센 두 당사자 사이 금액이에요(0원·이미 넣은 수리 건은 없음)
+  candidates: { repairId: string; amount: number; from: Role; owedTo: Role }[]
+  // 세 칸 계산(SET-3a). 세 칸 자체는 항목 상태로 나눠요. 옛 응답이면 null
+  sheet: {
+    // 확인 기다림 칸에 함께 보일, 돈이 정해지지 않았고 지불 기록이 있는 수리 건
+    undecidedRepairIds: string[]
+    // 합의된 항목으로 계산한 금액(보증금 확인 전이면 null)과 확인 전 참고값
+    calculatedAmount: number | null
+    referenceAmount: number | null
+    // 합의되지 않은 공제·추가의 합(계산에는 넣지 않아요)
+    openDeduct: number
+    openAdd: number
+  } | null
   // 정산 모습 번호. 끝내기 확인 때 본 번호(seenVersionNo)로 보내요(SET-5e)
   snapshotNo: number
   createdAt: string
