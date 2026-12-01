@@ -195,6 +195,29 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* 스크롤바: 얇게, 평소엔 옅게, 마우스를 올리면 진하게(테스트 피드백 3). 숨기지는 않아요(길이·위치를 알 수 있게) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--color-faint) transparent;
+  }
+  /* scrollbar-color를 모르는 브라우저(예전 Safari) */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--color-line);
+  }
+  :hover::-webkit-scrollbar-thumb {
+    background: var(--color-faint);
+  }
   body {
     @apply bg-background text-foreground;
     margin: 0;

@@ -287,10 +287,7 @@ export function RepairCorrections({
           />
         </div>
         {list.some((c) => c.status === "확인 대기") && (
-          <p className="fix-note">
-            확인을 기다리는 고친 내용이 채워져 있어요. 다시 고친 칸은 이전 고친
-            내용이 ‘새로 고쳐서 바뀜’으로 닫히고, 확인 요청은 하나로 묶여요.
-          </p>
+          <p className="fix-note">확인을 기다리는 고친 내용이 채워져 있어요.</p>
         )}
         <p className="fix-notice">
           {stamped
@@ -301,7 +298,7 @@ export function RepairCorrections({
       <ActionDialog
         open={mode === "photos"}
         title="사진 추가"
-        description="사진은 바꾸지 않고 더하기만 해요. 기존 사진과 하자 내용·확인 상태는 그대로예요. 엉뚱한 사진은 지우지 않고 ‘잘못 올린 사진’ 표시를 붙여 주세요."
+        description="사진은 더하기만 해요. 잘못 올린 사진에는 ‘잘못 올린 사진’ 표시를 붙여요."
         submitLabel="사진 추가"
         onClose={() => setMode(null)}
         onSubmit={async () => {
