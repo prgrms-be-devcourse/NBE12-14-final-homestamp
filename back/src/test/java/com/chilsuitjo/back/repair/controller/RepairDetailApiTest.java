@@ -476,6 +476,33 @@ class RepairDetailApiTest {
   }
 
   @Test
+  void 하자에_보충한_설명은_상대에게_보이고_공유를_그만둔_시각_뒤의_보충은_그만둔_사람에게_보이지_않는다() throws Exception {
+    UUID caseId = register();
+    detail(caseId, landlord).andExpect(jsonPath("$.defect.supplements.length()").value(0));
+    respond(caseId, landlord, "NEED_MORE", "사진이 흐려요").andExpect(status().isOk());
+    supplement(caseId, tenant, "밝은 데서 다시 찍었어요").andExpect(status().isOk());
+
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.defect.supplements.length()").value(1))
+        .andExpect(jsonPath("$.defect.supplements[0].side").value("TENANT"))
+        .andExpect(jsonPath("$.defect.supplements[0].description").value("밝은 데서 다시 찍었어요"))
+        .andExpect(jsonPath("$.defect.supplements[0].createdAt").exists());
+
+    // 보충보다 앞선 시각에 집주인이 공유를 그만둔 것으로 두면, 그 뒤의 세입자 보충은 집주인에게 보이지 않는다(불변식 18)
+    Timestamp supplementedAt =
+        jdbc.queryForObject(
+            "SELECT created_at FROM record.action WHERE repair_case_id = ? AND type = 'SUPPLEMENT'",
+            Timestamp.class,
+            caseId);
+    stopSharing(PartySide.LANDLORD, Timestamp.from(supplementedAt.toInstant().minusMillis(1)));
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.asOf").exists())
+        .andExpect(jsonPath("$.defect.supplements.length()").value(0));
+    detail(caseId, tenant)
+        .andExpect(jsonPath("$.defect.supplements[0].description").value("밝은 데서 다시 찍었어요"));
+  }
+
+  @Test
   void 거주가_끝나면_늦은_답은_보이고_보충은_보이지_않는다() throws Exception {
     UUID caseId = register();
     respond(caseId, landlord, "NEED_MORE", "사진이 흐려요").andExpect(status().isOk());

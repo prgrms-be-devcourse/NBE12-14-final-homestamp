@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.inspection.dto;
 
+import com.chilsuitjo.back.action.dto.SupplementView;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.inspection.rule.InspectionKind;
@@ -107,6 +108,8 @@ public record InspectionDetail(
    * @param version 지금 판
    * @param photos 항목 사진({@code sortOrder} 순). 보는 사람이 볼 수 있는 것만이고 지운 사진은 흔적으로 남는다
    * @param nextRerequestAt 다음에 보충할 수 있는 시각. 보충한 적이 없으면 null(06 4-0 "다음 가능 시각")
+   * @param supplements 이 항목에 남은 보충(남긴 순서). 보이는 범위는 그 보충 행동({@code SUPPLEMENT_ITEM})과 같다(#728). 없으면
+   *     빈 목록
    * @param availableActions 이 항목에 지금 누를 수 있는 행동({@code respond}·{@code supplement})
    */
   public record Item(
@@ -119,6 +122,7 @@ public record InspectionDetail(
       Version version,
       List<PhotoCard> photos,
       Instant nextRerequestAt,
+      List<SupplementView> supplements,
       List<String> availableActions) {}
 
   /**

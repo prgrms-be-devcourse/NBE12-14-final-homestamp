@@ -2,6 +2,7 @@ import type { Ack, Inspection, InspectionSession, Role } from "@/data/demo"
 import type { InspectionAction, InspectionItemAction } from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
+import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import { seoulDate } from "./http-rooms"
 
 // 점검 상세(GET /api/inspections/{id}, 06 4-7)의 서버 모양. 칸 이름은 백엔드 InspectionDetail과 같아요.
@@ -26,6 +27,8 @@ export interface InspectionItemBody {
   }
   photos: unknown[]
   nextRerequestAt: string | null
+  // 이 항목에 남은 보충(남긴 순서, 06 4-7, #728). 설명은 사진만 보충했으면 null
+  supplements?: ServerSupplement[]
   availableActions: string[]
 }
 
@@ -176,6 +179,7 @@ export function inspectionFromDetail(b: InspectionDetailBody): {
         : "requested",
     version: i.version.no,
     reaskedAt: reaskedAtOf(i.nextRerequestAt),
+    supplements: supplementsOf(i.supplements),
     // 부위 ID(06 4-7 version.roomPartId). 부위 고치기 창이 지금 부위로 써요(#356)
     roomPartId: i.version.roomPartId,
     server: {

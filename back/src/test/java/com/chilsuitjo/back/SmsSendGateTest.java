@@ -424,7 +424,8 @@ class SmsSendGateTest {
     transaction.executeWithoutResult(status -> smsOptOuts.optOut(phone, kst(8, 0)));
     UUID optedOut = enqueueDueAt(kst(9, 0));
     worker(kst(9, 0)).runOnce();
-    assertThat(outbox(optedOut)).containsEntry("status", "FAILED");
+    // 수신 거부는 받는 사람과 상관없이 보내기 전 취소다(03 K, #717·#729)
+    assertThat(outbox(optedOut)).containsEntry("status", "CANCELLED");
     assertThat(count("sms:" + phoneHmacs.phoneHmac(phone), day)).isZero();
 
     UUID disabled = enqueueDueAt(kst(9, 0));
