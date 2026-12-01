@@ -129,6 +129,19 @@ class PartyTest {
     assertThat(numberOnly.isInvitedPhone(PHONE)).isTrue();
   }
 
+  @Test
+  void 그만둔_시각은_공유_중단_자리에서만_읽고_다시_공유하면_읽을_수_없다() {
+    // #735 B 리뷰: 미리보기와 다시 공유의 기록 비교가 같은 함수로 읽는다
+    Party party = invited();
+    party.connect(UUID.randomUUID(), AT);
+
+    assertThatThrownBy(party::requireSharingStoppedAt).isInstanceOf(IllegalStateException.class);
+    party.stopSharing(AT);
+    assertThat(party.requireSharingStoppedAt()).isEqualTo(AT);
+    party.resumeSharing();
+    assertThatThrownBy(party::requireSharingStoppedAt).isInstanceOf(IllegalStateException.class);
+  }
+
   private static Party emptySeat() {
     return Party.empty(UUID.randomUUID(), PartySide.LANDLORD, AT);
   }

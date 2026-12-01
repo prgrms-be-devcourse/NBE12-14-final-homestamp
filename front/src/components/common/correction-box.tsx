@@ -192,6 +192,7 @@ export function CorrectionPanel({
   onWithdraw,
   onAcceptAll,
   format,
+  resubmitPhotos = true,
 }: {
   list: Fix[]
   edits?: TextEdit[]
@@ -210,6 +211,8 @@ export function CorrectionPanel({
   ) => string | void
   onWithdraw: (c: Fix) => void
   onAcceptAll?: () => void
+  // [다시 요청]에 사진 칸을 보일지(기본 true). 정산 송금은 사진을 받지 않아 false
+  resubmitPhotos?: boolean
 }) {
   const safe = (t: string) => (guest ? safeSharedText(t) : t)
   const has = (c: Fix, a: CorrectionAction) => hasAction(actionsOf(c), a)
@@ -233,7 +236,12 @@ export function CorrectionPanel({
               showReason
             >
               <SupplementRequest
-                label="사진 더해서 다시 요청"
+                label={
+                  resubmitPhotos
+                    ? "사진 더해서 다시 요청"
+                    : "설명 더해서 다시 요청"
+                }
+                photos={resubmitPhotos}
                 waitDays={reaskWaitDays(c.reaskedAt)}
                 onSupplement={(data) => onResubmit(c, data)}
               />
