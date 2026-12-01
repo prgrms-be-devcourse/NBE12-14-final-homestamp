@@ -58,4 +58,8 @@ public interface ResponseRequestLookup {
 
   /** 대상 + 종류의 요청 중 가장 최근에 만든 것(상태 무관). 같은 시각이면 ID가 큰 것(UUIDv7). 방향이 둘인 점검 확인은 하나로 정해지지 않아 거절한다. */
   Optional<ResponseRequest> findLatest(RequestKind kind, RequestTarget target);
+
+  /** 한 점검에서 한 측이 요청한 점검 확인 중 가장 최근에 만든 것(상태 무관). 같은 시각이면 ID가 큰 것(UUIDv7). */
+  Optional<ResponseRequest> findLatestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide);
 }

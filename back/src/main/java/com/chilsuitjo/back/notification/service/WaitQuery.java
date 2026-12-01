@@ -33,4 +33,12 @@ public interface WaitQuery {
    *     정해지지 않음)
    */
   Optional<RequestView> latest(RequestKind kind, RequestTarget target);
+
+  /**
+   * 한 점검에서 한 측이 요청한 점검 확인({@code INSPECTION_CONFIRM}) 중 가장 최근에 만든 것(닫힌 것 포함). 점검 확인은 방향이 둘이라 {@link
+   * #latest} 대신 요청한 측까지 받는다. 요청이 없으면 빈 값.
+   *
+   * <p>예: 그 방향의 마지막 요청이 공유 중단으로 닫혔는지 보고 다시 공유한 뒤 [확인 요청]을 다시 열지 정한다(#314 Q6).
+   */
+  Optional<RequestView> latestInspectionConfirm(UUID inspectionId, PartySide requestedBySide);
 }

@@ -407,6 +407,15 @@ public class JpaWaitService implements WaitService, WaitQuery {
     return requests.findLatest(kind, target).map(JpaWaitService::view);
   }
 
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<RequestView> latestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide) {
+    return requests
+        .findLatestInspectionConfirm(inspectionId, requestedBySide)
+        .map(JpaWaitService::view);
+  }
+
   /** 대상·종류의 열린 요청. 점검 확인은 두 방향이 있을 수 있다. */
   private List<ResponseRequest> openRequests(RequestKind kind, RequestTarget target) {
     return requests.findByStatusIn(kind, target, OPEN);
