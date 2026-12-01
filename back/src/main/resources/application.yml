@@ -95,6 +95,9 @@ app:
   notice:
     send:
       retry: 1m,5m,15m
+    # 모은 문자(NOTI-1)의 링크를 열면 그 문자의 통지를 모두 열람으로 할지(03 K). 지금 링크 화면(pathOfOpened)은 응답 대상 하나만 보여 줘서
+    # 보여 주지 않은 요청의 기다림까지 열람으로 시작하므로 꺼 둔다. 화면이 그 요청들을 함께 보여 주게 된 뒤에만 켠다(#678)
+    batch-open: false
   room:
     end:
       # 호실 상세 availableActions에 거주 종료 행동(move-out·confirm·reject)을 넣을지(#445). 거주 종료 요청 문자·기다림 시작,

@@ -84,7 +84,8 @@ public class MemberNoticeOpenService {
             .filter(n -> opens(n, memberId))
             .orElseThrow(MemberNoticeOpenService::notFound);
     rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
-    // 모은 문자(NOTI-1)를 이끈 통지면 그 문자에 담긴 같은 받는 자리의 통지를 모두 ID 순서로 잠근다(결과 조회와 같은 순서). 혼자 보낸 문자는 자기 하나다
+    // 묶음 열람이 켜져 있고(batchOpen) 모은 문자(NOTI-1)를 이끈 통지면 그 문자에 담긴 같은 받는 자리의 통지를 모두 ID 순서로 잠근다(결과 조회와 같은
+    // 순서). 혼자 보낸 문자는 자기 하나다
     List<UUID> members =
         batchOpen && noticeId.equals(seen.getBatchLeadId())
             ? notices.findBatchMemberIds(noticeId, seen.getRecipientPartyId()).stream()
@@ -105,7 +106,8 @@ public class MemberNoticeOpenService {
             .orElseThrow(() -> new IllegalStateException("통지에 걸린 응답 요청이 없어요"));
     Instant now = clock.instant();
     view(notice, request, now);
-    // 같은 문자에 담긴 다른 통지도 열람이다(03 K "모은 문자의 링크로 확인 카드를 열면 그 문자에 담긴 통지가 모두 열람"). 받는 자리가 같고 보낸
+    // 묶음 열람이 켜져 있으면 같은 문자에 담긴 다른 통지도 열람이다(03 K "모은 문자의 링크로 확인 카드를 열면 그 문자에 담긴 통지가 모두 열람"). 받는 자리가
+    // 같고 보낸
     // 통지만(보내기 전 취소된 줄은 묶음 ID가 다름), 요청마다 열려 있을 때만 기다림을 시작한다. 답은 요청마다 따로다
     for (Notice member : locked.values()) {
       if (member == notice

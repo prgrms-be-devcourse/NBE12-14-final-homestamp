@@ -530,8 +530,10 @@ class OutboxCollectTest {
     UUID a = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
     UUID b = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
     worker().runOnce();
-    assertThat(notice(a).get("batch_lead_id")).isEqualTo(a);
-    assertThat(notice(b).get("batch_lead_id")).isEqualTo(a);
+    for (UUID id : List.of(a, b)) {
+      assertThat(notice(id).get("status")).isEqualTo("FAILED");
+      assertThat(notice(id).get("batch_lead_id")).isEqualTo(a);
+    }
 
     // a만 다시 보낸다: 같은 실제 문자로 실패했어도 b의 다시 보내기 자격은 쓰지 않는다(자격은 통지·요청마다, 묶음과 무관)
     UUID a2 =

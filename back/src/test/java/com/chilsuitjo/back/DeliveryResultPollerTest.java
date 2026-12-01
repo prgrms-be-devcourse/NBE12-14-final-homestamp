@@ -851,6 +851,28 @@ class DeliveryResultPollerTest {
     assertThat(requestTime(request, "unconfirmed_due_at")).isNull();
   }
 
+  /** NOTI-1: 모은 문자는 한 통이라 이끈 통지의 전달 결과로 같은 묶음의 통지가 모두 전달되고 요청마다 기다림이 시작된다(묶음 열람이 꺼져 있어도). */
+  @Test
+  void 모은_문자의_전달_결과로_묶음의_다른_통지도_전달되고_그_요청의_기다림이_시작된다() {
+    UUID leadRequest = linkedRequest("WAITING");
+    // 같은 종류의 열린 요청은 호실마다 하나라 이끈 요청의 종류를 바꿔 둔다
+    jdbc.update("UPDATE response_request SET kind = 'END_REQUEST' WHERE id = ?", leadRequest);
+    UUID lead = linkedNotice(leadRequest, "REQUEST");
+    UUID otherRequest = linkedRequest("WAITING");
+    UUID other = linkedNotice(otherRequest, "REQUEST");
+    jdbc.update("UPDATE notice SET batch_lead_id = ? WHERE id = ?", lead, other);
+    fake.respondDelivery(lead, DeliveryOutcome.DELIVERED);
+
+    poller(FIRST_POLL, FIRST_POLL.plusSeconds(3), fake).runOnce(50);
+
+    for (UUID id : List.of(lead, other)) {
+      assertThat(column(id, "status")).as(id.toString()).isEqualTo("DELIVERED");
+    }
+    assertThat(requestTime(otherRequest, "first_notified_at"))
+        .isEqualTo(time(other, "delivered_at"));
+    assertThat(requestTime(leadRequest, "first_notified_at")).isNotNull();
+  }
+
   @Test
   void 재통지가_전달되면_같은_트랜잭션에서_미확인_기한이_생기고_기다림_시작은_그대로다() {
     UUID request = linkedRequest("WAITING");
