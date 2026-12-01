@@ -225,10 +225,11 @@ class RoomQueryApiTest {
         .andExpect(jsonPath("$.joinedAway").value(false))
         .andExpect(jsonPath("$.asOf").doesNotExist())
         .andExpect(jsonPath("$.createdAt").isNotEmpty())
-        .andExpect(jsonPath("$.availableActions.length()").value(3))
+        .andExpect(jsonPath("$.availableActions.length()").value(4))
         .andExpect(jsonPath("$.availableActions[0]").value("repair-cases"))
         .andExpect(jsonPath("$.availableActions[1]").value("inspections"))
         .andExpect(jsonPath("$.availableActions[2]").value("parts"))
+        .andExpect(jsonPath("$.availableActions[3]").value("move-out-inspections"))
         // 이름은 가리지 않은 값이든 가린 값이든 주지 않는다(이번 범위 밖, #190)
         .andExpect(jsonPath("$.counterpartName").doesNotExist())
         // 상대 번호가 없으면(비어 있음) 가린 번호도 없다
@@ -345,11 +346,12 @@ class RoomQueryApiTest {
         ended,
         joined);
 
-    // 부위 바꾸기(parts)는 거주 종료 뒤에도 된다(ActionType.blockedAfterEnded에 없음, 06 4-3 부위 줄)
+    // 부위 바꾸기(parts)와 퇴거 점검 시작은 거주 종료 뒤에도 된다(ActionType.blockedAfterEnded에 없음, 06 4-3)
     detail(ended, tenant)
         .andExpect(jsonPath("$.status").value("ENDED"))
-        .andExpect(jsonPath("$.availableActions.length()").value(1))
-        .andExpect(jsonPath("$.availableActions[0]").value("parts"));
+        .andExpect(jsonPath("$.availableActions.length()").value(2))
+        .andExpect(jsonPath("$.availableActions[0]").value("parts"))
+        .andExpect(jsonPath("$.availableActions[1]").value("move-out-inspections"));
     register(ended, tenant).andExpect(jsonPath("$.code").value("ROOM_ENDED"));
 
     detail(settled, landlord)
@@ -454,6 +456,38 @@ class RoomQueryApiTest {
     startMoveIn(joined, tenant, "2026-03-01").andExpect(status().is4xxClientError());
   }
 
+  // ---- 퇴거 점검 시작(move-out-inspections, #660) ----
+
+  @Test
+  void 퇴거_점검_시작이_보이면_실제_시작도_되고_시작한_뒤에는_양쪽_모두_사라진다() throws Exception {
+    UUID room = connectedRoom();
+
+    detail(room, landlord)
+        .andExpect(jsonPath("$.availableActions", hasItem("move-out-inspections")));
+    startMoveOut(room, landlord).andExpect(status().isCreated());
+
+    detail(room, tenant)
+        .andExpect(jsonPath("$.availableActions", not(hasItem("move-out-inspections"))));
+    detail(room, landlord)
+        .andExpect(jsonPath("$.availableActions", not(hasItem("move-out-inspections"))));
+    startMoveOut(room, tenant).andExpect(jsonPath("$.code").value("INSPECTION_EXISTS"));
+  }
+
+  @Test
+  void 거주_종료_뒤에도_퇴거_점검은_시작하고_정산_완료면_없다() throws Exception {
+    UUID ended = connectedRoom();
+    endRoom(ended);
+    UUID settled = connectedRoom();
+    settleRoom(settled);
+
+    detail(ended, tenant)
+        .andExpect(jsonPath("$.availableActions", hasItem("move-out-inspections")));
+    startMoveOut(ended, tenant).andExpect(status().isCreated());
+    detail(settled, tenant)
+        .andExpect(jsonPath("$.availableActions", not(hasItem("move-out-inspections"))));
+    startMoveOut(settled, tenant).andExpect(jsonPath("$.code").value("SETTLED"));
+  }
+
   @Test
   void 공유를_그만둔_뒤_상대가_시작한_입주_점검이_있으면_시작이_없고_실제_요청도_막힌다() throws Exception {
     UUID room = connectedRoom();
@@ -555,6 +589,15 @@ class RoomQueryApiTest {
             .header("Idempotency-Key", "insp-" + UUID.randomUUID())
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"kind\":\"MOVE_IN\"" + date + "}"));
+  }
+
+  private ResultActions startMoveOut(UUID roomId, UUID memberId) throws Exception {
+    return mvc.perform(
+        post("/api/rooms/{id}/inspections", roomId)
+            .with(loginAs(memberId))
+            .header("Idempotency-Key", "insp-" + UUID.randomUUID())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"kind\":\"MOVE_OUT\"}"));
   }
 
   /** 세입자가 만들고 집주인이 연결된 거주 중인 호실. */

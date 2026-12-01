@@ -10,6 +10,7 @@ import com.chilsuitjo.back.notification.rule.RequestStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -113,6 +114,24 @@ class ResponseRequestLookupImpl implements ResponseRequestLookup {
       throw new IllegalArgumentException("찾을 상태가 비어 있어요");
     }
     return byTarget(kind, target, statuses).getResultList();
+  }
+
+  @Override
+  public List<ResponseRequest> findOpenIn(Collection<UUID> roomRecordIds) {
+    if (roomRecordIds.isEmpty()) {
+      return List.of();
+    }
+    return entityManager
+        .createQuery(
+            """
+            select r from ResponseRequest r
+            where r.roomRecordId in :roomRecordIds and r.status in :statuses
+            order by r.createdAt, r.id
+            """,
+            ResponseRequest.class)
+        .setParameter("roomRecordIds", roomRecordIds)
+        .setParameter("statuses", EnumSet.of(RequestStatus.WAITING, RequestStatus.UNCONFIRMED))
+        .getResultList();
   }
 
   @Override

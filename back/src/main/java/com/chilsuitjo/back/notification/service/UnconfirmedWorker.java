@@ -131,14 +131,14 @@ public class UnconfirmedWorker {
 
   /**
    * 행동 대상. 점검 확인은 요청이 가리키는 점검이다: 점검 행동 흐름({@code findByTarget})에 들어가야 항목 재계산과 뒤따르는 {@code LOCK}이
-   * 이어진다(decisions 2026-11-28, #460).
+   * 이어진다(decisions 2026-11-28, #460). 하자 확인은 요청이 가리키는 수리 건이다: 수리 건 재계산({@code RepairTransitions},
+   * REP-10)이 이 행동으로 하자 인정을 상대 미확인으로 만든다(#689).
    *
-   * <p>하자 확인·종료 확인은 #499 그대로 응답 요청을 대상으로 둔다. 수리 건 재계산({@code RepairQueryService.visibleActions})은
-   * 행동 종류를 거르지 않아, 수리 건을 대상으로 두면 {@code RepairTransitions}가 모르는 행동이 되어 공유 중단 뒤 다시 계산이 실패한다.
-   * 2026-11-28 결정의 "대상은 기록"을 수리 종류에도 맞추려면 repair가 이 행동을 읽게 한 뒤 바꾼다.
+   * <p>종료 확인은 #499 그대로 응답 요청을 대상으로 둔다. 미확인이어도 수리 진행을 바꾸지 않아(#370) 수리 건 재계산에 넣을 까닭이 없다.
    */
   private static ActionTarget targetOf(ResponseRequest request) {
-    if (request.getKind() == RequestKind.INSPECTION_CONFIRM) {
+    if (request.getKind() == RequestKind.INSPECTION_CONFIRM
+        || request.getKind() == RequestKind.DEFECT_CONFIRM) {
       RequestTarget record = request.target();
       return ActionTarget.of(record.kind(), record.id());
     }
