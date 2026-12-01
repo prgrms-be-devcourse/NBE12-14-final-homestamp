@@ -377,6 +377,88 @@ class SettlementSheetApiTest {
     org.assertj.core.api.Assertions.assertThat(waitingOf(item)).isNull();
   }
 
+  @Test
+  void SET_2c_지불이_더_확인돼_수리_건_합의가_풀리면_항목도_금액_미정_확인_대기다() throws Exception {
+    agreedDeposit(10_000_000);
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    agree(f.tenant, item, "include-agree");
+
+    // 세입자가 10,000을 더 냈고 집주인이 맞아요: 확인된 합 75,000 ≠ 합의 65,000이라 수리 건 합의가 풀린다(MONEY-3b)
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 10_000);
+
+    for (UUID viewer : List.of(f.tenant, f.landlord)) {
+      detail(viewer)
+          .andExpect(jsonPath("$.items[0].status").value("PENDING"))
+          .andExpect(jsonPath("$.items[0].agreed").isEmpty())
+          .andExpect(jsonPath("$.items[0].waiting").isEmpty())
+          .andExpect(jsonPath("$.sheet.pendingItemIds", contains(item.toString())))
+          .andExpect(jsonPath("$.sheet.agreedItemIds", empty()))
+          .andExpect(jsonPath("$.sheet.openAdd").value(0))
+          .andExpect(jsonPath("$.sheet.calculatedAmount").value(10_000_000));
+    }
+
+    // 수리 건 돈이 다시 정해지면 그 금액으로 묻는다
+    UUID again = f.proposed(f.landlord, "p2", split(75_000, 0));
+    f.agree(again, f.tenant, "a2").andExpect(status().isOk());
+    detail(f.landlord)
+        .andExpect(jsonPath("$.items[0].status").value("PENDING"))
+        .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(75_000))
+        .andExpect(jsonPath("$.items[0].waiting.proposedBySide").value("TENANT"));
+  }
+
+  @Test
+  void SET_2c_원인_행동을_한_측이_넣은_측이면_기다리던_안을_바꾸고_요청은_그대로다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    UUID first = waitingOf(item);
+
+    // 세입자가 바꾸자고 하고 집주인(항목을 넣은 측)이 동의: 집주인의 기다리던 안을 바꾼다(03 1-2 "바꾸기")
+    UUID change = f.proposed(f.tenant, "p2", split(50_000, 15_000));
+    f.agree(change, f.landlord, "a2").andExpect(status().isOk());
+
+    UUID now = waitingOf(item);
+    org.assertj.core.api.Assertions.assertThat(now).isNotEqualTo(first);
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForMap("SELECT replaces_id, round FROM record.proposal WHERE id = ?", now))
+        .containsEntry("replaces_id", first)
+        .containsEntry("round", 1);
+    org.assertj.core.api.Assertions.assertThat(
+            waits.latest(RequestKind.PROPOSAL, RequestTarget.of(TargetKind.SETTLEMENT_ITEM, item)))
+        .hasValueSatisfying(r -> {
+          org.assertj.core.api.Assertions.assertThat(r.requestedBySide())
+              .isEqualTo(PartySide.LANDLORD);
+          org.assertj.core.api.Assertions.assertThat(r.status()).isEqualTo(RequestStatus.WAITING);
+        });
+    detail(f.tenant)
+        .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(50_000))
+        .andExpect(jsonPath("$.items[0].waiting.proposedBySide").value("LANDLORD"));
+  }
+
+  @Test
+  void 후보_넣기에_금액만_보내도_종류만_보내도_VALIDATION_FAILED() throws Exception {
+    agreedRepairCandidate();
+
+    includeCandidate(f.tenant, "k1", "{\"repairCaseId\":\"" + f.repair + "\",\"amount\":1}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    includeCandidate(f.tenant, "k2", "{\"repairCaseId\":\"" + f.repair + "\",\"category\":\"누수\"}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+  }
+
+  @Test
+  void 후보_넣기에_사유를_적으면_그_사유가_첫_안에_남는다() throws Exception {
+    agreedRepairCandidate();
+
+    created(
+        includeCandidate(
+            f.tenant, "k1", "{\"repairCaseId\":\"" + f.repair + "\",\"reason\":\"욕실 누수 수리비\"}"));
+    detail(f.landlord)
+        .andExpect(jsonPath("$.items[0].waiting.terms.reason").value("욕실 누수 수리비"))
+        .andExpect(jsonPath("$.items[0].waiting.proposedBySide").value("TENANT"));
+  }
+
   private UUID agreedOf(UUID item) {
     return jdbc.queryForObject(
         "SELECT agreed_proposal_id FROM state.settlement_item WHERE id = ?", UUID.class, item);

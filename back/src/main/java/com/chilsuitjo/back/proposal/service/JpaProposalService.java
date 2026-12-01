@@ -355,13 +355,30 @@ public class JpaProposalService implements ProposalService {
       throw new IllegalStateException("정산 항목 안건과 낸 측이 있어야 해요: " + agenda);
     }
     ProposalCommand checked = checkItemShape(cmd);
-    UUID proposalId = stateStore.saveFromSource(roomRecordId, agenda, side, checked);
+    ProposalState now = stateStore.loadForSource(roomRecordId, agenda, checked);
+    ProposalState next = rules.fromSource(now, side);
+    UUID proposalId = stateStore.saveFromSource(now, next, side, checked);
     followUps.add(
         Actor.server(),
         ActionType.PROPOSE,
         ActionTarget.of(TargetKind.PROPOSAL, proposalId),
-        Map.of("source", "REPAIR"));
+        Map.of(
+            ProposalTransitions.SOURCE,
+            ProposalTransitions.FROM_REPAIR,
+            ProposalTransitions.SOURCE_SIDE,
+            side.name()));
     return proposalId;
+  }
+
+  /** {@inheritDoc} 트랜잭션은 {@link #rebase}와 같다({@code MANDATORY}). */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void releaseFromSource(UUID roomRecordId, AgendaRef agenda) {
+    if (agenda.kind() != AgendaKind.SETTLEMENT_ITEM) {
+      throw new IllegalStateException("정산 항목 안건이어야 해요: " + agenda);
+    }
+    ProposalState now = stateStore.loadForSource(roomRecordId, agenda, null);
+    stateStore.saveReleased(now, rules.releaseForSource(now));
   }
 
   /** {@inheritDoc} head는 {@code ProposalStateStore}가 안건 주인의 {@code AgendaHeadStore}로 쓴다. */

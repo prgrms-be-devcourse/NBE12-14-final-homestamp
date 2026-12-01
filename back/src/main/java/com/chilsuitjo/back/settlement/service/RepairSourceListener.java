@@ -10,6 +10,7 @@ import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.repair.rule.RepairAgreementChanged;
+import com.chilsuitjo.back.repair.service.PaymentAmountConfirmedListener;
 import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.settlement.entity.SettlementItem;
 import com.chilsuitjo.back.settlement.repository.SettlementItemRepository;
@@ -30,14 +31,18 @@ import org.springframework.stereotype.Component;
  * 다시 세어 지금 항목의 안과 <b>다를 때만</b> 새 안을 붙인다({@code ProposalService.reproposeFromSource}).
  *
  * <ul>
- *   <li>새 후보가 금액이면 그 금액 안, 0원이 되면 빼기 안이다. 돈이 다시 정해지지 않았으면(미정·합의 대기·이견) 그대로 둔다: 물을 금액이 없다
+ *   <li>새 후보가 금액이면 그 금액 안, 0원이 되면 빼기 안이다. 돈이 다시 정해지지 않았으면(미정·합의 대기·이견) 합의를 풀고 기다리던 안을 닫아 금액 미정인 확인
+ *       대기로 둔다({@code ProposalService.releaseFromSource}): 물을 금액이 없다. 돈이 다시 정해지면 그 금액으로 묻는다
  *   <li>견주는 안은 기다리는 안, 없으면 합의한 안이다. 기다리는 안이 빼기 안이면 그대로 둔다(당사자가 빼자고 묻는 중)
- *   <li>새 안을 낸 측은 원인 행동을 한 측이다({@code ActionRequestContext.actorSide}). 서버 행동이 원인이면 그 항목을 넣은 측이다
+ *   <li>새 안을 낸 측은 원인 행동을 한 측이다({@code ActionRequestContext.actorSide}). 서버 행동이 원인이면 그 항목을 넣은 측이다.
+ *       기다리던 안이 같은 측의 금액 안이면 그 안을 바꾸는 것이라 문자는 다시 가지 않는다
+ *   <li>값은 보는 사람으로 거르지 않은 지금 값이다({@code RepairListService.currentMoneyFacts}). 항목 안은 정산 조회가 공유를 그만둔
+ *       시각 뒤 상대 안을 보이지 않으므로(보증금과 같은 기준), 공유를 그만둔 사람에게는 그 뒤 바뀐 금액이 보이지 않는다
  *   <li>제외된 항목, 직접 입력한 항목은 보지 않는다
  * </ul>
  *
- * <p>같은 트랜잭션의 동기 {@code @EventListener}다. 지불 확인 때는 repair의 {@code rebase}(풀린 합의)를 본 뒤에 돌도록 순서를 늦춘다.
- * 같은 요청에서 두 이벤트가 함께 와도 두 번째는 이미 맞춘 안과 같아 아무것도 하지 않는다.
+ * <p>같은 트랜잭션의 동기 {@code @EventListener}다. 지불 확인 때는 repair의 {@code rebase}(풀린 합의)를 본 뒤에 돌도록 순서를
+ * 늦춘다({@link #ORDER}). 같은 요청에서 두 이벤트가 함께 와도 두 번째는 이미 맞춘 안과 같아 아무것도 하지 않는다.
  */
 @Component
 @RequiredArgsConstructor
@@ -49,18 +54,21 @@ public class RepairSourceListener {
   /** 오갈 금액이 없어져 빼자고 묻는 안의 사유. */
   static final String NOTHING_LEFT_REASON = "수리 건에서 오갈 금액이 없어졌어요";
 
+  /** repair {@code PaymentAmountConfirmedListener}(합의 풀기)보다 뒤. */
+  static final int ORDER = PaymentAmountConfirmedListener.ORDER + 10;
+
   private final SettlementItemRepository items;
   private final RepairListService repairs;
   private final ProposalService proposals;
   private final ActionRequestContext requestContext;
 
-  @Order(10)
+  @Order(ORDER)
   @EventListener
   public void onPayment(PaymentAmountConfirmed event) {
     refresh(event.roomRecordId(), event.repairCaseId());
   }
 
-  @Order(10)
+  @Order(ORDER)
   @EventListener
   public void onAgreement(RepairAgreementChanged event) {
     refresh(event.roomRecordId(), event.repairCaseId());
@@ -81,17 +89,30 @@ public class RepairSourceListener {
         repairs
             .currentMoneyFacts(roomRecordId, repairCaseId)
             .flatMap(facts -> RepairCandidates.of(MoneyLeftQuery.money(facts)));
-    if (candidate.isPresent() && candidate.get() instanceof RepairCandidates.Undecided) {
+    for (SettlementItem row : rows) {
+      switch (candidate.orElse(null)) {
+        case RepairCandidates.Amount amount -> refreshItem(row, amount.line());
+        case RepairCandidates.Undecided undecided -> releaseItem(row);
+        case null -> refreshItem(row, null);
+      }
+    }
+  }
+
+  /** 수리 건 돈이 다시 정해지지 않았다. 기다리는 안이 빼기 안이면 그대로 둔다. */
+  private void releaseItem(SettlementItem row) {
+    if (waitingIsExclude(row)) {
       return;
     }
-    MoneyLine line =
-        candidate
-            .map(c -> (RepairCandidates.Amount) c)
-            .map(a -> new MoneyLine(a.kind(), null, a.amount()))
-            .orElse(null);
-    for (SettlementItem row : rows) {
-      refreshItem(row, line);
-    }
+    proposals.releaseFromSource(
+        row.getRoomRecordId(), new AgendaRef(AgendaKind.SETTLEMENT_ITEM, row.getId()));
+  }
+
+  private boolean waitingIsExclude(SettlementItem row) {
+    return row.getCurrentProposalId() != null
+        && proposals
+            .brief(row.getRoomRecordId(), row.getCurrentProposalId())
+            .map(ProposalBrief::exclude)
+            .orElse(false);
   }
 
   /**

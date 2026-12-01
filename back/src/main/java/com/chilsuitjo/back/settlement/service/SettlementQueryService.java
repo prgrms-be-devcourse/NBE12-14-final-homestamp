@@ -34,6 +34,7 @@ import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferVersionRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.RepairCandidates;
 import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
 import com.chilsuitjo.back.settlement.rule.SettlementItemStatus;
 import com.chilsuitjo.back.settlement.rule.SettlementSheet;
@@ -147,13 +148,20 @@ public class SettlementQueryService {
     for (SettlementItem item : items.findBySettlementIdOrderByCreatedAtAscIdAsc(row.getId())) {
       itemViews.add(itemOf(item, gate, cutoff));
     }
+    List<RepairCandidates.Candidate> candidates =
+        candidateReader.all(row.getRoomRecordId(), memberId);
+    Set<UUID> undecidedRepairs =
+        candidates.stream()
+            .filter(RepairCandidates.Undecided.class::isInstance)
+            .map(RepairCandidates.Candidate::repairCaseId)
+            .collect(Collectors.toSet());
     SettlementSheet.Sheet sheet =
         SettlementSheet.of(
             new SettlementSheet.Deposit(
                 deposit.agreedAmount(),
                 deposit.waiting() == null ? null : deposit.waiting().amount()),
-            itemViews.stream().map(SettlementQueryService::sheetItem).toList(),
-            candidateReader.all(row.getRoomRecordId(), memberId));
+            itemViews.stream().map(v -> sheetItem(v, undecidedRepairs)).toList(),
+            candidates);
     // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions
     SettlementState state = settlementStore.current(row, viewer);
     if (gate.rejection(ActionType.PROPOSE_FINISH).isEmpty()
@@ -201,9 +209,11 @@ public class SettlementQueryService {
 
   /**
    * 화면 항목을 세 칸 계산의 입력으로. 정해지지 않은 금액은 기다리는 금액 안, 없으면 마지막 금액 안이다(이견 뒤 "무엇에 이견인지"와 같은 안). 빼기 안은 금액이 없어
-   * 세지 않는다.
+   * 세지 않는다. 수리 건 돈이 다시 정해지지 않아 합의가 풀린 수리 건 출처 항목(기다리는 안 없음, SET-2c)은 금액 미정이라 마지막 안의 금액을 세지 않는다.
+   *
+   * @param undecidedRepairs 돈이 정해지지 않은 수리 건
    */
-  static SettlementSheet.Item sheetItem(SettlementDetail.Item view) {
+  static SettlementSheet.Item sheetItem(SettlementDetail.Item view, Set<UUID> undecidedRepairs) {
     if (view.status() == SettlementItemStatus.EXCLUDED) {
       // 제외된 항목의 합의는 빼기 안이라 금액 줄이 없다. 어느 칸에도 들지 않는다
       return new SettlementSheet.Item(view.id(), view.repairCaseId(), view.status(), null, null);
@@ -211,7 +221,10 @@ public class SettlementQueryService {
     SettlementDetail.ItemTerms open = null;
     if (view.waiting() != null && !view.waiting().exclude()) {
       open = view.waiting().terms();
-    } else if (view.waiting() == null && view.last() != null && !view.last().exclude()) {
+    } else if (view.waiting() == null
+        && view.last() != null
+        && !view.last().exclude()
+        && !undecidedRepairs.contains(view.repairCaseId())) {
       open = view.last().terms();
     }
     return new SettlementSheet.Item(

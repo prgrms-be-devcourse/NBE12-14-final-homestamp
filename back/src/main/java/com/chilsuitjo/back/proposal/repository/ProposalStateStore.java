@@ -28,7 +28,6 @@ import com.chilsuitjo.back.proposal.entity.Proposal;
 import com.chilsuitjo.back.proposal.entity.ProposalLine;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.rule.AgendaState;
-import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import com.chilsuitjo.back.proposal.rule.ProposalState;
 import com.chilsuitjo.back.proposal.service.AgendaHeadStore;
 import java.time.Instant;
@@ -192,31 +191,48 @@ public class ProposalStateStore implements StateStore<ProposalState> {
   }
 
   /**
-   * 수리 건에서 온 정산 항목에 수리 건 금액으로 다시 묻는 안을 붙인다({@code ProposalService.reproposeFromSource}, 06 SET-2c).
-   * 원인 행동이 호실을 잠근 트랜잭션 안에서만 부른다. 모양은 부르는 쪽이 이미 봤다.
+   * 수리 건 금액으로 다시 맞출 때({@code ProposalService.reproposeFromSource}·{@code releaseFromSource}, 06
+   * SET-2c) 볼 정산 항목 안건 상태. 원인 행동이 호실을 잠근 트랜잭션 안에서 불린다.
+   *
+   * @param cmd 새 안의 줄(풀기만 할 때는 null이고 {@code draft}도 null)
+   */
+  public ProposalState loadForSource(UUID roomRecordId, AgendaRef agenda, ProposalCommand cmd) {
+    AgendaState head = headOf(agenda.kind()).load(roomRecordId, agenda.targetId());
+    ProposalState.Draft draft =
+        cmd == null
+            ? null
+            : new ProposalState.Draft(
+                cmd.lines().stream().mapToLong(MoneyLine::amount).sum(), false);
+    return new ProposalState(head, waiting(head), draft);
+  }
+
+  /**
+   * {@code ProposalTransitions.fromSource}가 정한 상태를 쓴다. 새 안 행·줄을 쓰고 head가 새 안을 가리키게 한다.
    *
    * <ul>
-   *   <li>기다리던 안이 있으면 닫고 그 응답 요청을 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫는다
-   *   <li>새 안은 {@code side}가 낸 새 제안(회차 + 1)이고 기다리는 안이 된다. 합의는 풀고 확인 대기다(03 I "(자동) 수리 건 변경"). 이전
-   *       합의는 제안 행과 동의 행동으로 이력에 남는다
-   *   <li>상대에게 물을 수 있으면({@link #canAsk}) 응답 요청을 새로 연다
+   *   <li>규칙이 같은 측 안을 바꾸는 것으로 정했으면({@code replacesId}) 회차는 그대로이고 응답 요청은 {@code restart}로 같은 요청에
+   *       묶는다(문자는 다시 가지 않음, 03 1-2 "바꾸기")
+   *   <li>아니면 회차 + 1이고, 기다리던 안의 요청은 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫은 뒤 새로 연다
+   *   <li>상대에게 물을 수 없으면({@link #canAsk}) 요청을 열지 않는다
    * </ul>
    *
    * @return 새 안 ID
    */
   public UUID saveFromSource(
-      UUID roomRecordId, AgendaRef agenda, PartySide side, ProposalCommand cmd) {
-    if (agenda.kind() != AgendaKind.SETTLEMENT_ITEM) {
-      throw new IllegalStateException("수리 건 금액으로 다시 묻는 안건은 정산 항목뿐이에요: " + agenda.kind());
-    }
-    AgendaHeadStore store = headOf(agenda.kind());
-    AgendaState head = store.load(roomRecordId, agenda.targetId());
+      ProposalState now, ProposalState next, PartySide side, ProposalCommand cmd) {
+    AgendaState decided = next.head();
+    UUID roomRecordId = decided.roomRecordId();
+    AgendaRef agenda = decided.agenda();
+    UUID replacesId = next.draft() == null ? null : next.draft().replacesId();
     RequestTarget target = requestTarget(agenda);
-    if (head.currentProposalId() != null) {
+    if (replacesId == null && now.waiting() != null) {
       waits.close(target, RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
     }
     Instant at = requestContext.at();
-    int round = proposals.maxRoundOfSettlementItem(roomRecordId, agenda.targetId()) + 1;
+    int round =
+        replacesId != null
+            ? roundOf(replacesId)
+            : proposals.maxRoundOfSettlementItem(roomRecordId, agenda.targetId()) + 1;
     Proposal proposal =
         proposals.save(
             Proposal.forSettlementItem(
@@ -224,7 +240,7 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                 agenda.targetId(),
                 side,
                 null,
-                null,
+                replacesId,
                 round,
                 cmd.exclude(),
                 cmd.reason(),
@@ -235,11 +251,40 @@ public class ProposalStateStore implements StateStore<ProposalState> {
           new ProposalLine(
               roomRecordId, proposalId, line.kind(), line.thirdPartyLabel(), line.amount(), at));
     }
-    store.save(new AgendaState(roomRecordId, agenda, AgendaStatus.PENDING, proposalId, null, null));
+    headOf(agenda.kind())
+        .save(
+            new AgendaState(
+                roomRecordId,
+                agenda,
+                decided.status(),
+                proposalId,
+                decided.agreedProposalId(),
+                decided.requiredTotal()));
     if (canAsk(roomRecordId, side)) {
-      waits.open(new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, target, side));
+      OpenRequestCommand request =
+          new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, target, side);
+      if (replacesId != null) {
+        waits.restart(request);
+      } else {
+        waits.open(request);
+      }
     }
     return proposalId;
+  }
+
+  /**
+   * {@code ProposalTransitions.releaseForSource}가 정한 head를 쓴다. 바뀐 것이 없으면 쓰지 않는다. 기다리던 안이 닫혔으면 그 요청을
+   * "금액이 바뀌어 닫힘"으로 닫는다. 행동은 남기지 않는다({@link #saveRebased}와 같음).
+   */
+  public void saveReleased(ProposalState now, ProposalState next) {
+    AgendaState head = next.head();
+    if (head.equals(now.head())) {
+      return;
+    }
+    headOf(head.agenda().kind()).save(head);
+    if (now.waiting() != null) {
+      waits.close(requestTarget(head.agenda()), RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
+    }
   }
 
   /**

@@ -124,6 +124,12 @@ public class SettlementService {
   static final String CANDIDATE_REASON = "수리 건에서 계산한 금액";
 
   /**
+   * 후보가 아닐 때 첫 안 단계를 만들려고 쓰는 줄. 모양 검사(금액 1 이상)만 지나고 저장되지 않는다: 처음 요청은 잠근 뒤 {@code recheck}가 거절하고, 다시
+   * 온 요청은 pipeline이 처음 결과로 답한다.
+   */
+  private static final MoneyLine NEVER_SAVED_LINE = new MoneyLine(LineKind.DEDUCT, null, 1);
+
+  /**
    * 수리 건 후보 넣기(06 4-8 {@code items}의 {@code repairCaseId}, 03 I "후보 넣기", SET-2). 한 요청에서 항목 행({@code
    * INCLUDE_CANDIDATE}, 출처 수리 건)과 첫 제안({@code PROPOSE})을 함께 남긴다. 금액·방향은 받지 않고 조회의 {@code
    * candidates}와 같은 계산으로 서버가 정한다(SET-2a). 사유는 적지 않으면 {@link #CANDIDATE_REASON}이다.
@@ -152,10 +158,8 @@ public class SettlementService {
     SettlementItemStateStore.Adding adding =
         itemStore.addingCandidate(settlementId, repairCaseId, recheck);
     // 후보가 없어도 단계는 만든다: 같은 키로 다시 온 요청(이미 넣어 후보가 아님)은 pipeline이 처음 결과로 답하고,
-    // 처음 요청이면 잠근 뒤 recheck가 INVALID_STATE로 거절한다. 그때 아래 금액은 쓰이지 않는다
-    MoneyLine line =
-        seen.map(c -> new MoneyLine(c.kind(), null, c.amount()))
-            .orElse(new MoneyLine(LineKind.DEDUCT, null, 1));
+    // 처음 요청이면 잠근 뒤 recheck가 INVALID_STATE로 거절한다
+    MoneyLine line = seen.map(RepairCandidates.Amount::line).orElse(NEVER_SAVED_LINE);
     String reason =
         request.reason() == null || request.reason().isBlank()
             ? CANDIDATE_REASON
