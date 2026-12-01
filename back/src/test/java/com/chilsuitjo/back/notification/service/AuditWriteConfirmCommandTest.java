@@ -139,6 +139,68 @@ class AuditWriteConfirmCommandTest {
   }
 
   @Test
+  void 머리를_읽는_사이_줄이_바뀌면_맞아도_기록하지_않고_종료_5다() {
+    UUID log = logRow("MEMBER_ACKNOWLEDGEMENT", "WITHDRAWAL", null);
+    UUID write = writeRow(log, "FAILED");
+    String expected = expected(log, null);
+
+    int code =
+        run(
+            write,
+            key -> {
+              jdbc.update("UPDATE state.outbox SET status = 'CANCELLED' WHERE id = ?", write);
+              return new Head(Status.FOUND, expected, true, "v1", null);
+            });
+
+    assertThat(code).isEqualTo(AuditWriteConfirmCommand.NOT_PENDING);
+    assertThat(status(write)).isEqualTo("CANCELLED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM log.audit_write_check WHERE outbox_id = ?",
+                Long.class,
+                write))
+        .isZero();
+  }
+
+  @Test
+  void 전체_객체_체크섬만_비교하고_감사_경로_밖_키는_부르지_않는다() {
+    var full =
+        software.amazon.awssdk.services.s3.model.HeadObjectResponse.builder()
+            .checksumSHA256("abc=")
+            .checksumType("FULL_OBJECT")
+            .build();
+    var composite =
+        software.amazon.awssdk.services.s3.model.HeadObjectResponse.builder()
+            .checksumSHA256("abc=")
+            .checksumType("COMPOSITE")
+            .build();
+    var untypedParts =
+        software.amazon.awssdk.services.s3.model.HeadObjectResponse.builder()
+            .checksumSHA256("abc=-3")
+            .build();
+    var untyped =
+        software.amazon.awssdk.services.s3.model.HeadObjectResponse.builder()
+            .checksumSHA256("abc=")
+            .build();
+    var none = software.amazon.awssdk.services.s3.model.HeadObjectResponse.builder().build();
+    assertThat(S3AuditObjectHeads.fullObject(full)).isTrue();
+    assertThat(S3AuditObjectHeads.fullObject(untyped)).isTrue();
+    assertThat(S3AuditObjectHeads.fullObject(composite)).isFalse();
+    assertThat(S3AuditObjectHeads.fullObject(untypedParts)).isFalse();
+    assertThat(S3AuditObjectHeads.fullObject(none)).isFalse();
+
+    S3AuditObjectHeads heads =
+        S3AuditObjectHeads.fromEnvironment(
+            Map.of(
+                "AWS_ACCESS_KEY_ID", "AKIA",
+                "AWS_SECRET_ACCESS_KEY", "secret",
+                "AWS_SESSION_TOKEN", "token"),
+            "ap-northeast-2",
+            "b");
+    assertThat(heads.head("photos/x.json").error()).isEqualTo("KEY_OUTSIDE_AUDIT_PATH");
+  }
+
+  @Test
   void 인자가_하나가_아니거나_ID가_틀리거나_운영_버킷이_없으면_종료_2다() {
     assertThat(
             AuditWriteConfirmCommand.run(

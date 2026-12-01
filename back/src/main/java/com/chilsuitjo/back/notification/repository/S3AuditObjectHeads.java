@@ -93,7 +93,7 @@ public final class S3AuditObjectHeads implements AuditObjectHeads {
    * 전체 객체 체크섬인가. 종류가 {@code FULL_OBJECT}이거나, 종류를 주지 않았고 값에 파트 수 꼬리({@code -<n>}, 멀티파트 합성 체크섬)가 없을
    * 때다. 표준 base64에는 {@code -}가 없다.
    */
-  static boolean fullObject(HeadObjectResponse response) {
+  public static boolean fullObject(HeadObjectResponse response) {
     String checksum = response.checksumSHA256();
     if (checksum == null) {
       return false;

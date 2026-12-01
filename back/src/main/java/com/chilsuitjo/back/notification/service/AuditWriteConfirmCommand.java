@@ -138,6 +138,16 @@ public final class AuditWriteConfirmCommand {
       Verdict verdict = judge(head, expected);
       Boolean recorded =
           transaction.execute(status -> {
+            // 머리를 읽는 사이 줄이 바뀌었으면(DONE·CANCELLED 등) 어떤 결과도 기록하지 않는다. 잠가서 아래 기록·전이와 같은 상태를 본다
+            List<String> now =
+                jdbc.queryForList(
+                    "SELECT status FROM state.outbox WHERE id = ? AND kind = 'AUDIT_WRITE' FOR UPDATE",
+                    String.class,
+                    outboxId);
+            if (!now.equals(List.of("FAILED"))) {
+              status.setRollbackOnly();
+              return false;
+            }
             jdbc.update(
                 """
                 INSERT INTO log.audit_write_check
