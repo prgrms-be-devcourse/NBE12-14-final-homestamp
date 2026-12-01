@@ -22,6 +22,7 @@ import type {
 } from "./actions"
 import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
+import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
 import { erasedPhoto, UNAVAILABLE_PHOTO } from "@/lib/photos"
 import { monthDay } from "@/lib/words"
@@ -110,6 +111,8 @@ export interface ServerPayment {
   photos?: ServerPhotoCard[]
   // 지불의 고친 내용(수리 건 corrections와 같은 모양, #668). 칸은 amount·paidOn
   corrections?: ServerCorrection[]
+  // 이 지불에 남은 보충(남긴 순서, #728)
+  supplements?: ServerSupplement[]
   availableActions?: string[]
 }
 export interface ServerProposalLine {
@@ -158,7 +161,12 @@ export interface RepairCaseDetailBody {
     title: string
     description: string | null
   }
-  defect: { ack: AckState; nextRerequestAt: string | null }
+  // supplements: 하자에 남은 보충(남긴 순서, #728)
+  defect: {
+    ack: AckState
+    nextRerequestAt: string | null
+    supplements?: ServerSupplement[]
+  }
   money: ServerMoney
   photos: ServerPhotoCard[]
   causeNotes: ServerCauseNote[]
@@ -338,6 +346,7 @@ function paymentsOf(
         { amount: String(p.amount), paidOn: p.paidOn },
         urls,
       ),
+      supplements: supplementsOf(p.supplements),
       availableActions: only<PaymentAction>(
         ["respond", "supplement", "corrections"],
         p.availableActions,
@@ -781,6 +790,7 @@ export function repairFromDetail(
     roomPartId: b.content.roomPartId,
     zone,
     description: b.content.description ?? "",
+    supplements: supplementsOf(b.defect.supplements),
     causes: causesOf(b.causeNotes, urls),
     corrections: fixesOf(
       b.corrections ?? [],

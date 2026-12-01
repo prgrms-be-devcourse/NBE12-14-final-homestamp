@@ -11,6 +11,7 @@ import com.chilsuitjo.back.action.rule.AnswerPayload;
 import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
@@ -129,6 +130,7 @@ public class RepairQueryService {
   private final RepairMoneyReader money;
   private final RepairCorrectionsReader correctionsReader;
   private final WaitQuery waits;
+  private final SupplementReader supplementReader;
   private final Clock clock;
 
   /**
@@ -291,7 +293,13 @@ public class RepairQueryService {
             content.getTitle(),
             content.getDescription()),
         new RepairCaseDetail.Defect(
-            shown.defectAck(), rules.nextRerequestAt(shown), ackAt(shown, visible)),
+            shown.defectAck(),
+            rules.nextRerequestAt(shown),
+            ackAt(shown, visible),
+            // 보충 설명은 그 보충 행동과 같은 경계로 거른다(06 4-6 defect.supplements, #728)
+            supplementReader
+                .read(roomRecordId, TargetKind.REPAIR_CASE, List.of(row.getId()), sight::sees)
+                .getOrDefault(row.getId(), List.of())),
         // 공유를 그만둔 뒤에는 부담 제안 행동이 제안을 대상으로 해서 RepairTransitions로 다시 계산되지 않으므로
         // 돈 안건 장치가 보이는 제안 행동만으로 다시 쌓은 head를 쓴다(03 3-1 "돈 포함 모든 줄", 목록과 같은 함수)
         money.read(row, gate, sight, shown.moneyStatus(), viewer),
