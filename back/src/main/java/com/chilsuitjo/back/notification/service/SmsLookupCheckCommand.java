@@ -51,8 +51,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       않게 종료 2다
  * </ul>
  *
- * <p>종료 코드: 0 찾았고 저장된 메시지 ID가 그 안에 있음(또는 저장된 ID 없음), 3 찾았지만 저장된 ID가 없음(불일치), 4 다 보았지만 못 찾음, 5 다 보지
- * 못함·호출 한도·업체 오류, 2 인자 오류·대상 아님·solapi 아님, 1 DB 오류. 실제 업체 실행은 매번 사용자 승인 뒤에 한다.
+ * <p>종료 코드: 0 정확히 한 통을 찾았고 저장된 메시지 ID와 같음(또는 저장된 ID 없음), 3 조회기가 쓰지 않을 결과(찾은 한 통이 저장된 ID와 다름, 또는 여러
+ * 통), 4 다 보았지만 못 찾음, 5 다 보지 못함·호출 한도·업체 오류, 2 인자 오류·대상 아님·solapi 아님, 1 DB 오류. 실제 업체 실행은 매번 사용자 승인
+ * 뒤에 한다.
  */
 public final class SmsLookupCheckCommand {
 
@@ -240,7 +241,8 @@ public final class SmsLookupCheckCommand {
       out.println(lead + " found=? statuses=" + stored + " match=n/a incomplete=true");
       err.println("호출 한도에 걸렸어요(다시 시도하지 않음)");
       return 5;
-    } catch (IllegalStateException e) {
+    } catch (RuntimeException e) {
+      // 업체 오류(IllegalStateException)와 그 밖 호출 중 예외는 모두 5다(1은 DB 오류만). 메시지는 쓰지 않는다
       out.println(lead + " found=? statuses=" + stored + " match=n/a incomplete=true");
       err.println("업체 목록을 묻지 못했어요: " + e.getClass().getSimpleName());
       return 5;
@@ -267,6 +269,10 @@ public final class SmsLookupCheckCommand {
     if (ids.isEmpty()) {
       match = "n/a";
       exit = 4;
+    } else if (ids.size() > 1) {
+      // 조회기는 정확히 한 통일 때만 그 ID를 쓴다(여럿이면 버림). 진단이 0이면 켜도 된다고 잘못 읽히므로 3이다
+      match = blank(target.storedId()) ? "n/a" : (ids.contains(target.storedId()) ? "yes" : "no");
+      exit = 3;
     } else if (blank(target.storedId())) {
       match = "n/a";
       exit = 0;

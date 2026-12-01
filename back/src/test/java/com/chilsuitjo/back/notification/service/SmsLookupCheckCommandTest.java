@@ -127,6 +127,47 @@ class SmsLookupCheckCommandTest {
   }
 
   @Test
+  void 같은_묶음_ID가_여러_통이면_저장된_ID가_그_안에_있어도_조회기가_쓰지_않으므로_3이다() {
+    UUID stored = notice("SENT", "M-a", null);
+    UUID absent = notice("SENT", null, null);
+
+    solapi.reply(
+        LIST_PATH, 200, page(message("M-a", "4000", stored), message("M-b", "4000", stored)));
+    assertThat(run(stored)).isEqualTo(3);
+    assertThat(out()).contains("found=2").contains("match=yes");
+
+    solapi.reply(
+        LIST_PATH, 200, page(message("M-c", "4000", absent), message("M-d", "4000", absent)));
+    assertThat(run(absent)).isEqualTo(3);
+    assertThat(out()).contains("found=2").contains("stored_id=absent").contains("match=n/a");
+  }
+
+  @Test
+  void 출력과_오류에_메시지_ID_키_번호가_없다() {
+    UUID lead = notice("SENT", "M-secret-id", null);
+
+    solapi.reply(LIST_PATH, 500, "{\"errorCode\":\"M-secret-id test-key 0212345678\"}");
+    assertThat(run(lead)).isEqualTo(5);
+    String all = out() + err.toString(StandardCharsets.UTF_8);
+    assertThat(all)
+        .doesNotContain("M-secret-id")
+        .doesNotContain("test-key")
+        .doesNotContain("test-secret")
+        .doesNotContain("0212345678");
+  }
+
+  @Test
+  void 찾는_범위는_lookback_설정을_따른다() {
+    UUID lead = notice("SENT", "M-ours", null);
+
+    solapi.reply(LIST_PATH, 200, page(message("M-ours", "4000", lead)));
+    assertThat(run(lead, "--app.sms.solapi.batch-lookup.lookback=6h")).isZero();
+
+    assertThat(URLDecoder.decode(solapi.received().getFirst().query(), StandardCharsets.UTF_8))
+        .contains("startDate=2026-11-30T06:00:00Z");
+  }
+
+  @Test
   void 다_보았지만_다른_묶음뿐이면_못_찾아_4다() {
     UUID lead = notice("FAILED", "M-stored", null);
 
