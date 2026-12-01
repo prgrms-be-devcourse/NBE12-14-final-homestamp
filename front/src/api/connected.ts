@@ -110,7 +110,7 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/proposals\/[^/]+\/(agree|dispute|withdraw)$/,
   },
   // 정산 끝내기 제안·확인·아직 안 끝났어요·혼자 끝내기(06 4-8, SET-5, #442). 버튼은 서버가 availableActions에 줄 때만 보여요.
-  // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기는 주소(POST /api/corrections)는 열렸지만 정산 화면에 아직 버튼이 없어요
+  // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기는 POST /api/corrections로 보내요(정산 화면 송금 카드의 [고치기], #731)
   { method: "POST", path: /^\/api\/settlements\/[^/]+\/transfers$/ },
   { method: "POST", path: /^\/api\/settlement-transfers\/[^/]+\/respond$/ },
   {

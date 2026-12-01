@@ -369,6 +369,32 @@ class CounterpartPhoneApiTest {
   }
 
   @Test
+  void 초대한_뒤_그_번호가_수신_거부되면_다른_번호를_거쳐_돌아와도_막혀_링크와_통지가_더_생기지_않는다() throws Exception {
+    // 초대 번호 수신 거부(A 7302051494 (나)): 작업자는 그 문자를 보내기 전 취소하고, 다시 초대 규칙은 그대로다. 같은 번호를 바로 다시
+    // 넣는 것은 VALIDATION_FAILED(위 시험)이고, 다른 번호를 거쳐 돌아오는 길은 이 검사가 막는다(수신 거부인 동안 링크·통지가 반복해서 생기지 않음)
+    UUID room = room("LIVING");
+    invitedSeat(room);
+    String hmac = phoneHmacs.phoneHmac(oldPhone);
+    jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
+    try {
+      change(room, me, key(), body(newPhone, "v1")).andExpect(status().isOk());
+      int links = count("state.link", room);
+      int notices = count("state.notice", room);
+
+      for (int i = 0; i < 2; i++) {
+        change(room, me, key(), body(oldPhone, "v1"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_OPTED_OUT.name()));
+      }
+
+      assertThat(count("state.link", room)).isEqualTo(links);
+      assertThat(count("state.notice", room)).isEqualTo(notices);
+    } finally {
+      jdbc.update("DELETE FROM state.sms_opt_out WHERE phone_hmac = ?", hmac);
+    }
+  }
+
+  @Test
   void 초대됨_거절됨이_아닌_자리는_INVALID_STATE다() throws Exception {
     for (String seatStatus : new String[] {"EMPTY", "NUMBER_ONLY", "CONNECTED"}) {
       UUID room = room("LIVING");
