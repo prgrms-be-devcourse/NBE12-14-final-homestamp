@@ -67,7 +67,7 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       value =
           """
           SELECT id, room_record_id, response_request_id, link_id, recipient_party_id, kind, channel,
-            status, sent_at, delivered_at, viewed_at, failed_at, cancelled_at, provider_message_id,
+            status, sent_at, delivered_at, viewed_at, failed_at, failure_cause, cancelled_at, provider_message_id,
             batch_lead_id, next_poll_at, delivery_poll_token, delivery_poll_started_at,
             delivery_poll_protected_until, delivery_check_due_at, scheduled_for, resend_of_notice_id,
             created_at, version
@@ -86,6 +86,18 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
           "SELECT count(*) FROM state.notice WHERE status = 'SENT' AND delivery_check_due_at IS NULL",
       nativeQuery = true)
   long countSentWithoutDeliveryCheckDue();
+
+  /**
+   * 보낸(SENT) 통지 가운데 다음 조회 시각이 {@code before} 이전인 것의 수. 결과 조회 작업자가 돌면 가져갈 때 다음 시각을 옮기므로 거의 0이고, 작업자가
+   * 멈추면 늘어난다 ({@code DeliveryPollBacklog}, 부분 인덱스 {@code ix_notice_poll}). 작업자가 가져가는 줄({@link
+   * #lockDuePolls})과 같게 기한 없는 줄은 뺀다.
+   */
+  @Query(
+      value =
+          "SELECT count(*) FROM state.notice WHERE status = 'SENT' AND next_poll_at < :before"
+              + " AND delivery_check_due_at IS NOT NULL",
+      nativeQuery = true)
+  long countPollOverdue(@Param("before") Instant before);
 
   /**
    * 이 링크로 보낸 문자 통지 가운데 상태가 {@code status}이고 {@code at} 이전에 보낸 것의 ID(ID 순서). 잠그지 않는다(링크 열람의 최근 열람 예외

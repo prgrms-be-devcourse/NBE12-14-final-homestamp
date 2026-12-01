@@ -268,7 +268,8 @@ class SolapiConnectionTest {
         Clock.fixed(later.plusSeconds(1), ZoneOffset.UTC),
         transactionManager,
         Duration.ofMinutes(2),
-        waitStart);
+        waitStart,
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
   }
 
   private UUID enqueue(UUID request) {

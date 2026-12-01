@@ -5,6 +5,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -49,6 +50,9 @@ public interface ResponseRequestLookup {
   /** 호실에서 이 측이 보낸 열린 요청(WAITING·UNCONFIRMED) 전부. 다른 호실의 요청은 들어가지 않는다(만든 순서). */
   List<ResponseRequest> findOpenRequestedBy(UUID roomRecordId, PartySide requestedBySide);
 
+  /** 여러 호실의 열린 요청(WAITING·UNCONFIRMED) 전부를 한 번에(요청한 측 무관, 만든 순서, 같으면 ID). 빈 목록이면 읽지 않는다. */
+  List<ResponseRequest> findOpenIn(Collection<UUID> roomRecordIds);
+
   /** 호실에서 이 측이 보낸 요청 전부(상태 무관). 다른 호실의 요청은 들어가지 않는다(만든 순서, 같으면 ID). */
   List<ResponseRequest> findRequestedBy(UUID roomRecordId, PartySide requestedBySide);
 
@@ -58,4 +62,8 @@ public interface ResponseRequestLookup {
 
   /** 대상 + 종류의 요청 중 가장 최근에 만든 것(상태 무관). 같은 시각이면 ID가 큰 것(UUIDv7). 방향이 둘인 점검 확인은 하나로 정해지지 않아 거절한다. */
   Optional<ResponseRequest> findLatest(RequestKind kind, RequestTarget target);
+
+  /** 한 점검에서 한 측이 요청한 점검 확인 중 가장 최근에 만든 것(상태 무관). 같은 시각이면 ID가 큰 것(UUIDv7). */
+  Optional<ResponseRequest> findLatestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide);
 }

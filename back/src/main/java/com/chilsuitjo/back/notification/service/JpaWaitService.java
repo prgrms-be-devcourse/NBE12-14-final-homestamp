@@ -30,7 +30,9 @@ import com.chilsuitjo.back.notification.rule.SoloRule;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -375,7 +377,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
               last.map(Notice::isResend).orElse(false),
               last.filter(n -> n.getStatus() == NoticeStatus.FAILED)
                   .map(Notice::getFailedAt)
-                  .orElse(null));
+                  .orElse(null),
+              last.map(Notice::getFailureCause).orElse(null));
       if (undelivered.allowed()) {
         return undelivered;
       }
@@ -398,6 +401,21 @@ public class JpaWaitService implements WaitService, WaitQuery {
         .toList();
   }
 
+  /** 호실 수와 상관없이 한 번 읽고 호실마다 요청한 측으로 나눈다(#679). 호실 안 순서는 {@link #awaiting}과 같은 만든 순서다. */
+  @Override
+  @Transactional(readOnly = true)
+  public Map<UUID, List<RequestView>> awaitingIn(Map<UUID, PartySide> answeringSides) {
+    Map<UUID, List<RequestView>> result = new HashMap<>();
+    answeringSides.keySet().forEach(room -> result.put(room, new ArrayList<>()));
+    for (ResponseRequest r : requests.findOpenIn(answeringSides.keySet())) {
+      PartySide answering = answeringSides.get(r.getRoomRecordId());
+      if (answering != null && r.getRequestedBySide() == counterpartOf(answering)) {
+        result.get(r.getRoomRecordId()).add(view(r));
+      }
+    }
+    return result;
+  }
+
   @Override
   @Transactional(readOnly = true)
   public Optional<RequestView> latest(RequestKind kind, RequestTarget target) {
@@ -405,6 +423,15 @@ public class JpaWaitService implements WaitService, WaitQuery {
       throw new IllegalArgumentException(kind + "는 방향이 둘이라 latest로 읽지 않아요");
     }
     return requests.findLatest(kind, target).map(JpaWaitService::view);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<RequestView> latestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide) {
+    return requests
+        .findLatestInspectionConfirm(inspectionId, requestedBySide)
+        .map(JpaWaitService::view);
   }
 
   /** 대상·종류의 열린 요청. 점검 확인은 두 방향이 있을 수 있다. */

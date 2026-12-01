@@ -170,7 +170,9 @@ export function InspectionPage({
   // 더한 하자·확인 요청에 답할 상대가 있는지(서버와 같은 기준). HTTP 안내 문구가 오지 않을 답을 기다리게 하지 않게 써요
   const reach = confirmReach(room)
   // 입주 점검 시작 때 입주일을 물을지: 호실 입주일이 비어 있을 때만(INSP-2b). 목업은 이때만 시작 버튼을 줘요
-  const askMoveInDate = !room.since
+  // 퇴거 점검은 입주일을 묻지 않아요(06 4-7, moveInDate를 보내면 VALIDATION_FAILED)
+  const startingMoveOut = sessKind === "out"
+  const askMoveInDate = !startingMoveOut && !room.since
   // 혼자 기록(상대 없이 잠갔거나 아직 상대가 없음): 머리말에 한 번만 알리고 항목마다 붙이지 않아요
   const soloView = lockedAlone(session) || isAlone(room)
   const itemActions = (i: Inspection) =>
@@ -425,7 +427,8 @@ export function InspectionPage({
         )
       })()}
       {/* 입주 점검 시작(화면 기본 틀 9-1, INSP-2b): 입주일이 비어 있으면 입주일을 받아 저장과 시작을 한 번에. 받기 전에는 점검을 시작하지 않아요.
-          서버 연결 때는 호실 상세의 inspections(입주 점검 시작만, 06 4-3)가 있을 때 보여요 */}
+          서버 연결 때는 호실 상세의 inspections(입주 점검 시작)가 있을 때 보여요.
+          퇴거 화면이면 퇴거 점검 시작(move-out-inspections, 06 4-3, #660): 입주일을 묻지 않고 거주 종료 뒤에도 시작해요 */}
       {has("start") && (
         <Card className="mb-5 min-w-0 gap-3 rounded-[18px] border border-turn-line bg-turn-soft py-4 shadow-none ring-0">
           <CardContent className="px-5 max-md:px-4">
@@ -443,17 +446,19 @@ export function InspectionPage({
                 // 06 4-7: 호실 입주일이 비어 있을 때만 moveInDate를 보내요(이미 있으면 VALIDATION_FAILED)
                 commit(
                   post(endpoints.inspections(roomId), {
-                    kind: "MOVE_IN",
+                    kind: startingMoveOut ? "MOVE_OUT" : "MOVE_IN",
                     ...(askMoveInDate ? { moveInDate: date } : {}),
                   }),
-                  askMoveInDate
-                    ? `입주일 ${date} · 입주 점검 시작`
-                    : "입주 점검 시작",
+                  startingMoveOut
+                    ? "퇴거 점검 시작"
+                    : askMoveInDate
+                      ? `입주일 ${date} · 입주 점검 시작`
+                      : "입주 점검 시작",
                   (d) =>
                     startInspection(
                       d,
                       roomId,
-                      "in",
+                      sessKind,
                       role,
                       askMoveInDate ? date : undefined,
                     ),
@@ -461,7 +466,7 @@ export function InspectionPage({
               }}
             >
               <strong className="text-[17px] font-bold text-ink">
-                입주 점검 시작
+                {startingMoveOut ? "퇴거 점검 시작" : "입주 점검 시작"}
               </strong>
               {askMoveInDate && (
                 <label htmlFor="move-in-date" className="text-[15px] text-ink">
@@ -483,10 +488,11 @@ export function InspectionPage({
                 </Button>
               </div>
               <small className="text-[13px] text-sub">
-                {askMoveInDate
-                  ? "계약서의 입주일이에요. 입주일을 알려 주셔야 점검을 시작할 수 있어요. "
-                  : `입주일 ${room.since}. 먼저 시작한 쪽이 기준 기록을 써요. `}
-                입주일보다 늦게 시작하면 ‘입주 후 등록’이 붙어요.
+                {startingMoveOut
+                  ? "나갈 때의 상태를 남겨요. 먼저 시작한 쪽이 기준 기록을 쓰고, 시작하면 정산이 열려요."
+                  : askMoveInDate
+                    ? "계약서의 입주일이에요. 입주일을 알려 주셔야 점검을 시작할 수 있어요. 입주일보다 늦게 시작하면 ‘입주 후 등록’이 붙어요."
+                    : `입주일 ${room.since}. 먼저 시작한 쪽이 기준 기록을 써요. 입주일보다 늦게 시작하면 ‘입주 후 등록’이 붙어요.`}
               </small>
             </form>
           </CardContent>
@@ -678,6 +684,69 @@ export function InspectionPage({
           <div className="flex flex-col gap-2">
             {/* 기록이 있는 부위마다 입주 · 수리 · 퇴거를 한 줄로(기획서 283·473, S-14). 적지 않은 칸은 '기록 없음'(상태와 규칙 H) */}
             {(() => {
+              // 서버 연결 때는 퇴거 점검 상세의 sideBySide(06 4-7, INSP-3b)가 부위 묶음·순서·표시를 정해요.
+              // 기록은 받아 둔 입주·퇴거 항목과 수리 건에서 ID로 찾아요(같은 보이는 범위). 표시가 없는 칸에는 표시를 붙이지 않아요
+              const serverRows = session?.server?.sideBySide
+              if (serverRows) {
+                if (!serverRows.length)
+                  return (
+                    <EmptyState
+                      title="아직 나란히 볼 기록이 없어요"
+                      description="입주 점검·수리·퇴거 점검에 기록한 부위가 여기에 한 줄씩 나란히 보여요."
+                    />
+                  )
+                const items = (ids: string[]) =>
+                  ids.flatMap((id) => {
+                    const i = visibleInspections.find((x) => x.id === id)
+                    return i
+                      ? [<div key={i.id}>{inspectionContent(i)}</div>]
+                      : []
+                  })
+                return serverRows.map((p) => (
+                  <ComparisonRow
+                    key={p.roomPartId}
+                    zone={p.partName}
+                    columns={[
+                      {
+                        key: "in",
+                        label: "입주",
+                        hint:
+                          p.mark === "PREEXISTING"
+                            ? "입주 기존 하자"
+                            : undefined,
+                        items: items(p.moveInItemIds),
+                        empty: "입주 점검에 기록 없음",
+                      },
+                      {
+                        key: "repair",
+                        label: "수리",
+                        hint:
+                          p.mark === "DURING_STAY" ? "거주 중 하자" : undefined,
+                        items: p.repairCaseIds.flatMap((id) => {
+                          const x = repairs.find((r) => r.id === id)
+                          return x
+                            ? [
+                                <RepairListItem
+                                  key={x.id}
+                                  r={x}
+                                  role={role}
+                                  onOpen={() => detail(x.id)}
+                                />,
+                              ]
+                            : []
+                        }),
+                        empty: "수리 기록 없음",
+                      },
+                      {
+                        key: "out",
+                        label: "퇴거",
+                        items: items(p.moveOutItemIds),
+                        empty: "퇴거 점검에 기록 없음",
+                      },
+                    ]}
+                  />
+                ))
+              }
               const zones = Array.from(
                 new Set([
                   ...visibleInspections
@@ -781,8 +850,7 @@ export function InspectionPage({
         />
 
         {/* 퇴거 점검 맨 아래 [점검 마침](06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청(물을 세입자가
-            없으면 바로 거주 종료). 서버가 finish를 줄 때만 보여요. 요청에 답하기는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445).
-            아직 퇴거 점검 상세를 서버에서 받지 않아(http-available-actions가 입주 점검만) 서버 모드에서는 퇴거 점검 화면 연결 뒤에 보여요 */}
+            없으면 바로 거주 종료). 서버가 finish를 줄 때만 보여요. 요청에 답하기는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445) */}
         {page === "checkout" && has("finish") && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <small className="muted basis-full">
@@ -951,6 +1019,10 @@ export function InspectionPage({
           actions={available.settlement(room, role, { readOnly }, settlements)}
           itemActionsOf={(s) => available.settlementItem(s, role, { readOnly })}
           transferActionsOf={(t) => available.transfer(t, role, { readOnly })}
+          repairTitleOf={(id) =>
+            repairs.find((r) => r.id === id)?.title ?? "수리 건"
+          }
+          onOpenRepair={detail}
           candidates={
             <RepairCandidates
               repairs={repairs}
@@ -959,6 +1031,7 @@ export function InspectionPage({
               readOnly={readOnly}
               onOpen={detail}
               onAct={commit}
+              serverCandidates={room.settlement?.candidates}
             />
           }
         />

@@ -159,6 +159,9 @@ test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 보증금
     depositAgreed: null,
     depositWaiting: null,
     items: [],
+    // 옛 응답(#487 전)이면 후보는 비고 세 칸 계산은 null
+    candidates: [],
+    sheet: null,
     availableActions: [
       "transfers",
       "finish-confirm",
@@ -168,6 +171,38 @@ test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 보증금
     transfers: [],
     confirmedRefund: 9_800_000,
     confirmedExtra: 30_000,
+  })
+})
+
+test("SET-2a·3a 서버가 센 후보와 계산 금액을 화면 모델로 옮긴다", () => {
+  const state = settlementFromDetail(
+    settlement({
+      candidates: [
+        { repairCaseId: "r-1", direction: "ADD", amount: 65_000 },
+        { repairCaseId: "r-2", direction: "DEDUCT", amount: 30_000 },
+      ],
+      sheet: {
+        agreedItemIds: ["i-1"],
+        pendingItemIds: ["i-2"],
+        undecidedRepairCaseIds: ["r-3"],
+        disputeItemIds: [],
+        calculatedAmount: 10_065_000,
+        referenceAmount: null,
+        openDeduct: 150_000,
+        openAdd: 0,
+      },
+    }),
+  )
+  expect(state.candidates).toEqual([
+    { repairId: "r-1", amount: 65_000, from: "임대인", owedTo: "임차인" },
+    { repairId: "r-2", amount: 30_000, from: "임차인", owedTo: "임대인" },
+  ])
+  expect(state.sheet).toEqual({
+    undecidedRepairIds: ["r-3"],
+    calculatedAmount: 10_065_000,
+    referenceAmount: null,
+    openDeduct: 150_000,
+    openAdd: 0,
   })
 })
 
