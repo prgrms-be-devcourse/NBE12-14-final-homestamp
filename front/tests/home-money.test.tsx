@@ -150,4 +150,22 @@ describe("useRoomMoneyLeft", () => {
     release({ moneyLeft: [] })
     await waitFor(() => expect(result.current).toEqual([]))
   })
+
+  it("다시 읽다 실패하면 앞 결과를 그대로 둬요", async () => {
+    let calls = 0
+    const { answersList, wrapper } = setup(async () => {
+      calls += 1
+      if (calls === 1) return { moneyLeft: [mine("room-1", "a")] }
+      throw new Error("down")
+    })
+    const { result, rerender } = renderHook(
+      ({ refresh }) => useRoomMoneyLeft("me", "room-1", refresh),
+      { wrapper, initialProps: { refresh: "0" } },
+    )
+    await waitFor(() => expect(result.current).toHaveLength(1))
+    rerender({ refresh: "1" })
+    await waitFor(() => expect(answersList).toHaveBeenCalledTimes(2))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(result.current?.map((m) => m.repairCaseId)).toEqual(["a"])
+  })
 })
