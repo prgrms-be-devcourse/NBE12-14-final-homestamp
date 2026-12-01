@@ -22,8 +22,8 @@ import org.springframework.stereotype.Component;
  * <p>정산 완료·합류 전 기록·내 공유 중단은 pipeline이 먼저 막는다(09 3-1 순서 3).
  *
  * <p>지금은 입주·퇴거 점검 시작(INSP-1a·2·3), 확인 요청(INSP-1f), 미확인 처리({@code MARK_UNCONFIRMED}, 서버), 서버
- * 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자 잠그기({@code LOCK}, INSP-1g)만 있다. 퇴거 점검 마침({@code
- * FINISH_INSPECTION})은 그 기능을 만들 때 더하고, 그 전까지 다른 행동은 {@code INVALID_STATE}다.
+ * 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자 잠그기({@code LOCK}, INSP-1g, 서버 잠금과 함께 퇴거 점검도 같은 규칙
+ * INSP-3a), 퇴거 점검 마침({@code FINISH_INSPECTION}, INSP-3)이 있다. 다른 행동은 {@code INVALID_STATE}다.
  */
 @Component
 public class InspectionTransitions implements Transitions<InspectionState> {
@@ -63,6 +63,7 @@ public class InspectionTransitions implements Transitions<InspectionState> {
       // 서버 LOCK(주체 측 없음)은 항목 응답으로 잠김, 회원 LOCK은 혼자 잠그기뿐이다(#392). 회원 LOCK의 payload에는 늘 solo_reason이
       // 있어 측으로 나눈 것과 "solo_reason이 있으면 SOLO"는 같은 구분이다. 회원 LOCK 경로를 새로 더하면 여기서 나눈다
       case LOCK -> action.actorSide() == null ? lock(now) : lockAlone(now);
+      case FINISH_INSPECTION -> finish(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
   }
@@ -263,6 +264,39 @@ public class InspectionTransitions implements Transitions<InspectionState> {
       throw new BusinessException(ErrorCode.SOLO_NOT_ALLOWED);
     }
     return now.withStatus(InspectionStatus.LOCKED);
+  }
+
+  /**
+   * 이 측이 지금 [점검 마침]을 누를 수 있나(상세 조회의 {@code availableActions}, 06 4-0). {@link #apply}의 점검 마침과 같은
+   * 판단이다. {@code state}는 거주 종료 뒤인지를 담은 지금 상태({@code InspectionStateStore.currentForFinish})여야 한다. 그
+   * 뒤의 거주 종료·거주 종료 요청 규칙({@code RoomTransitions})과 호실 단위 거절은 여기서 보지 않는다.
+   */
+  public boolean canFinish(InspectionState state, PartySide side) {
+    return finishAllowed(state, side);
+  }
+
+  /**
+   * 퇴거 점검 마침({@code FINISH_INSPECTION}, 06 4-7 {@code finish}, 03 A "퇴거 점검 마침"·H "퇴거 점검"): 퇴거 점검의
+   * 기준 측(작성자)만, 거주 중일 때만 누른다. 아니면 {@code INVALID_STATE}다. 점검 상태는 바꾸지 않는다: 점검은 거주 종료와 따로 잠겨(03 H) 작성
+   * 중·확인 요청·잠김 어느 때나 누를 수 있고, 마친 뒤에도 상대는 잠기기 전까지 항목 확인·이견·추가를 한다. 거주 종료(세입자 측)와 거주 종료 요청(집주인 측)은 같은
+   * 요청의 다음 단계가 남긴다({@code InspectionService.finish}).
+   *
+   * <p>재계산({@code Replay.fold})이면 거주 종료 뒤인지 몰라(null) 보지 않는다. 기록된 행동은 그때 서버가 이미 확인했다.
+   */
+  private static InspectionState finish(InspectionState now, ActionEntry action) {
+    if (!finishAllowed(now, action.actorSide())) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    return now;
+  }
+
+  /** 점검 마침을 받을 수 있나: 있는 퇴거 점검이고, 누른 측이 기준 측이며, 거주 종료 뒤라고 확인되지 않았다. */
+  private static boolean finishAllowed(InspectionState state, PartySide side) {
+    return state.exists()
+        && state.kind() == InspectionKind.MOVE_OUT
+        && side != null
+        && side == state.authorSide()
+        && !Boolean.TRUE.equals(state.roomEnded());
   }
 
   /** 혼자 잠글 수 있는 점검 상태인가: 확인 요청 중인 점검(입주·퇴거). */

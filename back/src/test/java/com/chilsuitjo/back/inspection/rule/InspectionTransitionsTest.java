@@ -518,6 +518,51 @@ class InspectionTransitionsTest {
         .hasMessage(ErrorCode.INVALID_STATE.name());
   }
 
+  @Test
+  void INSP_3_퇴거_점검_마침은_거주_중_기준_측만이고_점검_상태는_그대로다() {
+    for (InspectionStatus status : InspectionStatus.values()) {
+      InspectionState living = moveOut(status, PartySide.TENANT).withRoomEnded(false);
+
+      assertThat(
+              rules.apply(living, entry(ActionType.FINISH_INSPECTION, PartySide.TENANT, Map.of())))
+          .isEqualTo(living);
+      assertThat(rules.canFinish(living, PartySide.TENANT)).isTrue();
+      assertThat(rules.canFinish(living, PartySide.LANDLORD)).isFalse();
+      assertThatThrownBy(() ->
+              rules.apply(
+                  living, entry(ActionType.FINISH_INSPECTION, PartySide.LANDLORD, Map.of())))
+          .hasMessage(ErrorCode.INVALID_STATE.name());
+    }
+  }
+
+  @Test
+  void 입주_점검이나_거주_종료_뒤에는_마칠_수_없다() {
+    InspectionState moveIn = draft(PartySide.TENANT, NOW, true).withRoomEnded(false);
+    InspectionState ended = moveOut(InspectionStatus.DRAFT, PartySide.TENANT).withRoomEnded(true);
+
+    for (InspectionState state : List.of(moveIn, ended, InspectionState.NONE)) {
+      assertThat(rules.canFinish(state, PartySide.TENANT)).isFalse();
+      assertThatThrownBy(() ->
+              rules.apply(state, entry(ActionType.FINISH_INSPECTION, PartySide.TENANT, Map.of())))
+          .hasMessage(ErrorCode.INVALID_STATE.name());
+    }
+  }
+
+  @Test
+  void 재계산에서는_거주_종료_여부를_몰라도_마침을_다시_계산한다() {
+    InspectionState replayed = moveOut(InspectionStatus.REQUESTED, PartySide.LANDLORD);
+
+    assertThat(
+            rules.apply(
+                replayed, entry(ActionType.FINISH_INSPECTION, PartySide.LANDLORD, Map.of())))
+        .isEqualTo(replayed);
+  }
+
+  private static InspectionState moveOut(InspectionStatus status, PartySide author) {
+    return new InspectionState(
+        InspectionKind.MOVE_OUT, status, author, NOW, null, null, null, null, false, null);
+  }
+
   private static InspectionState draft(PartySide author, Instant startedAt, Boolean canOpen) {
     return new InspectionState(
         InspectionKind.MOVE_IN,

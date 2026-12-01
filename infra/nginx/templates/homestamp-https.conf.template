@@ -114,6 +114,9 @@ server {
     default_type application/problem+json;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Cache-Control "no-store" always;
+    # 배포 스크립트가 점검(앱이 없는 주소)에 들어갔는지 보는 근거. 이 location의 add_header가 있어 /api/의 것을 물려받지 않으므로 다시 적는다
+    # (값은 127.0.0.1 요청에만, 연결하려던 주소. deploy.sh verify maintenance)
+    add_header X-Homestamp-Upstream $homestamp_upstream_probe always;
     return 503 '{"type":"about:blank","title":"Service Unavailable","status":503}';
   }
 

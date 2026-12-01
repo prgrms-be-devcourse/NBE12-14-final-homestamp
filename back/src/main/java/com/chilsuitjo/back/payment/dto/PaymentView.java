@@ -24,6 +24,8 @@ import java.util.UUID;
  * @param versionNo 지금 판 번호(응답의 {@code seenVersionNo})
  * @param response 보이는 응답. 공유를 그만둔 뒤에는 그 시각까지의 응답과 보는 사람 자신의 응답 중 마지막(없으면 {@code PENDING})
  * @param confirmedAmount 보이는 응답이 맞아요면 같이 확인한 판의 금액, 아니면 null
+ * @param responseReason 보이는 응답의 사유(보류·이견, 03 F). 응답 전이거나 사유가 없으면 null
+ * @param respondedAt 보이는 응답을 남긴 시각. 응답 전이면 null
  * @param respondable 지금 이 측이 맞아요로 답할 수 있는지({@code AnswerSupport.canAnswer}, 지금 상태 기준). 호실 단위 거절은
  *     부르는 쪽이 더 본다
  * @param createdAt 기록한 시각
@@ -41,5 +43,7 @@ public record PaymentView(
     int versionNo,
     PaymentResponse response,
     Long confirmedAmount,
+    String responseReason,
+    Instant respondedAt,
     boolean respondable,
     Instant createdAt) {}

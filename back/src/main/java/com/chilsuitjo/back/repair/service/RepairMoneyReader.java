@@ -5,6 +5,8 @@ import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.dto.PaymentView;
 import com.chilsuitjo.back.payment.dto.PaymentsSeen;
+import com.chilsuitjo.back.payment.rule.ConfirmStrength;
+import com.chilsuitjo.back.payment.rule.PaymentResponse;
 import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
@@ -35,13 +37,14 @@ import org.springframework.stereotype.Component;
  * 조립한다({@code repair → payment}·{@code repair → proposal}, 09 3장). 읽기만 하고 {@link
  * RepairQueryService#detail}의 읽기 트랜잭션 안에서 돈다.
  *
- * <p>보이는 범위는 상세의 다른 영역과 같은 {@link RepairSight}다. 공유를 그만둔 뒤({@code asOf})에는 상태와 세 안을 보이는 제안 행동만으로 다시
- * 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고, 지불의 응답도 보이는 응답으로 다시 정한다. 그
- * 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head 그대로, 상세 Javadoc).
+ * <p>보이는 범위는 상세의 다른 영역과 같은 {@link RepairSight}다. 공유를 그만둔 뒤({@code asOf})에는 상태와 안들을 보이는 제안 행동과 지불
+ * [맞아요]로 다시 쌓은 head({@code ProposalService.headAsSeen})에서 함께 꺼내 같은 시점을 가리키게 하고(금액이 바뀌어 풀린 합의도 풀린
+ * 채로), 지불의 응답도 보이는 응답으로 다시 정한다. 그 밖에는 지금 head와 지금 응답이다(상대가 탈퇴했으면 중단 동안 탈퇴자가 남긴 지불만 가리고, 안은 지금 head
+ * 그대로, 상세 Javadoc).
  *
- * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 호실 단위 거절은 {@code
- * RoomGate.rejection}, 기다리는 안의 답·거둠은 그 안이 지금 기다리는 안일 때만, 부담 제안은 기다리는 안이 없거나 내 안일 때만(상대 안이 기다리면
- * 역제안이라 아직 {@code INVALID_STATE}, {@code ProposalTransitions}), 지불 응답은 {@code
+ * <p>버튼은 실제 요청과 같은 판단으로 <b>지금 상태</b>로 계산한다(06 4-0, decisions 2026-11-24): 제안·동의·이견·거둠은 돈 안건
+ * 규칙({@code ProposalService.availableActions}, 합이 기준 금액과 맞지 않는 안에는 동의가 없음)에 호실 단위 거절({@code
+ * RoomGate.rejection})을 더해 거르고, 기다리는 안의 답·거둠은 그 안이 지금 기다리는 안일 때만 준다. 지불 응답은 {@code
  * AnswerSupport.canAnswer}.
  */
 @Component
@@ -75,23 +78,49 @@ class RepairMoneyReader {
     AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, row.getId());
     boolean recount = sight.asOf() != null;
     MoneyStatus status = current;
-    UUID currentId = row.getCurrentProposalId();
-    UUID agreedId = row.getAgreedProposalId();
+    AgendaHead head;
     if (recount) {
-      AgendaHead head = proposals.headAsSeen(room, agenda, sight::sees);
+      head =
+          proposals.headAsSeen(
+              room,
+              agenda,
+              sight::sees,
+              RepairProposalTotals.fromPayments(
+                  payments.confirmedTotalsAsSeen(room, row.getId(), sight::sees)));
       status = RepairAgendaHeadStore.toMoneyStatus(head.status());
-      currentId = head.currentProposalId();
-      agreedId = head.agreedProposalId();
+    } else {
+      head = proposals.currentHead(room, agenda, sight::sees);
     }
+    // 정산이 끝나면 기다리던 안은 닫혀(closeAllInRoom) 다시 계산한 안도 기다리지 않는다. 남은 합의 대기는 미정으로 보인다
+    UUID currentId = gate.settled() ? null : head.currentProposalId();
+    UUID agreedId = head.agreedProposalId();
+    status = status.forDisplay(gate.settled());
     List<ProposalView> all = proposals.views(room, agenda);
     Map<UUID, ProposalView> byId =
         all.stream().collect(Collectors.toMap(ProposalView::id, Function.identity()));
     ProposalView realWaiting =
         row.getCurrentProposalId() == null ? null : byId.get(row.getCurrentProposalId());
 
+    // 버튼은 실제 요청과 같은 규칙(합계 검사 포함)을 지금 상태로 보고, 호실 단위 거절로 한 번 더 거른다
+    List<ActionType> allowed =
+        proposals.availableActions(room, agenda, side).stream()
+            .filter(type -> gate.rejection(type).isEmpty())
+            .toList();
+
     RepairCaseDetail.ProposalTerms agreed = agreedId == null ? null : terms(view(byId, agreedId));
+    RepairCaseDetail.ProposalTerms previousAgreed =
+        head.previousAgreedProposalId() == null
+            ? null
+            : terms(view(byId, head.previousAgreedProposalId()));
+    RepairCaseDetail.ProposalDispute dispute =
+        head.dispute() == null
+            ? null
+            : new RepairCaseDetail.ProposalDispute(
+                terms(view(byId, head.dispute().proposalId())),
+                head.dispute().reason(),
+                head.dispute().at());
     RepairCaseDetail.ProposalWaiting waiting =
-        currentId == null ? null : waiting(view(byId, currentId), realWaiting, gate);
+        currentId == null ? null : waiting(view(byId, currentId), realWaiting, allowed);
     RepairCaseDetail.ProposalTerms last =
         agreed == null && waiting == null ? lastSeen(all, sight) : null;
 
@@ -102,30 +131,37 @@ class RepairMoneyReader {
     if (side != null && gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
       actions.add(PAYMENTS);
     }
-    if (side != null
-        && gate.rejection(ActionType.PROPOSE).isEmpty()
-        && (realWaiting == null || realWaiting.proposedBy() == side)) {
+    if (allowed.contains(ActionType.PROPOSE)) {
       actions.add(PROPOSALS);
     }
     return new RepairCaseDetail.Money(
-        status, seen.confirmedTotal(), paymentViews, agreed, waiting, last, List.copyOf(actions));
+        status,
+        seen.confirmedTotal(),
+        seen.pendingTotal(),
+        paymentViews,
+        agreed,
+        previousAgreed,
+        waiting,
+        last,
+        dispute,
+        List.copyOf(actions));
   }
 
-  /** 기다리는 안. 답·거둠 버튼은 보이는 안이 지금 기다리는 안일 때만 준다(다시 계산한 안은 지금 누를 수 없을 수 있음). */
+  /**
+   * 기다리는 안. 답·거둠 버튼은 보이는 안이 지금 기다리는 안일 때만 준다(다시 계산한 안은 지금 누를 수 없을 수 있음). 어느 버튼인지는 {@code
+   * allowed}(실제 요청과 같은 규칙, 합이 맞지 않는 안에는 동의가 없음)가 정한다.
+   */
   private static RepairCaseDetail.ProposalWaiting waiting(
-      ProposalView shown, ProposalView real, RoomGate gate) {
-    PartySide side = gate.side();
+      ProposalView shown, ProposalView real, List<ActionType> allowed) {
     List<String> answers = new ArrayList<>();
-    if (side != null && real != null && real.id().equals(shown.id())) {
-      if (shown.proposedBy() != side) {
-        if (gate.rejection(ActionType.AGREE).isEmpty()) {
-          answers.add(AGREE);
-        }
-        if (gate.rejection(ActionType.DISPUTE_PROPOSAL).isEmpty()) {
-          answers.add(DISPUTE);
-        }
-      } else if (gate.rejection(ActionType.WITHDRAW).isEmpty()) {
-        // 수리비 안은 합의가 없어도 거둘 수 있다(MONEY-3g, 정산 항목과 다름)
+    if (real != null && real.id().equals(shown.id())) {
+      if (allowed.contains(ActionType.AGREE)) {
+        answers.add(AGREE);
+      }
+      if (allowed.contains(ActionType.DISPUTE_PROPOSAL)) {
+        answers.add(DISPUTE);
+      }
+      if (allowed.contains(ActionType.WITHDRAW)) {
         answers.add(WITHDRAW);
       }
     }
@@ -164,6 +200,8 @@ class RepairMoneyReader {
     boolean canRespond = gate.rejection(ActionType.RESPOND_AMOUNT).isEmpty();
     List<RepairCaseDetail.Payment> result = new ArrayList<>();
     for (PaymentView v : views) {
+      List<PhotoCard> evidence =
+          cards.getOrDefault(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()), List.of());
       result.add(
           new RepairCaseDetail.Payment(
               v.id(),
@@ -176,8 +214,12 @@ class RepairMoneyReader {
               v.versionNo(),
               v.response(),
               v.confirmedAmount(),
+              // 확인 강도는 보이는 사진·응답으로 정한다(공유 중단 뒤 맞아요가 보이지 않으면 양측 확인으로 보이지 않음)
+              ConfirmStrength.of(!evidence.isEmpty(), v.response() == PaymentResponse.ACK),
+              v.responseReason(),
+              v.respondedAt(),
               v.createdAt(),
-              cards.getOrDefault(new PhotoTarget.Ref(PhotoTargetType.PAYMENT, v.id()), List.of()),
+              evidence,
               canRespond && v.respondable() ? List.of(RESPOND) : List.of()));
     }
     return result;

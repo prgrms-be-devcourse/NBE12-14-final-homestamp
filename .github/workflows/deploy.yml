@@ -24,6 +24,14 @@ on:
         description: "배포할 이미지 digest (sha256:<64자>, 고른 component의 저장소)"
         required: true
         type: string
+      previous_rollback:
+        description: "back만: 지금 판이 이번 배포가 쓸 수 있는 값을 모두 읽어 되돌려도 되나 (safe | unsafe, 기본값 없음. 04 8장)"
+        required: false
+        type: string
+      rollback_basis:
+        description: "back + safe일 때만: 판단 근거(이 저장소의 이슈·PR·댓글 주소)"
+        required: false
+        type: string
 
 permissions: {}
 
@@ -109,6 +117,8 @@ jobs:
         env:
           COMPONENT: ${{ inputs.component }}
           DIGEST: ${{ inputs.digest }}
+          PREVIOUS_ROLLBACK: ${{ inputs.previous_rollback }}
+          ROLLBACK_BASIS: ${{ inputs.rollback_basis }}
           INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
           DOCUMENT_NAME: ${{ steps.cfg.outputs.document }}
           POLL_LIMIT: ${{ steps.cfg.outputs.poll_limit }}

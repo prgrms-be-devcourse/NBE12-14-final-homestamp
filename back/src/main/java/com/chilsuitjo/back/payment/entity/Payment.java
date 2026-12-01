@@ -82,7 +82,7 @@ public class Payment {
     this.roomRecordId = roomRecordId;
     this.repairCaseId = repairCaseId;
     this.currentVersionId = currentVersionId;
-    this.confirmStrength = hasEvidence ? ConfirmStrength.EVIDENCE : ConfirmStrength.ONE_SIDE;
+    this.confirmStrength = ConfirmStrength.of(hasEvidence, false);
     this.response = PaymentResponse.PENDING;
     this.createdAt = createdAt;
   }
