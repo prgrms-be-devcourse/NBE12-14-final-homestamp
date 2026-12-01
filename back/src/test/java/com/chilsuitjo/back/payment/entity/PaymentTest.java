@@ -82,14 +82,14 @@ class PaymentTest {
 
   @ParameterizedTest
   @CsvSource({"NEED_MORE, false, ONE_SIDE", "DISPUTE, true, EVIDENCE"})
-  void 보류_이견은_응답만_바꾸고_확인한_판과_강도는_그대로다(
+  void 보류_이견은_본_판을_저장하고_확인_강도는_그대로다(
       PaymentResponse next, boolean hasEvidence, ConfirmStrength strength) {
     Payment payment = new Payment(Uuids.v7(), Uuids.v7(), Uuids.v7(), Uuids.v7(), hasEvidence, NOW);
 
     payment.changeResponse(next);
 
     assertThat(payment.getResponse()).isEqualTo(next);
-    assertThat(payment.getConfirmedVersionId()).isNull();
+    assertThat(payment.getConfirmedVersionId()).isEqualTo(payment.getCurrentVersionId());
     assertThat(payment.getConfirmStrength()).isEqualTo(strength);
   }
 

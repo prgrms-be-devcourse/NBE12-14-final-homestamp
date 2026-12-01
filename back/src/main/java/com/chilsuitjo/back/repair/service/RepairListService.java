@@ -16,16 +16,21 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.payment.dto.PaymentsSeen;
 import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.chilsuitjo.back.photo.service.PhotoService;
+import com.chilsuitjo.back.proposal.dto.AgendaHead;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
+import com.chilsuitjo.back.proposal.dto.MoneyLine;
+import com.chilsuitjo.back.proposal.dto.ProposalView;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.chilsuitjo.back.repair.dto.RepairCaseList;
 import com.chilsuitjo.back.repair.dto.RepairCaseSummary;
+import com.chilsuitjo.back.repair.dto.RepairMoneyFacts;
 import com.chilsuitjo.back.repair.dto.StaleRepairCase;
 import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.ProgressNote;
@@ -247,6 +252,64 @@ public class RepairListService {
     return progressNotes
         .findByIdAndRoomRecordId(progressNoteId, roomRecordId)
         .map(ProgressNote::getRepairCaseId);
+  }
+
+  /**
+   * 이 호실에서 돈이 남았는지 볼 수리 건의 돈 사실(홈 "수리비 정리가 남은 수리 건", 06 MONEY-5, #594). 다른 도메인이 부르는 창구다(정산의 {@code
+   * MoneyLeftQuery}, 09 3장 "settlement → repair"). 판단은 부르는 쪽이 한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
+   *
+   * <ul>
+   *   <li>후보는 목록 줄과 같은 보이는 상태가 처리 완료({@code DONE})이거나 종료 확인 대기({@code CLOSE_WAIT})인 건이다(06
+   *       MONEY-5a: 처리 완료, "종료 요청됨 · 상대 답 없음"). 종료 확인에 상대가 아직 안 됐어요로 답하면 처리 중으로 돌아가 빠진다
+   *   <li>보이는 범위·상태는 {@link #list}와 같은 계산이다. 공유를 그만둔 뒤({@code asOf})에는 합의한 안과 지불 응답도 상세의 돈 영역처럼 그
+   *       시각까지의 행동으로 다시 정한다({@code ProposalService.headAsSeen}, {@code PaymentDetailReader.asSeen})
+   *   <li>호실 단계(정산 완료 등)는 보지 않는다. 부르는 쪽(홈)이 고른 호실만 부른다
+   * </ul>
+   *
+   * @return 후보 수리 건마다 하나, 등록 순
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public List<RepairMoneyFacts> moneyFacts(UUID roomRecordId, UUID memberId) {
+    RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
+    PartySide viewer = gate.side();
+    RepairSight sight = store.sightFor(roomRecordId, viewer);
+    boolean recount = sight.asOf() != null;
+    Instant hiddenAfter =
+        store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
+    List<RepairCase> shown =
+        cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited()).reversed();
+    List<RepairMoneyFacts> facts = new ArrayList<>();
+    for (Line line : lines(roomRecordId, memberId, sight, shown, gate.settled())) {
+      RepairCaseList.Item item = line.item();
+      if (item.status() != RepairStatus.DONE && item.status() != RepairStatus.CLOSE_WAIT) {
+        continue;
+      }
+      UUID id = item.id();
+      AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, id);
+      AgendaHead head =
+          recount
+              ? proposalService.headAsSeen(
+                  roomRecordId,
+                  agenda,
+                  sight::sees,
+                  RepairProposalTotals.fromPayments(
+                      paymentDetails.confirmedTotalsAsSeen(roomRecordId, id, sight::sees)))
+              : proposalService.currentHead(roomRecordId, agenda, sight::sees);
+      List<MoneyLine> agreed = List.of();
+      if (head.agreedProposalId() != null) {
+        agreed =
+            proposalService.views(roomRecordId, agenda).stream()
+                .filter(view -> view.id().equals(head.agreedProposalId()))
+                .findFirst()
+                .map(ProposalView::lines)
+                .orElseThrow(() -> new IllegalStateException("head가 가리키는 합의한 안이 없어요: " + id));
+      }
+      PaymentsSeen paid = paymentDetails.asSeen(roomRecordId, id, viewer, sight::sees, recount);
+      facts.add(
+          new RepairMoneyFacts(
+              id, item.money().status(), agreed, paid.confirmed(), !paid.payments().isEmpty()));
+    }
+    return List.copyOf(facts);
   }
 
   /**

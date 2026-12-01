@@ -2,6 +2,7 @@ package com.chilsuitjo.back.payment.service;
 
 import com.chilsuitjo.back.global.common.dto.AnswerResult;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
+import com.chilsuitjo.back.global.common.dto.SupplementRequest;
 import com.chilsuitjo.back.payment.dto.PaymentCreateRequest;
 import com.chilsuitjo.back.payment.dto.PaymentRecordResult;
 import com.chilsuitjo.back.room.dto.RoomAccess;
@@ -68,4 +69,8 @@ public interface PaymentService {
    */
   AnswerResult respond(
       UUID paymentId, UUID memberId, String idempotencyKey, RespondRequest request);
+
+  /** 기록한 측이 보류·이견 지불에 근거를 더해 금액 확인을 다시 연다(MONEY-2b). */
+  AnswerResult supplement(
+      UUID paymentId, UUID memberId, String idempotencyKey, SupplementRequest request);
 }

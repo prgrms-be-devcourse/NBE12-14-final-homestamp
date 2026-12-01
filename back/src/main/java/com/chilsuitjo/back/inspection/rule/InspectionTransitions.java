@@ -22,8 +22,8 @@ import org.springframework.stereotype.Component;
  * <p>정산 완료·합류 전 기록·내 공유 중단은 pipeline이 먼저 막는다(09 3-1 순서 3).
  *
  * <p>지금은 입주·퇴거 점검 시작(INSP-1a·2·3), 확인 요청(INSP-1f), 미확인 처리({@code MARK_UNCONFIRMED}, 서버), 서버
- * 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자 잠그기({@code LOCK}, INSP-1g), 퇴거 점검 마침({@code
- * FINISH_INSPECTION}, INSP-3)이 있다. 다른 행동은 {@code INVALID_STATE}다.
+ * 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자 잠그기({@code LOCK}, INSP-1g, 서버 잠금과 함께 퇴거 점검도 같은 규칙
+ * INSP-3a), 퇴거 점검 마침({@code FINISH_INSPECTION}, INSP-3)이 있다. 다른 행동은 {@code INVALID_STATE}다.
  */
 @Component
 public class InspectionTransitions implements Transitions<InspectionState> {
@@ -251,10 +251,10 @@ public class InspectionTransitions implements Transitions<InspectionState> {
 
   /**
    * 혼자 잠그기(회원 {@code LOCK}, 06 4-7 {@code lock-alone}, 03 H "잠기는 조건", #392): 확인 요청 → 잠김. 확인 요청 중인
-   * 입주 점검만 되고(퇴거 점검은 INSP-3에서 연결), 아니면 {@code INVALID_STATE}다. 상대 사정으로 혼자 진행할 수 없거나 그 점검에 상대가 요청한
-   * 기다리는 확인 요청이 남았으면 {@code SOLO_NOT_ALLOWED}다. 그 판단은 {@code WaitService.canGoSolo}·{@code
-   * canGoSoloDirectly}의 결과({@code canLockAlone})를 그대로 쓰고 여기서 이유를 다시 거르지 않는다(03 1-1 "함수 하나"). 재계산이라
-   * 모르면 그때 서버가 확인했다고 본다.
+   * 점검만 되고(입주·퇴거 같은 규칙, 퇴거 점검은 거주 종료 뒤에도, #659), 아니면 {@code INVALID_STATE}다. 상대 사정으로 혼자 진행할 수 없거나 그
+   * 점검에 상대가 요청한 기다리는 확인 요청이 남았으면 {@code SOLO_NOT_ALLOWED}다. 그 판단은 {@code
+   * WaitService.canGoSolo}·{@code canGoSoloDirectly}의 결과({@code canLockAlone})를 그대로 쓰고 여기서 이유를 다시
+   * 거르지 않는다(03 1-1 "함수 하나"). 재계산이라 모르면 그때 서버가 확인했다고 본다.
    */
   private static InspectionState lockAlone(InspectionState now) {
     if (!lockAloneState(now)) {
@@ -299,9 +299,9 @@ public class InspectionTransitions implements Transitions<InspectionState> {
         && !Boolean.TRUE.equals(state.roomEnded());
   }
 
-  /** 혼자 잠글 수 있는 점검 상태인가: 확인 요청 중인 입주 점검. */
+  /** 혼자 잠글 수 있는 점검 상태인가: 확인 요청 중인 점검(입주·퇴거). */
   private static boolean lockAloneState(InspectionState state) {
-    return state.status() == InspectionStatus.REQUESTED && state.kind() == InspectionKind.MOVE_IN;
+    return state.status() == InspectionStatus.REQUESTED;
   }
 
   /**
