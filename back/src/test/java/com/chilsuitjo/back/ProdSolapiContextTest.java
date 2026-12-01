@@ -15,6 +15,7 @@ import com.chilsuitjo.back.notification.service.VerificationSmsSender;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -22,13 +23,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * 운영 기동 경로 그대로(가짜 SSM → {@code SsmAppParameterMapper} → {@code SmsModeGuard} → 빈) {@code
- * app.sms.mode=solapi}이고 SSM에 솔라피 SecureString 3개가 있으면 실제 솔라피 구현이 만들어지는지 본다. 주소는 yml prod 값(공식
- * 주소)이다. 보내기·조회는 부르지 않는다: 아웃박스 작업자를 끄고 전달 결과 조회기는 첫 실행을 한 시간 뒤로 두며, 문자를 만드는 요청을 보내지 않는다. 실제 비밀값은 쓰지
- * 않는다.
+ * 운영 기동 경로 그대로(가짜 SSM → {@code SsmAppParameterMapper} → {@code SmsModeGuard} → 빈) yml prod 값({@code
+ * app.sms.mode=solapi}, 범위 {@code team-only}, 결과 조회 켜짐: v0.2 팀 내부 판)과 SSM의 솔라피 SecureString 3개·허용
+ * 목록으로 실제 솔라피 구현이 만들어지는지 본다. 모드·범위는 덮지 않고 yml 값을 그대로 쓴다(결과 조회는 아래 속성 설명). 주소는 yml prod 값(공식 주소)이다.
+ * 보내기·조회는 부르지 않는다: 아웃박스 작업자를 끄고 전달 결과 조회기는 첫 실행을 한 시간 뒤로 두며, 문자를 만드는 요청을 보내지 않는다. 실제 비밀값은 쓰지 않는다.
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
 // 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
@@ -37,10 +39,11 @@ import org.springframework.test.context.ActiveProfiles;
       "app.photo-erase.worker.enabled=true",
       "app.photo-erase.worker.interval-ms=86400000",
       "app.outbox.worker.enabled=false",
-      // prod 솔라피는 결과 조회가 켜져야 시작한다(#653). 시험 안에서 조회가 돌지 않게 첫 실행을 한 시간 뒤로 둔다
+      // 결과 조회는 yml prod가 켜지만(#653), 시험 클래스패스의 config/application.yml이 모든 시험에서 끈다(운영 jar에는 없음). 그래서
+      // 여기서
+      // 운영 값으로 다시 켜고, yml prod 값은 아래 시험이 본 파일에서 읽어 본다. 시험 안에서 조회가 돌지 않게 첫 실행은 한 시간 뒤로 둔다
       "app.delivery.poller.enabled=true",
-      "app.delivery.poller.initial-delay-ms=3600000",
-      "app.sms.mode=solapi"
+      "app.delivery.poller.initial-delay-ms=3600000"
     })
 @ActiveProfiles("prod")
 class ProdSolapiContextTest {
@@ -71,6 +74,31 @@ class ProdSolapiContextTest {
   }
 
   @Autowired private ApplicationContext context;
+
+  /**
+   * v0.2 팀 내부 판의 yml prod 값: 솔라피 + 범위 team-only + 결과 조회 켜짐, 아웃박스는 기본(켜짐) 그대로, 묶음 ID 찾기(#686)는 기본
+   * 꺼짐. 시험 속성(아웃박스 끔·결과 조회 켬)과 시험 클래스패스의 {@code config/application.yml}을 빼고, 운영 jar에 들어가는 {@code
+   * application.yml}에서 읽은 값을 본다.
+   */
+  @Test
+  void yml_prod는_팀_내부_솔라피이고_결과_조회와_아웃박스는_켜고_묶음_찾기는_끈다() {
+    ConfigurableEnvironment environment = (ConfigurableEnvironment) context.getEnvironment();
+    assertThat(fromYml(environment, "app.sms.mode")).isEqualTo("solapi");
+    assertThat(fromYml(environment, "app.sms.solapi.recipients")).isEqualTo("team-only");
+    assertThat(fromYml(environment, "app.delivery.poller.enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.outbox.worker.enabled")).isEqualTo("true");
+    assertThat(environment.getProperty("app.sms.solapi.batch-lookup.enabled")).isNull();
+  }
+
+  private static String fromYml(ConfigurableEnvironment environment, String key) {
+    return environment.getPropertySources().stream()
+        .filter(source -> source.getName().contains("[application.yml]"))
+        .map(source -> source.getProperty(key))
+        .filter(Objects::nonNull)
+        .map(String::valueOf)
+        .findFirst()
+        .orElse(null);
+  }
 
   @Test
   void SSM의_솔라피_키로_실제_솔라피_구현이_만들어지고_가짜와_꺼짐은_없다() {
