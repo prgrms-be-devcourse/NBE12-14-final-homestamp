@@ -109,4 +109,15 @@ public class Payment {
     this.confirmStrength = ConfirmStrength.BOTH;
     this.response = PaymentResponse.ACK;
   }
+
+  /**
+   * 상대에게 실제로 보이게 된 시각을 남긴다(05 2-10, decisions 2026-11-30 {@code first_shown_at} 줄). 이미 있으면 그대로 둔다:
+   * 한 번 보인 기록은 다시 숨겨지지 않아서 처음 시각만 뜻이 있다({@code RepairCase.markShown}과 같음). 비어 있으면 탈퇴 삭제 ①이 초안으로
+   * 지운다.
+   */
+  public void markShown(Instant at) {
+    if (firstShownAt == null) {
+      firstShownAt = at;
+    }
+  }
 }

@@ -151,10 +151,19 @@ public class PaymentStateStore {
         room.departedCutoff());
   }
 
+  /** 상대가 연결된 회원이고 어느 쪽도 공유 중단 제한이 없어 지금 남긴 기록이 바로 보이나({@code RepairStateStore}와 같은 기준). */
+  private boolean counterpartSeesNow(UUID roomRecordId, PartySide mySide) {
+    RoomParties room = parties.read(roomRecordId, mySide);
+    return room.counterpart().presence() == PartyPresence.CONNECTED
+        && !room.mySharingStoppedApplies()
+        && !room.counterpartSharingStoppedApplies();
+  }
+
   /**
    * 남긴 지불에 상대의 금액 확인 요청을 연다(03 F "금액 확인"). 상대가 <b>연결된 회원</b>일 때만 연다: 초대만 했거나(연결 전) 자리가 비었으면 돈은 요청
    * 없이 혼자 기록한다(03 1-4 "연결 전 상대" ②, 불변식 20, 06 LINK-1e). 링크로 알리는 하자 확인 요청과 다르다. 공유 중단 제한이 살아 있거나 호실
-   * 단계에서 열 수 없어도 열지 않는다. 통지·문자는 만들지 않는다. 연결 전에 남긴 지불에 상대가 연결한 뒤 요청을 여는 일(LINK-1e 둘째 줄)은 아직 없다(후속).
+   * 단계에서 열 수 없어도 열지 않는다. 통지·문자는 만들지 않는다. 연결 전·공유 중단 중에 남긴 지불은 상대가 연결하거나 다시 공유할 때 {@code
+   * PaymentAwaitingConfirm}(포트 {@code MoneyAwaitingConfirm})이 요청 후보로 준다(LINK-1e 둘째 줄, #471).
    */
   private void openAmountConfirm(UUID roomRecordId, UUID paymentId, PartySide side) {
     RoomParties room = parties.read(roomRecordId, side);
@@ -217,14 +226,19 @@ public class PaymentStateStore {
       UUID paymentId = Uuids.v7();
       UUID versionId = Uuids.v7();
       Instant at = requestContext.at();
-      payments.saveAndFlush(
+      Payment head =
           new Payment(
               paymentId,
               command.roomRecordId(),
               repairCaseId,
               versionId,
               !uploadTickets.isEmpty(),
-              at));
+              at);
+      // 상대가 지금 보는 지불이면 만든 시각이 공개 시각이다. 연결 전·공유 중단 중이면 비워 두고 연결·다시 공유·탈퇴 때 채운다(05 2-10, #471)
+      if (counterpartSeesNow(command.roomRecordId(), command.actor().side())) {
+        head.markShown(at);
+      }
+      payments.saveAndFlush(head);
       PaymentVersion version =
           versions.saveAndFlush(
               new PaymentVersion(

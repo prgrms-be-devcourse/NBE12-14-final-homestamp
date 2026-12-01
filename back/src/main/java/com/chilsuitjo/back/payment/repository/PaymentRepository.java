@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.payment.repository;
 
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.entity.Payment;
 import com.chilsuitjo.back.payment.rule.PayeeKind;
 import com.chilsuitjo.back.payment.rule.PayerKind;
@@ -19,6 +20,37 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
   /** 이 수리 건의 지불(기록 순서). 수리 건 상세의 지불 목록(06 4-6 {@code money.payments}). */
   List<Payment> findByRoomRecordIdAndRepairCaseIdOrderByCreatedAtAscIdAsc(
       UUID roomRecordId, UUID repairCaseId);
+
+  /**
+   * 이 호실에서 이 측이 처음 기록했고(첫 판의 기록한 측) 아직 상대에게 보인 적 없는({@code first_shown_at IS NULL}) 지불. 탈퇴 때 공개 시각
+   * 채우기({@code PaymentShownOnWithdrawal}, #471·#599)와 연결·다시 공유 때 채우기가 쓴다.
+   */
+  @Query(
+      """
+      SELECT p FROM Payment p
+      WHERE p.roomRecordId = :roomRecordId
+        AND p.firstShownAt IS NULL
+        AND EXISTS (
+          SELECT 1 FROM PaymentVersion v
+          WHERE v.paymentId = p.id AND v.no = 1 AND v.recordedBySide = :side)
+      """)
+  List<Payment> findNotShownRecordedBy(
+      @Param("roomRecordId") UUID roomRecordId, @Param("side") PartySide side);
+
+  /**
+   * 이 호실에서 지금 판을 이 측이 기록했고 응답이 아직 없는({@code PENDING}) 지불 ID, 기록 순서. 상대가 연결·다시 공유할 때 금액 확인 요청을 열
+   * 후보다({@code PaymentAwaitingConfirm}, #471).
+   */
+  @Query(
+      """
+      SELECT p.id FROM Payment p JOIN PaymentVersion v ON v.id = p.currentVersionId
+      WHERE p.roomRecordId = :roomRecordId
+        AND p.response = com.chilsuitjo.back.payment.rule.PaymentResponse.PENDING
+        AND v.recordedBySide = :side
+      ORDER BY p.createdAt, p.id
+      """)
+  List<UUID> findPendingIdsRecordedBy(
+      @Param("roomRecordId") UUID roomRecordId, @Param("side") PartySide side);
 
   /** 링크 화면의 돈 기록 있음(06 LINK-1d). 확인 전 지불도 센다. */
   boolean existsByRoomRecordIdAndRepairCaseId(UUID roomRecordId, UUID repairCaseId);
