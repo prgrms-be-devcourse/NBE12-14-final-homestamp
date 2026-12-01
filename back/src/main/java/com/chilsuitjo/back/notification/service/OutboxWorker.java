@@ -360,7 +360,6 @@ public class OutboxWorker {
     Optional<Notice> notice;
     Optional<String> phone;
     boolean memberWithoutPhone = false;
-    boolean verifiedMember = false;
     boolean optedOut;
     Optional<String> address = Optional.empty();
     boolean linkUnsendable = false;
@@ -405,7 +404,6 @@ public class OutboxWorker {
       Recipient recipient = recipients.resolve(notice.get().getRecipientPartyId());
       phone = phoneOf(recipient);
       memberWithoutPhone = recipient instanceof Recipient.UnverifiedMember;
-      verifiedMember = recipient instanceof Recipient.VerifiedMember;
       // 수신 거부는 서비스 전체에서 그 번호로 보내지 않는다(03 K "수신 중단"). 넣을 때가 아니라 업체를 부르기 직전에 다시 본다: 넣은 뒤 거부한 번호에
       // 가지 않게(decisions 2026-11-27 수신 거부 조회 "발송 직전 재확인"). 조회가 실패하면 예외라 아래에서 보내지 않고 다시 시도로 둔다(false로
       // 바꾸지 않음)
@@ -441,7 +439,7 @@ public class OutboxWorker {
       return;
     }
     if (optedOut) {
-      skipOptedOut(outboxId, notice.get().getId(), verifiedMember);
+      skipOptedOut(outboxId, notice.get().getId());
       return;
     }
     if (linkUnsendable) {
@@ -696,21 +694,16 @@ public class OutboxWorker {
   }
 
   /**
-   * 받는 번호가 수신 거부 목록에 있다. 연결된 회원에게 갈 문자면 통지와 줄을 보내기 전 취소({@code CANCELLED})로 끝낸다(03 K "보내기 전 취소",
-   * #100 7298606818 후속). 회원은 서비스 안 알림이 따로 있어 보낸 쪽 한 줄이 그 알림 줄이 된다. 가입 전 상대(초대 번호)는 예전 그대로 줄만 끝낸다
-   * (취소로 바꾸면 다시 초대 규칙이 함께 바뀜). 업체 실패가 아니므로 통지를 최종 실패로 두지 않는다("문자가 가지 않았어요"·[다시 보내기]가 뜨면 이유가 틀림).
-   * 예전에는 통지를 발송 요청됨에 남겨 보낸 쪽 한 줄이 "곧 보낼게요"에 멈췄다. 기다림 시작점은 바꾸지 않는다: 회원이면 서비스 안 알림을 읽을 때부터 센다(#492,
-   * 번호가 풀린 회원 {@link MemberWithoutPhoneNotices}의 "알림을 만든 시각"과 다름). 로그에는 번호를 남기지 않는다.
+   * 받는 번호가 수신 거부 목록에 있다. 연결된 회원이든 가입 전 상대(초대 번호)든 통지와 줄을 보내기 전 취소({@code CANCELLED})로 끝낸다(03 K "보내기
+   * 전 취소", #100 7298606818 후속, 초대 번호는 A 7302051494 (나)). 회원은 서비스 안 알림이 따로 있어 보낸 쪽 한 줄이 그 알림 줄이 되고,
+   * 초대 번호는 취소한 통지가 줄을 정하지 않아 보낸 쪽이 "곧 보낼게요"에 멈추지 않으며 수신 거부도 드러나지 않는다. 다시 초대 규칙은 바꾸지 않는다: 같은 번호는
+   * 초대·번호 고치기의 {@code PHONE_OPTED_OUT} 검사가 막아 수신 거부인 동안 링크·통지가 다시 생기지 않고, 다른 번호로 고치면 옛 링크가 무효라 취소한
+   * 통지는 다시 초대 때 닿지 않은 통지로 세지 않는다. 지금 번호와 같은 번호로 고치기는 예전처럼 {@code VALIDATION_FAILED}다(이 변경 전에도 같음).
+   * 업체 실패가 아니므로 통지를 최종 실패로 두지 않는다("문자가 가지 않았어요"·[다시 보내기]가 뜨면 이유가 틀림). 예전에는 통지를 발송 요청됨에 남겨 보낸 쪽 한 줄이
+   * "곧 보낼게요"에 멈췄다. 기다림 시작점은 바꾸지 않는다: 회원이면 서비스 안 알림을 읽을 때부터 센다(#492, 번호가 풀린 회원 {@link
+   * MemberWithoutPhoneNotices}의 "알림을 만든 시각"과 다름). 로그에는 번호를 남기지 않는다.
    */
-  private void skipOptedOut(UUID outboxId, UUID noticeId, boolean member) {
-    if (!member) {
-      // 가입 전 상대(초대 번호): 예전 그대로 줄만 끝내고 통지는 발송 요청됨에 둔다. 취소로 바꾸면 다시 초대 때 "아직 닿지 않은 통지"로 세지 않아
-      // 링크·문자를 매번 새로 넣는 등 초대 쪽 규칙이 함께 바뀐다(따로 정함)
-      transaction.executeWithoutResult(status ->
-          outbox.findById(outboxId).filter(Outbox::isSending).ifPresent(Outbox::markFailed));
-      log.warn("받는 번호가 수신 거부라 문자를 보내지 않음: notice={}", noticeId);
-      return;
-    }
+  private void skipOptedOut(UUID outboxId, UUID noticeId) {
     Boolean cancelled =
         transaction.execute(status -> {
           Notice notice = notices.findForUpdate(noticeId).orElse(null);
