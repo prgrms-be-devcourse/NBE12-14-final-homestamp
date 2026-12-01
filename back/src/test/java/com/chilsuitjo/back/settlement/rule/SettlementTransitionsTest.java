@@ -177,6 +177,50 @@ class SettlementTransitionsTest {
     return facts(true, true, false, null, null);
   }
 
+  // ---- 자동 마감(KEEP-2a) ----
+
+  @Test
+  void KEEP_2a_서버의_자동_마감은_열린_정산을_정산_완료로_바꾸고_끝내기_요청을_비운다() {
+    assertThat(SettlementTransitions.CHANGES).contains(ActionType.AUTOCLOSE);
+
+    SettlementState closed = rules.apply(requested(L, null), entry(ActionType.AUTOCLOSE, null));
+
+    assertThat(closed.settled()).isTrue();
+    assertThat(closed.finishRequestedBy()).isNull();
+  }
+
+  @Test
+  void KEEP_2a_공유를_그만둔_동안에도_자동_마감한다() {
+    SettlementState stopped = open(facts(true, true, true, null, null));
+
+    assertThat(rules.apply(stopped, entry(ActionType.AUTOCLOSE, null)).settled()).isTrue();
+  }
+
+  @Test
+  void 이미_정산_완료면_자동_마감은_SETTLED다() {
+    SettlementState settled = new SettlementState(true, null, true, null);
+
+    assertCode(() -> rules.apply(settled, entry(ActionType.AUTOCLOSE, null)), ErrorCode.SETTLED);
+  }
+
+  @Test
+  void 자동_마감_뒤에는_끝내기에_답하거나_혼자_끝낼_수_없다() {
+    SettlementState closed = rules.apply(requested(T, null), entry(ActionType.AUTOCLOSE, null));
+
+    assertThat(SettlementTransitions.canAnswer(closed, L)).isFalse();
+    assertThat(SettlementTransitions.aloneBlocked(closed, T)).isEqualTo(ErrorCode.INVALID_STATE);
+  }
+
+  @Test
+  void 열지_않은_정산과_회원이_남긴_자동_마감은_INVALID_STATE() {
+    assertCode(
+        () -> rules.apply(SettlementState.NONE, entry(ActionType.AUTOCLOSE, null)),
+        ErrorCode.INVALID_STATE);
+    assertCode(
+        () -> rules.apply(SettlementState.OPENED, entry(ActionType.AUTOCLOSE, T)),
+        ErrorCode.INVALID_STATE);
+  }
+
   private static SettlementState.Facts facts(
       boolean ended,
       boolean connected,

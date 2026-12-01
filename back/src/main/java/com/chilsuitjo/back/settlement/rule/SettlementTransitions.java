@@ -17,8 +17,8 @@ import org.springframework.stereotype.Component;
  * 정산의 규칙(03 I·1-4 "정산 끝내기"·A, 06 SET-5, 09 2장 {@code rule/}). 지금 상태와 행동으로 다음 상태를 정하는 순수 함수다.
  * Repository·{@code Clock}·다른 서비스를 부르지 않는다. 시각은 {@code action.createdAt()}이다.
  *
- * <p>정산 완료·합류 전 기록·내 공유 중단은 pipeline이 먼저 막는다(09 3-1 순서 3). 정산 열기는 거주 중·거주 종료 모두, 끝내기는 거주 종료 뒤에만
- * 된다(03 A).
+ * <p>정산 완료·합류 전 기록·내 공유 중단은 pipeline이 먼저 막는다(09 3-1 순서 3). 서버 행동인 자동 마감({@code AUTOCLOSE})은 그 거절을
+ * 건너뛰므로 정산 완료를 여기서 본다. 정산 열기는 거주 중·거주 종료 모두, 끝내기는 거주 종료 뒤에만 된다(03 A).
  *
  * <p>버튼({@code availableActions})과 실제 요청은 아래 {@code can*} 함수를 함께 쓴다(06 4-0 "서버의 같은 함수").
  */
@@ -33,7 +33,8 @@ public class SettlementTransitions implements Transitions<SettlementState> {
           ActionType.CONFIRM_FINISH,
           ActionType.NOT_YET_FINISH,
           ActionType.FINISH_ALONE,
-          ActionType.CLOSE_FINISH_REQUEST);
+          ActionType.CLOSE_FINISH_REQUEST,
+          ActionType.AUTOCLOSE);
 
   /** [아직 안 끝났어요] 뒤 다시 요청 간격({@code settle.finish.reask.interval}, 06 0-1). */
   private final Duration reaskInterval;
@@ -64,6 +65,7 @@ public class SettlementTransitions implements Transitions<SettlementState> {
       case NOT_YET_FINISH -> notYet(now, action);
       case FINISH_ALONE -> alone(now, action);
       case CLOSE_FINISH_REQUEST -> now.withFinishRequestedBy(null);
+      case AUTOCLOSE -> autoclose(now, action);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
   }
@@ -180,6 +182,28 @@ public class SettlementTransitions implements Transitions<SettlementState> {
 
   private static SettlementState alone(SettlementState now, ActionEntry action) {
     throwIf(aloneBlocked(now, action.actorSide()));
+    return now.asSettled();
+  }
+
+  // ---- 자동 마감(KEEP-2a, 03 A "(자동) 정산 자동 마감") ----
+
+  /**
+   * 자동 마감 → 정산 완료(자동). 서버 행동이라 pipeline의 호실 단위 거절(정산 완료·공유 중단)을 건너뛴다(09 3-1 순서 3). 그래서 공유를 그만둔 동안에도
+   * 마감된다(KEEP-2a). 남은 확인 대기·이견 항목은 바꾸지 않는다(미합의는 미합의로).
+   *
+   * <p>이미 정산 완료인 호실은 {@code SettlementStateStore}가 잠근 뒤 행동 없이 건너뛴다(#537, #499와 같은 방식). 수동 정산과 겹치면
+   * 호실 잠금 안에서 먼저 된 쪽이 이긴다. 여기 {@code SETTLED}는 재계산 등 그 밖의 길에서 두 번 마감되지 않게 막는 마지막 방어다.
+   *
+   * <p>열린 적 없는 정산({@code NONE})의 마감은 저장 방식을 정산 주인과 정하는 중이라(#537) 아직 {@code INVALID_STATE}다. 측이
+   * 있는(회원) {@code AUTOCLOSE}도 {@code INVALID_STATE}다.
+   */
+  private static SettlementState autoclose(SettlementState now, ActionEntry action) {
+    if (action.actorSide() != null || !now.opened()) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    if (now.settled()) {
+      throw new BusinessException(ErrorCode.SETTLED);
+    }
     return now.asSettled();
   }
 

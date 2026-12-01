@@ -477,4 +477,23 @@ public class SettlementService {
     return ActionStep.creating(ActionType.OPEN_SETTLEMENT, store.opening(), rules)
         .when(now -> !now.opened());
   }
+
+  /**
+   * 자동 마감 단계(KEEP-2a, 03 A "(자동) 정산 자동 마감", #537). 예약 작업이 {@code Actor.server()}로 이 단계를 pipeline에
+   * 넘긴다. 서버 행동이라 공유 중단 중에도 마감되고, 그사이 정산이 끝났으면 행동 없이 {@code SettlementStateStore.AutocloseSkipped}로
+   * 건너뛴다(작업자는 "이미 끝남"으로 받음, #499와 같은 방식). 정산 완료 경로는 끝내기 확인과 같다(삭제 기한 저장, 남은 응답 요청은 {@code SETTLED}로
+   * 닫힘, 확인 대기·이견 항목은 그대로).
+   *
+   * <p>정산은 호실마다 하나이고 바뀌지 않아 잠그기 전에 찾는다. 정산을 연 적 없는 호실은 비어 있다: 그 호실의 저장 방식은 정산 주인과 정하는 중이다(#537).
+   */
+  public Optional<ActionStep<SettlementState>> autocloseStep(UUID roomRecordId) {
+    return settlements
+        .findByRoomRecordId(roomRecordId)
+        .map(row ->
+            ActionStep.of(
+                ActionType.AUTOCLOSE,
+                done -> ActionTarget.settlement(row.getId()),
+                store.autoclosing(),
+                rules));
+  }
 }

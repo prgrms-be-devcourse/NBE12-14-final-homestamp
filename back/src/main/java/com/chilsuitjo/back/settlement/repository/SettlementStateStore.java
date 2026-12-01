@@ -87,6 +87,15 @@ public class SettlementStateStore {
   }
 
   /**
+   * 자동 마감(KEEP-2a, 서버 행동 {@code AUTOCLOSE})의 저장 방법. 정산 완료 경로({@link #settle})를 그대로 쓴다: 시각은 서버 행동의
+   * {@code requestContext.at()}이고, 열린 응답 요청(정산 끝내기 포함)은 {@code SETTLED}로 닫힌다(06 SET-5f, #537). 이미
+   * 정산 완료면 {@link AutocloseSkipped}다.
+   */
+  public StateStore<SettlementState> autoclosing() {
+    return new Finishing(Step.AUTOCLOSE);
+  }
+
+  /**
    * 이 정산의 지금 상태를 이 측에서 본 값({@link Finishing#load}와 같은 값). 상세 조회가 {@code availableActions}를 계산할 때도
    * 쓴다(06 4-0 "서버의 같은 함수").
    */
@@ -205,7 +214,8 @@ public class SettlementStateStore {
     PROPOSE,
     CONFIRM,
     NOT_YET,
-    ALONE
+    ALONE,
+    AUTOCLOSE
   }
 
   private final class Finishing implements StateStore<SettlementState> {
@@ -219,6 +229,9 @@ public class SettlementStateStore {
     /**
      * 지금 상태. 같은 키로 다시 온 요청은 pipeline이 측을 채우지 않아(재생 결과만 돌려줌) 호실 전체의 사실(정산 완료, 열린 끝내기 요청)만 읽는다. 이때 규칙
      * 검사는 다시 하지 않는다.
+     *
+     * <p>자동 마감은 호실을 잠근 뒤 이미 정산 완료면 {@link AutocloseSkipped}로 건너뛴다(#537, #499 {@code
+     * MARK_UNCONFIRMED}와 같은 방식). 같은 키로 다시 돈 작업자도 정산 완료를 보고 건너뛴다.
      */
     @Override
     public SettlementState load(ActionCommand command) {
@@ -226,6 +239,9 @@ public class SettlementStateStore {
       PartySide side = command.actor().side();
       if (side == null) {
         RoomPhase phase = parties.read(row.getRoomRecordId(), PartySide.TENANT).phase();
+        if (step == Step.AUTOCLOSE && phase == RoomPhase.SETTLED) {
+          throw new AutocloseSkipped("이미 정산 완료");
+        }
         PartySide requestedBy =
             openRequest(target(row.getId())).map(RequestView::requestedBySide).orElse(null);
         return new SettlementState(true, requestedBy, phase == RoomPhase.SETTLED, null);
@@ -235,7 +251,8 @@ public class SettlementStateStore {
 
     /**
      * 제안이면 상대에게 끝내기 요청({@code SETTLE_FINISH}, 요청한 측 = 제안한 측)을 연다. 확인·[아직 안 끝났어요]면 그 요청을 답함으로 닫고,
-     * 확인·혼자 끝내기면 정산 완료다({@link #settle}). 혼자 끝내기는 혼자 진행 이유를 payload {@code solo_reason}에 남긴다.
+     * 확인·혼자 끝내기·자동 마감이면 정산 완료다({@link #settle}). 혼자 끝내기는 혼자 진행 이유를 payload {@code solo_reason}에
+     * 남긴다.
      */
     @Override
     public SavedState save(ActionCommand command, SettlementState next) {
@@ -257,8 +274,26 @@ public class SettlementStateStore {
           settle(row.getRoomRecordId());
           return SavedState.unchanged().withPayload(SOLO_REASON, reason.name());
         }
+        case AUTOCLOSE -> settle(row.getRoomRecordId());
       }
       return SavedState.unchanged();
+    }
+  }
+
+  /**
+   * 자동 마감을 지금 할 수 없어 건너뜀(#537). 호실을 잠근 뒤 알아서 행동도 정산도 바꾸지 않는다. 예약 작업은 이것을 "이미 끝남"으로 받는다({@code
+   * UnconfirmedSkipped}와 같은 모양, #499).
+   */
+  public static final class AutocloseSkipped extends RuntimeException {
+    private final String reason;
+
+    AutocloseSkipped(String reason) {
+      super(reason, null, false, false);
+      this.reason = reason;
+    }
+
+    public String reason() {
+      return reason;
     }
   }
 }
