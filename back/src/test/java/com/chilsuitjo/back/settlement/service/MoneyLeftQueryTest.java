@@ -1,30 +1,42 @@
 package com.chilsuitjo.back.settlement.service;
 
+import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.split;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.payment.dto.ConfirmedPayment;
+import com.chilsuitjo.back.payment.rule.PayeeKind;
+import com.chilsuitjo.back.payment.rule.PayerKind;
+import com.chilsuitjo.back.payment.service.PaymentDetailReader;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import com.chilsuitjo.back.settlement.rule.MoneyLeft.Left;
 import com.chilsuitjo.back.settlement.rule.MoneyLeft.Reason;
 import com.chilsuitjo.back.settlement.rule.MoneyLeft.Transfer;
+import com.jayway.jsonpath.JsonPath;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 홈의 돈이 남은 건 C 창구({@link MoneyLeftQuery}, 06 MONEY-5a·5b, #594)를 실제 API로 만든 지불·제안으로 본다. 판단의 세부는
@@ -44,6 +56,7 @@ class MoneyLeftQueryTest {
   @Autowired private PaymentFixtures payments;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private MoneyLeftQuery query;
+  @Autowired private PaymentDetailReader paymentDetails;
 
   private MoneyAgendaFixture f;
 
@@ -115,12 +128,68 @@ class MoneyLeftQueryTest {
   }
 
   @Test
+  void 공유_중단_뒤에도_같이_확인한_지불은_보이는_고친_내용_맞아요까지_적용한_판이다() throws Exception {
+    // #668 뒤 asSeen은 보이는 고치기 행동까지 다시 적용한다. 돈이 남은 건의 순 지출도 상세의 확인 금액과 같은 판이어야 한다
+    UUID payment = payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    String requested =
+        mvc.perform(
+                post("/api/corrections")
+                    .with(loginAs(f.tenant))
+                    .header("Idempotency-Key", "correct-amount")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """
+                        {"targetKind":"PAYMENT","targetId":"%s","reason":"영수증과 맞췄어요",
+                         "changes":[{"field":"amount","newValue":92000}]}
+                        """
+                            .formatted(payment)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String correction = JsonPath.read(requested, "$.correctionIds[0]");
+    mvc.perform(
+            post("/api/corrections/accept-all")
+                .with(loginAs(f.landlord))
+                .header("Idempotency-Key", "accept-amount")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"targetKind":"PAYMENT","targetId":"%s","seenVersionNo":1,
+                     "correctionIds":["%s"]}
+                    """
+                        .formatted(payment, correction)))
+        .andExpect(status().isOk());
+    Instant accepted =
+        jdbc.queryForObject(
+            "SELECT created_at FROM record.action WHERE room_record_id = ? AND idempotency_key = ?",
+            Instant.class,
+            f.room,
+            "accept-amount");
+
+    ConfirmedPayment corrected = new ConfirmedPayment(PayerKind.TENANT, PayeeKind.VENDOR, 92_000);
+    assertThat(confirmedAsSeen((side, at) -> true, false)).containsExactly(corrected);
+    assertThat(confirmedAsSeen((side, at) -> true, true)).containsExactly(corrected);
+    assertThat(confirmedAsSeen((side, at) -> at.isBefore(accepted), true))
+        .containsExactly(new ConfirmedPayment(PayerKind.TENANT, PayeeKind.VENDOR, 82_000));
+  }
+
+  @Test
   void 호실_당사자가_아니면_NOT_FOUND다() {
     UUID stranger = f.stranger();
 
     assertThatThrownBy(() -> query.read(f.room, stranger))
         .isInstanceOfSatisfying(
             BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+  }
+
+  private List<ConfirmedPayment> confirmedAsSeen(
+      BiPredicate<PartySide, Instant> sees, boolean recount) {
+    // 읽기 창구는 부르는 쪽의 트랜잭션 안에서만 돈다(MANDATORY)
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    tx.setReadOnly(true);
+    return tx.execute(status ->
+        paymentDetails.asSeen(f.room, f.repair, PartySide.TENANT, sees, recount).confirmed());
   }
 
   private Left left(Reason reason, Transfer transfer) {
