@@ -11,6 +11,8 @@ export interface RequestTarget {
 // 모은 문자(NOTI-1)에 담긴 열린 요청 하나
 export interface BatchItem {
   requestId: string
+  // 요청 종류. 홈의 내가 답할 것 줄에는 요청 ID가 없어 카드를 종류·대상으로 찾아요
+  kind: string
   target: RequestTarget
 }
 

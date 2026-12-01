@@ -119,7 +119,8 @@ public class MemberNoticeOpenService {
           .filter(requestId -> !open.containsKey(requestId))
           .flatMap(requests::findById)
           .filter(ResponseRequest::isOpen)
-          .ifPresent(r -> open.put(r.getId(), new NoticeOpened.BatchItem(r.getId(), r.target())));
+          .ifPresent(r ->
+              open.put(r.getId(), new NoticeOpened.BatchItem(r.getId(), r.getKind(), r.target())));
     }
     return List.copyOf(open.values());
   }

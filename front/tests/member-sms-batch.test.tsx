@@ -32,7 +32,25 @@ function fakeApi(opened: NoticeOpened) {
     answers: {
       list: vi.fn(async () => ({
         connected: true,
-        cards: [{ requestId: B, title: "욕실 수전 · 지불 65,000" }],
+        cards: [
+          // 홈의 줄에는 요청 ID가 없다(가짜 키). 종류·대상으로 찾는다. 같은 대상의 다른 종류 카드는 고르지 않는다
+          {
+            requestId: "AMOUNT_CONFIRM:REPAIR_CASE:x",
+            kind: "AMOUNT_CONFIRM",
+            targetKind: "REPAIR_CASE",
+            targetId: REPAIR,
+            roomId: ROOM,
+            title: "욕실 수전 · 지불 65,000",
+          },
+          {
+            requestId: "CLOSE_CONFIRM:REPAIR_CASE:x",
+            kind: "CLOSE_CONFIRM",
+            targetKind: "REPAIR_CASE",
+            targetId: REPAIR,
+            roomId: ROOM,
+            title: "수리 끝 확인",
+          },
+        ],
       })),
     },
   } as unknown as HomeStampApi
@@ -61,14 +79,17 @@ test("batch가 null이면 target, 0건이면 호실, 1건이면 그 건, 2건 �
     path: `/rooms/${ROOM}`,
   })
   expect(
-    routeOfOpened({ ...base, batch: [{ requestId: B, target: repairTarget }] }),
+    routeOfOpened({
+      ...base,
+      batch: [{ requestId: B, kind: "AMOUNT_CONFIRM", target: repairTarget }],
+    }),
   ).toMatchObject({ kind: "one", path: expect.stringContaining(REPAIR) })
   expect(
     routeOfOpened({
       ...base,
       batch: [
-        { requestId: A, target: roomTarget },
-        { requestId: B, target: repairTarget },
+        { requestId: A, kind: "END_REQUEST", target: roomTarget },
+        { requestId: B, kind: "AMOUNT_CONFIRM", target: repairTarget },
       ],
     }).kind,
   ).toBe("list")
@@ -79,8 +100,8 @@ test("2건 이상이면 확인할 것 목록을 그린 뒤 그 요청만 한 번
     roomRecordId: ROOM,
     target: roomTarget,
     batch: [
-      { requestId: A, target: roomTarget },
-      { requestId: B, target: repairTarget },
+      { requestId: A, kind: "END_REQUEST", target: roomTarget },
+      { requestId: B, kind: "AMOUNT_CONFIRM", target: repairTarget },
     ],
   })
   const onLeave = renderPage(api)
@@ -104,7 +125,7 @@ test("남은 1건이면 링크 화면에서는 shown하지 않고 상세가 뜬 
   const { api, markRequestsShown } = fakeApi({
     roomRecordId: ROOM,
     target: roomTarget,
-    batch: [{ requestId: B, target: repairTarget }],
+    batch: [{ requestId: B, kind: "AMOUNT_CONFIRM", target: repairTarget }],
   })
   const onLeave = renderPage(api)
 

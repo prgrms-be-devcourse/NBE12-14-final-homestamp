@@ -287,17 +287,17 @@ function BatchList({
   onLeave: (path: string) => void
   onStop: () => void
 }) {
-  const [cards, setCards] = useState<Map<string, AnswerCard>>()
+  const [cards, setCards] = useState<AnswerCard[]>()
   const sent = useRef(false)
 
   useEffect(() => {
     let alive = true
     api.answers.list({ accountId }).then(
       ({ cards }) => {
-        if (alive) setCards(new Map(cards.map((c) => [c.requestId, c])))
+        if (alive) setCards(cards)
       },
       () => {
-        if (alive) setCards(new Map())
+        if (alive) setCards([])
       },
     )
     return () => {
@@ -328,7 +328,14 @@ function BatchList({
       </p>
       <ul className="grid gap-2">
         {items.map((item) => {
-          const card = cards.get(item.requestId)
+          // 홈의 줄에는 요청 ID가 없어 종류·대상으로 찾아요(같은 대상의 여러 요청도 종류가 달라 갈림)
+          const card = cards.find(
+            (c) =>
+              c.roomId === roomId &&
+              c.kind === item.kind &&
+              c.targetKind === item.target.kind &&
+              c.targetId === item.target.id,
+          )
           return (
             <li key={item.requestId}>
               <Button
