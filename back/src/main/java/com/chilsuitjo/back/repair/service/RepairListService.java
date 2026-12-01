@@ -9,6 +9,7 @@ import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.correction.service.CorrectionQueryService;
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -252,6 +253,22 @@ public class RepairListService {
     return progressNotes
         .findByIdAndRoomRecordId(progressNoteId, roomRecordId)
         .map(ProgressNote::getRepairCaseId);
+  }
+
+  /**
+   * 이 호실들 가운데 {@link #stale}이 빈 목록이 아닐 수 있는 호실(홈, #679). 오래 멈춘 건의 후보 상태({@link
+   * StaleRule#reasonOf})인 수리 건이 하나라도 있는 호실이다. 보이는 범위·기간·공유 중단은 보지 않으므로 여기 든 호실도 {@link #stale}이 빈
+   * 목록일 수 있다. 여기 들지 않은 호실은 {@link #stale}이 늘 빈 목록이라 부르지 않아도 된다. 당사자 확인을 하지 않으니 부르는 쪽이 자기 호실만 넘긴다.
+   * 호실 수와 상관없이 한 번 읽는다.
+   */
+  @Transactional(readOnly = true)
+  public Set<UUID> roomsWithStaleCandidates(Collection<UUID> roomRecordIds) {
+    if (roomRecordIds.isEmpty()) {
+      return Set.of();
+    }
+    return Set.copyOf(
+        cases.findRoomsWithStaleCandidates(
+            roomRecordIds, RepairStatus.IN_PROGRESS, RepairStatus.NOT_STARTED, AckState.NEED_MORE));
   }
 
   /**

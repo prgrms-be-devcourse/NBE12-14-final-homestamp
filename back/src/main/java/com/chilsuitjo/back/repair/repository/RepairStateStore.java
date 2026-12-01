@@ -15,6 +15,7 @@ import com.chilsuitjo.back.action.service.SupplementWriter;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
 import com.chilsuitjo.back.correction.service.CorrectionCloser;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
@@ -443,6 +444,26 @@ public class RepairStateStore {
     return cases
         .findByIdAndRoomRecordId(command.target().id(), command.roomRecordId())
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+  }
+
+  /**
+   * 하자 확인 요청이 미확인이 됐다(#689, 03 D 하자 인정 "상대 미확인"): 확인 기다림이면 하자 인정을 상대 미확인으로 바꾼다. 판단은 재계산의 {@link
+   * RepairTransitions#apply}({@code MARK_UNCONFIRMED})와 같다({@link
+   * RepairTransitions#becomesUnconfirmed}).
+   *
+   * <p>D 미확인 작업자의 {@code MARK_UNCONFIRMED} 단계 {@code save} 안에서 동기로 도는 repair 리스너만 부른다. 호실은 그 단계가 이미
+   * 잠갔다. 실패하면 요청의 미확인·행동·알림이 함께 되돌아간다. 요청은 미확인으로 열린 채 늦은 답을 받는다(맞아요·보류·이견).
+   */
+  public void markDefectUnconfirmed(UUID roomRecordId, UUID repairCaseId) {
+    RepairCase row =
+        cases
+            .findByIdAndRoomRecordId(repairCaseId, roomRecordId)
+            // 하자 확인 요청은 늘 그 호실의 수리 건을 가리킨다(defectRequest). 아니면 기록이 어긋났다
+            .orElseThrow(() -> new IllegalStateException("하자 확인 요청의 수리 건이 없어요: " + repairCaseId));
+    if (RepairTransitions.becomesUnconfirmed(row.getDefectAck())) {
+      row.changeDefectAck(AckState.UNCONFIRMED);
+      cases.flush();
+    }
   }
 
   /**
