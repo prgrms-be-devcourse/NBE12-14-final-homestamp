@@ -147,6 +147,8 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
   { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },
+  // 확인할 것 목록·모은 문자의 남은 한 건을 그린 뒤 열람 적기(06 4-1 `POST /api/rooms/{id}/requests/shown`, #678)
+  { method: "POST", path: /^\/api\/rooms\/[^/]+\/requests\/shown$/ },
   // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
   { method: "GET", path: /^\/api\/me\/home$/ },
   // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303)

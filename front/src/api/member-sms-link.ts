@@ -61,9 +61,12 @@ export function routeOfOpened(opened: NoticeOpened): OpenedRoute {
 // 링크 화면이 맡겨 두고, 그 요청을 그리는 화면(screen)이 자기 데이터를 받아 그린 뒤 한 번 꺼내 써요:
 // - repair: 수리 건 상세가 그 수리 건을 받아 그린 뒤(GET /api/repair-cases/{id})
 // - settlement: 정산 화면이 그 호실의 정산을 받아 그린 뒤(GET /api/rooms/{id}/settlement)
-// - room: 그 밖(점검·호실 요약·경과)은 그 화면이 쓰는 호실 상세를 받은 뒤(GET /api/rooms/{id})
+// - inspection: 점검 화면이 그 호실의 점검을 이번에 받아 그린 뒤
+// - timeline: 경과 화면이 그 호실의 경과를 이번에 받아 그린 뒤
+// - room: 호실 기록 자체(호실 요약)는 호실 상세를 받은 뒤(GET /api/rooms/{id}, 404면 아님)
 // 그 화면이 받지 못했거나(404·권한이 바뀜·연결 오류) 그사이 다른 주소로 갔거나 다른 계정이면 버려요(보여 주지 않은 것을 열람으로 적지 않음)
-export type ShownScreen = "repair" | "settlement" | "room"
+export type ShownScreen =
+  "repair" | "settlement" | "inspection" | "timeline" | "room"
 
 export interface PendingShown {
   accountId: string
@@ -88,8 +91,13 @@ export function shownScreenOf(target: RequestTarget): {
     case "SETTLEMENT_ITEM":
     case "SETTLEMENT_TRANSFER":
       return { screen: "settlement" }
-    default:
+    case "INSPECTION":
+    case "INSPECTION_ITEM":
+      return { screen: "inspection" }
+    case "ROOM_RECORD":
       return { screen: "room" }
+    default:
+      return { screen: "timeline" }
   }
 }
 

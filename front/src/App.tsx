@@ -469,10 +469,25 @@ function HomeStampApp({
     loadedRoom.current = key
     const roomId = route.roomId
     api.records.loadRoom({ accountId }, roomId).then(
-      () => {
-        // 모은 문자 링크의 남은 한 건: 호실 상세로 그리는 화면(점검·요약·경과)이면 그 요청만 열람(#678).
+      (loaded) => {
+        // 모은 문자 링크의 남은 한 건: 이번 받기로 그 화면의 데이터가 실제로 들어왔을 때만 그 요청을 열람(#678).
+        // 더 늦은 받기에 밀렸으면 그 받기가 정해요. 호실이 404면 아무 화면도 그리지 않아 버려요.
         // 수리 건·정산은 그 화면이 자기 데이터를 받아 그린 뒤에 불러요(맡긴 화면이 달라 여기서는 꺼내지 않음)
+        if (!loaded) return
+        if (!loaded.room) {
+          dropShown(roomId)
+          return
+        }
         markHeldShown(api, accountId, roomId, "room")
+        if (loaded.timeline) markHeldShown(api, accountId, roomId, "timeline")
+        else dropShown(roomId, "timeline")
+        // 점검이 없으면 점검 화면은 입주일 입력만 그려요(needMoveInDate). 그 호실의 점검을 받았을 때만
+        const inspected = api.records
+          .getSnapshot()
+          .inspections.some((i) => i.roomId === roomId)
+        if (loaded.inspections && inspected)
+          markHeldShown(api, accountId, roomId, "inspection")
+        else dropShown(roomId, "inspection")
       },
       (e) => {
         dropShown(roomId)
@@ -486,14 +501,12 @@ function HomeStampApp({
   useEffect(() => {
     if (!accountId || !route.roomId || !inCheckout) return
     const roomId = route.roomId
-    void api.records.loadSettlement({ accountId }, roomId).then(() => {
-      // 모은 문자 링크의 남은 한 건이 정산이면, 그 호실의 정산을 받아 그린 뒤에만 열람(#678). 받지 못했으면 버려요
-      const shownRoom = api.records
-        .getSnapshot()
-        .rooms.find((r) => r.id === roomId)
-      if (shownRoom?.settlement)
+    void api.records.loadSettlement({ accountId }, roomId).then((loaded) => {
+      // 모은 문자 링크의 남은 한 건이 정산이면, 이번에 그 호실의 정산을 받아 그린 뒤에만 열람(#678).
+      // 앞서 받아 둔 정산으로는 적지 않아요. 받지 못했으면 버리고, 더 늦은 받기에 밀렸으면 그 받기가 정해요
+      if (loaded === "loaded")
         markHeldShown(api, accountId, roomId, "settlement")
-      else dropShown(roomId, "settlement")
+      else if (loaded === "failed") dropShown(roomId, "settlement")
     })
   }, [api, accountId, route.roomId, inCheckout])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
