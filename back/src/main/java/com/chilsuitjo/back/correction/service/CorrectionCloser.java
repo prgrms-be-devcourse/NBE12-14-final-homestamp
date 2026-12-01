@@ -8,9 +8,13 @@ import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestStatus;
+import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.notification.service.WaitService;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -28,6 +32,7 @@ public class CorrectionCloser {
 
   private final CorrectionRequestRepository corrections;
   private final WaitService waits;
+  private final WaitQuery requests;
   private final ActionRequestContext requestContext;
 
   /**
@@ -53,12 +58,41 @@ public class CorrectionCloser {
   }
 
   /**
-   * 호실의 기다리는(WAITING) 고친 내용만 닫는다(공유 중단, 03 G "공유 그만두기로 응답 요청이 닫히면 그 고친 내용도", #370 Q4). 미확인 고친 내용은
-   * 결과가 정해진 늦은 답이라 남긴다. 확인 요청 범위({@code CloseAllScope.SHARING_STOPPED}의 {@code CORRECTION_CONFIRM}은
-   * 기다림만)와 같다. 고친 내용 확인 요청은 같은 트랜잭션의 {@code WaitService.closeAll}이 함께 닫는다. 닫은 개수를 돌려준다.
+   * 공유 그만두기로 확인 요청이 닫힐 기록의 기다리는(WAITING) 고친 내용만 닫는다(03 G "공유 그만두기·탈퇴로 <b>응답 요청이 닫히면</b> 그 고친 내용도",
+   * #370 Q4, #698 D 리뷰 6124485747 1번·B 답 7299894696). 기록마다 마지막 {@code CORRECTION_CONFIRM} 요청({@code
+   * WaitQuery.latest}, 기록당 하나이고 요청한 측은 고친 측)을 보고, 그 요청이 기다림인 기록의 고친 내용만 닫는다. 이 범위는 같은 트랜잭션의 {@code
+   * WaitService.closeAll(SHARING_STOPPED, …)}이 닫는 요청과 같다({@code CORRECTION_CONFIRM}은 기다림만).
+   *
+   * <ul>
+   *   <li>남기는 것: 요청이 없는 기록(상대가 그만둔 동안 남겨 요청 없이 기다리는 고친 내용, decisions 2026-11-30 #569 ②)과 마지막 요청이 이미
+   *       닫혔거나 미확인인 기록. 요청 없이 남은 것은 다시 공유할 때 {@code CorrectionsAwaitingConfirm}으로 요청이 열린다(03 6-6 8번
+   *       "요청을 만들지 않았던 대상도 빠뜨리지 않는다"). 미확인 요청은 늦은 답으로 남으니(#370 Q4) 그 고친 내용도 남긴다
+   *   <li>순서: {@code closeAll} <b>전에</b> 부른다. 뒤에 부르면 이번에 닫힌 요청과 원래 닫혀 있던 요청을 가르지 못한다
+   * </ul>
+   *
+   * <p>닫은 개수를 돌려준다.
    */
-  public int closeWaitingInRoom(UUID roomRecordId, ClosedReason reason) {
-    return closeInRoom(roomRecordId, reason, EnumSet.of(CorrectionStatus.WAITING));
+  public int closeWaitingAskedInRoom(UUID roomRecordId, ClosedReason reason) {
+    Map<RequestTarget, Boolean> asked = new HashMap<>();
+    List<CorrectionRequest> closing =
+        corrections
+            .findByRoomRecordIdAndStatusIn(roomRecordId, EnumSet.of(CorrectionStatus.WAITING))
+            .stream()
+            .filter(row ->
+                asked.computeIfAbsent(
+                    RequestTarget.of(row.targetKind().targetKind(), row.targetId()),
+                    this::waitingRequest))
+            .toList();
+    closing.forEach(row -> row.close(reason, requestContext.at()));
+    return closing.size();
+  }
+
+  /** 이 기록의 마지막 고친 내용 확인 요청이 지금 기다림인가. */
+  private boolean waitingRequest(RequestTarget target) {
+    return requests
+        .latest(RequestKind.CORRECTION_CONFIRM, target)
+        .map(view -> view.status() == RequestStatus.WAITING)
+        .orElse(false);
   }
 
   private int closeInRoom(

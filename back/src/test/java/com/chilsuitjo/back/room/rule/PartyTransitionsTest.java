@@ -289,6 +289,33 @@ class PartyTransitionsTest {
         ActionType.STOP_SHARING);
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = PartyStatus.class,
+      names = {"CONNECTED", "SHARING_STOPPED", "INVITED"})
+  void 상대가_보여_줄_상대가_있는_자리면_공유를_그만둔다(PartyStatus counterpart) {
+    assertThat(
+            rules
+                .apply(
+                    PartyState.ofSharing(PartyStatus.CONNECTED, counterpart),
+                    entry(ActionType.STOP_SHARING))
+                .status())
+        .isEqualTo(PartyStatus.SHARING_STOPPED);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = PartyStatus.class,
+      names = {"CONNECTED", "SHARING_STOPPED", "INVITED"},
+      mode = EnumSource.Mode.EXCLUDE)
+  void 보여_줄_상대가_없는_자리면_공유를_그만둘_수_없다(PartyStatus counterpart) {
+    // 비어 있음·번호만·거절됨·탈퇴: 거둘 동의가 없다(#698 D 리뷰 2번)
+    expect(
+        ErrorCode.INVALID_STATE,
+        PartyState.ofSharing(PartyStatus.CONNECTED, counterpart),
+        ActionType.STOP_SHARING);
+  }
+
   // ---- 다시 공유하기 ----
 
   @Test
@@ -319,12 +346,12 @@ class PartyTransitionsTest {
     // CONS-3p: 함께 볼 상대가 없어 제한이 이미 풀렸다
     expect(
         ErrorCode.INVALID_STATE,
-        PartyState.ofResuming(PartyStatus.SHARING_STOPPED, true),
+        PartyState.ofSharing(PartyStatus.SHARING_STOPPED, PartyStatus.WITHDRAWN),
         ActionType.RESUME_SHARING);
     assertThat(
             rules
                 .apply(
-                    PartyState.ofResuming(PartyStatus.SHARING_STOPPED, false),
+                    PartyState.ofSharing(PartyStatus.SHARING_STOPPED, PartyStatus.CONNECTED),
                     entry(ActionType.RESUME_SHARING))
                 .status())
         .isEqualTo(PartyStatus.CONNECTED);

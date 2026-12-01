@@ -119,9 +119,11 @@ public class PartyStateStore {
    *
    * <ol>
    *   <li>내 자리를 공유 중단으로, 그만둔 시각을 남김
+   *   <li>이번에 확인 요청이 닫힐 기록의 기다리는 고친 내용을 공유 중단으로 닫음({@code
+   *       CorrectionCloser.closeWaitingAskedInRoom}, 03 G). 요청 없이 남은 고친 내용은 그대로 둔다. 어느 요청이 닫힐지 보려고
+   *       {@code closeAll}보다 먼저 부른다
    *   <li>{@code closeAll(SHARING_STOPPED, CloseAllScope.sharingStoppedKinds())}: 거주 종료 요청을 뺀 기다림,
    *       진행 상황 묻기는 미확인까지(#370 Q4, #578)
-   *   <li>기다리는 고친 내용도 공유 중단으로 닫음(03 G, 미확인은 남김)
    *   <li>상대 자리로 보낸 초대 링크를 {@code SHARING_STOPPED}로 무효로 하고(03 C), 그 링크가 담긴 보내지 않은 문자를 취소
    * </ol>
    *
@@ -381,9 +383,10 @@ public class PartyStateStore {
 
   private final class Stopping implements StateStore<PartyState> {
 
+    /** 내 자리 상태와 상대 자리 상태(보여 줄 상대가 없는 자리면 규칙이 {@code INVALID_STATE}로 막음). */
     @Override
     public PartyState load(ActionCommand command) {
-      return new PartyState(mySeat(command).getStatus(), null, null, null, null);
+      return sharingState(command);
     }
 
     @Override
@@ -392,9 +395,10 @@ public class PartyStateStore {
       Party mine = mySeat(command);
       mine.stopSharing(requestContext.at());
       parties.flush();
+      // 고친 내용은 이번에 닫힐 요청을 보고 고르므로 요청을 닫기 전에 닫는다
+      corrections.closeWaitingAskedInRoom(roomRecordId, ClosedReason.SHARING_STOPPED);
       waits.closeAll(
           roomRecordId, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
-      corrections.closeWaitingInRoom(roomRecordId, ClosedReason.SHARING_STOPPED);
       Party counterpart = seatOf(roomRecordId, opposite(mine.getSide()));
       List<UUID> links =
           inviteLinks.invalidateInvites(
@@ -431,10 +435,7 @@ public class PartyStateStore {
     /** 내 자리 상태와 상대가 탈퇴했는지(탈퇴했으면 규칙이 {@code INVALID_STATE}로 막음, CONS-3p). */
     @Override
     public PartyState load(ActionCommand command) {
-      Party mine = mySeat(command);
-      Party counterpart = seatOf(command.roomRecordId(), opposite(mine.getSide()));
-      return PartyState.ofResuming(
-          mine.getStatus(), counterpart.getStatus() == PartyStatus.WITHDRAWN);
+      return sharingState(command);
     }
 
     @Override
@@ -444,6 +445,13 @@ public class PartyStateStore {
       // CONS-3m: 여기서 onResharing을 부른다(위 설명. 호출이 들어오기 전에는 입구를 열지 않음)
       return SavedState.unchanged();
     }
+  }
+
+  /** 공유 그만두기·다시 공유하기의 상태: 내 자리 상태와 상대 자리 상태. */
+  private PartyState sharingState(ActionCommand command) {
+    Party mine = mySeat(command);
+    Party counterpart = seatOf(command.roomRecordId(), opposite(mine.getSide()));
+    return PartyState.ofSharing(mine.getStatus(), counterpart.getStatus());
   }
 
   /**
