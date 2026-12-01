@@ -165,6 +165,23 @@ class OptOutOtherRoomSoloTest {
   }
 
   @Test
+  void 거절된_자리는_번호만_비우고_알리지_않는다() throws Exception {
+    String phone = newPhone();
+    UUID seatA = emptySeat(roomA);
+    invite(roomA, phone);
+    UUID seatB = emptySeat(roomB);
+    invite(roomB, phone);
+    jdbc.update("UPDATE state.party SET status = 'REJECTED' WHERE id = ?", seatB);
+
+    stop(roomA, seatA, phone);
+    seatWorker.runOnce();
+
+    assertThat(invitePhone(seatB)).isNull();
+    assertThat(seatJobStatuses(seatB)).containsExactly("DONE");
+    assertThat(optedOutNotices(roomB)).isZero();
+  }
+
+  @Test
   void 알림_저장이_실패하면_비우기도_되돌리고_그_줄만_미뤘다가_다시_끝낸다() throws Exception {
     String phone = newPhone();
     UUID seatA = emptySeat(roomA);

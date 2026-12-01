@@ -45,6 +45,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>줄을 끝낸다
  * </ol>
  *
+ * <p>한계: 수신 거부 확인은 번호 잠금 없이 읽는다. 번호 주인 인증이 거부를 푸는 트랜잭션과 겹치면 풀리기 직전에 읽고 비울 수 있다(풀린 뒤라면 그 호실이 다시 초대하면
+ * 됨). 같은 링크로 다시 그만 받으면 {@code LinkStopStateStore}가 이미 남긴 {@code OPT_OUT}을 보고 아무것도 하지 않으므로 같은 키의 줄을
+ * 다시 만들 일이 없다(다시 그만 받으려면 새로 받은 링크로 누른다).
+ *
  * <p>비우기·알림·줄 끝내기는 한 트랜잭션이라 함께 커밋되거나 함께 되돌아간다. 실패하면 그 줄만 새 트랜잭션에서 다음 시도로 미루고(포기하지 않음) 다른 호실 결과는
  * 그대로다. 같은 자리를 다시 처리해도 번호가 이미 비어 {@code UNCHANGED}라 알림은 한 번이다. 알림 문구는 그 호실 링크로 그만 받은 경우와 같아 어느 호실에서
  * 그만 받았는지 드러나지 않는다. 번호·HMAC은 로그에 남기지 않는다.
@@ -118,7 +122,16 @@ public class OptOutSeatWorker {
             job.id(),
             job.attempts() + 1,
             e.getClass().getSimpleName());
-        jobs.retryLater(job.id(), clock.instant().plus(delay(job.attempts())));
+        try {
+          jobs.retryLater(job.id(), clock.instant().plus(delay(job.attempts())));
+        } catch (RuntimeException retryFailure) {
+          // 줄은 대기 그대로라 다음 판에 다시 꺼낸다. 같은 줄을 이 판에 다시 잡지 않게 멈춘다
+          log.error(
+              "다른 호실 자리 비우기를 미루지 못했어요 outbox={}: {}",
+              job.id(),
+              retryFailure.getClass().getSimpleName());
+          break;
+        }
         retried++;
         continue;
       }
@@ -162,7 +175,12 @@ public class OptOutSeatWorker {
       return Outcome.SKIPPED;
     }
     Optional<String> phoneHmac = links.findById(job.linkId()).map(Link::getPhoneHmac);
-    if (phoneHmac.isEmpty() || !optOuts.isOptedOutHmac(phoneHmac.get())) {
+    if (phoneHmac.isEmpty()) {
+      log.info("링크가 없거나 번호 HMAC이 없어 다른 호실 자리를 비우지 않아요 outbox={}", job.id());
+      jobs.markDone(job.id());
+      return Outcome.SKIPPED;
+    }
+    if (!optOuts.isOptedOutHmac(phoneHmac.get())) {
       jobs.markDone(job.id());
       return Outcome.SKIPPED;
     }
