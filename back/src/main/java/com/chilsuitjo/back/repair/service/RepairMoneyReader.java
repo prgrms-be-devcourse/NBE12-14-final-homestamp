@@ -141,7 +141,11 @@ class RepairMoneyReader {
     if (side != null && gate.rejection(ActionType.RECORD_PAYMENT).isEmpty()) {
       actions.add(PAYMENTS);
     }
-    if (allowed.contains(ActionType.PROPOSE)) {
+    boolean canCounter =
+        allowed.contains(ActionType.COUNTER)
+            && realWaiting != null
+            && realWaiting.id().equals(currentId);
+    if (allowed.contains(ActionType.PROPOSE) || canCounter) {
       actions.add(PROPOSALS);
     }
     return new RepairCaseDetail.Money(
@@ -182,6 +186,7 @@ class RepairMoneyReader {
         shown.proposedBy(),
         shown.createdAt(),
         shown.round(),
+        shown.disputeReason(),
         List.copyOf(answers));
   }
 

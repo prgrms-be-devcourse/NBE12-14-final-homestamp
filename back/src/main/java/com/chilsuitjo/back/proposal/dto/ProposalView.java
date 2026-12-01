@@ -15,6 +15,8 @@ import java.util.UUID;
  * @param lines 줄(만든 순서). 비용 없음이면 빈 목록
  * @param noCost 비용 없음 안인지
  * @param createdAt 제안한 시각
+ * @param disputeReason 역제안이면 상대 안에 남긴 이견 사유({@code COUNTER} 행동의 {@code reason}, 06 MONEY-4a). 역제안이
+ *     아니면 null
  */
 public record ProposalView(
     UUID id,
@@ -22,7 +24,8 @@ public record ProposalView(
     int round,
     List<MoneyLine> lines,
     boolean noCost,
-    Instant createdAt) {
+    Instant createdAt,
+    String disputeReason) {
 
   public ProposalView {
     lines = List.copyOf(lines);

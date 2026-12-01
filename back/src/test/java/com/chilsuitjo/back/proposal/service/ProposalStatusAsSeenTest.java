@@ -83,6 +83,30 @@ class ProposalStatusAsSeenTest {
   }
 
   @Test
+  void 합의_뒤_역제안을_다시_계산하면_기존_합의와_기다리는_역제안이_함께_보인다() throws Exception {
+    UUID agreed = f.proposed(f.landlord, "p1", split(82_000, 0));
+    f.agree(agreed, f.tenant, "approve").andExpect(status().isOk());
+    UUID change = f.proposed(f.tenant, "p2", split(41_000, 41_000));
+    UUID counter =
+        f.proposed(
+            f.landlord,
+            "p3",
+            """
+            {
+              "lines": [{"kind": "LANDLORD", "amount": 60000}, {"kind": "TENANT", "amount": 22000}],
+              "seenProposalId": "%s",
+              "disputeReason": "비율을 다시 제안합니다"
+            }
+            """
+                .formatted(change));
+
+    AgendaHead visible = headAsSeen(f, ALL);
+    assertThat(visible.status()).isEqualTo(AgendaStatus.AGREED);
+    assertThat(visible.agreedProposalId()).isEqualTo(agreed);
+    assertThat(visible.currentProposalId()).isEqualTo(counter);
+  }
+
+  @Test
   void 합의_전_안을_거두면_다시_계산해도_미정이다() throws Exception {
     UUID proposal = f.proposed(f.landlord, "p1", split(82_000, 0));
     f.withdraw(proposal, f.landlord, "w1").andExpect(status().isOk());

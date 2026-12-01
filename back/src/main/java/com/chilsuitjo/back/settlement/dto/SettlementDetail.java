@@ -173,6 +173,8 @@ public record SettlementDetail(
    * @param terms 금액 안의 내용. 빼기 안이면 방향·금액 없이 사유만({@code direction} null, {@code amount} 0)
    * @param proposedBySide 낸 측
    * @param proposedAt 낸 시각
+   * @param disputeReason 이 안이 역제안이면 낸 측이 앞 안에 남긴 이견 사유(03 E "이견 + 역제안"). 새 안의 근거는 {@code
+   *     terms.reason}이다. 역제안이 아니면 null
    * @param availableActions 이 안에 지금 누를 수 있는 행동. 내지 않은 측은 {@code agree}·{@code dispute}, 낸 측은 합의가 있을
    *     때(합의 뒤 바꾸자는 안)만 {@code withdraw}({@code POST /api/proposals/{id}/withdraw}). 합의 없는 안은 거두지
    *     못한다(빼기 제안으로 무름, decisions 2026-11-30)
@@ -183,6 +185,7 @@ public record SettlementDetail(
       ItemTerms terms,
       PartySide proposedBySide,
       Instant proposedAt,
+      String disputeReason,
       List<String> availableActions) {}
 
   /**
