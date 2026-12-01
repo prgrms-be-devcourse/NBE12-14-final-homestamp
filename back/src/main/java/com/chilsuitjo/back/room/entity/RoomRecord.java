@@ -26,9 +26,9 @@ import org.hibernate.type.SqlTypes;
  * 호실 기록({@code state.room_record}, 05 2-2, C 테이블). 한 거주 기간의 기록을 모은다.
  *
  * <p>주소는 법정동 코드 하나와 별칭만 둔다(06 0-1 "주소 저장 범위"). 상태·기한·version 말고는 만들 때 한 번만 쓴다(05 0장). 예외: 비어 있던
- * 입주일은 입주 점검 시작이 한 번 채우고({@link #fillMoveInDate}), 상대가 처음 연결한 시각은 연결이 한 번 채운다({@link
- * #markCounterpartConnected}). 거주 종료({@link #end})는 종료 시각과 자동 마감 기한을 함께 쓴다. 남은 기한 칸(정산 완료·삭제·무활동)은
- * 그 기능을 만들 때 더한다.
+ * 입주일은 입주 점검 시작이 한 번 채우고({@link #fillMoveInDate}), 주소·별칭은 처음 알리기 전에만 고치고({@link #editInfo}, #752 협의
+ * 중), 상대가 처음 연결한 시각은 연결이 한 번 채운다({@link #markCounterpartConnected}). 거주 종료({@link #end})는 종료 시각과 자동
+ * 마감 기한을 함께 쓴다. 남은 기한 칸(정산 완료·삭제·무활동)은 그 기능을 만들 때 더한다.
  */
 @Entity
 @Table(schema = "state", name = "room_record")
@@ -118,6 +118,15 @@ public class RoomRecord {
       throw new IllegalStateException("이미 입주일이 있는 호실이에요: " + id);
     }
     this.moveInDate = Objects.requireNonNull(date, "date");
+  }
+
+  /**
+   * 주소(법정동 코드)와 별칭을 고친다(03 A "호실 정보 고치기", 06 ROOM-1c, #752). 처음 알리거나 초대하기 전에만 되고, 그 판단은 {@code
+   * RoomInfoTransitions}가 먼저 본다. 코드가 코드표에 있고 고를 수 있는지는 서비스가 본다.
+   */
+  public void editInfo(String newRegionCode, String newAlias) {
+    this.regionCode = Objects.requireNonNull(newRegionCode, "newRegionCode");
+    this.alias = Objects.requireNonNull(newAlias, "newAlias");
   }
 
   /**

@@ -17,8 +17,10 @@ import com.chilsuitjo.back.room.entity.Region;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RegionRepository;
+import com.chilsuitjo.back.room.repository.RoomInfoStateStore;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
 import com.chilsuitjo.back.room.rule.NextStep;
+import com.chilsuitjo.back.room.rule.RoomInfoTransitions;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -70,6 +72,7 @@ public class RoomViewService {
   private final ActionReader actions;
   private final InspectionStartCheck inspectionStarts;
   private final RoomEndActions endActions;
+  private final RoomInfoStateStore infos;
 
   /**
    * 내가 당사자인 호실 기록, 새것부터 {@code size}개. 합류 전 기록도 쓴 사람에게는 보인다(03 3-1). {@code cursor}는 앞 쪽 응답의 {@code
@@ -255,12 +258,17 @@ public class RoomViewService {
     // 네 행동(ADD_PART·HIDE_PART·SHOW_PART·TOGGLE_PART)은 호실 단위 허용 값이 같아 ADD_PART로 판단한다.
     // 부위마다의 거절(이미 그 상태 등)은 부위 목록 값으로 화면이 정한다.
     names.put(ActionType.ADD_PART, "parts");
+    // 호실 정보 고치기(POST /api/rooms/{id}/info, ROOM-1c, #752). 처음 알리기 전 만든 측만
+    names.put(ActionType.EDIT_ROOM_INFO, "info");
     return names;
   }
 
   /** 호실 단위 거절 밖의 도메인 규칙. 실제 요청과 같은 판단이다(decisions 2026-11-24). 규칙이 없는 행동은 참이다. */
   private boolean allowedByDomain(ActionType type, UUID roomRecordId, Party mine) {
-    return type != ActionType.START_INSPECTION
-        || inspectionStarts.canStartMoveIn(roomRecordId, mine.getSide());
+    return switch (type) {
+      case START_INSPECTION -> inspectionStarts.canStartMoveIn(roomRecordId, mine.getSide());
+      case EDIT_ROOM_INFO -> RoomInfoTransitions.canEdit(infos.read(roomRecordId, mine.getSide()));
+      default -> true;
+    };
   }
 }

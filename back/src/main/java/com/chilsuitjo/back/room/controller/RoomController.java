@@ -4,9 +4,11 @@ import com.chilsuitjo.back.global.response.CreatedResponse;
 import com.chilsuitjo.back.global.response.CursorPage;
 import com.chilsuitjo.back.global.security.LoginMember;
 import com.chilsuitjo.back.room.dto.CreateRoomRequest;
+import com.chilsuitjo.back.room.dto.EditRoomInfoRequest;
 import com.chilsuitjo.back.room.dto.RoomCreated;
 import com.chilsuitjo.back.room.dto.RoomDetail;
 import com.chilsuitjo.back.room.dto.RoomSummary;
+import com.chilsuitjo.back.room.service.RoomInfoService;
 import com.chilsuitjo.back.room.service.RoomService;
 import com.chilsuitjo.back.room.service.RoomViewService;
 import jakarta.validation.Valid;
@@ -28,7 +30,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class RoomController {
 
   private final RoomService rooms;
+  private final RoomInfoService infos;
   private final RoomViewService views;
+
+  /**
+   * 호실 정보 고치기(ROOM-1c·1d, #752). 200 + 고친 뒤 호실 상세. 같은 키로 다시 오면 남기지 않고 지금 상세를 같은 모양으로 돌려준다(06 4-0).
+   */
+  @PostMapping("/api/rooms/{id}/info")
+  public ResponseEntity<RoomDetail> editInfo(
+      @LoginMember UUID memberId,
+      @PathVariable UUID id,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @Valid @RequestBody EditRoomInfoRequest request) {
+    boolean replayed = infos.edit(id, memberId, idempotencyKey, request);
+    ResponseEntity.BodyBuilder response = ResponseEntity.ok();
+    if (replayed) {
+      response.header("Idempotent-Replayed", "true");
+    }
+    return response.body(views.detail(id, memberId));
+  }
 
   /** 호실 기록 만들기(ROOM-1). 201 + 호실 기록 ID. 같은 키로 다시 오면 처음 만든 호실을 같은 모양으로 돌려준다(06 4-0). */
   @PostMapping("/api/rooms")
