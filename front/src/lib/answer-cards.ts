@@ -31,12 +31,16 @@ export function answerLabel(card: AnswerCard, answer: Answer): string {
   }
 }
 
-// 두 칸(03 1-4 "두 칸"): 먼저 보면 좋아요 / 정산 전까지 보면 돼요. 칸 안은 요청이 열린 순서예요
+// 두 칸(03 1-4 "두 칸"): 먼저 보면 좋아요 / 정산 전까지 보면 돼요. 칸 안은 요청이 열린 순서예요.
+// 같은 시각이면 서버 홈 순서(06 4-2: 종류 이름 → 대상 ID)를 따라요. 요청 ID는 UUID라 순서 뜻이 없어 마지막에만 써요(#756)
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 export function splitColumns(cards: readonly AnswerCard[]) {
   const ordered = [...cards].sort(
     (a, b) =>
       Date.parse(a.openedAt) - Date.parse(b.openedAt) ||
-      (a.requestId < b.requestId ? -1 : 1),
+      byText(a.kind, b.kind) ||
+      byText(a.targetId, b.targetId) ||
+      byText(a.requestId, b.requestId),
   )
   return {
     first: ordered.filter((c) => c.first),
@@ -88,8 +92,8 @@ export function firstText(card: AnswerCard, now = Date.now()) {
 // [기록 화면에서 고르기]로 갈 곳(#510). 그 요청에 답하는 기존 화면으로만 보내요(새 답 화면을 만들지 않음)
 //  - 수리 건: 하자·종료 확인·진행 상황, 수리 건 고친 내용, 수리비 부담 제안 → 수리 상세
 //  - 진행 기록·지불(서버가 준 상위 수리 건): 바뀐 상황 확인, 금액 확인, 지불 고친 내용 → 그 수리 상세
-//  - 점검·점검 항목 → 점검 / 정산·정산 항목, 송금의 받은 돈 확인 → 퇴거·정산 / 거주 종료 요청 → 그 호실 홈(거주 종료 카드)
-//  - 그 밖(입주일·송금 고친 내용처럼 답할 화면이 아직 없는 것) → 경과
+//  - 점검·점검 항목 → 점검 / 정산·정산 항목, 송금의 받은 돈 확인·고친 내용 → 퇴거·정산 / 거주 종료 요청 → 그 호실 홈(거주 종료 카드)
+//  - 그 밖(입주일처럼 답할 화면이 아직 없는 것) → 경과
 // 화면 위치만 정해요. 그 화면의 답 버튼은 각 API의 HTTP 연결(connected.ts)이 열려야 보여요
 // 서버 대상 종류가 없는 목업 카드는 요청 종류로 정해요
 export type RecordRoute =
@@ -112,8 +116,11 @@ export function recordRoute(card: AnswerCard): RecordRoute {
   if (t === "INSPECTION" || t === "INSPECTION_ITEM")
     return { page: "inspection" }
   if (t === "SETTLEMENT" || t === "SETTLEMENT_ITEM") return { page: "checkout" }
-  // 송금은 받은 돈 확인만 정산 화면에서 답해요(송금 고친 내용은 답할 화면이 아직 없어요)
-  if (t === "SETTLEMENT_TRANSFER" && card.kind === "RECEIPT_CONFIRM")
+  // 송금은 받은 돈 확인과 고친 내용 모두 정산 화면의 송금 카드에서 답해요(고친 내용 버튼은 서버 availableActions, #738)
+  if (
+    t === "SETTLEMENT_TRANSFER" &&
+    (card.kind === "RECEIPT_CONFIRM" || card.kind === "CORRECTION_CONFIRM")
+  )
     return { page: "checkout" }
   if (card.kind === "END_REQUEST") return { page: "home" }
   return { page: "timeline" }

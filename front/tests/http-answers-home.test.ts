@@ -100,7 +100,7 @@ describe("recordRoute", () => {
       "CORRECTION_CONFIRM",
       { kind: "SETTLEMENT_TRANSFER", id: "tr-1" },
       null,
-      { page: "timeline" },
+      { page: "checkout" },
     ],
     [
       "CORRECTION_CONFIRM",
