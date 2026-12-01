@@ -21,8 +21,10 @@ public interface MoneyAwaitingConfirm {
    * 받는 측에게 새로 열 돈 확인 요청.
    *
    * @param roomRecordId 잠근 호실
-   * @param recipientSide 연결하거나 다시 공유한 측(답할 측)
-   * @param stoppedAt 다시 공유면 저장이 지우기 전의 그 측 공유 중단 시각, 연결이면 null
+   * @param recipientSide 답할 측. 연결이면 연결한 측이고, 다시 공유면 두 측 모두로 한 번씩 부른다(양쪽이 차례로 그만둔 경우, #471 A
+   *     7297501920 1번)
+   * @param stoppedAt 다시 공유면 저장이 지우기 전의 그 측 공유 중단 시각, 연결이면 null. 지금 다시 공유는 금액 확인만 쓰므로 null로 부른다(제안
+   *     판정 기준은 #471 C 답 대기)
    * @return 열 요청. 없으면 빈 목록. 이미 요청이 있었던 기록은 주지 않는다(닫힌 요청을 되살리지 않음, CONS-3j)
    */
   List<MoneyAwaiting> of(UUID roomRecordId, PartySide recipientSide, Instant stoppedAt);
@@ -35,7 +37,7 @@ public interface MoneyAwaitingConfirm {
    * 찍힌다.
    *
    * @param roomRecordId 잠근 호실
-   * @param recipientSide 연결하거나 다시 공유한 측
+   * @param recipientSide 보이는 범위가 열린 측(연결한 측, 다시 공유면 양쪽 제한이 모두 풀린 뒤의 두 측)
    * @param at 연결·다시 공유 시각
    */
   default void markShown(UUID roomRecordId, PartySide recipientSide, Instant at) {}
