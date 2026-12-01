@@ -746,7 +746,7 @@ test("작성 중 상대에게도 서버가 준 items 버튼이 그대로 보인�
   ).toEqual(["items"])
 })
 
-test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침은 연결 전)", () => {
+test("연결한 점검 API만 서버로 보낸다(부위 사진은 연결 전)", () => {
   expect(isConnected("GET", endpoints.timeline(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.inspection(INSPECTION))).toBe(true)
   expect(isConnected("POST", endpoints.inspections(ROOM))).toBe(true)
@@ -755,6 +755,7 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침�
     "request-confirm",
     "confirm-all",
     "lock-alone",
+    "finish",
   ] as const)
     expect(isConnected("POST", endpoints.inspectionAction(INSPECTION, a))).toBe(
       true,
@@ -763,10 +764,9 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진·퇴거 마침�
     expect(isConnected("POST", endpoints.inspectionItemAction("i", a))).toBe(
       true,
     )
-  for (const a of ["part-photos", "finish"] as const)
-    expect(isConnected("POST", endpoints.inspectionAction(INSPECTION, a))).toBe(
-      false,
-    )
+  expect(
+    isConnected("POST", endpoints.inspectionAction(INSPECTION, "part-photos")),
+  ).toBe(false)
 })
 
 test("모두 확인 자리의 버튼은 기준 측과 상대 측에 맞게 나온다(#417 리뷰)", () => {
@@ -843,6 +843,17 @@ test("혼자 잠그기: 서버가 준 lock-alone만 버튼이 되고, 본문 없
       body: undefined,
     },
   ])
+})
+
+test("점검 마침: 서버가 준 finish만 버튼 목록에 남는다(06 4-7, INSP-3)", () => {
+  const detail = inspection({
+    mySide: "TENANT",
+    authorSide: "TENANT",
+    availableActions: ["items", "finish", "unknown-action"],
+  })
+  expect(inspectionFromDetail(detail).session.server?.availableActions).toEqual(
+    ["items", "finish"],
+  )
 })
 
 test("혼자 잠그기가 SOLO_NOT_ALLOWED로 거절되면 점검을 다시 받아 지금 버튼으로 그린다(#504)", async () => {

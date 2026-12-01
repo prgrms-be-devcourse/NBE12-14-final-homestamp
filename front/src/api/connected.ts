@@ -83,7 +83,7 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/inspections\/[^/]+$/ },
   {
     method: "POST",
-    path: /^\/api\/inspections\/[^/]+\/(items|request-confirm|confirm-all|lock-alone)$/,
+    path: /^\/api\/inspections\/[^/]+\/(items|request-confirm|confirm-all|lock-alone|finish)$/,
   },
   {
     method: "POST",
