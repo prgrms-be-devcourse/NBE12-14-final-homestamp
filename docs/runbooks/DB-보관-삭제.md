@@ -185,6 +185,31 @@ ORDER BY created_at;
 - `PENDING`·`SENDING`은 고치지 않는다(작업자가 처리)
 - 기록 보존: `S3_DELETE` 줄은 끝나도(`DONE`·`FAILED`) 지우지 않는다. 지금 아웃박스를 정리하는 작업은 없다. 정리 작업을 더하게 되면 파일 삭제 완료 기록을 어디에 남길지(감사 사본 등)를 먼저 정한다(#618, C 답 대기)
 
+## 고아 사진 파일 확인 (`ORPHAN_CHECK`, OPS-2, #554·#699)
+
+복사한 뒤 카드가 저장되지 않은 정식 사진 파일은 확인 작업자 `OrphanCheckWorker`가 확인 시각(복사 뒤 1시간)에 카드를 다시 보고, 카드가 없을 때만 지운다(사진 구현 `OrphanPhotoFiles`, C #715). 기본은 꺼져 있다(`app.orphan-check.worker.enabled: false`). 켜는 판은 운영 주인이 정한다(#699 ③, 실제 팀원 사진을 쓰는 전체 내부 시험 전).
+
+**스케줄러 줄**
+- `OrphanCheckPoller`가 공용 스케줄러에서 켜진 뒤 60초, 그 뒤 60초마다(`interval-ms`) 한 판을 돈다. 한 판은 한 줄씩 꺼내 최대 50줄(`batch-size`)이고, 새 줄을 꺼내는 시간 예산은 10초(`run-budget`)다
+- 저장소가 실패하거나 절반 확인에 걸려 멈추면 그 판을 멈추고, 이어진 실패만큼 1분부터 두 배·1시간 상한으로 그 앱의 판을 건너뛴다
+
+**배포 전 설정 검사** (시작 단계)
+- `prod`에서 `app.orphan-check.worker.enabled`가 `true`인데 사진 저장소 구현이 없으면(사진 버킷 설정이 비었거나 photo 구현이 없는 판) 앱이 시작하지 않는다(`OrphanCheckWorkerGuard`, 오류 "고아 사진 확인 작업자 … 사진 저장소 구현(OrphanPhotoFiles)이 없어 시작하지 않는다"). 켰다고 믿는 동안 아무것도 지우지 않는 판을 막는다
+- 꺼 두는 것은 막지 않는다. local·test는 막지 않고 warn 로그 "고아 사진 확인 작업자를 켰지만 사진 저장소 구현이 없어"만 남긴다
+
+**계속 실패하는 줄** (끝내지 않음)
+- 지우기가 계속 실패해도 줄은 지우는 중(`SENDING`)으로 남고 `stale-after`(10분) 뒤 다시 꺼낸다. 포기하거나 `DONE`·`FAILED`로 끝내지 않는다: 카드 없는 개인정보 사진이 남으면 안 된다
+- 그래서 상한은 경고와 사람 확인으로만 쓴다. 지표 `homestamp.photo.orphan.check.overdue`(생긴 지 `app.orphan-check.overdue-after` 24시간이 지났는데 끝나지 않은 줄 수)가 0이 아니면 저장소 권한(`s3:DeleteObject`)·버킷·로그(`homestamp.photo.orphan.check` `result=failed`·`stopped`)를 본다
+- `homestamp.photo.orphan.check.failed`는 지울 키를 몰라 실패로 둔 줄이다(payload 망가짐). 손으로 확인한다
+- 배포 뒤 확인(켰을 때): `homestamp.photo.orphan.check.overdue = 0`, `homestamp.photo.orphan.check.failed = 0`. 작업자를 꺼 둔 판(기본)에서도 카드 저장 전에 멈춘 줄이 24시간 넘게 남으면 overdue가 그만큼 오른다(켜기 전 쌓인 양)
+- 끝난 줄과 같은 사진을 다시 등록하면 줄은 다시 대기가 되지만 만든 시각은 처음 그대로라, 처음 만든 지 24시간이 지났으면 확인 시각(1시간 뒤)까지 overdue에 잠깐 잡힐 수 있다
+
+**추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
+```sql
+SELECT status, count(*), min(created_at), max(attempts)
+FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
+```
+
 ## 배포 검증
 
 일회용 PostgreSQL 테스트에서는 일반 역할의 플래그 우회 거절, 기본 함수 실행 거절, 전용 역할의 함수 실행, 감사 기록 누락·불일치 거절, 지문 수정·TRUNCATE 거절, 호실 연쇄 삭제와 다른 호실 보존을 확인한다. 운영에서도 앱 역할이 소유자가 아닌지와 함수 EXECUTE 권한 분리를 읽기 전용 권한 조회로 확인한 뒤 삭제 작업자를 연결한다.
