@@ -61,7 +61,13 @@ aws sts assume-role --role-arn "$(terraform output -raw runner_role_arn)" --role
 export PHOTO_S3_BUCKET="$(terraform output -raw bucket)" PHOTO_S3_REGION=ap-northeast-2
 ```
 
-끝나면 **같은 날**:
+끝나면 **같은 날** 팀 키로 돌아와서(다른 셸이어도 된다):
+```sh
+# 시험 역할 세 값이 셸에 있으면 AWS_PROFILE보다 먼저 쓰인다(시험 역할로 apply·destroy가 돌면 거부되거나 자원이 남음)
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+export AWS_PROFILE=homestamp
+aws sts get-caller-identity --query Arn --output text   # 팀 IAM 사용자(:user/…)여야 한다. assumed-role이면 멈춤(계정 번호는 적지 않음)
+```
 ```sh
 terraform destroy                     # 객체·버킷·역할을 모두 지운다
 aws s3api head-bucket --bucket homestamp-photos-test-<run_id>   # 404면 끝
@@ -82,7 +88,7 @@ java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enable
 ```
 
 - **시작 확인(1 앞)**: 시작 로그에 "사진 파일 삭제 작업자가 꺼져 있음"·"멈춰 있음"(`S3DeleteWorkerOffWarning`)이 **없고**, Flyway가 격리 DB에 V36까지 적용했는지 본다. `photo.service=jpa`가 아니면 아래 2의 DB 확인이 실패한다(가짜는 DB에 쓰지 않음)
-- **가짜로 통과하지 않게**: 결과는 앱 응답만 보지 않고 **DB 줄과 S3 객체**로 본다. 사진은 격리 DB `record.photo` 줄, 지우기는 `state.outbox`의 `S3_DELETE` 줄(`DONE`·시도 수), 파일은 시험 역할로 `aws s3api head-object`(있으면 200, 지워지면 404). 같은 셸의 자격 증명이 시험 역할인지는 `aws sts get-caller-identity`의 역할 이름으로 본다(계정 번호는 적지 않음)
+- **가짜로 통과하지 않게**: 결과는 앱 응답만 보지 않고 **DB 줄과 S3 객체**로 본다. 사진은 격리 DB `record.photo` 줄, 지우기는 `state.outbox`의 `S3_DELETE` 줄(`DONE`·시도 수), 파일은 `aws s3api head-object`(있으면 200, 지워지면 404). 없는 키의 404는 **팀 키**로 본다: 시험 역할은 `photos/` 목록 권한이 없어 없는 키에 403을 받는다(2026-12-01 실제 확인). 같은 셸의 자격 증명이 시험 역할인지는 `aws sts get-caller-identity`의 역할 이름으로 본다(계정 번호는 적지 않음)
 - 운영 버킷·운영 DB·운영 SSM은 쓰지 않는다. 버킷은 `PHOTO_S3_BUCKET`(이 시험 버킷)뿐이다
 
 결과는 #618에 표로 남기고, 끝나기 전까지 실제 S3·작업자 경합은 **미검증**으로 둔다. **2~10은 같은 날 한 번에** 한다: 객체가 하루 뒤 만료되므로 날을 넘기면 3·5의 "키 없음"이 작업자 때문인지 만료 때문인지 가를 수 없다.
@@ -108,7 +114,14 @@ java -jar back.jar --spring.profiles.active=local --spring.docker.compose.enable
 
 ### 시험 5의 자격 증명
 
-시험 역할에는 `PutBucketPolicy`가 없다(일부러 주지 않음). 그래서 **시험 5만** 팀 IAM 사용자 키로 하고, 나머지는 시험 역할 세션만 쓴다.
+시험 역할에는 `PutBucketPolicy`가 없다(일부러 주지 않음). 그래서 **시험 5만** 팀 IAM 사용자 키로 하고, 나머지는 시험 역할 세션만 쓴다. 정책을 바꾸기 전과 되돌리는 `terraform apply` 전에 팀 키로 돌아온다:
+```sh
+# 시험 역할 세 값이 셸에 있으면 AWS_PROFILE보다 먼저 쓰인다(시험 역할로 apply·destroy가 돌면 거부되거나 자원이 남음)
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+export AWS_PROFILE=homestamp
+aws sts get-caller-identity --query Arn --output text   # 팀 IAM 사용자(:user/…)여야 한다. assumed-role이면 멈춤(계정 번호는 적지 않음)
+```
+- 정책을 올린 뒤 바로 지우면 거부가 아직 반영되지 않았을 수 있다(2026-12-01 1회차). 거부 문장에 없는 탐침 키를 하나 더 넣어 시험 역할의 `delete-object`가 여러 번 연속 `AccessDenied`인지 본 뒤 잠시 더 기다리고 지운다
 - 버킷 정책은 통째로 바뀐다. 지금 정책을 `aws s3api get-bucket-policy`로 받아 **`DenyInsecureTransport` 문장을 그대로 둔 채** 썸네일 키 하나에 대한 `s3:DeleteObject` 거부 문장(주체는 시험 역할)만 더해 올린다
 - 확인이 끝나면 바로 `terraform apply`(같은 설정, 정책을 Terraform 값으로 되돌림)로 거부를 풀고 6부터 잇는다. 시간이 모자라면 되돌리지 않고 바로 `terraform destroy`
 - 시험 5를 하는 동안의 거부 문장은 이 시험 버킷에만 걸리고 운영 버킷 정책은 보지도 바꾸지도 않는다
