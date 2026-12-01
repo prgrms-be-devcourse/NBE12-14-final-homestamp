@@ -36,7 +36,9 @@ class NoticeOutboxCancelledMigrationTest extends SchemaTestSupport {
     // 트랜잭션 안에서 V8까지의 두 CHECK를 복원한다. 테스트 뒤 DDL도 롤백된다.
     // 같은 DB를 쓰는 다른 테스트가 커밋한 취소 줄이 있으면 옛 CHECK를 다시 걸 수 없어, 이 트랜잭션 안에서만 옛 값으로 바꿔 둔다(롤백됨).
     // 실행 순서에 따라 깨지던 것을 막는다(#498 CI)
-    jdbc.update("UPDATE state.notice SET status = 'FAILED' WHERE status = 'CANCELLED'");
+    // V22 ck_notice_cancelled_at(취소 시각은 CANCELLED에만)라 취소 시각도 함께 비운다(롤백됨)
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', cancelled_at = NULL WHERE status = 'CANCELLED'");
     jdbc.update("UPDATE state.outbox SET status = 'FAILED' WHERE status = 'CANCELLED'");
     jdbc.execute("ALTER TABLE state.notice DROP CONSTRAINT notice_status_check");
     jdbc.execute(

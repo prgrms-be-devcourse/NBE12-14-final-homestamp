@@ -197,6 +197,25 @@ class ResponseRequestLookupImpl implements ResponseRequestLookup {
         .findFirst();
   }
 
+  @Override
+  public Optional<ResponseRequest> findLatestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide) {
+    return entityManager
+        .createQuery(
+            """
+            select r from ResponseRequest r
+            where r.kind = :kind and r.inspectionId = :inspectionId and r.requestedBySide = :side
+            order by r.createdAt desc, r.id desc
+            """,
+            ResponseRequest.class)
+        .setParameter("kind", RequestKind.INSPECTION_CONFIRM)
+        .setParameter("inspectionId", Objects.requireNonNull(inspectionId))
+        .setParameter("side", Objects.requireNonNull(requestedBySide))
+        .setMaxResults(1)
+        .getResultStream()
+        .findFirst();
+  }
+
   private TypedQuery<ResponseRequest> byTarget(
       RequestKind kind, RequestTarget target, Set<RequestStatus> statuses) {
     return byTarget(kind, target, statuses, "asc");
