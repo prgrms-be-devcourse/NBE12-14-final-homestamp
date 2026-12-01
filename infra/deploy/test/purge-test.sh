@@ -224,6 +224,14 @@ psqla -c "DROP TRIGGER hs_test_reject ON state.withdrawal_purge_target; DROP FUN
 expect "U2 원인을 없앤 뒤 다시 → 0" "$(wrap u2)" 0
 expect "U2 남은 PENDING 0" "$(pending)" 0
 
+echo "== V. 런북 '실행 뒤 확인' SQL이 실제 스키마에서 돈다(읽기 전용 거래)"
+awk '/^## 실행 뒤 확인/{f=1} f&&/^```sql/{g=1;next} g&&/^```/{exit} g' "$SRC/docs/runbooks/탈퇴-파기-실행.md" >"$W/out/runbook.sql"
+[ -s "$W/out/runbook.sql" ] || bad "V1 런북 SQL 못 찾음"
+{ echo "SET default_transaction_read_only = on;"; cat "$W/out/runbook.sql"; } |
+  docker exec -i $T-pg psql -X -q -v ON_ERROR_STOP=1 -U postgres -d homestamp \
+    -v started="$(date -u -d '-1 hour' '+%F %T' 2>/dev/null || date -u -v-1H '+%F %T')" -v finished="$(date -u '+%F %T')" >"$W/out/runbook.res" 2>&1 &&
+  ok "V1 런북 SQL 오류 없음" || bad "V1 런북 SQL: $(grep -m1 ERROR "$W/out/runbook.res")"
+
 echo "== S. 새는 것"
 grep -rqF -e "$PW_PURGE" -e "$PW_MIG" -e "wrong-password" "$W/out" "$W/varlib" && bad "출력·기록에 비밀번호" || ok "출력·기록에 비밀번호 없음"
 grep -rqF "jdbc:postgresql" "$W/out"/*.out "$W/out"/*.err "$W/varlib" && bad "출력·기록에 JDBC 주소" || ok "출력·기록에 JDBC 주소 없음"
