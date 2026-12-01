@@ -17,6 +17,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.CorrectionAwaitingConfirm;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.service.CorrectionsAwaitingConfirm;
+import com.chilsuitjo.back.room.dto.ResumeSharingPreview;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -292,8 +293,8 @@ class SharingStopFlowTest {
                 "SELECT status FROM state.correction_request WHERE id = ?", String.class, unasked))
         .isEqualTo("WAITING");
 
-    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent);
-    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent);
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, 0);
+    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, 0);
 
     List<CorrectionAwaitingConfirm> awaiting =
         new TransactionTemplate(transactionManager).execute(status -> correctionsAwaiting.of(room));
@@ -313,7 +314,7 @@ class SharingStopFlowTest {
     correctionRequest(); // 요청이 열려 있던 고친 내용이라 그만둘 때 닫힌다
     sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
 
-    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent);
+    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, 0);
 
     assertThat(seat(PartySide.TENANT))
         .containsEntry("status", "CONNECTED")
@@ -340,7 +341,7 @@ class SharingStopFlowTest {
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
 
     assertThatThrownBy(
-            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent))
+            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, 0))
         .isInstanceOfSatisfying(
             BusinessException.class,
             e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_STATE));
@@ -358,7 +359,7 @@ class SharingStopFlowTest {
         room);
 
     assertThatThrownBy(
-            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent))
+            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, 0))
         .isInstanceOfSatisfying(
             BusinessException.class,
             e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_STATE));
@@ -379,7 +380,7 @@ class SharingStopFlowTest {
     sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
 
-    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent);
+    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, 0);
 
     assertThat(seat(PartySide.TENANT)).containsEntry("status", "CONNECTED");
     Map<String, Object> other = seat(PartySide.LANDLORD);
@@ -393,12 +394,12 @@ class SharingStopFlowTest {
     connected(PartySide.LANDLORD, landlord);
     sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
 
-    assertThatThrownBy(() -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), " "))
+    assertThatThrownBy(() -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), " ", 0))
         .isInstanceOfSatisfying(
             BusinessException.class,
             e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.CONSENT_REQUIRED));
     assertThatThrownBy(
-            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), "old-version"))
+            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), "old-version", 0))
         .isInstanceOfSatisfying(
             BusinessException.class,
             e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.VERSION_CONFLICT));
@@ -416,7 +417,7 @@ class SharingStopFlowTest {
             + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
         room);
 
-    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent);
+    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, 0);
 
     assertThat(seat(PartySide.TENANT)).containsEntry("status", "CONNECTED");
   }
@@ -428,8 +429,8 @@ class SharingStopFlowTest {
     sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
     String key = "resume-" + UUID.randomUUID();
 
-    sharing.resume(room, tenant, key, shareConsent);
-    assertThat(sharing.resume(room, tenant, key, shareConsent).replayed()).isTrue();
+    sharing.resume(room, tenant, key, shareConsent, 0);
+    assertThat(sharing.resume(room, tenant, key, shareConsent, 0).replayed()).isTrue();
 
     assertThat(
             jdbc.queryForObject(
@@ -439,7 +440,101 @@ class SharingStopFlowTest {
         .isEqualTo(1);
   }
 
+  // ---- 다시 공유 미리보기 ----
+
+  @Test
+  void 미리보기는_그만둔_동안_내가_남긴_새_하자_진행_상황_사진을_센다() throws Exception {
+    // CONS-3h, 03 6-2 "다시 공유할 때"
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID before = register();
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    register();
+    noteProgress(before, "곰팡이가 번졌어요");
+
+    ResumeSharingPreview preview = sharing.preview(room, tenant);
+
+    assertThat(preview.since())
+        .isEqualTo(((Timestamp) seat(PartySide.TENANT).get("sharing_stopped_at")).toInstant());
+    assertThat(preview.newRepairCases()).isEqualTo(1);
+    assertThat(preview.progressNotes()).isEqualTo(1);
+    assertThat(preview.photos()).isEqualTo(1);
+    assertThat(preview.recordCount()).isEqualTo(2);
+    assertThat(preview.settled()).isFalse();
+
+    sharing.resume(
+        room, tenant, "resume-" + UUID.randomUUID(), shareConsent, preview.recordCount());
+    assertThat(seat(PartySide.TENANT)).containsEntry("status", "CONNECTED");
+  }
+
+  @Test
+  void 미리보기_뒤_기록이_늘면_다시_공유는_VERSION_CONFLICT이고_그대로_공유_중단이다() throws Exception {
+    // CONS-3h
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = register();
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    noteProgress(caseId, "하나");
+    int seen = sharing.preview(room, tenant).recordCount();
+    noteProgress(caseId, "둘");
+
+    assertThatThrownBy(
+            () -> sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, seen))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.VERSION_CONFLICT));
+    assertThat(seat(PartySide.TENANT)).containsEntry("status", "SHARING_STOPPED");
+    assertThat(sharing.preview(room, tenant).recordCount()).isEqualTo(seen + 1);
+  }
+
+  @Test
+  void 다시_공유할_수_없는_사람의_미리보기는_다시_공유와_같은_오류다() {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID stranger = member();
+
+    assertThatThrownBy(() -> sharing.preview(room, tenant))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_STATE));
+    assertThatThrownBy(() -> sharing.preview(room, stranger))
+        .isInstanceOfSatisfying(
+            BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    jdbc.update(
+        "UPDATE state.party SET status = 'WITHDRAWN' WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+    assertThatThrownBy(() -> sharing.preview(room, tenant))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_STATE));
+  }
+
+  @Test
+  void 정산_완료_뒤_미리보기는_보기만_한다고_알린다() {
+    // CONS-3i
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+
+    assertThat(sharing.preview(room, tenant).settled()).isTrue();
+  }
+
   // ---- 도우미 ----
+
+  private void noteProgress(UUID caseId, String text) throws Exception {
+    mvc.perform(
+            post("/api/repair-cases/{id}/progress-notes", caseId)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "note-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"" + text + "\"}"))
+        .andExpect(status().isCreated());
+  }
 
   private UUID correction(String status) {
     UUID id = UUID.randomUUID();
