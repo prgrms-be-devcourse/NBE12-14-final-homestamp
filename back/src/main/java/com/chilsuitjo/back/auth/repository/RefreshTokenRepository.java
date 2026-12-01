@@ -75,6 +75,22 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
       nativeQuery = true)
   List<Object[]> findReferrers(@Param("ids") Collection<UUID> ids);
 
+  /**
+   * 그 회원의 모든 묶음(폐기된 것 포함, ID 순). 행은 잠그지 않는다. 탈퇴 삭제({@link #deleteAllOfMember}) 전에 묶음 잠금을 잡는 데 쓴다.
+   */
+  @Query(
+      "SELECT DISTINCT t.familyId FROM RefreshToken t WHERE t.memberId = :memberId"
+          + " ORDER BY t.familyId")
+  List<UUID> findFamilyIds(@Param("memberId") UUID memberId);
+
+  /**
+   * 그 회원의 리프레시 토큰 행을 모두 지운다(탈퇴, #775). 한 문장이라 같은 회원 안의 {@code replaced_by_id} 자기 참조는 문장 끝에 함께 맞는다.
+   * 지운 줄 수.
+   */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(value = "DELETE FROM state.refresh_token WHERE member_id = :memberId", nativeQuery = true)
+  int deleteAllOfMember(@Param("memberId") UUID memberId);
+
   /** 이 ID의 행을 지운다. 지운 줄 수. */
   @Modifying
   @Query(value = "DELETE FROM state.refresh_token WHERE id IN (:ids)", nativeQuery = true)
