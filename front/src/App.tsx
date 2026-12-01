@@ -63,6 +63,7 @@ import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
+import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
 import { recordRoute } from "@/lib/answer-cards"
@@ -563,6 +564,12 @@ function HomeStampApp({
   }>()
   // 지금 열린 입력 창(입력 상태는 창 부품마다 따로 가져요)
   const [modal, setModal] = useState<Modal>(null)
+  // 방금 연결한 호실: 그 호실의 확인할 것을 "확인할 것 N건"으로 보여요(06 LINK-1e, #751)
+  const [connectedRoomId, setConnectedRoomId] = useState<string>()
+  const closeConnectedRequests = useCallback(
+    () => setConnectedRoomId(undefined),
+    [],
+  )
   const [message, setMessage] = useState("")
   const [filter, setFilter] = useState("전체")
   const [search, setSearch] = useState("")
@@ -1093,6 +1100,7 @@ function HomeStampApp({
             navigate((x) => ({ ...x, page: "home", roomId: r.id }))
             window.scrollTo({ top: 0 })
             toast(`${r.name}에 ${sideText(role)}으로 연결했어요.`)
+            if (r.id) setConnectedRoomId(r.id)
           }}
           onRejectToOwn={(own) => {
             setGuest(false)
@@ -1815,6 +1823,14 @@ function HomeStampApp({
           {forms}
         </DialogContent>
       </Dialog>
+      {accountId && (
+        <RequestsShownDialog
+          accountId={accountId}
+          roomId={connectedRoomId}
+          description="연결 전에 남긴 기록 가운데 내가 확인할 것이에요."
+          onClose={closeConnectedRequests}
+        />
+      )}
       {account && (
         <TermsReconfirmDialog
           open={termsOpen}
