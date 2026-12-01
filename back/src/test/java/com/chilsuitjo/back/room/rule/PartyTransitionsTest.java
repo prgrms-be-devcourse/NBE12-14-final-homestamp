@@ -357,6 +357,35 @@ class PartyTransitionsTest {
         .isEqualTo(PartyStatus.CONNECTED);
   }
 
+  @Test
+  void 미리보기_뒤_내_기록이_바뀌었으면_VERSION_CONFLICT다() {
+    // CONS-3h
+    expect(
+        ErrorCode.VERSION_CONFLICT,
+        PartyState.ofResuming(PartyStatus.SHARING_STOPPED, PartyStatus.CONNECTED, true),
+        ActionType.RESUME_SHARING);
+    assertThat(
+            rules
+                .apply(
+                    PartyState.ofResuming(
+                        PartyStatus.SHARING_STOPPED, PartyStatus.CONNECTED, false),
+                    entry(ActionType.RESUME_SHARING))
+                .status())
+        .isEqualTo(PartyStatus.CONNECTED);
+  }
+
+  @Test
+  void 다시_공유할_수_없는_자리는_미리보기_비교보다_INVALID_STATE가_먼저다() {
+    expect(
+        ErrorCode.INVALID_STATE,
+        PartyState.ofResuming(PartyStatus.CONNECTED, PartyStatus.CONNECTED, true),
+        ActionType.RESUME_SHARING);
+    expect(
+        ErrorCode.INVALID_STATE,
+        PartyState.ofResuming(PartyStatus.SHARING_STOPPED, PartyStatus.WITHDRAWN, true),
+        ActionType.RESUME_SHARING);
+  }
+
   private void expect(ErrorCode code, PartyState now, ActionType type) {
     assertThatThrownBy(() -> rules.apply(now, entry(type)))
         .isInstanceOfSatisfying(
