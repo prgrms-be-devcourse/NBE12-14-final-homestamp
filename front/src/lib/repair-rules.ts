@@ -102,6 +102,21 @@ export const recordDateText = (text?: string) => {
     ? text || "날짜 모름"
     : new Date(ms).toLocaleDateString("ko-KR")
 }
+// 서버 시각(ISO, UTC)을 한국 시각 "2026. 12. 1. 오전 11:16"으로 보여요. 목업이 남긴 글자(nowText)는 이미 읽기 쉬워 그대로 둬요
+export const recordTimeText = (text?: string) => {
+  if (!text || !/^\d{4}-\d{2}-\d{2}T/.test(text)) return text ?? ""
+  const ms = Date.parse(text)
+  return Number.isNaN(ms)
+    ? text
+    : new Date(ms).toLocaleString("ko-KR", {
+        timeZone: "Asia/Seoul",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+}
 
 export interface PendingRequest {
   key: string
@@ -815,6 +830,10 @@ function findCorrection(
     if (pc) return { c: pc, pay }
   }
 }
+// 지불 고친 내용의 칸 이름(금액이 아니면 낸 날짜예요). 서버 칸 이름을 바꾸는 곳(http-repair-view)·
+// 고치기 요청(correction-requests)·고치기 창(repair-payments)이 모두 이 글자를 써요(한 곳만 바뀌면 칸을 못 찾아서)
+export const AMOUNT_FIELD = "금액"
+export const PAID_ON_FIELD = "낸 날짜"
 function applyCorrection(
   r: Repair,
   c: FactCorrection<string | number>,
@@ -843,7 +862,8 @@ function applyCorrection(
     r.ackDispute = undefined
     clearWait(r, "ack")
   }
-  if (pay) {
+  if (pay && c.field === PAID_ON_FIELD) pay.paidOn = String(c.to)
+  else if (pay) {
     pay.amount = Number(c.to)
     recheckAgreement(r)
   } else if (c.field === "부위") r.zone = String(c.to)
@@ -894,8 +914,7 @@ export function requestCorrection(
     status: "확인 대기",
     baseVersion: versionOf(pay ?? r),
   }
-  if (pay)
-    pay.corrections = [...(pay.corrections || []), c as FactCorrection<number>]
+  if (pay) pay.corrections = [...(pay.corrections || []), c]
   else r.corrections = [...(r.corrections || []), c as FactCorrection<string>]
   if (!stamped) {
     // 도장 전: 바로 바뀌고 확인 요청은 생기지 않아요(REP-7a).
