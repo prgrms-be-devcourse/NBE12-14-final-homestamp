@@ -112,8 +112,7 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.waiting.lines[1].kind").value("TENANT"))
         .andExpect(jsonPath("$.money.waiting.lines[1].amount").value(22_000))
         .andExpect(jsonPath("$.money.waiting.availableActions", contains("agree", "dispute")))
-        // 상대 안이 기다리면 역제안이라 아직 부담 제안을 받지 않는다(INVALID_STATE)
-        .andExpect(jsonPath("$.money.availableActions", contains("payments")));
+        .andExpect(jsonPath("$.money.availableActions", contains("payments", "proposals")));
 
     detail(f.landlord)
         .andExpect(jsonPath("$.money.payments[1].availableActions", contains("corrections")))

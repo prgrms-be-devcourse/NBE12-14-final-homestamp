@@ -25,6 +25,7 @@ import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.JpaWaitService;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.notification.service.WaitService;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.sql.Timestamp;
@@ -88,6 +89,33 @@ class RepairWaitJpaFlowTest {
   void 운영_빈은_실제_DB_구현이다() {
     assertThat(waitService).isInstanceOf(JpaWaitService.class);
     assertThat(waitQuery).isInstanceOf(JpaWaitService.class);
+  }
+
+  @Test
+  void 역제안은_이전_요청을_답함으로_닫고_반대_방향의_요청을_연다() throws Exception {
+    UUID caseId = register();
+    String original =
+        JsonPath.read(
+            act(caseId, landlord, "proposals", "{\"noCost\":true}")
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            "$.id");
+
+    act(
+            caseId,
+            tenant,
+            "proposals",
+            """
+            {"noCost":true,"seenProposalId":"%s","disputeReason":"비용이 없는 이유가 다릅니다"}
+            """
+                .formatted(original))
+        .andExpect(status().isCreated());
+
+    assertThat(requests(caseId, "PROPOSAL"))
+        .extracting(row -> row.get("requested_by_side") + ":" + row.get("status"))
+        .containsExactlyInAnyOrder("LANDLORD:ANSWERED", "TENANT:WAITING");
   }
 
   @Test

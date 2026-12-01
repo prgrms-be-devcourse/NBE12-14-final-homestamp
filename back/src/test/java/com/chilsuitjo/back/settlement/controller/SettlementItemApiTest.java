@@ -114,8 +114,8 @@ class SettlementItemApiTest {
         .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(50_000))
         .andExpect(jsonPath("$.items[0].waiting.terms.reason").value("벽지 찢어짐"))
         .andExpect(jsonPath("$.items[0].waiting.availableActions", contains("agree", "dispute")))
-        // 상대가 낸 안이 기다리면 빼기·바꾸기가 없다(역제안 없음)
-        .andExpect(jsonPath("$.items[0].availableActions").isEmpty())
+        // 상대 안에 금액 역제안을 할 수 있고 빼기는 할 수 없다.
+        .andExpect(jsonPath("$.items[0].availableActions", contains("proposals")))
         .andExpect(jsonPath("$.availableActions", hasItem("items")));
     detail(landlord)
         .andExpect(jsonPath("$.items[0].waiting.availableActions").isEmpty())
@@ -275,10 +275,56 @@ class SettlementItemApiTest {
   void 상대가_낸_안이_기다리면_빼기를_내지_못한다() throws Exception {
     UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지 손상", 50_000, "벽지 손상"));
 
-    // 본 안을 맞게 보내야 NOT_CURRENT_PROPOSAL이 아니라 역제안 거절(INVALID_STATE)까지 간다
+    // 지금 본 안과 일치해도 상대 안에 대한 빼기 제안은 받지 않는다.
     exclude(tenant, item, "ex", "아니에요", waitingOf(item))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+  }
+
+  @Test
+  void 기존_항목에_0원_역제안을_내면_동의할_때_0원_합의로_정산에_남는다() throws Exception {
+    UUID deposit =
+        created(
+            send(
+                post("/api/settlements/{id}/deposit-proposals", settlement),
+                landlord,
+                "deposit",
+                "{\"amount\":10000000}"));
+    agree(tenant, deposit, "approve-deposit").andExpect(status().isOk());
+    UUID item = created(addItem(landlord, "i1", "DEDUCT", "벽지", 50_000, "도배 비용"));
+    agree(tenant, waitingOf(item), "approve-item").andExpect(status().isOk());
+    UUID previous = created(change(landlord, item, "raise", "DEDUCT", 150_000, "견적 반영", null));
+
+    UUID counter =
+        created(
+            send(
+                post("/api/settlement-items/{id}/proposals", item),
+                tenant,
+                "counter",
+                """
+                {
+                  "direction": "DEDUCT",
+                  "amount": 0,
+                  "reason": "공제 없음",
+                  "seenProposalId": "%s",
+                  "disputeReason": "입주 전부터 있던 하자입니다"
+                }
+                """
+                    .formatted(previous)));
+    detail(landlord)
+        .andExpect(jsonPath("$.items[0].agreed.amount").value(50_000))
+        .andExpect(jsonPath("$.items[0].waiting.proposalId").value(counter.toString()))
+        .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(0))
+        .andExpect(jsonPath("$.sheet.calculatedAmount").value(9_950_000));
+
+    UUID revised = created(change(tenant, item, "revise", "DEDUCT", 0, "기존 하자로 공제 없음", counter));
+    agree(landlord, revised, "approve-zero").andExpect(status().isOk());
+
+    detail(tenant)
+        .andExpect(jsonPath("$.items[0].status").value("AGREED"))
+        .andExpect(jsonPath("$.items[0].agreed.amount").value(0))
+        .andExpect(jsonPath("$.sheet.agreedItemIds", contains(item.toString())))
+        .andExpect(jsonPath("$.sheet.calculatedAmount").value(10_000_000));
   }
 
   @Test

@@ -242,8 +242,7 @@ public class SettlementQueryService {
 
   /**
    * 정산 항목 하나(SET-2). 합의·기다리는 안은 head가 가리키는 안에서 읽는다. 공유를 그만둔 뒤에는 그 시각 뒤에 상대가 낸 기다리는 안을 보이지 않는다(보증금과
-   * 같은 기준·같은 한계). 버튼은 실제 요청과 같은 판단이다: 제외됐으면 없고, 상대가 낸 안이 기다리면 빼기·바꾸기가 없다(역제안 없음, {@code
-   * INVALID_STATE}).
+   * 같은 기준·같은 한계). 제외된 항목은 제안을 받지 않는다. 직접 입력 항목의 상대 안이 보이고 기다리면 금액 역제안을 할 수 있다.
    */
   private SettlementDetail.Item itemOf(SettlementItem item, RoomGate gate, Instant cutoff) {
     PartySide viewer = gate.side();
@@ -288,9 +287,14 @@ public class SettlementQueryService {
             && gate.rejection(ActionType.PROPOSE).isEmpty();
     if (open) {
       actions.add("exclude");
-      if (item.getSource() == SettlementItemSource.MANUAL) {
-        actions.add("proposals");
-      }
+    }
+    boolean canCounter =
+        item.getStatus() != SettlementItemStatus.EXCLUDED
+            && waiting != null
+            && current.proposedBy() != viewer
+            && gate.rejection(ActionType.COUNTER).isEmpty();
+    if (item.getSource() == SettlementItemSource.MANUAL && (open || canCounter)) {
+      actions.add("proposals");
     }
     return new SettlementDetail.Item(
         item.getId(),

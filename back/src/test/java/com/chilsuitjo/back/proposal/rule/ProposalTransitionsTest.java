@@ -52,15 +52,16 @@ class ProposalTransitionsTest {
     assertThat(rules.available(now, PartySide.LANDLORD))
         .containsExactly(ActionType.PROPOSE, ActionType.WITHDRAW);
     assertThat(rules.available(now, PartySide.TENANT))
-        .containsExactly(ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+        .containsExactly(ActionType.COUNTER, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
   }
 
   @Test
-  void 기다리는_안의_합이_기준_금액과_다르면_이견만_남길_수_있다() {
+  void 기다리는_안의_합이_기준_금액과_다르면_동의는_할_수_없다() {
     ProposalState now =
         waitingFor(UUID.randomUUID(), PartySide.LANDLORD, 82_000, false, null, 92_000L);
 
-    assertThat(rules.available(now, PartySide.TENANT)).containsExactly(ActionType.DISPUTE_PROPOSAL);
+    assertThat(rules.available(now, PartySide.TENANT))
+        .containsExactly(ActionType.COUNTER, ActionType.DISPUTE_PROPOSAL);
   }
 
   @Test
@@ -74,7 +75,7 @@ class ProposalTransitionsTest {
 
     assertThat(rules.available(now, PartySide.LANDLORD)).containsExactly(ActionType.PROPOSE);
     assertThat(rules.available(now, PartySide.TENANT))
-        .containsExactly(ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+        .containsExactly(ActionType.COUNTER, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
   }
 
   @Test
@@ -334,7 +335,8 @@ class ProposalTransitionsTest {
     ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 0, true, null, 82_000L);
 
     assertError(() -> rules.apply(now, agree(PartySide.TENANT, proposal)), ErrorCode.SUM_MISMATCH);
-    assertThat(rules.available(now, PartySide.TENANT)).containsExactly(ActionType.DISPUTE_PROPOSAL);
+    assertThat(rules.available(now, PartySide.TENANT))
+        .containsExactly(ActionType.COUNTER, ActionType.DISPUTE_PROPOSAL);
   }
 
   @Test
@@ -343,7 +345,7 @@ class ProposalTransitionsTest {
     ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 0, true, null, 0L);
 
     assertThat(rules.available(now, PartySide.TENANT))
-        .containsExactly(ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
+        .containsExactly(ActionType.COUNTER, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL);
     assertThat(rules.apply(now, agree(PartySide.TENANT, proposal)).head().status())
         .isEqualTo(AgendaStatus.NO_COST);
   }
@@ -516,19 +518,19 @@ class ProposalTransitionsTest {
   }
 
   @Test
-  void 상대_안을_보고_제안하면_아직_INVALID_STATE() {
+  void 상대_안을_보고_사유_없이_제안하면_REASON_REQUIRED() {
     UUID theirs = UUID.randomUUID();
     ProposalState now = replacing(theirs, PartySide.LANDLORD, null, 82_000, theirs);
 
-    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.INVALID_STATE);
+    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.REASON_REQUIRED);
   }
 
   @Test
-  void 상대_안이면_합계보다_먼저_INVALID_STATE() {
+  void 상대_안이면_합계보다_먼저_이견_사유를_확인한다() {
     UUID theirs = UUID.randomUUID();
     ProposalState now = replacing(theirs, PartySide.LANDLORD, null, 1, theirs);
 
-    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.INVALID_STATE);
+    assertError(() -> rules.apply(now, propose(PartySide.TENANT)), ErrorCode.REASON_REQUIRED);
   }
 
   @Test

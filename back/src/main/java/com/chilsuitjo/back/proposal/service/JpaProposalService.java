@@ -52,9 +52,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 돈 안건 장치({@link ProposalService}). 행동은 {@link ActionPipeline}을 지나므로 여기에는 {@code @Transactional}을
  * 두지 않는다(09 3-1 트랜잭션 경계). 행동이 아닌 {@link #rebase}만 원인 행동의 트랜잭션을 요구한다({@code MANDATORY}, 새로 열지 않음).
  *
- * <p><b>아직 다 만들지 않았다</b>: 제안({@link #propose}, [바꾸기] 포함, 수리비 부담만)·동의({@link #agree})·이견({@link
- * #dispute})·철회({@link #withdraw})·금액이 바뀜({@link #rebase})이 있다. 역제안은 PR ③(#224)이다. {@link #rebase}는
- * repair의 {@code PaymentAmountConfirmedListener}가 부른다.
+ * <p>제안·바꾸기·역제안은 {@link #propose}에서 받는다. 수리비 바탕 금액이 바뀌면 repair의 {@code
+ * PaymentAmountConfirmedListener}가 {@link #rebase}를 부른다.
  */
 @Service
 @RequiredArgsConstructor
@@ -74,10 +73,14 @@ public class JpaProposalService implements ProposalService {
   private final ActionReader actionReader;
   private final ProposalLineRepository lines;
 
-  /** 다시 쌓는 제안 행동. 역제안은 그 기능을 만들 때 더한다({@link ProposalTransitions}와 같음). */
+  /** 다시 쌓는 제안 행동({@link ProposalTransitions}와 같음). */
   private static final Set<ActionType> AGENDA_ACTIONS =
       Set.of(
-          ActionType.PROPOSE, ActionType.AGREE, ActionType.DISPUTE_PROPOSAL, ActionType.WITHDRAW);
+          ActionType.PROPOSE,
+          ActionType.COUNTER,
+          ActionType.AGREE,
+          ActionType.DISPUTE_PROPOSAL,
+          ActionType.WITHDRAW);
 
   /** {@inheritDoc} 다시 쌓는 방법은 {@link #headAsSeen} 설명과 같다. */
   @Override
@@ -93,10 +96,10 @@ public class JpaProposalService implements ProposalService {
    * {@inheritDoc}
    *
    * <p>{@code ProposalStateStore}가 잠근 뒤 만드는 상태를 행동마다 똑같이 만든다: 제안이면 그 안의 합계·비용 없음과 본 안을 {@code
-   * Draft}로 넘기고, 저장 때처럼 head의 기다리는 안을 그 안으로 채운다. 본 안은 제안 행의 {@code replaces_id}다: 바꾸기면 바꾼 안, 새 제안이면
-   * 없다. 제안 행동의 기준 금액은 null로 둬 합계 검사를 건너뛴다(그때 이미 통과한 행동이다). [맞아요] 지점에서는 그 기준 금액과 합의한 안의 요약으로 {@code
-   * rebase}를 부르고({@link #rebaseAsSeen}), 그 뒤 기준 금액은 다시 비운다. 부르는 쪽의 읽기 트랜잭션 안에서 돈다(클래스 설명대로 여기에는 두지
-   * 않음).
+   * Draft}로 넘기고, 저장 때처럼 head의 기다리는 안을 그 안으로 채운다. 본 안은 [바꾸기]의 {@code replaces_id} 또는 역제안의 {@code
+   * counter_of_id}다. 제안 행동의 기준 금액은 null로 둬 합계 검사를 건너뛴다(그때 이미 통과한 행동이다). [맞아요] 지점에서는 그 기준 금액과 합의한 안의
+   * 요약으로 {@code rebase}를 부르고({@link #rebaseAsSeen}), 그 뒤 기준 금액은 다시 비운다. 부르는 쪽의 읽기 트랜잭션 안에서 돈다(클래스
+   * 설명대로 여기에는 두지 않음).
    */
   @Override
   public AgendaHead headAsSeen(
@@ -207,24 +210,23 @@ public class JpaProposalService implements ProposalService {
   /** 다시 쌓기에서 제안 행동 하나를 적용한다({@link #headAsSeen}). */
   private ProposalState applyAsSeen(
       ProposalState state, ActionEntry entry, Map<UUID, Proposal> byId) {
-    if (entry.type() != ActionType.PROPOSE) {
+    boolean counter = entry.type() == ActionType.COUNTER;
+    if (entry.type() != ActionType.PROPOSE && !counter) {
       // 동의·이견·철회는 기다림을 끝낸다(기다리는 안을 비움, ProposalTransitions 설명)
       return new ProposalState(rules.apply(state, entry).head(), null);
     }
     Proposal proposal = byId.get(entry.target().id());
     long total = proposal.isNoCost() ? 0 : lines.sumAmount(proposal.getId());
-    UUID replacesId = proposal.getReplacesId();
+    UUID seenProposalId = counter ? proposal.getCounterOfId() : proposal.getReplacesId();
     // 기다리던 안이 행동 없이 닫혔는데 그 지점이 보이지 않았으면 비운다(ProposalTransitions.beforeReplayedPropose)
-    ProposalState before = rules.beforeReplayedPropose(state, replacesId);
-    // 본 안(seenProposalId)은 그때 화면이 본 기다리는 안이다: 바꾸기면 바꾼 안(replaces_id), 새 제안이면 없음.
-    // 역제안이 제안 경로로 오면(PR ③) 본 안은 counter_of_id라 여기서 따로 채운다
+    ProposalState before = rules.beforeReplayedPropose(state, seenProposalId);
     AgendaState next =
         rules
             .apply(
                 new ProposalState(
                     before.head(),
                     before.waiting(),
-                    new ProposalState.Draft(total, proposal.isNoCost(), replacesId)),
+                    new ProposalState.Draft(total, proposal.isNoCost(), seenProposalId)),
                 entry)
             .head();
     return new ProposalState(
@@ -285,17 +287,20 @@ public class JpaProposalService implements ProposalService {
       AgendaRef agenda,
       ProposalCommand cmd) {
     ProposalCommand checked = checkShape(agenda, cmd);
+    String disputeReason = checked.disputeReason();
+    ResidentIdGuard.check(disputeReason);
+    ActionType type = disputeReason == null ? ActionType.PROPOSE : ActionType.COUNTER;
     PipelineResult<ProposalState> result =
         pipeline.create(
             new ActionCommand(
                 roomRecordId,
                 Actor.member(memberId),
-                ActionType.PROPOSE,
+                type,
                 idempotencyKey,
                 null,
                 null,
                 null,
-                null,
+                blankToNull(disputeReason),
                 Map.of()),
             stateStore.proposing(agenda, checked),
             rules);
@@ -525,7 +530,8 @@ public class JpaProposalService implements ProposalService {
     if (!cmd.noCost() && total == 0) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
-    return new ProposalCommand(lines, cmd.noCost(), false, null, cmd.seenProposalId());
+    return new ProposalCommand(
+        lines, cmd.noCost(), false, null, cmd.seenProposalId(), cmd.disputeReason());
   }
 
   /**
@@ -559,7 +565,8 @@ public class JpaProposalService implements ProposalService {
 
   /**
    * 정산 항목 제안의 모양(03 I, 06 SET-2). 사유는 꼭 있고({@code REASON_REQUIRED}) 2000자 이하이며 주민등록번호 형태는 막는다. 빼기
-   * 안은 줄이 없고, 금액 안은 공제({@code DEDUCT})·추가({@code ADD}) 줄 하나에 금액 1 이상·설명 없음. 비용 없음은 없다.
+   * 안은 줄이 없고, 금액 안은 공제({@code DEDUCT})·추가({@code ADD}) 줄 하나에 금액 0 이상·설명 없음. 새 항목을 넣을 때는 정산 진입점에서 1원
+   * 이상인지 확인한다. 비용 없음 안은 없다.
    */
   private static ProposalCommand checkItemShape(ProposalCommand cmd) {
     if (cmd == null || cmd.noCost()) {
@@ -587,10 +594,11 @@ public class JpaProposalService implements ProposalService {
     if (line == null
         || (line.kind() != LineKind.DEDUCT && line.kind() != LineKind.ADD)
         || line.thirdPartyLabel() != null
-        || line.amount() < 1) {
+        || line.amount() < 0) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
-    return new ProposalCommand(List.of(line), false, false, reason, cmd.seenProposalId());
+    return new ProposalCommand(
+        List.of(line), false, false, reason, cmd.seenProposalId(), cmd.disputeReason());
   }
 
   private static String blankToNull(String text) {

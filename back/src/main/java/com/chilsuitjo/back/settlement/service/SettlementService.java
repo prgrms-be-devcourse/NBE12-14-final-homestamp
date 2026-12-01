@@ -88,6 +88,7 @@ public class SettlementService {
       UUID settlementId, UUID memberId, String idempotencyKey, ItemRequest request) {
     if (request == null
         || request.amount() == null
+        || request.amount() < 1
         || request.category() == null
         || request.category().isBlank()
         || request.category().codePointCount(0, request.category().length()) > MAX_CATEGORY) {
@@ -141,8 +142,9 @@ public class SettlementService {
 
   /**
    * 정산 항목 [바꾸기](06 4-8 {@code settlement-items/{id}/proposals}, SET-2d·2e). 금액·방향·사유가 한 새 제안이다: 답
-   * 전이면 내 안을 바꾸고(같은 요청, 기한은 다시 셈), 합의 뒤면 바꾸자는 안이라 상대가 동의할 때까지 지금 합의가 쓰인다(03 1-2). 수리 건에서 온 항목이면
-   * {@code SOURCE_IS_REPAIR}다. 나머지 오류는 {@link #addItem}·{@link #proposeExclude}와 같다.
+   * 전이면 내 안을 바꾸고(같은 요청, 기한은 다시 셈), 상대 안에 답하면 역제안이다. 상대가 동의할 때까지 지금 합의가 쓰인다(03 1-2). 기존 항목에는 0원 금액안을
+   * 낼 수 있다. 수리 건에서 온 항목이면 {@code SOURCE_IS_REPAIR}다. 나머지 오류는 {@link #addItem}·{@link
+   * #proposeExclude}와 같다.
    *
    * @return 만든 제안 ID
    */
@@ -171,7 +173,8 @@ public class SettlementService {
                 false,
                 false,
                 request.reason(),
-                request.seenProposalId()));
+                request.seenProposalId(),
+                request.disputeReason()));
     return new SettlementCreated(result.proposalId(), result.replayed());
   }
 

@@ -241,7 +241,8 @@ public class RepairService {
             request.isNoCost(),
             false,
             request.reason(),
-            request.seenProposalId()));
+            request.seenProposalId(),
+            request.disputeReason()));
   }
 
   /**
