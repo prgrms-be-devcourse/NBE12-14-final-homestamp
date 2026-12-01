@@ -159,10 +159,13 @@ export function RepairPayments({
   const list = r.payments || []
   // 고치려는 지불이 이미 상대 도장(확인·보류·이견)을 받았는지(상태와 규칙 G).
   // 서버 값이면 결과(바로 바뀜·확인 요청)는 서버가 정해요. 보충하고 다시 요청한 뒤에는 응답이 확인 전이어도 도장이 남는데
-  // 상세에 그 칸이 없어, 도장이 확실할 때만 사유를 필수로 받고 나머지는 서버 판단(REASON_REQUIRED)에 맡겨요
+  // 상세에 그 칸이 없어, 도장이 확실할 때만 사유를 필수로 받고 나머지는 서버 판단(REASON_REQUIRED)에 맡겨요.
+  // 서버는 도장 뒤에 고친 것만 고친 내용 행으로 줘요(도장 전은 바로 바뀌어 행이 없음). 그래서 행이 있으면 도장이 있어요
   const fixTarget = list.find((p) => p.id === target)
-  const fixStamped = fixTarget ? paymentStamped(fixTarget) : true
   const fixList = fixTarget?.corrections || []
+  const fixStamped = fixTarget
+    ? paymentStamped(fixTarget) || Boolean(server && fixList.length)
+    : true
   // 고치기 창에 채울 값: 확인 전 고친 내용이 있으면 그 값
   const fixAmount = fixTarget
     ? String(pendingValue(fixList, "금액") ?? fixTarget.amount)
