@@ -12,6 +12,8 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -68,6 +70,8 @@ public class MemberNoticeOpenService {
     this.clock = clock;
   }
 
+  @PersistenceContext private EntityManager entityManager;
+
   @Transactional
   public NoticeOpened open(UUID memberId, UUID noticeId) {
     Notice seen =
@@ -76,6 +80,9 @@ public class MemberNoticeOpenService {
             .filter(n -> opens(n, memberId))
             .orElseThrow(MemberNoticeOpenService::notFound);
     rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
+    // 앞에서 읽어 둔 통지를 떼어 내고 잠그며 새로 읽는다. 읽어 둔 채 잠그면 잠금이 그 값을 다시 읽지 않고 version만 맞춰 보다가, 같은 링크를 동시에
+    // 연 앞 열람이 커밋했으면 409가 된다(#678 브라우저 확인)
+    entityManager.detach(seen);
     Notice notice =
         notices
             .findForUpdate(noticeId)

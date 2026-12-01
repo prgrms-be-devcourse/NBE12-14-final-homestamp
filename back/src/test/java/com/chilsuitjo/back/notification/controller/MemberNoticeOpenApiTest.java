@@ -11,6 +11,7 @@ import com.chilsuitjo.back.TestcontainersConfiguration;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -271,6 +272,47 @@ class MemberNoticeOpenApiTest {
     assertThat(notice(nb).get("status")).isEqualTo("VIEWED");
     assertThat(notice(resent).get("status")).isEqualTo("SENT");
     assertThat(notice(lead).get("status")).isEqualTo("FAILED");
+  }
+
+  /**
+   * 같은 링크를 거의 동시에 두 번 열어도(화면의 두 번 실행·연타) 둘 다 200이고 열람은 한 번이다. 잠그기 전에 읽어 둔 통지를 잠근 뒤 다시 읽지 않으면 뒤 요청이
+   * 앞 열람의 version으로 저장하다 409가 났다(#678 브라우저 확인). 목록 뒤 shown도 같다.
+   */
+  @Test
+  void 같은_링크를_동시에_열거나_shown해도_둘_다_200이고_열람은_한_번이다() throws Exception {
+    UUID a = request("WAITING", "CORRECTION_CONFIRM");
+    UUID lead = smsNotice(a, landlordParty, "SENT", null);
+    UUID b = request("WAITING", "CLOSE_CONFIRM");
+    UUID nb = smsNotice(b, landlordParty, "SENT", null);
+    batch(lead, nb);
+
+    for (int round = 0; round < 5; round++) {
+      List<Integer> opened = twice(() -> open(lead, landlord));
+      assertThat(opened).containsOnly(200);
+      List<Integer> shownTwice = twice(() -> shown(landlord, lead, a, b));
+      assertThat(shownTwice).containsOnly(200);
+    }
+    assertThat(notice(lead).get("status")).isEqualTo("VIEWED");
+    assertThat(notice(nb).get("status")).isEqualTo("VIEWED");
+  }
+
+  private List<Integer> twice(java.util.concurrent.Callable<ResultActions> call) throws Exception {
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+      java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+      java.util.concurrent.Callable<Integer> task =
+          () -> {
+            go.await();
+            return call.call().andReturn().getResponse().getStatus();
+          };
+      var first = pool.submit(task);
+      var second = pool.submit(task);
+      go.countDown();
+      return List.of(first.get(), second.get());
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   @Test
