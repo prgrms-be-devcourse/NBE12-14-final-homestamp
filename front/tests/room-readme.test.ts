@@ -75,7 +75,10 @@ describe("읽어보기.html 만들기(DL-2)", () => {
       missing: ["p4"],
       mismatched: ["p5"],
     })
-    expect(html).toContain("지운 사진 · 2026. 11. 26. 12:00 (한국 시각)")
+    // 회원 화면·링크 화면과 같은 흔적 문구: 지운 측 · 시각(03 불변식 16)
+    expect(html).toContain(
+      "개인정보 때문에 지운 사진 · 세입자 · 2026. 11. 26. 12:00 (한국 시각)",
+    )
     expect(html).toContain("받는 도중 지워진 사진")
     expect(html).toContain("받지 못한 사진")
     expect(html).toContain("받은 사진의 지문값이 기록과 달라요")

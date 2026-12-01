@@ -5,6 +5,7 @@ import type {
   RecordPhotoBody,
 } from "@/api/downloads"
 import { actionLabel } from "@/api/http-timeline"
+import { erasedPhotoText } from "@/lib/photos"
 
 // 내려받기 ZIP의 읽어보기.html(DL-2, 시나리오 DL-2a). 기록.json과 같은 record로 만들고, 사진은 ZIP 안의
 // 상대 경로(사진/<photoId>.jpg)로 걸어 인터넷 없이 열려요. 외부 글꼴·스크립트·CDN은 쓰지 않아요(04 화면 줄).
@@ -103,8 +104,9 @@ function photoFigure(
   const p = byId.get(photoId)
   const file = p ? p.file : actionFile
   const caption = `<figcaption><code>${esc(sha256)}</code></figcaption>`
+  // 지운 사진은 회원 화면·링크 화면과 같은 흔적 문구("개인정보 때문에 지운 사진 · 측 · 시각", 03 불변식 16)
   if (p?.erased || !file)
-    return `<figure class="gone"><div class="ph">지운 사진${p?.erased ? ` · ${esc(when(p.erased.at))}` : ""}</div>${caption}</figure>`
+    return `<figure class="gone"><div class="ph">${esc(p?.erased ? erasedPhotoText(p.erased, when(p.erased.at)) : "지운 사진")}</div>${caption}</figure>`
   if (state.erased.includes(photoId))
     return `<figure class="gone"><div class="ph">받는 도중 지워진 사진</div>${caption}</figure>`
   if (state.missing.includes(photoId))
