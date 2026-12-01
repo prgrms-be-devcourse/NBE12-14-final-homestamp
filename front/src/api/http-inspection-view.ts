@@ -5,7 +5,8 @@ import type { HttpRequest } from "./http-client"
 import { seoulDate } from "./http-rooms"
 
 // 점검 상세(GET /api/inspections/{id}, 06 4-7)의 서버 모양. 칸 이름은 백엔드 InspectionDetail과 같아요.
-// 지금은 입주 점검만 연결해요(#357). 퇴거 점검의 나란히 보기(sideBySide)는 받지만 쓰지 않아요.
+// 입주(#357)·퇴거(#660) 점검을 같은 모양으로 받아요. 퇴거 점검의 나란히 보기(sideBySide, INSP-3b)는 부위 묶음과 표시만 꺼내요
+// (기록 자체는 입주 점검 상세·수리 건 목록에서 받은 것을 ID로 찾아 써요. 보이는 범위가 같아요, 06 4-7)
 type ServerSide = "TENANT" | "LANDLORD"
 type AckState = "PENDING" | "ACK" | "NEED_MORE" | "DISPUTE" | "UNCONFIRMED"
 type InspectionStatus = "DRAFT" | "REQUESTED" | "LOCKED"
@@ -43,6 +44,17 @@ export interface InspectionDetailBody {
   items: InspectionItemBody[]
   counterpartCanRequestAt: string
   availableActions: string[]
+  // 퇴거 점검만. 입주 점검이면 null(06 4-7 sideBySide)
+  sideBySide?: {
+    parts: {
+      roomPartId: string
+      partName: string
+      mark: "PREEXISTING" | "DURING_STAY" | null
+      moveInItems: { id: string }[]
+      repairCases: { id: string }[]
+      moveOutItemIds: string[]
+    }[]
+  } | null
 }
 
 // 호실 경과(GET /api/rooms/{id}/timeline, 06 4-3)에서 점검 ID를 찾는 데 쓰는 칸만
@@ -87,16 +99,23 @@ const REASK_MS = 7 * 86_400_000
 const reaskedAtOf = (next: string | null) =>
   next ? new Date(Date.parse(next) - REASK_MS).toISOString() : undefined
 
-// 이 호실의 입주 점검 ID. 점검을 ID로 찾는 API가 없어, 경과의 점검 시작 줄(START_INSPECTION, kind MOVE_IN)에서 찾아요.
+// 이 호실의 입주·퇴거 점검 ID. 점검을 ID로 찾는 API가 없어, 경과의 점검 시작 줄(START_INSPECTION, kind)에서 찾아요.
 // 경과는 보는 사람에게 보이는 범위라, 공유를 그만둔 뒤 상대가 시작한 점검은 나오지 않아요(점검 상세도 404).
-export function moveInInspectionId(timeline: TimelineBody): string | null {
+export function inspectionIdInTimeline(
+  timeline: TimelineBody,
+  kind: "MOVE_IN" | "MOVE_OUT",
+): string | null {
   const start = timeline.items.find(
     (i) =>
       i.type === "START_INSPECTION" &&
       i.target?.kind === "INSPECTION" &&
-      i.payload?.kind === "MOVE_IN",
+      i.payload?.kind === kind,
   )
   return start?.target?.id ?? null
+}
+
+export function moveInInspectionId(timeline: TimelineBody): string | null {
+  return inspectionIdInTimeline(timeline, "MOVE_IN")
 }
 
 // 서버 점검 → 화면 모델(호실의 점검 머리 + 항목들)
@@ -121,6 +140,18 @@ export function inspectionFromDetail(b: InspectionDetailBody): {
       lockReason: b.lockReason,
       counterpartCanRequestAt: b.counterpartCanRequestAt,
       asOf: b.asOf,
+      ...(b.sideBySide
+        ? {
+            sideBySide: b.sideBySide.parts.map((p) => ({
+              roomPartId: p.roomPartId,
+              partName: p.partName,
+              mark: p.mark,
+              moveInItemIds: p.moveInItems.map((i) => i.id),
+              repairCaseIds: p.repairCases.map((r) => r.id),
+              moveOutItemIds: p.moveOutItemIds,
+            })),
+          }
+        : {}),
     },
   }
   const items = b.items.map((i): Inspection => ({

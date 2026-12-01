@@ -14,4 +14,11 @@ public interface VerificationSmsSender {
 
   /** 시간 제한(5초) 안에 답이 없으면 {@link VerificationSendResult#UNKNOWN}. 예외를 던지지 않는다. */
   VerificationSendResult send(String phone, String code);
+
+  /**
+   * 계정 보안 문자 "비밀번호가 바뀌었어요"를 바로 한 번 보낸다(06 ACC-4a·5b, #261). 인증 문자와 같은 길이고 같은 결과다. 보류·범위·한도는 부르는
+   * 쪽({@link AccountSecuritySms})이 먼저 본다. 시간 제한 안에 답이 없으면 {@link VerificationSendResult#UNKNOWN}.
+   * 예외를 던지지 않는다.
+   */
+  VerificationSendResult sendAccountSecurity(String phone);
 }
