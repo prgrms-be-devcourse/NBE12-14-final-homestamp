@@ -161,8 +161,6 @@ class OrphanCheckWorkerTest {
     PhotoFiles stuck = files("stuck");
     PhotoFiles fresh = files("fresh");
     PhotoFiles broken = files("broken");
-    double overdueBefore = gauge("overdue");
-    double failedBefore = gauge("failed");
     schedule(NOW, stuck, fresh, broken);
     // 지표는 실제 시계로 센다. 만든 시각을 지금 기준으로 둔다(시험 시각 1990년이면 모두 밀린 것으로 셈)
     jdbc.update(
@@ -180,6 +178,10 @@ class OrphanCheckWorkerTest {
                 + " AND dedupe_key LIKE ?",
             String.class,
             "orphan-check:" + prefix + "%");
+    // 지표는 DB 전체를 센다. runOnce가 다른 시험이 남긴 줄까지 꺼내 상태를 바꿀 수 있어서, 기준 값은 runOnce 뒤에 읽고
+    // 아래 두 변경(오래 남음·실패)만의 차이를 본다(#771 CI에서 시험 순서에 따라 흔들림)
+    double overdueBefore = gauge("overdue");
+    double failedBefore = gauge("failed");
     jdbc.update(
         "UPDATE state.outbox SET created_at = now() - interval '25 hours' WHERE dedupe_key = ?",
         stuckKey);
