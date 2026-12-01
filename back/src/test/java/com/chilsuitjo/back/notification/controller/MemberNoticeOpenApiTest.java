@@ -13,6 +13,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,6 +21,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -61,44 +63,68 @@ class MemberNoticeOpenApiTest {
     landlordParty = seat("LANDLORD", landlord);
   }
 
-  /** NOTI-1: 모은 문자의 링크(이끈 통지)를 열면 그 문자에 담긴 같은 받는 자리의 보낸 통지가 모두 열람이다. 답은 요청마다 따로다. */
+  /** 기본(꺼짐): 지금 화면은 응답 대상 하나만 보여 주므로, 모은 문자의 링크를 열어도 연 통지만 열람이다(보여 주지 않은 요청의 기다림을 열람으로 시작하지 않음). */
   @Test
-  void 모은_문자의_링크를_열면_그_문자에_담긴_통지가_모두_열람이고_요청마다_기다림이_시작된다() throws Exception {
+  void 기본으로는_모은_문자의_링크를_열어도_연_통지만_열람이다() throws Exception {
     UUID leadRequest = request("WAITING", "CORRECTION_CONFIRM");
     UUID lead = smsNotice(leadRequest, landlordParty, "SENT", null);
     UUID otherRequest = request("WAITING", "CLOSE_CONFIRM");
-    UUID other = smsNotice(otherRequest, landlordParty, "DELIVERED", null);
-    UUID answeredRequest = request("WAITING", "AMOUNT_CONFIRM");
-    UUID answered = smsNotice(answeredRequest, landlordParty, "SENT", null);
-    jdbc.update(
-        "UPDATE state.response_request SET status = 'ANSWERED' WHERE id = ?", answeredRequest);
-    UUID separate = smsNotice(request("WAITING", "END_REQUEST"), landlordParty, "SENT", null);
-    // 같은 묶음 ID여도 다른 받는 자리의 통지는 이 회원의 열람이 아니다(만들어지지 않지만 막아 둔다)
-    UUID tenantParty =
-        jdbc.queryForObject(
-            "SELECT id FROM state.party WHERE room_record_id = ? AND side = 'TENANT'",
-            UUID.class,
-            room);
-    UUID otherSeat = smsNotice(request("WAITING", "PROPOSAL"), tenantParty, "SENT", null);
-    jdbc.update(
-        "UPDATE state.notice SET batch_lead_id = ? WHERE id IN (?, ?, ?)",
-        lead,
-        other,
-        answered,
-        otherSeat);
+    UUID other = smsNotice(otherRequest, landlordParty, "SENT", null);
+    jdbc.update("UPDATE state.notice SET batch_lead_id = ? WHERE id = ?", lead, other);
 
     open(lead, landlord)
         .andExpect(status().isOk())
-        // 응답은 지금처럼 이끈 통지의 요청 대상(06 4-1 모양 변경은 A 확인 뒤)
         .andExpect(jsonPath("$.target.kind").value("ROOM_RECORD"));
 
     assertThat(notice(lead).get("status")).isEqualTo("VIEWED");
-    assertThat(notice(other).get("status")).isEqualTo("VIEWED");
-    assertThat(waitStartedAt(otherRequest)).isNotNull();
-    // 닫힌 요청의 통지는 열람으로 바꾸지 않는다(기다림이 이미 끝남). 다른 문자의 통지는 그대로
-    assertThat(notice(answered).get("status")).isEqualTo("SENT");
-    assertThat(notice(separate).get("status")).isEqualTo("SENT");
-    assertThat(notice(otherSeat).get("status")).isEqualTo("SENT");
+    assertThat(notice(other).get("status")).isEqualTo("SENT");
+    assertThat(waitStartedAt(otherRequest)).isNull();
+  }
+
+  /** 화면이 모은 요청들을 함께 보여 주게 된 뒤의 동작({@code app.notice.batch-open=true}). */
+  @Nested
+  @TestPropertySource(properties = "app.notice.batch-open=true")
+  class BatchOpenOn {
+
+    /** NOTI-1: 모은 문자의 링크(이끈 통지)를 열면 그 문자에 담긴 같은 받는 자리의 보낸 통지가 모두 열람이다. 답은 요청마다 따로다. */
+    @Test
+    void 모은_문자의_링크를_열면_그_문자에_담긴_통지가_모두_열람이고_요청마다_기다림이_시작된다() throws Exception {
+      UUID leadRequest = request("WAITING", "CORRECTION_CONFIRM");
+      UUID lead = smsNotice(leadRequest, landlordParty, "SENT", null);
+      UUID otherRequest = request("WAITING", "CLOSE_CONFIRM");
+      UUID other = smsNotice(otherRequest, landlordParty, "DELIVERED", null);
+      UUID answeredRequest = request("WAITING", "AMOUNT_CONFIRM");
+      UUID answered = smsNotice(answeredRequest, landlordParty, "SENT", null);
+      jdbc.update(
+          "UPDATE state.response_request SET status = 'ANSWERED' WHERE id = ?", answeredRequest);
+      UUID separate = smsNotice(request("WAITING", "END_REQUEST"), landlordParty, "SENT", null);
+      // 같은 묶음 ID여도 다른 받는 자리의 통지는 이 회원의 열람이 아니다(만들어지지 않지만 막아 둔다)
+      UUID tenantParty =
+          jdbc.queryForObject(
+              "SELECT id FROM state.party WHERE room_record_id = ? AND side = 'TENANT'",
+              UUID.class,
+              room);
+      UUID otherSeat = smsNotice(request("WAITING", "PROPOSAL"), tenantParty, "SENT", null);
+      jdbc.update(
+          "UPDATE state.notice SET batch_lead_id = ? WHERE id IN (?, ?, ?)",
+          lead,
+          other,
+          answered,
+          otherSeat);
+
+      open(lead, landlord)
+          .andExpect(status().isOk())
+          // 응답은 지금처럼 이끈 통지의 요청 대상(06 4-1 모양 변경은 A 확인 뒤)
+          .andExpect(jsonPath("$.target.kind").value("ROOM_RECORD"));
+
+      assertThat(notice(lead).get("status")).isEqualTo("VIEWED");
+      assertThat(notice(other).get("status")).isEqualTo("VIEWED");
+      assertThat(waitStartedAt(otherRequest)).isNotNull();
+      // 닫힌 요청의 통지는 열람으로 바꾸지 않는다(기다림이 이미 끝남). 다른 문자의 통지는 그대로
+      assertThat(notice(answered).get("status")).isEqualTo("SENT");
+      assertThat(notice(separate).get("status")).isEqualTo("SENT");
+      assertThat(notice(otherSeat).get("status")).isEqualTo("SENT");
+    }
   }
 
   @Test

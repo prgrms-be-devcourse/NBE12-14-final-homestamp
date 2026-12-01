@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,11 +38,14 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>여는 것으로 문자 설정({@code smsEnabled})을 바꾸지 않는다(NOTI-8b: 끄기는 화면의 [끄기] → {@code POST /api/me})
  * </ul>
  *
+ * <p>모은 문자(NOTI-1)의 이끈 통지 링크를 열면 03 K대로 그 문자의 통지가 모두 열람이지만, 화면이 그 요청들을 함께 보여 줄 때만 맞다. 지금 화면({@code
+ * pathOfOpened})은 응답 대상 하나로만 가므로 {@code app.notice.batch-open}(기본 꺼짐)이 켜질 때까지는 연 통지만 열람으로 둔다. 모은 다른
+ * 통지의 기다림은 전달 결과(같은 문자라 함께 전달됨)나 그 요청을 직접 연 때부터 시작된다.
+ *
  * <p>잠금은 서비스 안 알림 읽음과 같다(호실 → 통지 → 요청, 09 3장 "잠금"). 남의 통지에 호실을 잠그지 않게 잠그기 전에 받는 사람을 먼저 보고, 잠근 뒤 다시
  * 본다.
  */
 @Service
-@RequiredArgsConstructor
 public class MemberNoticeOpenService {
 
   private final NoticeRepository notices;
@@ -51,6 +54,27 @@ public class MemberNoticeOpenService {
   private final RoomGateReader rooms;
   private final NoticeWaitStart waitStart;
   private final Clock clock;
+  private final boolean batchOpen;
+
+  /**
+   * @param batchOpen 모은 문자의 이끈 통지 링크를 열면 그 문자의 통지를 모두 열람으로 할지. 화면이 그 요청들을 함께 보여 주게 된 뒤에만 켠다
+   */
+  public MemberNoticeOpenService(
+      NoticeRepository notices,
+      ResponseRequestRepository requests,
+      RecipientDirectory recipients,
+      RoomGateReader rooms,
+      NoticeWaitStart waitStart,
+      Clock clock,
+      @Value("${app.notice.batch-open:false}") boolean batchOpen) {
+    this.notices = notices;
+    this.requests = requests;
+    this.recipients = recipients;
+    this.rooms = rooms;
+    this.waitStart = waitStart;
+    this.clock = clock;
+    this.batchOpen = batchOpen;
+  }
 
   @Transactional
   public NoticeOpened open(UUID memberId, UUID noticeId) {
@@ -62,7 +86,7 @@ public class MemberNoticeOpenService {
     rooms.lockAndRead(seen.getRoomRecordId(), Actor.server());
     // 모은 문자(NOTI-1)를 이끈 통지면 그 문자에 담긴 같은 받는 자리의 통지를 모두 ID 순서로 잠근다(결과 조회와 같은 순서). 혼자 보낸 문자는 자기 하나다
     List<UUID> members =
-        noticeId.equals(seen.getBatchLeadId())
+        batchOpen && noticeId.equals(seen.getBatchLeadId())
             ? notices.findBatchMemberIds(noticeId, seen.getRecipientPartyId()).stream()
                 .sorted()
                 .toList()
