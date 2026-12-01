@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
@@ -570,7 +571,8 @@ class RepairProposalApiTest {
    * 닫히지 않으니(A-6은 기다림만 닫음) 그대로 남는다.
    */
   @Test
-  void MONEY_3f_상대가_공유를_그만둔_뒤_미확인_안을_바꾸면_요청은_미확인_그대로다() throws Exception {
+  void MONEY_3f_상대가_공유를_그만둔_뒤_미확인_안을_바꾸면_남은_요청은_공유_중단으로_닫힌다() throws Exception {
+    // CONS-3 병합 조건 2(#471): 바꾸기 전 안의 요청은 더 답할 안이 아니다. 바뀐 안은 다시 공유할 때 새 요청으로 묻는다
     payments.confirmed(room, repair, tenant, landlord, 82_000);
     UUID before = idOf(propose(tenant, "p1", split(82_000, 0)).andReturn());
     waits.markUnconfirmed(agendaRequest(), RequestKind.PROPOSAL);
@@ -585,7 +587,9 @@ class RepairProposalApiTest {
     assertThat(caseRow()).containsEntry("current_proposal_id", after);
     assertThat(proposalRow(after)).containsEntry("replaces_id", before);
     assertThat(waits.statusOf(agendaRequest(), RequestKind.PROPOSAL))
-        .contains(RequestStatus.UNCONFIRMED);
+        .contains(RequestStatus.CLOSED);
+    assertThat(waits.closedReasonOf(agendaRequest(), RequestKind.PROPOSAL))
+        .contains(ClosedReason.SHARING_STOPPED);
   }
 
   @Test
