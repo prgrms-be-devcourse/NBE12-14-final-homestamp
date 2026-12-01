@@ -1,5 +1,4 @@
 import { useState } from "react"
-import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Notice } from "@/components/common/notice"
@@ -13,9 +12,8 @@ import {
   postWithPhotos,
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
-import { useApi } from "@/api/hooks"
 import { uid, type Role, type Room } from "@/data/demo"
-import { ensureAuthor, kindLabel, sessionOf } from "@/lib/inspection-rules"
+import { ensureAuthor } from "@/lib/inspection-rules"
 import { isLateMoveInInspection } from "@/lib/workflows"
 import { sideText } from "@/lib/words"
 import { ZONE_PART_ERROR, type Commit } from "@/lib/record-commands"
@@ -31,25 +29,18 @@ export function InspectionItemForm({
   kind,
   room,
   role,
-  locked,
-  defectClosed,
   commit,
   onCancel,
 }: {
   kind: "in" | "out"
   room: Room
   role: Role
-  // 점검이 잠김 / 확인 요청을 보낸 뒤(하자는 [빠진 하자 추가]로만)
-  locked: boolean
-  defectClosed: boolean
   commit: Commit
   onCancel: () => void
 }) {
   const roomId = room.id
-  // HTTP는 서버가 정해요: 버튼은 availableActions의 items로만 열리고(누구든 점검이 있는 동안, 06 4-7 INSP-1d·1e),
-  // 항목은 부위 + 설명 + 사진이라 제목 칸이 없어요(03 H "항목"). 목업은 지금 규칙·칸 그대로예요
-  const http = useApi().mode === "http"
-  const defectLocked = !http && (locked || defectClosed)
+  // 서버가 정해요: 버튼은 availableActions의 items로만 열리고(누구든 점검이 있는 동안, 06 4-7 INSP-1d·1e),
+  // 항목은 부위 + 설명 + 사진이라 제목 칸이 없어요(03 H "항목")
   const [part, setPart] = useState<RoomPart>()
   const [photos, setPhotos] = useState<string[]>([])
   const [hasDefect, setHasDefect] = useState(false)
@@ -149,30 +140,13 @@ export function InspectionItemForm({
       )
       return
     }
-    if (!http && locked) {
-      setError("점검이 잠겨 있어요. 기존 하자 기록은 고치기로 덧붙여 주세요.")
-      return
-    }
-    const kindSession = sessionOf(room, kind)
-    if (
-      !http &&
-      kindSession &&
-      (kindSession.author !== role || kindSession.status !== "작성 중")
-    ) {
-      setError(
-        kindSession.author !== role
-          ? `${kindLabel(kind)} 점검은 호실에 하나예요. ${sideText(kindSession.author)}이 기준 기록을 쓰고 있어요.`
-          : "확인 요청을 보낸 뒤에는 하자를 [빠진 하자 추가]로 덧붙여요.",
-      )
-      return
-    }
     const inspectionId = uid()
-    // 서버 본문은 {roomPartId, description, uploadTickets}(06 4-7). 사진 메모는 목업처럼 설명 뒤에 붙여요
+    // 서버 본문은 {roomPartId, description, uploadTickets}(06 4-7). 사진 메모는 설명 뒤에 붙여요
     const description =
       text("description") +
       (text("photoMemo") ? "\n\n사진 메모: " + text("photoMemo") : "")
     // 서버 설명은 2,000자까지예요(AddInspectionItemRequest). 사진 메모를 붙여 넘으면 보내기 전에 알려요
-    if (http && description.trim().length > DESCRIPTION_MAX) {
+    if (description.trim().length > DESCRIPTION_MAX) {
       setError(
         `상태 설명과 사진 메모를 합쳐 ${DESCRIPTION_MAX.toLocaleString()}자까지 적을 수 있어요.`,
       )
@@ -254,7 +228,6 @@ export function InspectionItemForm({
           <label className="consent">
             <Checkbox
               checked={hasDefect}
-              disabled={defectLocked}
               onCheckedChange={(checked) => {
                 setHasDefect(Boolean(checked))
                 setError("")
@@ -264,18 +237,6 @@ export function InspectionItemForm({
           </label>
           {hasDefect ? (
             <>
-              {!http && (
-                <div className="field">
-                  <label htmlFor="title">기록 제목</label>
-                  <Input
-                    id="title"
-                    name="title"
-                    placeholder="하자 제목을 적어 주세요"
-                    maxLength={80}
-                    required
-                  />
-                </div>
-              )}
               <div className="field">
                 <label htmlFor="description">상태 설명</label>
                 <Textarea
@@ -296,29 +257,10 @@ export function InspectionItemForm({
               시각만 남아요.
             </p>
           )}
-          {defectLocked && (
-            <p className="muted">
-              {locked
-                ? "하자 점검은 잠겼어요. 하자 변경은 고치기로 덧붙여 주세요."
-                : "확인 요청을 보낸 뒤라 하자는 [빠진 하자 추가]로 덧붙여요. 부위 사진은 올릴 수 있어요."}
-            </p>
-          )}
         </>
       ) : (
         <>
           {partField}
-          {!http && (
-            <div className="field">
-              <label htmlFor="title">기록 제목</label>
-              <Input
-                id="title"
-                name="title"
-                placeholder="예: 욕실 천장에 물 자국이 있어요"
-                maxLength={80}
-                required
-              />
-            </div>
-          )}
           <div className="field">
             <label htmlFor="description">상태 설명</label>
             <Textarea

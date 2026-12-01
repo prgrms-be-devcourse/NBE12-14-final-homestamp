@@ -2,8 +2,8 @@ import type { ReactNode } from "react"
 import { describe, expect, test, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { Dialog, DialogContent } from "../src/components/ui/dialog"
-import { createDemo, type DemoState, type Room } from "../src/data/demo"
-import { createSampleSeed } from "../src/api/mock/dev-seed"
+import { type DemoState, type Room } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import { endpoints } from "../src/api/endpoints"
 import type { ApiRequest } from "../src/api/records"
 import type { Account } from "../src/api/auth"
@@ -17,8 +17,7 @@ import { InspectionItemForm } from "../src/features/inspection/inspection-item-f
 import { ZONE_PART_ERROR } from "../src/lib/record-commands"
 import { MOBILE_PHONE_MESSAGE } from "../src/lib/phone"
 import { ApiProvider } from "../src/api"
-import { createMockApi } from "../src/api/mock/mock-api"
-import { createMockStore } from "../src/api/mock/store"
+import { fakeApi, room302, routes } from "./support/fake-server"
 import { createHttpApi } from "../src/api/http-api"
 import type { HttpRequest } from "../src/api/http-client"
 
@@ -53,7 +52,6 @@ describe("입력 창 공통 틀", () => {
       <SettlementItemForm
         roomId="r1"
         role="임차인"
-        zones={[]}
         commit={commit}
         onCancel={() => {}}
       />,
@@ -130,12 +128,25 @@ describe("초대", () => {
   })
 })
 
+// 법정동 찾기(06 4-3 GET /api/regions/search): 이 시험에서 쓰는 동 하나만 답해요
+const regionSearch = (method: string, path: string) =>
+  method === "GET" && path.startsWith("/api/regions/search")
+    ? [
+        {
+          code: "1144012400",
+          sido: "서울특별시",
+          sigungu: "마포구",
+          dong: "연남동",
+        },
+      ]
+    : undefined
+
 describe("호실 만들기", () => {
   test("주소(법정동)·선택 번호가 틀리면 막고, 맞으면 호실 주소로 보낸 뒤 만든 호실로 간다", async () => {
     const send = vi.fn().mockResolvedValue({ id: "new-room" })
     const onCreated = vi.fn()
     inDialog(
-      <ApiProvider api={createMockApi(createMockStore())}>
+      <ApiProvider api={fakeApi(routes(room302, regionSearch))}>
         <RoomForm
           account={account}
           initialSide="임대인"
@@ -217,7 +228,6 @@ describe("정산 항목", () => {
       <SettlementItemForm
         roomId="r1"
         role="임대인"
-        zones={["욕실 · 천장"]}
         commit={commit}
         onCancel={() => {}}
       />,
@@ -247,16 +257,11 @@ describe("점검 기록", () => {
   test("구역·부위를 고르지 않으면 보내지 않는다", async () => {
     const commit = vi.fn()
     inDialog(
-      <ApiProvider
-        api={createMockApi(createMockStore(createSampleSeed))}
-        accountId="dev-tenant"
-      >
+      <ApiProvider api={fakeApi(room302)} accountId="dev-tenant">
         <InspectionItemForm
           kind="in"
           room={room()}
           role="임차인"
-          locked={false}
-          defectClosed={false}
           commit={commit}
           onCancel={() => {}}
         />
@@ -320,8 +325,6 @@ describe("점검 기록", () => {
             },
           })}
           role="임차인"
-          locked={false}
-          defectClosed={false}
           commit={commit}
           onCancel={() => {}}
         />
@@ -375,8 +378,6 @@ describe("점검 기록", () => {
           kind="out"
           room={room({ id: "302" })}
           role="임차인"
-          locked={false}
-          defectClosed={false}
           commit={commit}
           onCancel={() => {}}
         />

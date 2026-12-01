@@ -4,14 +4,13 @@ import { renderHook, waitFor } from "@testing-library/react"
 import { ApiProvider } from "../src/api"
 import { ApiError } from "../src/api/errors"
 import { isNotFound } from "../src/api/http-rooms"
-import { createMockApi } from "../src/api/mock/mock-api"
-import { createMockStore } from "../src/api/mock/store"
+import { fakeApi } from "./support/fake-server"
 import { useRepairCase } from "../src/features/repair/use-repair-case"
 
 // 수리 건 상세 조회가 실패하면 원인을 그대로 돌려줘 화면이 404(남의 건·없는 건)를 가를 수 있어야 해요(#270 리뷰)
 describe("useRepairCase 조회 실패", () => {
   const withGet = (get: () => Promise<never>) => {
-    const api = createMockApi(createMockStore())
+    const api = fakeApi()
     const wrapper = ({ children }: { children: ReactNode }) => (
       <ApiProvider api={{ ...api, repairCases: { ...api.repairCases, get } }}>
         {children}
@@ -42,7 +41,7 @@ describe("useRepairCase 조회 실패", () => {
 // 수리 건 행동이 끝나면 그 호실도 다시 받아 경과(GET /api/rooms/{id}/timeline)가 바로 바뀌어요(#359)
 describe("useRepairCase 행동 뒤 호실 다시 받기", () => {
   test("행동이 성공하면 그 호실을 다시 받고, 실패하면 받지 않아요", async () => {
-    const api = createMockApi(createMockStore())
+    const api = fakeApi()
     const loaded: string[] = []
     const records = {
       ...api.records,
@@ -80,7 +79,7 @@ describe("useRepairCase 행동 뒤 호실 다시 받기", () => {
 // 다시 받는 동안 앞 수리 건의 사진·내용이 보이지 않아야 해요(#371 리뷰)
 describe("useRepairCase 수리 건 전환", () => {
   test("다른 수리 건으로 바꾸면 새 응답이 올 때까지 앞 건의 상세를 돌려주지 않아요", async () => {
-    const api = createMockApi(createMockStore())
+    const api = fakeApi()
     let release: (v: unknown) => void = () => {}
     const get = (_s: unknown, id: string) =>
       id === "a"

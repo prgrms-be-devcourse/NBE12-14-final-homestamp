@@ -4,7 +4,8 @@ import {
   acceptInvitation,
   declineInvitation,
 } from "../src/lib/workflows"
-import { createDemo, type Role } from "../src/data/demo"
+import { type Role } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 
 test("제안자가 자신에게 동의하거나 이견 사유 없이 응답할 수 없다", () => {
   const proposal = createDemo().repairs[0].proposal!

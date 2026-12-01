@@ -1,4 +1,3 @@
-import { notConnected } from "./connected"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 
@@ -90,10 +89,4 @@ export function createHttpDownloads(request: HttpRequest): DownloadsApi {
         )
       ).items,
   }
-}
-
-// 목업에는 서버 기록이 없어 내려받기를 만들지 않아요(화면 확인은 HTTP 모드로)
-export const mockDownloads: DownloadsApi = {
-  get: () => Promise.reject(notConnected()),
-  originalUrls: () => Promise.reject(notConnected()),
 }

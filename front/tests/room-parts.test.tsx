@@ -7,95 +7,19 @@ import { endpoints } from "../src/api/endpoints"
 import type { HttpRequest } from "../src/api/http-client"
 import { createHttpRoomParts } from "../src/api/http-parts"
 import { createHttpRepairCases } from "../src/api/http-repair-cases"
-import { createSampleSeed } from "../src/api/mock/dev-seed"
-import { createMockApi } from "../src/api/mock/mock-api"
-import { createMockRoomParts } from "../src/api/mock/parts"
-import { createMockStore } from "../src/api/mock/store"
+import { createHttpApi } from "../src/api/http-api"
+import { fakeServer, partsServer } from "./support/fake-server"
+import { createDemo } from "./support/demo"
 import { PartField } from "../src/components/common/part-field"
-import { PART_TEMPLATES, type RoomPart } from "../src/lib/room-parts"
+import type { RoomPart } from "../src/lib/room-parts"
 import { requestItemEdits } from "../src/lib/inspection-rules"
 import type { DemoState, Inspection } from "../src/data/demo"
 
 // 호실 부위(06 4-3 /api/rooms/{id}/parts, ROOM-3, #356). 수리 건·점검 화면이 같은 부위 ID(roomPartId)를 써요
 const tenant = { accountId: "dev-tenant" }
-const setup = () => {
-  const store = createMockStore(createSampleSeed)
-  return { store, parts: createMockRoomParts(store) }
-}
-
-describe("목업 부위 API", () => {
-  test("호실마다 V7 기본 29개를 같은 순서로 복사하고, 부위 ID는 호실마다 달라요(ROOM-1a)", async () => {
-    const { parts } = setup()
-    const a = await parts.list(tenant, "302")
-    const b = await parts.list(tenant, "201")
-    expect(a.asOf).toBeNull()
-    expect(a.parts.map((p) => [p.zone, p.name])).toEqual(
-      PART_TEMPLATES.map((t) => [t.zone, t.name]),
-    )
-    // 설비·가전만 켜고 끌 수 있어요
-    expect(a.parts.filter((p) => p.toggleable).map((p) => p.zone)).toEqual(
-      Array(5).fill("설비·가전"),
-    )
-    const ids = new Set([...a.parts, ...b.parts].map((p) => p.id))
-    expect(ids.size).toBe(58)
-  })
-
-  test("남의 호실은 404예요", async () => {
-    const { parts } = setup()
-    await expect(
-      parts.list({ accountId: "nobody" }, "302"),
-    ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" })
-  })
-
-  test("부위 더하기: 고른 구역 맨 뒤에 생기고 행동이 남아요. 6구역 밖·빈 이름·50자 초과는 VALIDATION_FAILED(ROOM-3c)", async () => {
-    const { store, parts } = setup()
-    const made = await parts.add(tenant, "302", { zone: "방", name: "  다락 " })
-    expect(made).toMatchObject({
-      zone: "방",
-      name: "다락",
-      enabled: true,
-      hidden: false,
-      toggleable: false,
-    })
-    const list = (await parts.list(tenant, "302")).parts
-    const room = list.filter((p) => p.zone === "방")
-    expect(room.at(-1)?.id).toBe(made.id)
-    // 다음 구역(주방)보다 앞이에요
-    expect(list.indexOf(room.at(-1)!)).toBeLessThan(
-      list.findIndex((p) => p.zone === "주방"),
-    )
-    expect(store.getState().events[0].text).toBe("부위 추가 · 방 · 다락")
-    // 같은 이름은 막지 않아요
-    await expect(
-      parts.add(tenant, "302", { zone: "방", name: "다락" }),
-    ).resolves.toMatchObject({ name: "다락" })
-    for (const bad of [
-      { zone: "거실", name: "벽" },
-      { zone: "방", name: "   " },
-      { zone: "방", name: "가".repeat(51) },
-    ])
-      await expect(parts.add(tenant, "302", bad)).rejects.toMatchObject({
-        code: "VALIDATION_FAILED",
-      })
-  })
-})
-
-test("정산이 끝난 호실에는 부위를 더할 수 없어요(SETTLED, 06 4-10)", async () => {
-  const { store, parts } = setup()
-  store.setState((d) => ({
-    ...d,
-    rooms: d.rooms.map((r) =>
-      r.id === "302" ? { ...r, status: "정산 완료" } : r,
-    ),
-  }))
-  await expect(
-    parts.add(tenant, "302", { zone: "방", name: "다락" }),
-  ).rejects.toMatchObject({ status: 409, code: "SETTLED" })
-})
-
 describe("점검 항목 부위 고치기(roomPartId)", () => {
   const item = (patch: Partial<Inspection> = {}): DemoState => {
-    const d = createSampleSeed()
+    const d = createDemo()
     d.inspections = [
       {
         id: "i1",
@@ -309,21 +233,18 @@ describe("부위 칸(PartField)", () => {
     )
   }
   const renderField = (onChange = vi.fn()) => {
-    const store = createMockStore(createSampleSeed)
-    store.setState((d) => {
-      const next = structuredClone(d)
-      next.roomParts!["302"].forEach((p) => {
-        if (p.name === "붙박이장") p.hidden = true
-        if (p.name === "냉장고") p.enabled = false
-      })
-      return next
-    })
+    const server = partsServer()
+    server.find("방", "붙박이장").hidden = true
+    server.find("설비·가전", "냉장고").enabled = false
     render(
-      <ApiProvider api={createMockApi(store)} accountId="dev-tenant">
+      <ApiProvider
+        api={createHttpApi(fakeServer(server.route).request)}
+        accountId="dev-tenant"
+      >
         <Field onChange={onChange} />
       </ApiProvider>,
     )
-    return { store, onChange }
+    return { server, onChange }
   }
   // 고르기 칸(Base UI Select)은 jsdom에서 클릭으로 고르지 않아 키보드로 골라요
   const choose = async (label: string, option: string) => {
@@ -340,11 +261,9 @@ describe("부위 칸(PartField)", () => {
   }
 
   test("목록을 받으면 기본 부위를 ID로 골라 두고, 숨긴 부위·꺼 둔 설비·가전은 고를 수 없어요(ROOM-3a·3d)", async () => {
-    const { store, onChange } = renderField()
+    const { server, onChange } = renderField()
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-    const bath = store
-      .getState()
-      .roomParts!["302"].find((p) => p.zone === "욕실" && p.name === "천장")!
+    const bath = server.find("욕실", "천장")
     expect(onChange.mock.calls[0][0].id).toBe(bath.id)
     await choose("구역", "방")
     fireEvent.click(await screen.findByRole("combobox", { name: "부위" }))
@@ -365,18 +284,15 @@ describe("부위 칸(PartField)", () => {
   })
 
   test("숨긴 부위가 값으로 오면(이전 기록) 고른 것으로 두지 않고 비워요(ROOM-3a)", async () => {
-    const store = createMockStore(createSampleSeed)
-    const hidden = store
-      .getState()
-      .roomParts!["302"].find((p) => p.name === "붙박이장")!
-    store.setState((d) => {
-      const n = structuredClone(d)
-      n.roomParts!["302"].find((p) => p.id === hidden.id)!.hidden = true
-      return n
-    })
+    const server = partsServer()
+    const hidden = server.find("방", "붙박이장")
+    hidden.hidden = true
     const onChange = vi.fn()
     render(
-      <ApiProvider api={createMockApi(store)} accountId="dev-tenant">
+      <ApiProvider
+        api={createHttpApi(fakeServer(server.route).request)}
+        accountId="dev-tenant"
+      >
         <PartField
           roomId="302"
           value={hidden.id}
@@ -394,14 +310,9 @@ describe("부위 칸(PartField)", () => {
   })
 
   test("부위를 더하지 못하면 서버 문구를 보여 주고 고르지 않아요", async () => {
-    const { store, onChange } = renderField()
+    const { server, onChange } = renderField()
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-    store.setState((d) => ({
-      ...d,
-      rooms: d.rooms.map((r) =>
-        r.id === "302" ? { ...r, status: "정산 완료" } : r,
-      ),
-    }))
+    server.state.settled = true
     await choose("부위", "기타 (직접 입력)")
     fireEvent.change(screen.getByLabelText(/부위 직접 입력/), {
       target: { value: "식탁" },
@@ -414,7 +325,7 @@ describe("부위 칸(PartField)", () => {
   })
 
   test("기타 (직접 입력)으로 이름을 넣고 더하면 그 구역에 부위가 생기고 그 부위를 골라요(06 S-10 ② 부위)", async () => {
-    const { store, onChange } = renderField()
+    const { server, onChange } = renderField()
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
     await choose("구역", "주방")
     await choose("부위", "기타 (직접 입력)")
@@ -429,9 +340,7 @@ describe("부위 칸(PartField)", () => {
         name: "식탁",
       }),
     )
-    const added = store
-      .getState()
-      .roomParts!["302"].find((p) => p.name === "식탁")
+    const added = server.find("주방", "식탁")
     expect(onChange.mock.lastCall?.[0].id).toBe(added?.id)
   })
 })
