@@ -1,4 +1,5 @@
 import type { RecordRequest } from "@/api/records"
+import { useShownOnDisplay } from "@/features/link/use-shown-on-display"
 import { isAlone } from "@/lib/repair-rules"
 import { useRef, useState, type ReactNode } from "react"
 import { ClipboardCheck, MessageSquareText, ShieldCheck } from "lucide-react"
@@ -144,6 +145,15 @@ export function RepairDetailPage({
     refreshTick,
     initial.roomId,
   )
+  // 모은 문자 링크의 남은 한 건이 이 수리 건이면, 이 수리 건을 받아 그린 뒤에만 열람(#678). 받지 못했으면 버려요
+  useShownOnDisplay({
+    accountId: isGuest ? "" : (accountId ?? ""),
+    roomId: initial.roomId,
+    screen: "repair",
+    subjectId: initial.id,
+    displayed: view?.repair.id === initial.id,
+    failed: Boolean(error),
+  })
   // 열린 응답 요청(waiting)은 목록에만 있어서(06 4-6) 목록에서 받은 값을 이어 붙여요. '내 차례'가 목록과 같게 보여요
   const r = view
     ? initial.waiting

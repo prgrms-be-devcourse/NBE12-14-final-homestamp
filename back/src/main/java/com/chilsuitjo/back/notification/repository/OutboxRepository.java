@@ -54,6 +54,57 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   boolean isRequestClosed(@Param("noticeId") UUID noticeId);
 
   /**
+   * 이 통지가 문자 모으기(03 1-4 "문자 모으기", 04 4-2, NOTI-1) 대상인가: 응답 요청에 걸린 요청·재통지 문자이고 링크를 담지 않으며(초대·가입 전
+   * 상대의 기록마다 링크는 하나씩 보냄) 정산 끝내기가 아니다(03 6-6 7번 "정산 끝내기는 묶지 않고 언제나 자기 문자"). 받는 사람이 연결된 회원인지는 작업자가
+   * 번호를 읽을 때 본다.
+   */
+  @Query(
+      value =
+          """
+          SELECT EXISTS (
+            SELECT 1 FROM state.notice n
+            JOIN state.response_request r ON r.id = n.response_request_id
+            WHERE n.id = :noticeId AND n.channel = 'SMS' AND n.link_id IS NULL
+              AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.kind <> 'SETTLE_FINISH')
+          """,
+      nativeQuery = true)
+  boolean isCollectable(@Param("noticeId") UUID noticeId);
+
+  /**
+   * 모을 수 있는 다른 대기 줄을 잠가 가져온다: 같은 호실·같은 받는 자리이고, {@link #isCollectable}과 같은 조건의 발송 요청됨 통지이며, 요청이 아직
+   * 기다림이고(닫힌 요청의 줄은 자기 차례에 보내기 전 취소로 끝남), 보낼 시각이 {@code dueBy} 이전인 줄(아직 때가 안 된 줄 포함. 다만 업체 실패로 다시
+   * 시도를 기다리는 줄({@code attempts > 0})은 그 간격을 지키게 때가 된 것만). 줄과 통지를 함께 잠그되 {@code SKIP LOCKED}라 남이 잡은
+   * 줄을 기다리지 않는다(이끄는 통지를 먼저 잠근 뒤 부름. 이미 잡은 줄 잠금은 트랜잭션 끝까지 남아 그 줄을 잠그려는 취소는 기다릴 수 있으나 교착은 아님). 다른
+   * 작업자가 잡은 줄은 건너뛴다(그 줄은 그 작업자가 따로 보냄, 같은 통지를 두 번 보내지 않음). 트랜잭션 안에서만 부른다.
+   */
+  @Query(
+      value =
+          """
+          SELECT o.id, o.kind, o.dedupe_key, o.payload, o.status, o.attempts, o.next_attempt_at,
+            o.created_at, o.version
+          FROM state.outbox o
+          JOIN state.notice n ON o.dedupe_key = 'sms:' || n.id::text
+          JOIN state.response_request r ON r.id = n.response_request_id
+          WHERE o.status = 'PENDING' AND o.kind = 'SMS' AND o.next_attempt_at <= :dueBy
+            AND (o.attempts = 0 OR o.next_attempt_at <= :now)
+            AND n.room_record_id = :roomRecordId AND n.recipient_party_id = :recipientPartyId
+            AND n.id <> :leadNoticeId AND n.status = 'REQUESTED' AND n.channel = 'SMS'
+            AND n.link_id IS NULL AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.kind <> 'SETTLE_FINISH'
+            AND r.status = 'WAITING'
+          ORDER BY o.next_attempt_at, o.id
+          LIMIT :limit
+          FOR UPDATE OF o, n SKIP LOCKED
+          """,
+      nativeQuery = true)
+  List<Outbox> lockCollectable(
+      @Param("roomRecordId") UUID roomRecordId,
+      @Param("recipientPartyId") UUID recipientPartyId,
+      @Param("leadNoticeId") UUID leadNoticeId,
+      @Param("dueBy") Instant dueBy,
+      @Param("now") Instant now,
+      @Param("limit") int limit);
+
+  /**
    * 가져간 지 오래된 {@code SENDING} 문자 줄 후보(OPS-1, 04 4-2). 잠그지 않는다: 잠금은 통지 → 아웃박스 순서여야 해서(번호 고치기 취소·작업자
    * 결과 저장과 같은 순서) 복구가 줄마다 통지를 먼저 잠근 뒤 {@link #lockById}로 다시 읽어 확인한다. {@code SENDING} 동안 {@code
    * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}).

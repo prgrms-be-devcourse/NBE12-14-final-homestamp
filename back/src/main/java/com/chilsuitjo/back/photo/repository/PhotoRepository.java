@@ -25,4 +25,13 @@ public interface PhotoRepository extends JpaRepository<Photo, UUID> {
       value = "SELECT EXISTS (SELECT 1 FROM record.photo WHERE upload_original_key = :key)",
       nativeQuery = true)
   boolean existsByUploadOriginalKey(@Param("key") String key);
+
+  /**
+   * 이 정식 원본 키({@code photos/…})를 가리키는 카드가 있는지 본다(고아 사진 확인, #554). 복사는 시도마다 다른 키에 하므로 겹친 제출에서 진 시도의
+   * 키에는 카드가 없다.
+   */
+  @Query(
+      value = "SELECT EXISTS (SELECT 1 FROM record.photo WHERE original_key = :key)",
+      nativeQuery = true)
+  boolean existsByOriginalKey(@Param("key") String originalKey);
 }

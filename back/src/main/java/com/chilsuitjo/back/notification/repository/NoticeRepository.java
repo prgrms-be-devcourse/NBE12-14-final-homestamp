@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -218,4 +219,24 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       LIMIT 1
       """)
   Optional<Notice> findLastSms(@Param("requestId") UUID requestId);
+
+  /**
+   * 업체를 부르기 전에 묶음을 남긴다(NOTI-1): 이 통지들의 {@code batch_lead_id}를 이끄는 통지로 둔다. 발송 요청됨인 통지만 바꾼다. 결과를 적기
+   * 전에 앱이 멈추면 멈춘 줄 복구가 이 값을 그대로 둔다.
+   */
+  @Modifying
+  @Query(
+      value =
+          "UPDATE state.notice SET batch_lead_id = :leadId WHERE id IN (:ids) AND status = 'REQUESTED'",
+      nativeQuery = true)
+  int assignBatch(@Param("ids") Collection<UUID> ids, @Param("leadId") UUID leadId);
+
+  /** 이 통지가 이끈 문자에 담긴 같은 받는 자리의 통지 ID(이끈 통지 포함, 잠그지 않음). 혼자 보낸 문자면 자기 하나다. */
+  @Query(
+      value =
+          "SELECT id FROM state.notice WHERE batch_lead_id = :leadId"
+              + " AND recipient_party_id = :recipientPartyId",
+      nativeQuery = true)
+  List<UUID> findBatchMemberIds(
+      @Param("leadId") UUID leadId, @Param("recipientPartyId") UUID recipientPartyId);
 }
