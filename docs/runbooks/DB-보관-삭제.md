@@ -256,7 +256,7 @@ FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
 
 - **무엇**: 작업자가 운영 버킷 `audit/deletions/`에 파일을 만들려 했는데 같은 키가 이미 있어(412) `FAILED`(운영 확인 대기)로 둔 `AUDIT_WRITE` 줄을 확인한다. 412는 "파일이 있다"는 뜻일 뿐이라 작업자는 끝냄으로 바꾸지 않는다.
 - **점검**: 지표 `homestamp.audit.write.exists`(DB에서 세는 값이라 앱을 다시 띄워도 남음) 또는 `SELECT id FROM state.outbox WHERE kind = 'AUDIT_WRITE' AND status = 'FAILED'`. 이 줄은 확인 전에 지우거나 끝내지 않는다.
-- **돌리는 법**: 승인한 판 이미지로 `docker run --rm … --audit-write-confirm=<아웃박스 줄 ID>`. DB는 앱 역할(앱과 같은 설정)이고, S3 머리 읽기는 **환경 변수 세 개**(`AWS_ACCESS_KEY_ID`·`AWS_SECRET_ACCESS_KEY`·`AWS_SESSION_TOKEN`)의 확인 전용 역할 짧은 세션으로만 한다. 명령은 EC2 웹 역할로 떨어지지 않는다(세 값이 없으면 S3를 부르지 않음). 확인 전용 역할(운영 버킷 `audit/deletions/*` `s3:GetObject`만)은 인프라 Terraform과 사용자 승인 뒤에 생기고, 그 전에는 결과가 늘 `UNVERIFIABLE`이라 줄이 그대로 남는다. ops-admin 같은 넓은 역할의 자격 증명을 넘기지 않는다.
+- **돌리는 법**: 승인한 판 이미지로 `docker run --rm … --audit-write-confirm=<아웃박스 줄 ID>`. DB는 앱 역할(앱과 같은 설정)이고, S3 머리 읽기는 **환경 변수 세 개**(`AWS_ACCESS_KEY_ID`·`AWS_SECRET_ACCESS_KEY`·`AWS_SESSION_TOKEN`)의 확인 전용 역할 짧은 세션으로만 한다. 명령은 EC2 웹 역할로 떨어지지 않는다(세 값이 없으면 S3를 부르지 않음). 확인 전용 역할(운영 버킷 `audit/deletions/*` `s3:GetObject`만)은 인프라 Terraform과 사용자 승인 뒤에 생기고, 그 전에는 결과가 늘 `UNVERIFIABLE`이라 줄이 그대로 남는다. ops-admin 같은 넓은 역할의 자격 증명을 넘기지 않는다. 값은 명령줄에 쓰지 않는다(셸 기록·`ps`에 남음): `--env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN`처럼 이름만 주어 셸 환경에서 넘기거나, 권한 0600 env 파일을 `--env-file`로 주고 끝나면 지운다.
 - **판정**: 작업자와 같은 직렬화로 그 줄의 삭제 기록에서 다시 만든 내용의 SHA-256(base64)과 객체의 전체 객체 `ChecksumSHA256`을 비교한다. 운영자가 해시를 넣는 인자는 없다. 지원하는 모양 번호마다 비교해 옛 판으로 쓴 파일도 확인한다(한 번 정한 모양의 바이트는 바꾸지 않음).
   - `MATCH` → 확인 기록을 남기고 줄을 `DONE`으로 바꿈, 종료 0
   - `MISMATCH`(다른 내용) → 사고. 줄은 그대로, 종료 4. 덮어쓰거나 지우지 않고 유출 대응·복구 절차로 조사한다
