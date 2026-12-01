@@ -91,8 +91,9 @@ public class SolapiClient {
   static final int MAX_PAGES = 20;
 
   /**
-   * 날짜 범위 조회의 쿼리 이름(묶음 ID로 찾기, OPS-1). <b>실제 업체 문서로 확인하지 않았다</b>(개발자 문서 주소가 옮겨져 이번에 읽지 못함): 켜기 전에
-   * 운영자가 확인한다({@code app.sms.solapi.batch-lookup.enabled}, 기본 꺼짐).
+   * 날짜 범위 조회의 쿼리 이름(묶음 ID로 찾기, OPS-1). 이름과 형식(ISO 8601)은 공식 문서 msg-getList(2026-12-01)로 확인했다. 문서에
+   * 없는 것({@code endDate} 포함 여부, 밀리초·오프셋 허용, 한도를 세는 단위, 목록이 조회 API 한도에 드는지)은 켜기 전에 실제 업체로
+   * 확인한다({@code app.sms.solapi.batch-lookup.enabled}, 기본 꺼짐).
    */
   static final String START_DATE = "startDate";
 

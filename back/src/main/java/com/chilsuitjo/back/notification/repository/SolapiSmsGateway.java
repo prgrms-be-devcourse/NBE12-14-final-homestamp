@@ -136,7 +136,8 @@ public class SolapiSmsGateway implements SmsGateway {
   }
 
   /**
-   * @param batchLookup 메시지 ID 없이 보낸 문자를 묶음 ID로 찾을지(OPS-1). 업체 목록의 날짜 범위 쿼리 이름을 실제로 확인한 뒤에만 켠다
+   * @param batchLookup 메시지 ID 없이 보낸 문자를 묶음 ID로 찾을지(OPS-1). 쿼리 이름·형식은 공식 문서로 확인했고, 문서에 없는 업체
+   *     동작({@link SolapiClient#START_DATE})을 실제 업체로 확인한 뒤에만 켠다
    * @param lookback 보낸 시각 앞으로 찾는 범위. 복구는 통지의 보낸 시각을 실제 업체 호출(줄을 가져간 때)이 아니라 <b>복구한 때</b>로 적는다. 둘의
    *     차이는 {@code stale-after}(10분)에 앱이 멈춰 있던 시간을 더한 것이라, 그 합이 이 값보다 길면 실제 문자가 범위 밖이라 찾지 못한다(지금처럼
    *     기한 뒤 실패)
