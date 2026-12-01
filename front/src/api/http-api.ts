@@ -8,6 +8,7 @@ import { createHttpDownloads } from "./downloads"
 import { createHttpPhotoUploads } from "./photo-uploads"
 import type { HttpRequest } from "./http-client"
 import { createHttpAnswers } from "./http-answers"
+import { createHttpSentRequests } from "./sent-requests"
 import { listAllRooms, roomFromSummary } from "./http-rooms"
 import { toNotices } from "./http-notifications"
 import type { NoticeOpened } from "./member-sms-link"
@@ -27,6 +28,7 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
     downloads: createHttpDownloads(request),
     photoUploads,
     answers: createHttpAnswers(request),
+    sentRequests: createHttpSentRequests(request),
     async listRooms(s) {
       return (await listAllRooms(request)).map((b) =>
         roomFromSummary(b, s.accountId),

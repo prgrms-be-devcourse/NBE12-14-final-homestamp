@@ -8,6 +8,7 @@ import { createMockRepairCases } from "./repair-cases"
 import { createMockRoomParts } from "./parts"
 import { createMockRecords } from "./records"
 import { createMockAnswers } from "./answers"
+import { createMockSentRequests } from "../sent-requests"
 import { mockAvailableActions } from "./available-actions"
 import { mockDownloads } from "../downloads"
 import { mockPhotoUploads } from "../photo-uploads"
@@ -31,6 +32,7 @@ export function createMockApi(store: MockStore): HomeStampApi {
     mode: "mock",
     repairCases,
     answers: createMockAnswers(store, repairCases),
+    sentRequests: createMockSentRequests(),
     parts: createMockRoomParts(store),
     records: createMockRecords(store),
     actions: mockAvailableActions,

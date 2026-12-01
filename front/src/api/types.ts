@@ -6,6 +6,7 @@ import type { DownloadsApi } from "./downloads"
 import type { RoomPartsApi } from "./parts"
 import type { PhotoUploadsApi } from "./photo-uploads"
 import type { AnswersApi } from "./answers"
+import type { SentRequestsApi } from "./sent-requests"
 import type { NoticeOpened } from "./member-sms-link"
 
 // 화면이 쓰는 API 모양. Mock과 HTTP가 같은 모양을 구현합니다.
@@ -57,4 +58,6 @@ export interface HomeStampApi {
   photoUploads: PhotoUploadsApi
   // 확인 카드(03 1-4, 08 12장): 내가 답할 요청 목록과 고른 답 보내기
   answers: AnswersApi
+  // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, #536)
+  sentRequests: SentRequestsApi
 }
