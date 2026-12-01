@@ -1823,11 +1823,13 @@ function HomeStampApp({
           {forms}
         </DialogContent>
       </Dialog>
-      {accountId && (
+      {/* 연결할 때마다 새로 그려 앞 연결에서 읽은 목록을 쓰지 않아요. 약관 다시 확인 창이 떠 있으면 가려진 채 열람이
+          적히지 않게 그 창이 닫힌 뒤에 읽고 보여요(#756 리뷰) */}
+      {accountId && connectedRoomId && (
         <RequestsShownDialog
           accountId={accountId}
-          roomId={connectedRoomId}
-          description="연결 전에 남긴 기록 가운데 내가 확인할 것이에요."
+          roomId={termsOpen ? undefined : connectedRoomId}
+          description="이 호실에서 내가 확인할 것이에요."
           onClose={closeConnectedRequests}
         />
       )}
