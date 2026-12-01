@@ -97,7 +97,9 @@ public class CorrectionService {
     }
     ActionBatch batch =
         ActionBatch.of(snapshot.roomRecordId(), Actor.member(memberId), idempotencyKey);
-    if (!snapshot.stamped()) {
+    if (!snapshot.stamped()
+        || (request.targetKind() == CorrectionTargetKind.PAYMENT
+            && store.wasPaymentApplied(request.targetId(), memberId, idempotencyKey))) {
       ActionTarget record = ActionTarget.of(request.targetKind().targetKind(), request.targetId());
       batch.step(
           ActionStep.of(

@@ -16,6 +16,7 @@ import com.chilsuitjo.back.correction.dto.AppliedVersion;
 import com.chilsuitjo.back.correction.dto.CorrectableSnapshot;
 import com.chilsuitjo.back.correction.dto.CorrectionView;
 import com.chilsuitjo.back.correction.entity.CorrectionRequest;
+import com.chilsuitjo.back.correction.rule.CorrectionResult;
 import com.chilsuitjo.back.correction.rule.CorrectionState;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.correction.rule.CorrectionTargetKind;
@@ -41,6 +42,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -146,6 +148,17 @@ public class CorrectionStateStore {
   /** 그 기록의 고친 내용 ID 모두. 사진 한도를 셀 때처럼 응답까지 읽을 필요가 없을 때 쓴다. */
   public List<UUID> ids(String targetKey) {
     return corrections.findIdsByTargetKey(targetKey);
+  }
+
+  /** 응답으로 도장 찍힌 뒤에도 이미 처리한 지불 고치기는 처음 행동으로 재생한다. */
+  @Transactional(readOnly = true)
+  public boolean wasPaymentApplied(UUID paymentId, UUID memberId, String idempotencyKey) {
+    return actions.findByTarget(ActionTarget.payment(paymentId)).stream()
+        .anyMatch(entry ->
+            entry.type() == ActionType.CORRECT
+                && entry.actorKey().equals(memberId.toString())
+                && entry.idempotencyKey().equals(idempotencyKey)
+                && CorrectionResult.APPLIED.name().equals(entry.payload().get("result")));
   }
 
   /**
@@ -269,7 +282,8 @@ public class CorrectionStateStore {
     @Override
     public SavedState save(ActionCommand command, CorrectionState next) {
       AppliedVersion applied = target.applyNow(targetId, normalized, command.actor().side());
-      return new SavedState(command.target(), applied.digest());
+      return withAppliedVersion(
+          new SavedState(command.target(), applied.digest()), target, applied);
     }
   }
 
@@ -500,8 +514,12 @@ public class CorrectionStateStore {
     @Override
     public SavedState save(ActionCommand command, CorrectionState next) {
       CorrectionRequest row = row(command);
+      SavedState saved = SavedState.unchanged();
       if (next.answer() == AckState.ACK) {
-        target.mergeConfirmed(row.targetId(), row.getBaseVersionId(), row.getField(), valueOf(row));
+        AppliedVersion applied =
+            target.mergeConfirmed(
+                row.targetId(), row.getBaseVersionId(), row.getField(), valueOf(row));
+        saved = withAppliedVersion(saved, target, applied);
         row.accept();
         merged++;
       } else {
@@ -515,8 +533,25 @@ public class CorrectionStateStore {
             RequestKind.CORRECTION_CONFIRM,
             command.actor().side());
       }
-      return SavedState.unchanged();
+      return saved;
     }
+  }
+
+  private static SavedState withAppliedVersion(
+      SavedState saved, Correctable target, AppliedVersion applied) {
+    return target.kind() == CorrectionTargetKind.PAYMENT
+        ? saved.withPayload(AppliedVersion.APPLIED_VERSION_NO, applied.no())
+        : saved;
+  }
+
+  public Map<UUID, UUID> paymentIdsByCorrection(List<UUID> paymentIds) {
+    Map<UUID, UUID> result = new HashMap<>();
+    if (!paymentIds.isEmpty()) {
+      for (CorrectionRequest row : corrections.findByPaymentIdIn(paymentIds)) {
+        result.put(row.getId(), row.getPaymentId());
+      }
+    }
+    return Map.copyOf(result);
   }
 
   private final class Resubmitting implements StateStore<CorrectionState> {

@@ -16,12 +16,12 @@ class PaymentResponseMigrationTest extends SchemaTestSupport {
 
   @Test
   void 기존_NONE만_PENDING으로_바꾸고_새_지불의_기본값도_바꾼다() {
-    // 트랜잭션 안에서 V5까지의 응답 제약·기본값을 복원한다. 테스트 뒤 DDL도 롤백된다.
+    // 테스트가 삽입하는 행에 V5 제약을 적용한다. 공유 DB의 기존 PENDING 행은 검사하지 않는다.
     jdbc.execute("ALTER TABLE state.payment DROP CONSTRAINT payment_response_check");
     jdbc.execute(
         """
         ALTER TABLE state.payment ADD CONSTRAINT payment_response_check
-        CHECK (response IN ('NONE', 'ACK', 'NEED_MORE', 'DISPUTE'))
+        CHECK (response IN ('NONE', 'ACK', 'NEED_MORE', 'DISPUTE')) NOT VALID
         """);
     jdbc.execute("ALTER TABLE state.payment ALTER COLUMN response SET DEFAULT 'NONE'");
     UUID room = room();
