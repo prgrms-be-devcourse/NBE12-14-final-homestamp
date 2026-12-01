@@ -303,6 +303,40 @@ public class RepairListService {
     return moneyFactsOf(roomRecordId, memberId, false);
   }
 
+  /**
+   * 수리 건 하나의 지금 돈 사실(보이는 범위로 거르지 않음). 정산 항목을 수리 건 금액에 다시 맞출 때(06 SET-2c) settlement가 원인 행동의 트랜잭션
+   * 안에서 부른다. 누가 보는지와 상관없는 서버 값이라 지금 head의 합의한 줄과 같이 확인한 지불 모두를 쓴다. 다른 호실의 수리 건이면 비어 있다.
+   */
+  public Optional<RepairMoneyFacts> currentMoneyFacts(UUID roomRecordId, UUID repairCaseId) {
+    Optional<RepairCase> row = cases.findByIdAndRoomRecordId(repairCaseId, roomRecordId);
+    if (row.isEmpty()) {
+      return Optional.empty();
+    }
+    RepairCase repairCase = row.get();
+    AgendaRef agenda = new AgendaRef(AgendaKind.REPAIR_BURDEN, repairCaseId);
+    List<MoneyLine> agreed = List.of();
+    UUID agreedId = repairCase.getAgreedProposalId();
+    if (agreedId != null) {
+      agreed =
+          proposalService.views(roomRecordId, agenda).stream()
+              .filter(view -> view.id().equals(agreedId))
+              .findFirst()
+              .map(ProposalView::lines)
+              .orElseThrow(
+                  () -> new IllegalStateException("head가 가리키는 합의한 안이 없어요: " + repairCaseId));
+    }
+    PaymentsSeen paid =
+        paymentDetails.asSeen(
+            roomRecordId, repairCaseId, PartySide.TENANT, (side, at) -> true, false);
+    return Optional.of(
+        new RepairMoneyFacts(
+            repairCaseId,
+            repairCase.getMoneyStatus(),
+            agreed,
+            paid.confirmed(),
+            !paid.payments().isEmpty()));
+  }
+
   private List<RepairMoneyFacts> moneyFactsOf(
       UUID roomRecordId, UUID memberId, boolean finishedOnly) {
     RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));

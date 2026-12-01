@@ -35,10 +35,23 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     return new ProposalState(null, null);
   }
 
+  /** 수리 건 금액으로 다시 묻는 서버 {@code PROPOSE}의 payload 키(06 SET-2c). 값은 {@link #FROM_REPAIR}. */
+  public static final String SOURCE = "source";
+
+  /** {@link #SOURCE}의 값: 수리 건에서 온 정산 항목을 수리 건 금액에 맞춘 안. */
+  public static final String FROM_REPAIR = "REPAIR";
+
+  /** 수리 건 금액으로 다시 묻는 서버 {@code PROPOSE}의 payload 키: 안을 낸 측으로 남긴 측(원인 행동을 한 측). */
+  public static final String SOURCE_SIDE = "side";
+
   @Override
   public ProposalState apply(ProposalState now, ActionEntry action) {
     return switch (action.type()) {
-      case PROPOSE -> propose(now, action);
+      case PROPOSE ->
+          isFromSource(action)
+              ? fromSource(
+                  now, PartySide.valueOf(String.valueOf(action.payload().get(SOURCE_SIDE))))
+              : propose(now, action);
       case AGREE -> agree(now, action);
       case DISPUTE_PROPOSAL -> dispute(now, action);
       case WITHDRAW -> withdraw(now, action);
@@ -184,6 +197,68 @@ public class ProposalTransitions implements Transitions<ProposalState> {
     }
     AgendaStatus status = head.agreedProposalId() != null ? head.status() : AgendaStatus.PENDING;
     return new ProposalState(withoutWaiting(head, status), null, draft);
+  }
+
+  private static boolean isFromSource(ActionEntry action) {
+    return action.payload() != null && FROM_REPAIR.equals(action.payload().get(SOURCE));
+  }
+
+  /**
+   * 수리 건에서 온 정산 항목을 수리 건 금액에 다시 맞추는 안(03 I "(자동) 수리 건 변경", 06 SET-2c). 사람의 제안과 달리 본 안·차례를 보지 않는다:
+   * 원인 행동(수리 건 합의, 지불 확인)에 딸린 서버 일이라 화면이 본 것이 없다.
+   *
+   * <ul>
+   *   <li>합의는 풀리고 확인 대기다. 이전 합의는 제안 행과 동의 행동으로 이력에 남는다
+   *   <li>기다리는 안이 같은 측의 금액 안이면 그 안을 바꾸는 것이다(03 1-2 "바꾸기": 같은 요청, 문자는 다시 가지 않음). 돌려주는 {@code draft}에
+   *       바꾼 안을 채운다
+   *   <li>그 밖의 기다리는 안(상대 측 안, 빼기 안)은 저장하는 쪽이 "금액이 바뀌어 닫힘"으로 닫는다
+   * </ul>
+   *
+   * <p>새 안의 ID는 저장할 때 생겨서 head의 기다리는 안은 비워 두고 {@code ProposalStateStore}가 채운다.
+   *
+   * @param now 지금 상태. {@code draft}는 있으면 바꾼 안을 채워 돌려주고, 다시 쌓을 때처럼 없으면 null 그대로다
+   * @param side 새 안을 낸 측으로 남길 측
+   * @throws IllegalStateException 정산 항목 안건이 아니면(부르는 쪽의 버그)
+   * @throws BusinessException 제외된 항목이면 {@code INVALID_STATE}
+   */
+  public ProposalState fromSource(ProposalState now, PartySide side) {
+    AgendaState head = now.head();
+    if (head.agenda().kind() != AgendaKind.SETTLEMENT_ITEM || side == null) {
+      throw new IllegalStateException("수리 건 금액으로 맞추는 안은 정산 항목에만 있어요: " + head.agenda());
+    }
+    if (head.status() == AgendaStatus.EXCLUDED) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    ProposalState.Waiting waiting = now.waiting();
+    UUID replaces =
+        waiting != null && !waiting.exclude() && waiting.proposedBy() == side ? waiting.id() : null;
+    ProposalState.Draft draft = now.draft() == null ? null : now.draft().replacing(replaces);
+    return new ProposalState(
+        new AgendaState(head.roomRecordId(), head.agenda(), AgendaStatus.PENDING, null, null, null),
+        null,
+        draft);
+  }
+
+  /**
+   * 수리 건 돈이 다시 정해지지 않았을 때(미정·합의 대기·이견) 그 수리 건에서 온 정산 항목의 합의를 풀고 기다리던 안을 닫는다(06 SET-2c, 03 I "후보
+   * 계산": 돈이 미정인 수리 건은 확인 대기 칸). 물을 금액이 없어 새 안은 없다: 기다리는 안이 없는 확인 대기(금액 미정)이고, 수리 건 돈이 다시 정해지면
+   * {@link #fromSource}로 묻는다. 정산 완료로 기다리던 안이 닫힌 합의 대기와 같은 모양이다. {@link #rebase}처럼 행동이 아니라 원인 행동에 딸린
+   * 일이다.
+   *
+   * @return 다음 상태. 합의도 기다리는 안도 없으면(이미 풀렸거나 이견) {@code now} 그대로
+   */
+  public ProposalState releaseForSource(ProposalState now) {
+    AgendaState head = now.head();
+    if (head.agenda().kind() != AgendaKind.SETTLEMENT_ITEM) {
+      throw new IllegalStateException("수리 건 금액으로 맞추는 안건은 정산 항목뿐이에요: " + head.agenda());
+    }
+    if (head.status() == AgendaStatus.EXCLUDED
+        || (head.currentProposalId() == null && head.agreedProposalId() == null)) {
+      return now;
+    }
+    return new ProposalState(
+        new AgendaState(head.roomRecordId(), head.agenda(), AgendaStatus.PENDING, null, null, null),
+        null);
   }
 
   private static ErrorCode proposeRejection(

@@ -34,6 +34,7 @@ import {
 } from "@/components/common/states"
 import { CorrectionHistory } from "@/components/common/correction-box"
 import { RepairDetail } from "@/features/repair/repair-detail"
+import { SentRequestsProvider } from "@/components/common/sent-line"
 import {
   useRepairCase,
   type RepairCommand,
@@ -189,7 +190,12 @@ export function RepairDetailPage({
     return <LoadingState />
   }
   return (
-    <>
+    // 내가 보낸 요청의 통지 상태 한 줄(06 4-9, NOTI-4). 수리 건을 다시 읽을 때(행동 뒤) 같이 다시 읽어요
+    <SentRequestsProvider
+      roomId={r.roomId}
+      enabled={!isGuest && Boolean(accountId)}
+      refreshKey={view}
+    >
       <RepairDetail
         r={r}
         room={room}
@@ -568,6 +574,6 @@ export function RepairDetailPage({
           </div>
         </DialogContent>
       </Dialog>
-    </>
+    </SentRequestsProvider>
   )
 }

@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.action.service;
 
+import com.chilsuitjo.back.global.common.PartySide;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -34,7 +35,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ActionRequestContext {
 
-  private record Current(UUID requestId, Instant at) {}
+  private record Current(UUID requestId, Instant at, PartySide actorSide) {}
 
   private final ThreadLocal<Current> current = new ThreadLocal<>();
 
@@ -48,6 +49,14 @@ public class ActionRequestContext {
     return require().requestId();
   }
 
+  /**
+   * 이 요청을 보낸 당사자의 측. 서버·운영 행동이면 null이다. 원인 행동에 딸린 일이 "누가 낸 것으로 남길지"를 정할 때 읽는다(정산 항목의 수리 건 금액이 바뀌어
+   * 다시 묻는 안, 06 SET-2c).
+   */
+  public PartySide actorSide() {
+    return require().actorSide();
+  }
+
   private Current require() {
     Current c = current.get();
     if (c == null) {
@@ -58,10 +67,14 @@ public class ActionRequestContext {
   }
 
   void begin(UUID requestId, Instant at) {
+    begin(requestId, at, null);
+  }
+
+  void begin(UUID requestId, Instant at, PartySide actorSide) {
     if (current.get() != null) {
       throw new IllegalStateException("pipeline 안에서 pipeline을 다시 부르지 않아요");
     }
-    current.set(new Current(requestId, at));
+    current.set(new Current(requestId, at, actorSide));
   }
 
   void end() {
