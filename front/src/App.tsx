@@ -1606,7 +1606,11 @@ function HomeStampApp({
                             <NotReady ready={READY.payments()}>
                               <HomeMoneyNotice
                                 line={line}
-                                readOnly={readOnly}
+                                // 공유를 그만둔 본인은 그 시각까지 보기만 해요(서버 목록 asOf). 기록하러 가는 버튼을 숨겨요
+                                readOnly={
+                                  readOnly ||
+                                  Boolean(db.repairListAsOf?.[room.id])
+                                }
                                 onRecord={(from, to, amount) => {
                                   setMoneyPrefill({ from, to, amount })
                                   detail(r.id)
