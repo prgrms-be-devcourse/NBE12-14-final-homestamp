@@ -56,7 +56,8 @@ DECLARE
         'state.settlement_item',
         'state.settlement_transfer',
         'state.sms_opt_out',
-        'state.sms_send_hold'
+        'state.sms_send_hold',
+        'state.withdrawal_purge_target'
     ];
     actual_tables text[];
     public_tables text[];
@@ -69,7 +70,9 @@ DECLARE
         'state.clear_stale_member_phone_hmac()',
         'state.forbid_link_revalidate()',
         'state.guard_room_delete()',
-        'state.purge_room_record(uuid)'
+        'state.purge_room_record(uuid)',
+        'state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)',
+        'state.purge_withdrawn_room(uuid, timestamp with time zone)'
     ];
     actual_functions text[];
     -- Human (per-person read-only login): explicit allowlist. Every table in expected_tables must be classified
@@ -108,7 +111,8 @@ DECLARE
         'state.settlement_transfer',
         'state.part_template',
         'state.sms_opt_out',
-        'state.sms_send_hold'
+        'state.sms_send_hold',
+        'state.withdrawal_purge_target'
     ];
     -- Column-level SELECT only. Excluded: credentials and hashes used for authentication (password_hash,
     -- token_hash, code_hash), plaintext phone numbers and email, display_name, device_label, outbox payload/dedupe_key,
@@ -386,6 +390,9 @@ BEGIN
 
     EXECUTE format('GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA record TO %I', app_role);
     EXECUTE format('GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA state TO %I', app_role);
+    -- Withdrawal purge target list (V38, #775 Q1): the app only INSERTs it in the withdrawal transaction (ON CONFLICT DO
+    -- NOTHING needs no SELECT). Reading and marking rows is the purge job's.
+    EXECUTE format('REVOKE SELECT ON TABLE state.withdrawal_purge_target FROM %I', app_role);
     -- Only classified mutable C tables receive UPDATE/DELETE; new state tables stay append-only.
     EXECUTE format(
         'GRANT UPDATE, DELETE ON TABLE state.correction_request, state.in_app_notification, '
@@ -422,6 +429,14 @@ BEGIN
     END LOOP;
     EXECUTE format('GRANT INSERT ON TABLE log.deletion_log, state.outbox TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_room_record(uuid) TO %I', purge_role);
+    -- Withdrawal purges (05 2-10, KEEP-4a, V37): only the purge job, never the app. The whole-room one locks the
+    -- room row first (runbook call order) so the purge role needs no UPDATE on room_record.
+    EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) TO %I',
+                   purge_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz) TO %I', purge_role);
+    -- Withdrawal purge target list (V38): the app only INSERTs it (schema default above, SELECT revoked above);
+    -- the purge job only marks a row done. No DELETE, no other column (#775 Q1, D: no table DELETE for purge).
+    EXECUTE format('GRANT UPDATE (status, outcome, done_at) ON TABLE state.withdrawal_purge_target TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record.purge_member_acknowledgements(uuid, timestamptz) TO %I',
                    app_role);
     -- AUDIT_WRITE worker (#775 step 8): reads one deletion_log row only through this function, only while its own
