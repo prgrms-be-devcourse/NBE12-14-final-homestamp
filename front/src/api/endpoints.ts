@@ -29,6 +29,9 @@ export const endpoints = {
   openNotice: (nid: string) => `/api/me/notices/${id(nid)}/open`,
   // 확인 카드 목록을 그린 뒤(#471·#678)
   requestsShown: (rid: string) => `/api/rooms/${id(rid)}/requests/shown`,
+  // 4-9 보낸 쪽 통지 상태 한 줄(NOTI-4, #536)과 최종 실패 뒤 다시 보내기(NOTI-6b)
+  sentRequests: (rid: string) => `/api/rooms/${id(rid)}/sent-requests`,
+  resendNotice: (nid: string) => `/api/notices/${id(nid)}/resend`,
   sharing: "/api/me/sharing",
   // 4-3 호실과 참여
   // 법정동 찾기·단계 선택(호실 만들기, ROOM-1)

@@ -101,7 +101,13 @@ public final class RepairCandidates {
    * @param kind {@link LineKind#ADD}(집주인 → 세입자) 또는 {@link LineKind#DEDUCT}(세입자 → 집주인)
    * @param amount 0보다 큰 금액
    */
-  public record Amount(UUID repairCaseId, LineKind kind, long amount) implements Candidate {}
+  public record Amount(UUID repairCaseId, LineKind kind, long amount) implements Candidate {
+
+    /** 이 후보를 정산 항목 안의 금액 줄로(후보 넣기의 첫 안, 수리 건 금액이 바뀐 뒤 다시 묻는 안). */
+    public MoneyLine line() {
+      return new MoneyLine(kind, null, amount);
+    }
+  }
 
   /** 돈이 아직 정해지지 않은 수리 건(미정·합의 대기·이견이고 지불 기록이 있음). */
   public record Undecided(UUID repairCaseId) implements Candidate {}

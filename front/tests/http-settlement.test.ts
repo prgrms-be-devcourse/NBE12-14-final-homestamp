@@ -327,7 +327,8 @@ test("정산 화면에 들어가면 그 호실의 정산을 받고, 아직 열�
   const opts = { opened: false }
   const records = createHttpRecords(fakeServer(opts).request)
   await records.load(s)
-  expect(await records.loadSettlement(s, ROOM)).toBe("loaded")
+  // 아직 열지 않은 정산은 그릴 정산이 없어 "none"(모은 문자 링크의 한 건 열람을 적지 않음, #678)
+  expect(await records.loadSettlement(s, ROOM)).toBe("none")
   expect(roomOf(records).settlement).toBeNull()
 
   opts.opened = true
