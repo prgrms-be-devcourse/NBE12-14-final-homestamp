@@ -14,6 +14,7 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.member.service.MemberQueryService;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.rule.CloseAllScope;
 import com.chilsuitjo.back.notification.service.ConnectionFollowUp;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.InviteRequestLinker;
@@ -25,6 +26,7 @@ import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.rule.PartyState;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.RoomStatus;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -110,6 +112,34 @@ public class PartyStateStore {
    */
   public StateStore<PartyState> rejecting(UUID inviteId) {
     return new Rejecting(inviteId);
+  }
+
+  /**
+   * 공유 그만두기({@code STOP_SHARING}, 03 B, 06 CONS-3)의 저장 방법. 대상은 호실이고, 자리는 행동하는 회원 자신의 자리다(회원 ID로
+   * 찾음). 한 {@code save}에서 같은 행동 시각({@code requestContext.at()})으로 다음을 한다(#370 ①, #314 A).
+   *
+   * <ol>
+   *   <li>내 자리를 공유 중단으로, 그만둔 시각을 남김
+   *   <li>{@code closeAll(SHARING_STOPPED, CloseAllScope.sharingStoppedKinds())}: 거주 종료 요청을 뺀 기다림,
+   *       진행 상황 묻기는 미확인까지(#370 Q4, #578)
+   *   <li>기다리는 고친 내용도 공유 중단으로 닫음(03 G, 미확인은 남김)
+   *   <li>상대 자리로 보낸 초대 링크를 {@code SHARING_STOPPED}로 무효로 하고(03 C), 그 링크가 담긴 보내지 않은 문자를 취소
+   * </ol>
+   *
+   * <p>하나라도 던지면 행동·자리·요청·고친 내용·링크·문자가 함께 되돌아간다(pipeline 트랜잭션). <b>아직 하지 않는 것</b>: 양쪽 서비스 안 알림과 결과의
+   * 남긴 기록 건수·기간(03 6-2, D 알림 주제). 이 저장을 부르는 HTTP 입구도 아직 없다(#314 병합 조건이 모두 채워진 뒤 연다).
+   */
+  public StateStore<PartyState> stopping() {
+    return new Stopping();
+  }
+
+  /**
+   * 다시 공유하기({@code RESUME_SHARING}, 03 B, 06 CONS-3c)의 저장 방법. 자리는 행동하는 회원 자신의 자리다. 닫힌 확인 요청·링크는
+   * 되살리지 않는다. <b>아직 하지 않는 것</b>: 그만둔 동안의 기록에 확인 요청 열기(CONS-3m, {@link Resuming} 참고), 상대에게 서비스 안
+   * 알림(D 알림 주제), 미리보기 기록 수 비교({@code VERSION_CONFLICT}, CONS-3h). 이 저장을 부르는 HTTP 입구도 아직 없다.
+   */
+  public StateStore<PartyState> resuming() {
+    return new Resuming();
   }
 
   /**
@@ -348,6 +378,90 @@ public class PartyStateStore {
       party.reject();
       return SavedState.unchanged();
     }
+  }
+
+  private final class Stopping implements StateStore<PartyState> {
+
+    @Override
+    public PartyState load(ActionCommand command) {
+      return new PartyState(mySeat(command).getStatus(), null, null, null, null);
+    }
+
+    @Override
+    public SavedState save(ActionCommand command, PartyState next) {
+      UUID roomRecordId = command.roomRecordId();
+      Party mine = mySeat(command);
+      mine.stopSharing(requestContext.at());
+      parties.flush();
+      waits.closeAll(
+          roomRecordId, ClosedReason.SHARING_STOPPED, CloseAllScope.sharingStoppedKinds());
+      corrections.closeWaitingInRoom(roomRecordId, ClosedReason.SHARING_STOPPED);
+      Party counterpart = seatOf(roomRecordId, opposite(mine.getSide()));
+      List<UUID> links =
+          inviteLinks.invalidateInvites(
+              roomRecordId, counterpart.getId(), LinkInvalidReason.SHARING_STOPPED);
+      smsCancellation.cancelPendingSms(roomRecordId, links);
+      return SavedState.unchanged();
+    }
+  }
+
+  /**
+   * 다시 공유를 시작하는 회원 자신의 자리를 공유 중단 → 연결됨으로 바꾸고 그만둔 시각을 비운다. 공유 동의({@code SHARE_CONSENT})는 같은 묶음의 기록
+   * 행동이 남긴다({@code SharingService.resume}).
+   *
+   * <p><b>CONS-3m 자리</b>: 그만둔 동안 요청 없이 남은 기록에 확인 요청을 여는 일(다시 공유한 사람에게는 늦춘 첫 통지, 남아 있던 사람에게는 평소 통지,
+   * 03 1-4·06 CONS-3j~3m)은 이 {@code save} 안, 자리를 바꾸고 {@code flush}한 <b>뒤</b> 같은 트랜잭션에서 부른다.
+   *
+   * <ul>
+   *   <li>순서: 자리가 아직 공유 중단이면 요청 열기 검사({@code canOpen}·{@code canAsk})가 "상대 공유 중단"으로 거절한다. 그래서 연결됨을
+   *       먼저 DB에 내보낸다
+   *   <li>그만둔 시각: DB 칸은 비우고(06 4장 ⑤ "S 비움". 남기면 보이는 범위가 계속 고정되어 CONS-3c가 깨짐), 비우기 전 값을 {@code
+   *       stoppedAt}에 받아 요청 열기에 넘긴다. 이 시각을 어떻게 쓸지는 종류마다 다르다: 고친 내용은 #651 {@code lastWaitingAt}과
+   *       마지막으로 닫힌 시각, 수리 건은 "그 판에 요청이 있었나", 점검은 Q6, 돈은 #471(#314 A 7297093837)
+   *   <li>같은 트랜잭션이라 다시 공유와 요청 열기가 함께 되돌아가고, 같은 키의 재시도는 pipeline이 처음 결과를 돌려준다(CONS-3m)
+   * </ul>
+   *
+   * <p>종류별 포트와 요청 열기는 #314 선행 계약 2번·#471에서 나눈 대로 들어온다(D 7282093845, A 7297093837). 그 호출이 들어오기 전에는 이
+   * 저장을 부르는 HTTP 입구를 열지 않는다.
+   */
+  private final class Resuming implements StateStore<PartyState> {
+
+    /** 내 자리 상태와 상대가 탈퇴했는지(탈퇴했으면 규칙이 {@code INVALID_STATE}로 막음, CONS-3p). */
+    @Override
+    public PartyState load(ActionCommand command) {
+      Party mine = mySeat(command);
+      Party counterpart = seatOf(command.roomRecordId(), opposite(mine.getSide()));
+      return PartyState.ofResuming(
+          mine.getStatus(), counterpart.getStatus() == PartyStatus.WITHDRAWN);
+    }
+
+    @Override
+    public SavedState save(ActionCommand command, PartyState next) {
+      Instant stoppedAt = mySeat(command).resumeSharing();
+      parties.flush();
+      // CONS-3m: 여기서 종류별 요청 열기를 stoppedAt과 함께 부른다(호출이 들어오기 전에는 입구를 열지 않음)
+      return SavedState.unchanged();
+    }
+  }
+
+  /**
+   * 행동하는 회원의 자리. 측이 아니라 회원 ID로 찾는다: 같은 키로 다시 온 요청은 pipeline이 측을 채우기 전에 {@code load}를 부른다. 한 호실에 한
+   * 회원은 한 자리다(불변식 13). 잠금에서 이 호실 회원인지 이미 봤으므로 없으면 버그다.
+   */
+  private Party mySeat(ActionCommand command) {
+    UUID memberId = command.actor().memberId();
+    return parties.findByRoomRecordId(command.roomRecordId()).stream()
+        .filter(party -> memberId.equals(party.getMemberId()))
+        .findFirst()
+        .orElseThrow(
+            () -> new IllegalStateException("행동하는 회원의 자리가 없어요: " + command.roomRecordId()));
+  }
+
+  private Party seatOf(UUID roomRecordId, PartySide side) {
+    return parties.findByRoomRecordId(roomRecordId).stream()
+        .filter(party -> party.getSide() == side)
+        .findFirst()
+        .orElseThrow(() -> new IllegalStateException("호실 자리가 없어요: " + roomRecordId + " " + side));
   }
 
   private static PartySide opposite(PartySide side) {
