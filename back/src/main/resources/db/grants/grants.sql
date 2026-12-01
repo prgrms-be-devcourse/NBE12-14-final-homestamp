@@ -62,6 +62,7 @@ DECLARE
     public_tables text[];
     schema_name name;
     expected_functions text[] := ARRAY[
+        'log.deletion_audit_entry(uuid)',
         'record.forbid_change()',
         'record.purge_member_acknowledgements(uuid, timestamp with time zone)',
         'state.clear_stale_member_phone_hmac()',
@@ -435,6 +436,9 @@ BEGIN
     EXECUTE format('GRANT UPDATE (status, outcome, done_at) ON TABLE state.withdrawal_purge_target TO %I', purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record.purge_member_acknowledgements(uuid, timestamptz) TO %I',
                    app_role);
+    -- AUDIT_WRITE worker (#775 step 8): reads one deletion_log row only through this function, only while its own
+    -- AUDIT_WRITE outbox row is SENDING. The app still has no direct SELECT on log.deletion_log.
+    EXECUTE format('GRANT EXECUTE ON FUNCTION log.deletion_audit_entry(uuid) TO %I', app_role);
 
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA record GRANT SELECT, INSERT ON TABLES TO %I',
                    owner_role, app_role);

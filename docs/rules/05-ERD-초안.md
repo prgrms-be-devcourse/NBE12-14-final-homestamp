@@ -21,7 +21,7 @@
 |---|---|---|
 | `record` | A 행동 기록과 B 사실 행(약관 확인 포함). 상태의 원본인 `action`도 여기 둔다 | SELECT·INSERT만 |
 | `state` | C 상태 행과 고정 조회 데이터(`part_template`, `region`) | C는 필요한 DML, 고정 데이터는 SELECT만 |
-| `log` | B 삭제 감사 `deletion_log` | INSERT만(기존 기록 조회는 삭제 작업 역할) |
+| `log` | B 삭제 감사 `deletion_log` | INSERT만. 기존 기록 조회는 삭제 작업 역할이고, 앱은 운영 버킷에 옮겨 쓸 기록 한 줄만 함수 `log.deletion_audit_entry`로 읽는다(자기 `AUDIT_WRITE` 줄이 `SENDING`일 때만, 표 직접 SELECT 없음, #775 8번) |
 | `public` | Flyway 이력 `flyway_schema_history` | 앱 접근 없음 |
 
 V1은 테이블·FK·트리거·함수에 스키마를 명시한다. JPA 엔티티를 만들 때 `@Table(schema = "record"/"state"/"log")`를 명시한다. 스키마 분리는 A·B·C 분류를 바꾸지 않는다. `deletion_log`는 감사 목적의 B라 `log`에 두며, `member_acknowledgement`의 탈퇴 삭제만 제한된 함수로 허용한다. 운영 역할·기본 권한·예외 권한은 `../runbooks/DB-보관-삭제.md` 「역할 분리」를 따른다.
