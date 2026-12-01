@@ -12,7 +12,7 @@
 # - 컨테이너는 --user 10003 --read-only --cap-drop ALL --no-new-privileges, 제한 시간을 넘기면 멈춘다
 # - 명령 출력은 결과 한 줄만 옮긴다(오류는 예외 이름만 나오는 명령 쪽 문장)
 #
-# 종료 코드: 명령의 코드를 그대로 돌려준다(0 모두 처리, 4 일부 실패, 5 기한 초과 있음, 3 DB 연결 실패, 2 인자 오류, 1 그 밖).
+# 종료 코드: 명령의 코드를 그대로 돌려준다(0 모두 처리·남은 대상 없음, 4 남은 대상 있음(실패 또는 실행 중 새 탈퇴), 5 기한 초과 있음, 3 DB 연결 실패, 2 인자 오류, 1 그 밖).
 # 그 밖의 값(137 강제 종료·143 SIGTERM 등)은 68로 바꾼다. 래퍼 자신의 거절은 64 이상: 64 사용법, 65 비밀 폴더 검사 실패,
 # 66 활성 앱·이미지를 정하지 못함 또는 이미지에 이 명령이 없음, 67 배포 진행 중·잠금 대기 초과, 68 컨테이너 실행·제한 시간·중단.
 # 종료 3(DB 연결)만 PURGE_RETRIES번까지 간격을 두고 다시 돌린다.
@@ -44,6 +44,7 @@ die() { local code=$1; shift; log "$*"; exit "$code"; }
 [[ $# -eq 0 ]] || die 64 "인자를 받지 않습니다(이미지는 지금 활성 앱에서 정함)"
 [[ $EUID -eq 0 ]] || die 64 "root로 실행하세요"
 for tool in docker flock stat setsid python3 tar; do command -v "$tool" >/dev/null || die 64 "$tool 명령이 없습니다"; done
+flock --version 2>/dev/null | grep -q util-linux || die 64 "flock은 util-linux 판이어야 합니다(대기 제한 -w)"
 
 # ---- 비밀 폴더: 소유자·권한·파일 목록만 본다(값을 읽지 않음)
 mode_owner() { stat -c '%a %u' "$1"; }
@@ -54,8 +55,10 @@ for f in "${REQUIRED_FILES[@]}"; do
   [[ -f $p && ! -L $p && -s $p ]] || die 65 "$f 파일이 없거나 비어 있습니다"
   [[ "$(mode_owner "$p")" == "400 $PURGE_UID" ]] || die 65 "$f는 소유자 $PURGE_UID, 권한 0400이어야 합니다"
 done
-extra=$(find "$SECRETS_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' | grep -vxF -e "${REQUIRED_FILES[0]}" -e "${REQUIRED_FILES[1]}" -e "${REQUIRED_FILES[2]}" || true)
-[[ -z $extra ]] || die 65 "$SECRETS_DIR에 정해진 세 파일 말고 다른 것이 있습니다(configtree가 그대로 설정으로 읽음)"
+shopt -s nullglob dotglob
+entries=("$SECRETS_DIR"/*)
+shopt -u nullglob dotglob
+[[ ${#entries[@]} -eq ${#REQUIRED_FILES[@]} ]] || die 65 "$SECRETS_DIR에 정해진 세 파일 말고 다른 것이 있습니다(configtree가 그대로 설정으로 읽음)"
 
 # ---- 잠금: 배포와 같은 파일. 정해진 시간만 기다린다(배포·Migration 중에는 돌지 않음)
 mkdir -p "$(dirname "$LOCK_FILE")"
