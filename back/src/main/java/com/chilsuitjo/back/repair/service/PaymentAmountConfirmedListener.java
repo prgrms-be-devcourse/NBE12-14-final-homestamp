@@ -6,6 +6,7 @@ import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,6 +30,8 @@ public class PaymentAmountConfirmedListener {
    *
    * @param event 같이 확인된 지불의 호실·수리 건·지불
    */
+  // 정산 항목 다시 맞추기(settlement, SET-2c)가 풀린 합의를 보도록 먼저 돈다
+  @Order(0)
   @EventListener
   public void rebaseRepairBurden(PaymentAmountConfirmed event) {
     proposals.rebase(

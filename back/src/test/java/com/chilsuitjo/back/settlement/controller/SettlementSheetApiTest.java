@@ -11,8 +11,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.Answer;
+import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.common.Uuids;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
+import com.chilsuitjo.back.notification.dto.RequestTarget;
+import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.RequestStatus;
+import com.chilsuitjo.back.notification.service.FakeWaitService;
 import com.chilsuitjo.back.payment.dto.PayeeRequest;
 import com.chilsuitjo.back.payment.dto.PayerRequest;
 import com.chilsuitjo.back.payment.dto.PaymentCreateRequest;
@@ -58,6 +64,7 @@ class SettlementSheetApiTest {
   @Autowired private PaymentService paymentService;
   @Autowired private RoomAccessService access;
   @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private FakeWaitService waits;
 
   private MoneyAgendaFixture f;
   private UUID settlement;
@@ -251,6 +258,128 @@ class SettlementSheetApiTest {
                 .content("{\"direction\":\"ADD\",\"amount\":50000,\"reason\":\"깎자\"}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("SOURCE_IS_REPAIR"));
+  }
+
+  @Test
+  void SET_2c_수리_건_합의가_새로_정해지면_합의한_항목이_다시_확인_대기가_된다() throws Exception {
+    agreedDeposit(10_000_000);
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    agree(f.tenant, item, "include-agree");
+    UUID before = agreedOf(item);
+
+    // 합의 뒤 바꾸자는 안: 동의 전까지는 항목도 그대로다(03 I "수리 건에 바꾸자는 안만 있을 때는 그대로")
+    UUID change = f.proposed(f.landlord, "p2", split(50_000, 15_000));
+    detail(f.tenant).andExpect(jsonPath("$.items[0].status").value("AGREED"));
+
+    f.agree(change, f.tenant, "a2").andExpect(status().isOk());
+    for (UUID viewer : List.of(f.tenant, f.landlord)) {
+      detail(viewer)
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.items[0].status").value("PENDING"))
+          .andExpect(jsonPath("$.items[0].agreed").isEmpty())
+          .andExpect(jsonPath("$.items[0].waiting.terms.direction").value("ADD"))
+          .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(50_000))
+          .andExpect(jsonPath("$.items[0].waiting.terms.reason").value("수리 건 금액이 바뀌었어요"))
+          // 원인 행동(수리 건 합의에 동의)을 한 측이 낸 안으로 남고, 상대가 한 번 눌러 확인한다
+          .andExpect(jsonPath("$.items[0].waiting.proposedBySide").value("TENANT"))
+          .andExpect(jsonPath("$.sheet.pendingItemIds", contains(item.toString())))
+          .andExpect(jsonPath("$.sheet.calculatedAmount").value(10_000_000))
+          .andExpect(jsonPath("$.sheet.openAdd").value(50_000));
+    }
+    detail(f.landlord)
+        .andExpect(jsonPath("$.items[0].waiting.availableActions", contains("agree", "dispute")));
+    // 이전 합의는 이력으로 남는다(제안 행), 새 안은 서버 행동 PROPOSE로 기록된다
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM record.proposal WHERE id = ?", Integer.class, before))
+        .isEqualTo(1);
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM record.action WHERE type = 'PROPOSE' AND actor_key ="
+                    + " 'server' AND proposal_id = ?",
+                Integer.class,
+                waitingOf(item)))
+        .isEqualTo(1);
+
+    agree(f.landlord, item, "again-agree");
+    detail(f.tenant)
+        .andExpect(jsonPath("$.items[0].status").value("AGREED"))
+        .andExpect(jsonPath("$.sheet.calculatedAmount").value(10_050_000));
+  }
+
+  @Test
+  void SET_2c_기다리는_항목_안도_새_금액_안으로_바뀐다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    UUID first = waitingOf(item);
+    RequestTarget target = RequestTarget.of(TargetKind.SETTLEMENT_ITEM, item);
+    org.assertj.core.api.Assertions.assertThat(waits.latest(RequestKind.PROPOSAL, target))
+        .hasValueSatisfying(r ->
+            org.assertj.core.api.Assertions.assertThat(r.requestedBySide())
+                .isEqualTo(PartySide.LANDLORD));
+
+    UUID change = f.proposed(f.landlord, "p2", split(50_000, 15_000));
+    f.agree(change, f.tenant, "a2").andExpect(status().isOk());
+
+    UUID now = waitingOf(item);
+    org.assertj.core.api.Assertions.assertThat(now).isNotEqualTo(first);
+    detail(f.landlord)
+        .andExpect(jsonPath("$.items[0].status").value("PENDING"))
+        .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(50_000));
+    // 넣은 측(집주인)의 요청은 금액이 바뀌어 닫히고, 새 안을 낸 측(세입자)의 요청이 새로 기다린다
+    org.assertj.core.api.Assertions.assertThat(waits.latest(RequestKind.PROPOSAL, target))
+        .hasValueSatisfying(r -> {
+          org.assertj.core.api.Assertions.assertThat(r.requestedBySide())
+              .isEqualTo(PartySide.TENANT);
+          org.assertj.core.api.Assertions.assertThat(r.status()).isEqualTo(RequestStatus.WAITING);
+        });
+    // 처음 안은 기다리는 안에서 내려가고 이력으로 남는다
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM record.proposal WHERE settlement_item_id = ?",
+                Integer.class,
+                item))
+        .isEqualTo(2);
+  }
+
+  @Test
+  void SET_2c_보낸_기록으로_오갈_금액이_없어지면_빼자고_다시_묻는다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    agree(f.tenant, item, "include-agree");
+
+    // 집주인이 세입자에게 65,000을 보냈고 세입자가 맞아요: 수리 건 합의는 그대로지만 후보는 0원
+    paidToCounterpart(f.landlord, f.tenant, 65_000);
+
+    detail(f.landlord)
+        .andExpect(jsonPath("$.items[0].status").value("PENDING"))
+        .andExpect(jsonPath("$.items[0].waiting.exclude").value(true))
+        .andExpect(jsonPath("$.items[0].waiting.terms.reason").value("수리 건에서 오갈 금액이 없어졌어요"))
+        .andExpect(jsonPath("$.items[0].waiting.proposedBySide").value("TENANT"));
+    agree(f.landlord, item, "exclude-agree");
+    detail(f.tenant).andExpect(jsonPath("$.items[0].status").value("EXCLUDED"));
+  }
+
+  @Test
+  void SET_2c_금액이_그대로인_확인이면_항목은_그대로다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    agree(f.tenant, item, "include-agree");
+    UUID agreed = agreedOf(item);
+
+    // 0원이 아닌 다른 수리 건 일은 이 항목과 상관없다: 같은 금액으로 다시 합의해도 안은 그대로
+    UUID same = f.proposed(f.landlord, "p2", split(65_000, 0));
+    f.agree(same, f.tenant, "a2").andExpect(status().isOk());
+
+    detail(f.tenant).andExpect(jsonPath("$.items[0].status").value("AGREED"));
+    org.assertj.core.api.Assertions.assertThat(agreedOf(item)).isEqualTo(agreed);
+    org.assertj.core.api.Assertions.assertThat(waitingOf(item)).isNull();
+  }
+
+  private UUID agreedOf(UUID item) {
+    return jdbc.queryForObject(
+        "SELECT agreed_proposal_id FROM state.settlement_item WHERE id = ?", UUID.class, item);
   }
 
   @Test

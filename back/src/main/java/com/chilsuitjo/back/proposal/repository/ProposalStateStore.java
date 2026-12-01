@@ -28,6 +28,7 @@ import com.chilsuitjo.back.proposal.entity.Proposal;
 import com.chilsuitjo.back.proposal.entity.ProposalLine;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.rule.AgendaState;
+import com.chilsuitjo.back.proposal.rule.AgendaStatus;
 import com.chilsuitjo.back.proposal.rule.ProposalState;
 import com.chilsuitjo.back.proposal.service.AgendaHeadStore;
 import java.time.Instant;
@@ -188,6 +189,57 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       waits.close(requestTarget(head.agenda()), RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
     }
     notifyTotalChanged(head);
+  }
+
+  /**
+   * 수리 건에서 온 정산 항목에 수리 건 금액으로 다시 묻는 안을 붙인다({@code ProposalService.reproposeFromSource}, 06 SET-2c).
+   * 원인 행동이 호실을 잠근 트랜잭션 안에서만 부른다. 모양은 부르는 쪽이 이미 봤다.
+   *
+   * <ul>
+   *   <li>기다리던 안이 있으면 닫고 그 응답 요청을 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫는다
+   *   <li>새 안은 {@code side}가 낸 새 제안(회차 + 1)이고 기다리는 안이 된다. 합의는 풀고 확인 대기다(03 I "(자동) 수리 건 변경"). 이전
+   *       합의는 제안 행과 동의 행동으로 이력에 남는다
+   *   <li>상대에게 물을 수 있으면({@link #canAsk}) 응답 요청을 새로 연다
+   * </ul>
+   *
+   * @return 새 안 ID
+   */
+  public UUID saveFromSource(
+      UUID roomRecordId, AgendaRef agenda, PartySide side, ProposalCommand cmd) {
+    if (agenda.kind() != AgendaKind.SETTLEMENT_ITEM) {
+      throw new IllegalStateException("수리 건 금액으로 다시 묻는 안건은 정산 항목뿐이에요: " + agenda.kind());
+    }
+    AgendaHeadStore store = headOf(agenda.kind());
+    AgendaState head = store.load(roomRecordId, agenda.targetId());
+    RequestTarget target = requestTarget(agenda);
+    if (head.currentProposalId() != null) {
+      waits.close(target, RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
+    }
+    Instant at = requestContext.at();
+    int round = proposals.maxRoundOfSettlementItem(roomRecordId, agenda.targetId()) + 1;
+    Proposal proposal =
+        proposals.save(
+            Proposal.forSettlementItem(
+                roomRecordId,
+                agenda.targetId(),
+                side,
+                null,
+                null,
+                round,
+                cmd.exclude(),
+                cmd.reason(),
+                at));
+    UUID proposalId = proposal.getId();
+    for (MoneyLine line : cmd.lines()) {
+      lines.save(
+          new ProposalLine(
+              roomRecordId, proposalId, line.kind(), line.thirdPartyLabel(), line.amount(), at));
+    }
+    store.save(new AgendaState(roomRecordId, agenda, AgendaStatus.PENDING, proposalId, null, null));
+    if (canAsk(roomRecordId, side)) {
+      waits.open(new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, target, side));
+    }
+    return proposalId;
   }
 
   /**
