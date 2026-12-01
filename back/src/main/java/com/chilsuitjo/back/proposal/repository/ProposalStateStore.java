@@ -569,8 +569,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     return store;
   }
 
-  /** 제안 응답 요청은 제안이 아니라 안건을 가리킨다(05 {@code response_request} {@code PROPOSAL}). */
-  private static RequestTarget requestTarget(AgendaRef agenda) {
+  /**
+   * 제안 응답 요청은 제안이 아니라 안건을 가리킨다(05 {@code response_request} {@code PROPOSAL}). 연결·다시 공유 때 열 요청을 고르는
+   * {@code ProposalAwaitingConfirm}도 같은 대상을 쓴다.
+   */
+  public static RequestTarget requestTarget(AgendaRef agenda) {
     TargetKind kind =
         switch (agenda.kind()) {
           case REPAIR_BURDEN -> TargetKind.REPAIR_CASE;
