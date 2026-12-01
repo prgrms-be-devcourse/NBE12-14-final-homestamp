@@ -187,12 +187,25 @@ class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {
     assertEquals(1L, count("SELECT count(*) FROM progress_note WHERE id = ?", note));
   }
 
+  /**
+   * 공개 시각이 빈 수리 건의 행동은 ①이 건째로 맡으므로 지우지 않고 남긴다. 거절하지 않는다: 그만두기 전부터 공개 시각이 빈 건이면 ②가 매번 실패로 남기 때문이다.
+   * 감사는 ①이 건 단위로 남겨 ②는 남기지 않는다.
+   */
   @Test
-  void refusesActionOfUnshownCaseAndUnknownTypeAndAuthorNotWithdrawn() {
+  void leavesActionOfUnshownCaseToTheDraftPurge() {
     UUID draft = repair(room);
-    UUID onDraft =
-        action(
-            "ADD_PHOTO", "TENANT", STOPPED.plusSeconds(1), draft, photo("repair_case_id", draft));
+    UUID photo = photo("repair_case_id", draft);
+    UUID onDraft = action("ADD_PHOTO", "TENANT", STOPPED.plusSeconds(1), draft, photo);
+
+    assertEquals("KEPT_REFERENCED", purge(onDraft));
+
+    assertEquals(1L, count("SELECT count(*) FROM photo WHERE id = ?", photo));
+    assertEquals(
+        0L, count("SELECT count(*) FROM deletion_log WHERE target_id IN (?, ?)", onDraft, photo));
+  }
+
+  @Test
+  void refusesUnknownTypeAndAuthorNotWithdrawn() {
     UUID register = action("REGISTER", "TENANT", STOPPED.plusSeconds(2), shownCase);
     UUID landlords =
         action(
@@ -202,7 +215,6 @@ class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {
             shownCase,
             photo("repair_case_id", shownCase));
 
-    assertRefused(onDraft, "purged by purge_withdrawal_draft");
     assertRefused(register, "unknown withdrawal stopped action type");
     assertRefused(landlords, "has not withdrawn");
     jdbc.execute("SAVEPOINT before_null");
