@@ -424,6 +424,16 @@ public class InspectionSight {
           && (departed == null || !item.getCreatedAt().isAfter(departed));
     }
 
+    /**
+     * 이 측이 이 시각에 남긴 보충이 보이나(#728). 항목 응답·보충 시각과 같은 경계다: 내 것은 늘, 상대 것은 범위를 고정한 시각까지와 탈퇴 기준 시각까지만.
+     */
+    public boolean seesSupplement(PartySide side, Instant at) {
+      if (side == viewer) {
+        return true;
+      }
+      return (asOf == null || !at.isAfter(asOf)) && seesAction(side, at);
+    }
+
     /** 이 측이 이 시각에 남긴 행동이 탈퇴 기준({@code departed})으로 보이나. 내 것·서버 것은 늘 보인다. */
     boolean seesAction(PartySide side, Instant at) {
       return side == null || side == viewer || departed == null || !at.isAfter(departed);

@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel, Status } from "@/components/common/blocks"
 import { WaitStatus } from "@/components/common/wait-status"
 import { SentLine } from "@/components/common/sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
 import {
@@ -397,6 +398,8 @@ export function RepairPayments({
                       {d.reason && <p>{d.reason}</p>}
                     </div>
                   ))}
+                  {/* 보류·이견 뒤 기록한 쪽이 덧붙인 설명(#728) */}
+                  <SupplementNotes notes={p.supplements} by={p.by} />
                   {/* 고친 내용: 수리 건 내용과 같은 상자(확인 기다림·동의하지 않음은 위, 끝난 것은 고친 이력) */}
                   <CorrectionPanel
                     list={fixes}
