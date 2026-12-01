@@ -9,6 +9,7 @@ import com.chilsuitjo.back.global.common.Answer;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -25,7 +26,7 @@ class PaymentTransitionsTest {
   private static final Instant NOW = Instant.parse("2026-11-28T00:00:00Z");
   private static final LocalDate PAID_ON = LocalDate.of(2026, 11, 27);
 
-  private final PaymentTransitions rules = new PaymentTransitions();
+  private final PaymentTransitions rules = new PaymentTransitions(Duration.ofDays(7));
 
   @ParameterizedTest
   @EnumSource(
