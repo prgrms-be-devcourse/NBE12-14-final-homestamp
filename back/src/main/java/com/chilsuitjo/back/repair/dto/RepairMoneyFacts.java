@@ -8,8 +8,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * 홈의 돈이 남은 건(06 MONEY-5)을 판단할 수리 건 하나의 돈 사실(읽기 전용, {@code RepairListService.moneyFacts}). 보이는 범위는
- * 수리 건 목록·상세와 같다.
+ * 홈의 돈이 남은 건(06 MONEY-5)과 정산 후보(SET-2a)를 판단할 수리 건 하나의 돈 사실(읽기 전용, {@code
+ * RepairListService.moneyFacts}·{@code settlementMoneyFacts}). 보이는 범위는 수리 건 목록·상세와 같다.
  *
  * @param repairCaseId 수리 건
  * @param status 목록 줄과 같은 부담 상태(공유를 그만둔 뒤에는 그 시각까지로 다시 계산, 정산 완료 뒤 합의 대기는 미정)

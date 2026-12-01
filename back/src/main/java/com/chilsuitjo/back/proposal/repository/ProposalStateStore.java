@@ -191,6 +191,103 @@ public class ProposalStateStore implements StateStore<ProposalState> {
   }
 
   /**
+   * 수리 건 금액으로 다시 맞출 때({@code ProposalService.reproposeFromSource}·{@code releaseFromSource}, 06
+   * SET-2c) 볼 정산 항목 안건 상태. 원인 행동이 호실을 잠근 트랜잭션 안에서 불린다.
+   *
+   * @param cmd 새 안의 줄(풀기만 할 때는 null이고 {@code draft}도 null)
+   */
+  public ProposalState loadForSource(UUID roomRecordId, AgendaRef agenda, ProposalCommand cmd) {
+    AgendaState head = headOf(agenda.kind()).load(roomRecordId, agenda.targetId());
+    ProposalState.Draft draft =
+        cmd == null
+            ? null
+            : new ProposalState.Draft(
+                cmd.lines().stream().mapToLong(MoneyLine::amount).sum(), false);
+    return new ProposalState(head, waiting(head), draft);
+  }
+
+  /**
+   * {@code ProposalTransitions.fromSource}가 정한 상태를 쓴다. 새 안 행·줄을 쓰고 head가 새 안을 가리키게 한다.
+   *
+   * <ul>
+   *   <li>규칙이 같은 측 안을 바꾸는 것으로 정했으면({@code replacesId}) 회차는 그대로이고 응답 요청은 {@code restart}로 같은 요청에
+   *       묶는다(문자는 다시 가지 않음, 03 1-2 "바꾸기")
+   *   <li>아니면 회차 + 1이고, 기다리던 안의 요청은 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫은 뒤 새로 연다
+   *   <li>상대에게 물을 수 없으면({@link #canAsk}) 요청을 열지 않는다
+   * </ul>
+   *
+   * @return 새 안 ID
+   */
+  public UUID saveFromSource(
+      ProposalState now, ProposalState next, PartySide side, ProposalCommand cmd) {
+    AgendaState decided = next.head();
+    UUID roomRecordId = decided.roomRecordId();
+    AgendaRef agenda = decided.agenda();
+    UUID replacesId = next.draft() == null ? null : next.draft().replacesId();
+    RequestTarget target = requestTarget(agenda);
+    if (replacesId == null && now.waiting() != null) {
+      waits.close(target, RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
+    }
+    Instant at = requestContext.at();
+    int round =
+        replacesId != null
+            ? roundOf(replacesId)
+            : proposals.maxRoundOfSettlementItem(roomRecordId, agenda.targetId()) + 1;
+    Proposal proposal =
+        proposals.save(
+            Proposal.forSettlementItem(
+                roomRecordId,
+                agenda.targetId(),
+                side,
+                null,
+                replacesId,
+                round,
+                cmd.exclude(),
+                cmd.reason(),
+                at));
+    UUID proposalId = proposal.getId();
+    for (MoneyLine line : cmd.lines()) {
+      lines.save(
+          new ProposalLine(
+              roomRecordId, proposalId, line.kind(), line.thirdPartyLabel(), line.amount(), at));
+    }
+    headOf(agenda.kind())
+        .save(
+            new AgendaState(
+                roomRecordId,
+                agenda,
+                decided.status(),
+                proposalId,
+                decided.agreedProposalId(),
+                decided.requiredTotal()));
+    if (canAsk(roomRecordId, side)) {
+      OpenRequestCommand request =
+          new OpenRequestCommand(roomRecordId, RequestKind.PROPOSAL, target, side);
+      if (replacesId != null) {
+        waits.restart(request);
+      } else {
+        waits.open(request);
+      }
+    }
+    return proposalId;
+  }
+
+  /**
+   * {@code ProposalTransitions.releaseForSource}가 정한 head를 쓴다. 바뀐 것이 없으면 쓰지 않는다. 기다리던 안이 닫혔으면 그 요청을
+   * "금액이 바뀌어 닫힘"으로 닫는다. 행동은 남기지 않는다({@link #saveRebased}와 같음).
+   */
+  public void saveReleased(ProposalState now, ProposalState next) {
+    AgendaState head = next.head();
+    if (head.equals(now.head())) {
+      return;
+    }
+    headOf(head.agenda().kind()).save(head);
+    if (now.waiting() != null) {
+      waits.close(requestTarget(head.agenda()), RequestKind.PROPOSAL, ClosedReason.AMOUNT_CHANGED);
+    }
+  }
+
+  /**
    * 두 사람에게 "전체 금액이 바뀌었어요"를 알려 준다({@code REPAIR_TOTAL_CHANGED}, 03 E "(자동) 지불 합계 변경"). 누구의 차례도 아니라
    * 응답 요청·문자는 없다. 연결된 회원에게만 보내고, 어느 쪽이든 공유 중단 제한이 살아 있으면 보내지 않는다(사진 추가 알림과 같은 조건).
    */
@@ -266,7 +363,8 @@ public class ProposalStateStore implements StateStore<ProposalState> {
      * 06 MONEY-3f).
      *
      * <p>물을 수 없으면 {@code open}·{@code restart} 둘 다 부르지 않는다. 제안 행·줄·head는 그대로 써서 혼자 낸 안으로 기다린다(연결
-     * 전에도 혼자 제안할 수 있고 요청·문자만 없다, 03 1-4 "연결 전 상대" ②).
+     * 전에도 혼자 제안할 수 있고 요청·문자만 없다, 03 1-4 "연결 전 상대" ②). 상대가 공유를 그만둔 동안의 [바꾸기]면 바꾸기 전 안에 남은 요청(미확인
+     * 포함)을 {@code SHARING_STOPPED}로 닫는다(#471). 바뀐 안은 다시 공유할 때 새 요청으로 묻는다.
      *
      * <p>{@code apply}는 새 안의 ID를 모르므로 head의 기다리는 안은 여기서 채운다. 상태·합의는 {@code apply}가 정한 그대로다.
      */
@@ -295,6 +393,12 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                   decided.agreedProposalId(),
                   decided.requiredTotal()));
       if (!canAsk(roomRecordId, side)) {
+        // 상대가 공유를 그만둔 동안 [바꾸기]하면 바꾸기 전 안에 남은 요청(미확인 포함)은 더 답할 안이 아니다. 새 안은 다시 공유할 때 새 요청으로
+        // 묻는다(03 1-4 "다시 공유한 뒤 새 확인 요청", CONS-3 병합 조건 2, #471)
+        if (replacesId != null
+            && parties.read(roomRecordId, side).counterpartSharingStoppedApplies()) {
+          waits.close(requestTarget(agenda), RequestKind.PROPOSAL, ClosedReason.SHARING_STOPPED);
+        }
         return SavedState.created(ActionTarget.of(TargetKind.PROPOSAL, proposalId));
       }
       OpenRequestCommand request =

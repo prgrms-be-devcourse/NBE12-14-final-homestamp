@@ -24,6 +24,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.payment.dto.PaymentCreateRequest;
 import com.chilsuitjo.back.payment.dto.PaymentRecordResult;
 import com.chilsuitjo.back.payment.service.PaymentService;
+import com.chilsuitjo.back.photo.service.PhotoService;
 import com.chilsuitjo.back.proposal.dto.AgendaRef;
 import com.chilsuitjo.back.proposal.dto.ProposalCommand;
 import com.chilsuitjo.back.proposal.dto.ProposalRequest;
@@ -74,6 +75,7 @@ public class RepairService {
   private final ProgressNoteRepository notes;
   private final RepairQueryService queries;
   private final PaymentService payments;
+  private final PhotoService photos;
 
   /**
    * 하자 등록(06 REP-1). pipeline 전에 사진이 없으면 {@code PHOTO_REQUIRED}(REP-1d), 제목·설명에 주민등록번호 형태가 있으면
@@ -105,7 +107,8 @@ public class RepairService {
                 request.title(),
                 request.description(),
                 request.uploadTickets()),
-            rules);
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new RepairCaseCreated(result.action().target().id(), result.action().replayed());
   }
 
@@ -181,7 +184,8 @@ public class RepairService {
                 null,
                 Map.of()),
             store.supplementing(description, request.uploadTickets()),
-            rules);
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new DefectAckChanged(
         repairCaseId, result.state().defectAck(), result.action().replayed());
   }
@@ -215,7 +219,8 @@ public class RepairService {
                 null,
                 Map.of()),
             store.addingPhotos(request.uploadTickets()),
-            rules);
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new PhotosAdded(
         queries.addedPhotoIds(repairCaseId, result.action().actionId()),
         result.action().replayed());
@@ -400,7 +405,8 @@ public class RepairService {
                 null,
                 payload),
             noting,
-            rules);
+            rules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     UUID noteId =
         noting
             .createdId()

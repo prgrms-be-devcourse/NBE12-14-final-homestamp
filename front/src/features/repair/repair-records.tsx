@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
 import { CorrectionPanel } from "@/components/common/correction-box"
+import { SentLine } from "@/components/common/sent-line"
 import {
   other,
   type FactCorrection,
@@ -176,6 +177,11 @@ export function RepairCorrections({
   return (
     <>
       {summary}
+      {/* 내가 고친 내용의 확인 요청 통지 상태(NOTI-4a). 고친 내용 요청은 기록(수리 건)을 가리켜요(05 response_request) */}
+      <SentLine
+        kind="CORRECTION_CONFIRM"
+        target={{ kind: "REPAIR_CASE", id: r.id }}
+      />
       {error && (
         <p role="alert" className="form-error">
           {error}

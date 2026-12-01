@@ -159,6 +159,9 @@ test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 보증금
     depositAgreed: null,
     depositWaiting: null,
     items: [],
+    // 옛 응답(#487 전)이면 후보는 비고 세 칸 계산은 null
+    candidates: [],
+    sheet: null,
     availableActions: [
       "transfers",
       "finish-confirm",
@@ -168,6 +171,38 @@ test("서버 정산을 화면 모델로 바꾼다: 버튼은 연결한 보증금
     transfers: [],
     confirmedRefund: 9_800_000,
     confirmedExtra: 30_000,
+  })
+})
+
+test("SET-2a·3a 서버가 센 후보와 계산 금액을 화면 모델로 옮긴다", () => {
+  const state = settlementFromDetail(
+    settlement({
+      candidates: [
+        { repairCaseId: "r-1", direction: "ADD", amount: 65_000 },
+        { repairCaseId: "r-2", direction: "DEDUCT", amount: 30_000 },
+      ],
+      sheet: {
+        agreedItemIds: ["i-1"],
+        pendingItemIds: ["i-2"],
+        undecidedRepairCaseIds: ["r-3"],
+        disputeItemIds: [],
+        calculatedAmount: 10_065_000,
+        referenceAmount: null,
+        openDeduct: 150_000,
+        openAdd: 0,
+      },
+    }),
+  )
+  expect(state.candidates).toEqual([
+    { repairId: "r-1", amount: 65_000, from: "임대인", owedTo: "임차인" },
+    { repairId: "r-2", amount: 30_000, from: "임차인", owedTo: "임대인" },
+  ])
+  expect(state.sheet).toEqual({
+    undecidedRepairIds: ["r-3"],
+    calculatedAmount: 10_065_000,
+    referenceAmount: null,
+    openDeduct: 150_000,
+    openAdd: 0,
   })
 })
 
@@ -292,11 +327,12 @@ test("정산 화면에 들어가면 그 호실의 정산을 받고, 아직 열�
   const opts = { opened: false }
   const records = createHttpRecords(fakeServer(opts).request)
   await records.load(s)
-  await records.loadSettlement(s, ROOM)
+  // 아직 열지 않은 정산은 그릴 정산이 없어 "none"(모은 문자 링크의 한 건 열람을 적지 않음, #678)
+  expect(await records.loadSettlement(s, ROOM)).toBe("none")
   expect(roomOf(records).settlement).toBeNull()
 
   opts.opened = true
-  await records.loadSettlement(s, ROOM)
+  expect(await records.loadSettlement(s, ROOM)).toBe("loaded")
   expect(roomOf(records).settlement?.id).toBe(SETTLEMENT)
   expect(settlementIdIn(roomOf(records))).toBe(SETTLEMENT)
   // 뒤에 호실을 다시 받아도 받아 둔 정산을 둬요
@@ -318,7 +354,8 @@ test("정산 받기가 실패하면 앞서 받은 정산을 두고 던지지 않
   await records.load(s)
   await records.loadSettlement(s, ROOM)
   opts.settlementFail = new Error("연결 끊김")
-  await records.loadSettlement(s, ROOM)
+  // 앞서 받은 정산은 두지만 이번에는 받지 못했다고 알린다(그 정산으로 열람을 적지 않음, #678)
+  expect(await records.loadSettlement(s, ROOM)).toBe("failed")
   expect(roomOf(records).settlement?.id).toBe(SETTLEMENT)
 })
 

@@ -15,16 +15,19 @@ import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.service.DeliveryPollBacklog;
 import com.chilsuitjo.back.notification.service.DeliveryPollClaimer;
 import com.chilsuitjo.back.notification.service.DeliveryPollScheduler;
 import com.chilsuitjo.back.notification.service.DeliveryResultPoller;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -174,7 +177,8 @@ class DeliveryResultPollerTest {
             advancingClock,
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart)
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry())
         .runOnce(50);
 
     assertThat(reads.get()).isEqualTo(3);
@@ -192,6 +196,22 @@ class DeliveryResultPollerTest {
     assertThat(column(id, "status")).isEqualTo("FAILED");
     assertThat(time(id, "failed_at")).isEqualTo(FIRST_POLL);
     assertThat(time(id, "next_poll_at")).isNull();
+    assertThat(column(id, "failure_cause")).isNull();
+  }
+
+  @Test
+  void 운영_원인의_최종_실패면_원인을_함께_남기고_기한_만료_실패에는_원인이_없다() {
+    UUID operational = notice(FIRST_POLL);
+    UUID suspected = notice(FIRST_POLL);
+    fake.respondDelivery(operational, DeliveryOutcome.FAILED_OPERATIONAL);
+    fake.respondDelivery(suspected, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED);
+
+    poller(FIRST_POLL, FIRST_POLL, fake).runOnce(50);
+
+    assertThat(column(operational, "status")).isEqualTo("FAILED");
+    assertThat(column(operational, "failure_cause")).isEqualTo("OPERATIONAL");
+    assertThat(column(suspected, "status")).isEqualTo("FAILED");
+    assertThat(column(suspected, "failure_cause")).isEqualTo("OPERATIONAL_SUSPECTED");
   }
 
   @Test
@@ -420,7 +440,8 @@ class DeliveryResultPollerTest {
             Clock.fixed(FIRST_POLL, ZoneOffset.UTC),
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart);
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     CompletableFuture<Integer> polling = CompletableFuture.supplyAsync(() -> poller.runOnce(50));
     try {
       awaitLockWaiter();
@@ -680,7 +701,8 @@ class DeliveryResultPollerTest {
                 Clock.systemUTC(),
                 transactionManager,
                 Duration.ZERO,
-                waitStart))
+                waitStart,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() ->
             new DeliveryResultPoller(
@@ -690,7 +712,8 @@ class DeliveryResultPollerTest {
                 Clock.systemUTC(),
                 transactionManager,
                 Duration.ofMinutes(16),
-                waitStart))
+                waitStart,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -849,6 +872,28 @@ class DeliveryResultPollerTest {
     // 06 0-1 wait.renotify(48h). 미확인 기한은 재통지가 닿아야 정한다
     assertThat(requestTime(request, "renotify_due_at")).isEqualTo(delivered.plus(RENOTIFY));
     assertThat(requestTime(request, "unconfirmed_due_at")).isNull();
+  }
+
+  /** NOTI-1: 모은 문자는 한 통이라 이끈 통지의 전달 결과로 같은 묶음의 통지가 모두 전달되고 요청마다 기다림이 시작된다(묶음 열람이 꺼져 있어도). */
+  @Test
+  void 모은_문자의_전달_결과로_묶음의_다른_통지도_전달되고_그_요청의_기다림이_시작된다() {
+    UUID leadRequest = linkedRequest("WAITING");
+    // 같은 종류의 열린 요청은 호실마다 하나라 이끈 요청의 종류를 바꿔 둔다
+    jdbc.update("UPDATE response_request SET kind = 'END_REQUEST' WHERE id = ?", leadRequest);
+    UUID lead = linkedNotice(leadRequest, "REQUEST");
+    UUID otherRequest = linkedRequest("WAITING");
+    UUID other = linkedNotice(otherRequest, "REQUEST");
+    jdbc.update("UPDATE notice SET batch_lead_id = ? WHERE id = ?", lead, other);
+    fake.respondDelivery(lead, DeliveryOutcome.DELIVERED);
+
+    poller(FIRST_POLL, FIRST_POLL.plusSeconds(3), fake).runOnce(50);
+
+    for (UUID id : List.of(lead, other)) {
+      assertThat(column(id, "status")).as(id.toString()).isEqualTo("DELIVERED");
+    }
+    assertThat(requestTime(otherRequest, "first_notified_at"))
+        .isEqualTo(time(other, "delivered_at"));
+    assertThat(requestTime(leadRequest, "first_notified_at")).isNotNull();
   }
 
   @Test
@@ -1081,6 +1126,7 @@ class DeliveryResultPollerTest {
           }
         };
 
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
     new DeliveryResultPoller(
             claimer(FIRST_POLL),
             notices,
@@ -1088,10 +1134,14 @@ class DeliveryResultPollerTest {
             advancingClock(FIRST_POLL, FIRST_POLL),
             transactionManager,
             Duration.ofMinutes(2),
-            failing)
+            failing,
+            meters)
         .runOnce(50);
 
     assertThat(column(id, "status")).isEqualTo("SENT");
+    // 저장이 실패하면 다음 조회 시각은 옮겨진 채라 밀림 지표에 보이지 않아 실패 수로 센다(#370 Q10)
+    assertThat(meters.counter("homestamp.delivery.poll.failed", "step", "record").count())
+        .isEqualTo(1);
     assertThat(time(id, "delivered_at")).isNull();
     assertThat(requestTime(request, "first_notified_at")).isNull();
 
@@ -1158,6 +1208,184 @@ class DeliveryResultPollerTest {
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 
+  @Test
+  void 메시지_ID_없는_통지는_찾은_ID를_먼저_적고_그_ID로_지금의_결과_조회를_쓴다() {
+    UUID id = notice(DEADLINE.minusSeconds(1));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", id);
+    List<List<DeliveryQuery>> asked = new ArrayList<>();
+    SmsGateway recovering =
+        recovering(
+            missing -> {
+              assertThat(missing).extracting(DeliveryQuery::batchLeadId).containsExactly(id);
+              // 찾는 동안 트랜잭션·잠금 없이 부른다: 다른 연결이 그 통지를 바로 읽고 고칠 수 있다
+              assertThat(column(id, "provider_message_id")).isNull();
+              return Map.of(id, "M-found");
+            },
+            queries -> {
+              asked.add(queries);
+              // 결과를 묻기 전에 이미 적혀 있다(다음 주기부터는 찾지 않고 이 ID로 묻는다)
+              assertThat(column(id, "provider_message_id")).isEqualTo("M-found");
+              return Map.of(id, DeliveryOutcome.DELIVERED);
+            });
+
+    poller(DEADLINE.minusSeconds(1), DEADLINE.plusSeconds(1), recovering).runOnce(50);
+
+    assertThat(asked).hasSize(1);
+    assertThat(asked.getFirst())
+        .extracting(DeliveryQuery::providerMessageId)
+        .containsExactly("M-found");
+    assertThat(column(id, "status")).isEqualTo("DELIVERED");
+    assertThat(time(id, "sent_at")).isEqualTo(SENT);
+    assertThat(time(id, "delivery_check_due_at")).isEqualTo(DEADLINE);
+  }
+
+  @Test
+  void 찾지_못하거나_찾기가_실패하면_지금처럼_ID_없이_묻고_다시_보내거나_끝내지_않는다() {
+    UUID none = notice(DEADLINE.minus(Duration.ofHours(1)));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", none);
+    SmsGateway notFound =
+        recovering(
+            missing -> Map.of(),
+            queries -> {
+              assertThat(queries).extracting(DeliveryQuery::providerMessageId).containsOnlyNulls();
+              return Map.of(none, DeliveryOutcome.NONE);
+            });
+    poller(DEADLINE.minus(Duration.ofHours(1)), DEADLINE.minus(Duration.ofMinutes(59)), notFound)
+        .runOnce(50);
+    assertThat(column(none, "status")).isEqualTo("SENT");
+    assertThat(column(none, "provider_message_id")).isNull();
+
+    UUID broken = notice(DEADLINE.minus(Duration.ofHours(1)));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", broken);
+    SmsGateway throwing =
+        recovering(
+            missing -> {
+              throw new IllegalStateException("찾기 실패");
+            },
+            queries -> Map.of(broken, DeliveryOutcome.NONE));
+    poller(DEADLINE.minus(Duration.ofHours(1)), DEADLINE.minus(Duration.ofMinutes(59)), throwing)
+        .runOnce(50);
+    assertThat(column(broken, "status")).isEqualTo("SENT");
+    assertThat(column(broken, "provider_message_id")).isNull();
+  }
+
+  @Test
+  void 이미_메시지_ID가_있는_통지는_찾지_않고_적힌_ID를_바꾸지_않는다() {
+    UUID id = notice(DEADLINE.minusSeconds(1));
+    SmsGateway recovering =
+        recovering(
+            missing -> {
+              throw new AssertionError("ID가 있는 통지는 찾지 않음");
+            },
+            queries -> Map.of(id, DeliveryOutcome.DELIVERED));
+
+    poller(DEADLINE.minusSeconds(1), DEADLINE.plusSeconds(1), recovering).runOnce(50);
+
+    assertThat(column(id, "provider_message_id")).isEqualTo("fake-" + id);
+    assertThat(column(id, "status")).isEqualTo("DELIVERED");
+  }
+
+  @Test
+  void 찾는_사이_다른_쪽이_끝낸_통지에는_찾은_ID를_적지_않고_그_ID로_묻지_않는다() {
+    UUID id = notice(DEADLINE.minus(Duration.ofHours(1)));
+    jdbc.update("UPDATE notice SET provider_message_id = NULL WHERE id = ?", id);
+    List<List<DeliveryQuery>> asked = new ArrayList<>();
+    SmsGateway recovering =
+        recovering(
+            missing -> {
+              // 업체에 찾는 동안 다른 연결이 통지를 끝냈다(잠금이 없어 바로 된다)
+              finish(id, "DELIVERED", "delivered_at", DEADLINE.minus(Duration.ofMinutes(61)));
+              return Map.of(id, "M-found");
+            },
+            queries -> {
+              asked.add(queries);
+              return Map.of(id, DeliveryOutcome.FAILED);
+            });
+
+    // 저장 트랜잭션은 시계를 한 번 더 읽는다(advancingClock 두 번째 읽기부터 저장 시각)
+    poller(DEADLINE.minus(Duration.ofHours(1)), DEADLINE.minus(Duration.ofMinutes(59)), recovering)
+        .runOnce(50);
+
+    assertThat(column(id, "provider_message_id")).isNull();
+    assertThat(asked.getFirst()).extracting(DeliveryQuery::providerMessageId).containsOnlyNulls();
+    assertThat(column(id, "status")).isEqualTo("DELIVERED");
+  }
+
+  private static SmsGateway recovering(
+      Function<List<DeliveryQuery>, Map<UUID, String>> find,
+      Function<List<DeliveryQuery>, Map<UUID, DeliveryOutcome>> answer) {
+    return new SmsGateway() {
+      @Override
+      public SmsSendResult send(SmsMessage message) {
+        throw new UnsupportedOperationException("전달 결과 작업자는 문자를 보내지 않음");
+      }
+
+      @Override
+      public Map<UUID, DeliveryOutcome> queryResults(List<DeliveryQuery> queries) {
+        return answer.apply(queries);
+      }
+
+      @Override
+      public Map<UUID, String> findMessageIds(List<DeliveryQuery> queries) {
+        return find.apply(queries);
+      }
+    };
+  }
+
+  // #370 Q10: 결과 조회가 밀리거나 계속 실패하면 운영자가 알게 한다(기한에 한꺼번에 실패 → ⑤가 한꺼번에 열리기 전에)
+
+  @Test
+  void 업체_조회가_실패하면_실패_횟수를_세고_통지는_그대로다() {
+    UUID id = notice(FIRST_POLL);
+    fake.failQueries(true);
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+    new DeliveryResultPoller(
+            claimer(FIRST_POLL),
+            notices,
+            fake,
+            advancingClock(FIRST_POLL, FIRST_POLL),
+            transactionManager,
+            Duration.ofMinutes(2),
+            waitStart,
+            meters)
+        .runOnce(50);
+
+    assertThat(meters.counter("homestamp.delivery.poll.failed", "step", "query").count())
+        .isEqualTo(1);
+    assertThat(column(id, "status")).isEqualTo("SENT");
+  }
+
+  @Test
+  void 다음_조회_시각이_기준보다_더_지난_보낸_통지만_밀림으로_센다() {
+    Instant now = Instant.parse("2020-01-01T02:00:00Z");
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    new DeliveryPollBacklog(
+        notices, meters, Clock.fixed(now, java.time.ZoneOffset.UTC), Duration.ofMinutes(10));
+    double before = meters.get("homestamp.delivery.poll.overdue").gauge().value();
+
+    UUID stale = notice(now.minus(Duration.ofMinutes(11)));
+    notice(now.minus(Duration.ofMinutes(9))); // 기준 안
+    UUID failed = notice(now.minus(Duration.ofHours(1)));
+    jdbc.update(
+        "UPDATE notice SET status = 'FAILED', failed_at = ?, next_poll_at = NULL WHERE id = ?",
+        Timestamp.from(now),
+        failed); // 끝난 통지는 세지 않음
+
+    assertThat(meters.get("homestamp.delivery.poll.overdue").gauge().value()).isEqualTo(before + 1);
+    // 작업자가 가져가 다음 시각을 옮기면 빠진다
+    jdbc.update("UPDATE notice SET next_poll_at = ? WHERE id = ?", Timestamp.from(now), stale);
+    assertThat(meters.get("homestamp.delivery.poll.overdue").gauge().value()).isEqualTo(before);
+  }
+
+  @Test
+  void 밀림_기준은_0보다_커야_한다() {
+    assertThatThrownBy(() ->
+            new DeliveryPollBacklog(
+                notices, new SimpleMeterRegistry(), Clock.systemUTC(), Duration.ZERO))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
   private DeliveryResultPoller poller(Instant claimAt, Instant saveAt, SmsGateway gateway) {
     return poller(claimAt, advancingClock(claimAt, saveAt), gateway);
   }
@@ -1170,7 +1398,8 @@ class DeliveryResultPollerTest {
         workerClock,
         transactionManager,
         Duration.ofMinutes(2),
-        waitStart);
+        waitStart,
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
   }
 
   private static Clock sequenceClock(Instant... instants) {

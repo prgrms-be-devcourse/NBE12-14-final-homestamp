@@ -30,6 +30,9 @@ import java.util.UUID;
  *     부르는 쪽이 더 본다
  * @param currentResponse 지금 응답(보충 가능 여부 판단에 사용)
  * @param createdAt 기록한 시각
+ * @param stamped 상대가 한 번이라도 금액에 답했는지(도장). 고치기가 바로 바뀌지 않고 확인 요청이 되는지와 같다({@code
+ *     CorrectableSnapshot.stamped()}). 보충으로 응답이 {@code PENDING}이 돼도 남는다. 공유를 그만둔 뒤에는 보이는 응답으로 정한다
+ * @param nextRerequestAt 다음에 보충·다시 요청할 수 있는 시각. 둘 다 한 적이 없으면 null. 공유를 그만둔 뒤에는 보이는 보충·다시 요청으로 정한다
  */
 public record PaymentView(
     UUID id,
@@ -48,4 +51,6 @@ public record PaymentView(
     Instant respondedAt,
     boolean respondable,
     PaymentResponse currentResponse,
-    Instant createdAt) {}
+    Instant createdAt,
+    boolean stamped,
+    Instant nextRerequestAt) {}

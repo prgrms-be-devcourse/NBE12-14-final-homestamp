@@ -2,6 +2,7 @@ package com.chilsuitjo.back.notification.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -182,6 +183,127 @@ class NoticeResendApiTest {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("RESEND_USED"));
     assertThat(actions("RESEND_NOTICE")).isEqualTo(1);
+  }
+
+  // #588 다시 보내기는 묶음(처음 통지와 그 다시 보내기들) 전체에서 두 번까지. 두 번째는 첫 다시 보내기가 확인된 운영 원인으로 실패했을 때만
+
+  @Test
+  void 첫_다시_보내기가_운영_원인으로_실패하면_한_번_더_보내고_그_뒤에는_원인과_상관없이_더_보내지_않는다() throws Exception {
+    UUID request = request("END_REQUEST", "TENANT");
+    UUID failed = notice(request, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID first = resentId(resend(failed, tenant, "a").andExpect(status().isOk()));
+    failWith(first, "OPERATIONAL");
+
+    // 목록과 실행이 같은 판단이다
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(first.toString()));
+    UUID second = resentId(resend(first, tenant, "b").andExpect(status().isOk()));
+    assertThat(resendsOf(first)).isEqualTo(1);
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+
+    // 두 번째도 운영 원인으로 실패해도 더 열지 않는다(묶음 전체 두 번)
+    failWith(second, "OPERATIONAL");
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+    resend(second, tenant, "c")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("RESEND_USED"));
+    // 처음 통지와 첫 다시 보내기도 이미 다시 보냈다
+    resend(failed, tenant, "d").andExpect(jsonPath("$.code").value("RESEND_USED"));
+    resend(first, tenant, "e").andExpect(jsonPath("$.code").value("RESEND_USED"));
+    assertThat(actions("RESEND_NOTICE")).isEqualTo(2);
+  }
+
+  @Test
+  void 첫_다시_보내기가_확인되지_않은_운영_원인으로_실패하면_더_보내지_않는다() throws Exception {
+    UUID failed =
+        notice(request("END_REQUEST", "TENANT"), landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID first = resentId(resend(failed, tenant, "a").andExpect(status().isOk()));
+    failWith(first, "OPERATIONAL_SUSPECTED");
+
+    sentRequests(tenant).andExpect(jsonPath("$[0].resend").value(nullValue()));
+    resend(first, tenant, "b")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("RESEND_USED"));
+  }
+
+  // #678 × #673: 모은 문자(한 통)로 실패해도 다시 보내기 자격·횟수는 통지(사슬)마다 따로다. 실제 자리·회원·기다리는 요청으로 본다
+
+  @Test
+  void 모은_문자가_실패한_뒤_a만_다시_보내도_b의_자격은_그대로이고_사슬마다_횟수를_센다() throws Exception {
+    UUID ra = request("END_REQUEST", "TENANT");
+    UUID rb = request("CLOSE_CONFIRM", "TENANT");
+    UUID a = notice(ra, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID b = notice(rb, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    batch(a, a, b);
+    failWith(a, "OPERATIONAL");
+    failWith(b, "OPERATIONAL");
+
+    // a만 다시 보낸다. b의 자격은 쓰지 않는다
+    UUID a1 = resentId(resend(a, tenant, "a").andExpect(status().isOk()));
+    assertThat(resendOf(rb)).isEqualTo(b.toString());
+
+    // 다시 보낸 a1·b1이 새 물리 묶음(이끄는 통지 a1)으로 함께 나갔다가 실패했다. 원인은 묶음 모두 같다
+    UUID b1 = resentId(resend(b, tenant, "b").andExpect(status().isOk()));
+    batch(a1, a1, b1);
+    failWith(a1, "OPERATIONAL");
+    failWith(b1, "OPERATIONAL");
+
+    // 첫 다시 보내기가 운영 원인으로 실패했으니 사슬마다 한 번 더. 묶음이 같아도 서로의 횟수를 쓰지 않는다
+    UUID a2 = resentId(resend(a1, tenant, "c").andExpect(status().isOk()));
+    assertThat(resendOf(rb)).isEqualTo(b1.toString());
+    UUID b2 = resentId(resend(b1, tenant, "d").andExpect(status().isOk()));
+
+    // 세 번째는 원인과 상관없이 없고, 지난 통지 ID로 돌아가도 막힌다
+    failWith(a2, "OPERATIONAL");
+    failWith(b2, "OPERATIONAL");
+    List<UUID> old = List.of(a2, a1, a, b2, b1, b);
+    for (int i = 0; i < old.size(); i++) {
+      resend(old.get(i), tenant, "x" + i)
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.code").value("RESEND_USED"));
+    }
+    assertThat(resendOf(ra)).isNull();
+    assertThat(resendOf(rb)).isNull();
+    assertThat(actions("RESEND_NOTICE")).isEqualTo(4);
+  }
+
+  @Test
+  void 모은_다시_보내기가_확인되지_않은_운영_원인으로_실패하면_어느_사슬도_더_보내지_않는다() throws Exception {
+    UUID ra = request("END_REQUEST", "TENANT");
+    UUID rb = request("CLOSE_CONFIRM", "TENANT");
+    UUID a = notice(ra, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    UUID b = notice(rb, landlordParty, null, "REQUEST", "SMS", "FAILED");
+    batch(a, a, b);
+    UUID a1 = resentId(resend(a, tenant, "a").andExpect(status().isOk()));
+    UUID b1 = resentId(resend(b, tenant, "b").andExpect(status().isOk()));
+    batch(a1, a1, b1);
+    failWith(a1, "OPERATIONAL_SUSPECTED");
+    failWith(b1, "OPERATIONAL_SUSPECTED");
+
+    List<UUID> old = List.of(a1, b1, a, b);
+    for (int i = 0; i < old.size(); i++) {
+      resend(old.get(i), tenant, "x" + i)
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.code").value("RESEND_USED"));
+    }
+    assertThat(resendOf(ra)).isNull();
+    assertThat(actions("RESEND_NOTICE")).isEqualTo(2);
+  }
+
+  @Test
+  void 실패_원인은_최종_실패한_통지에만_남는다() {
+    UUID sent =
+        notice(
+            request("END_REQUEST", "TENANT"), landlordParty, null, "REQUEST", "SMS", "REQUESTED");
+
+    assertThatThrownBy(() ->
+            jdbc.update("UPDATE state.notice SET failure_cause = 'OPERATIONAL' WHERE id = ?", sent))
+        .hasMessageContaining("ck_notice_failure_cause");
+    assertThatThrownBy(() ->
+            jdbc.update(
+                "UPDATE state.notice SET status = 'FAILED', failed_at = now(), failure_cause ="
+                    + " 'RECIPIENT' WHERE id = ?",
+                sent))
+        .hasMessageContaining("ck_notice_failure_cause");
   }
 
   @Test
@@ -445,6 +567,36 @@ class NoticeResendApiTest {
         post("/api/notices/{id}/resend", noticeId)
             .with(loginAs(memberId))
             .header("Idempotency-Key", key + "-" + room));
+  }
+
+  /** 다시 보낸 통지가 전달 결과 조회에서 그 원인으로 최종 실패했다. */
+  private void failWith(UUID noticeId, String cause) {
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', failed_at = now(), failure_cause = ?"
+            + " WHERE id = ?",
+        cause,
+        noticeId);
+  }
+
+  /** 같은 실제 문자로 나간 통지들(이끄는 통지 ID를 묶음 ID로). */
+  private void batch(UUID lead, UUID... members) {
+    for (UUID m : members) {
+      jdbc.update("UPDATE state.notice SET batch_lead_id = ? WHERE id = ?", lead, m);
+    }
+  }
+
+  /** 보낸 쪽 목록에서 그 요청 줄의 [다시 보내기] 통지 ID, 없으면 null(목록과 실행은 같은 판단). */
+  private String resendOf(UUID requestId) throws Exception {
+    String body =
+        sentRequests(tenant)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    List<String> found =
+        com.jayway.jsonpath.JsonPath.read(body, "$[?(@.requestId == '" + requestId + "')].resend");
+    assertThat(found).hasSize(1);
+    return found.getFirst();
   }
 
   private int resendsOf(UUID noticeId) {

@@ -32,7 +32,7 @@ app:
   # spring.datasource.hikari.*로 두면 prod SsmProdSettingsGuard가 기동을 막아 app.db로 둔다. 잠금 대기는 문장 실행보다 길 수 없다
   db:
     # 호실 잠금(SELECT … FOR UPDATE)을 기다리는 상한. 사람 요청의 트랜잭션은 1초 안쪽이라 3초를 넘게 기다리면 앞 요청이 멈춘 것으로 본다.
-    # 다만 사진 붙이기는 잠금을 쥔 채 S3(검사·복사)를 불러 더 길 수 있어(#275), 그동안 같은 호실의 다른 요청은 TRY_AGAIN을 받을 수 있다(다시 하면 됨)
+    # 사진 붙이기의 S3 검사·복사는 잠그기 전(pipeline 트랜잭션 전 준비)에 끝내서 잠금 시간에 들지 않는다(#275). 준비를 빠뜨린 길만 예전처럼 잠금을 쥔 채 S3를 불러 같은 호실의 다른 요청이 TRY_AGAIN을 받을 수 있다(다시 하면 됨)
     lock-timeout: 3s
     # 문장 하나의 상한. 작업자 한 묶음(page-size 100)의 문장도 이 안에 끝난다. 문자 업체·S3 호출은 각자 시간 제한이 따로 있다(NOTI-11)
     statement-timeout: 15s
@@ -72,6 +72,16 @@ app:
       run-budget: 10s
     # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.erase.overdue로 센다(제안값, #554)
     overdue-after: 24h
+  # 고아 사진 파일 확인(OPS-2, outbox ORPHAN_CHECK, #554). 기본은 꺼 둔다. 사진 저장소 구현(C)이 없으면 켜도 아무것도 하지 않는다
+  orphan-check:
+    worker:
+      enabled: false
+      interval-ms: 60000
+      batch-size: 50
+      # 저장소 실패가 이어지면 이 앱의 판을 건너뛰는 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지
+      retry: 1m
+      retry-max: 1h
+      run-budget: 10s
   # 06 0-1 설정값
   # 서비스 안 알림 보관(06 0-1 notification.ttl). 만들 때 만료 시각으로 저장해서 값을 바꿔도 이미 만든 알림은 그대로다
   notification:
@@ -140,6 +150,8 @@ app:
     poller:
       # 초기 제안값(#124 리뷰). 실제 업체 연동 때 업체 호출부터 DB 결과 저장까지 포함해 다시 검증한다. 실제 SMS 조회 클라이언트의 타임아웃은 이 값보다 짧아야 한다(04 4-2).
       protect-for: 2m
+      # 보낸 통지의 다음 조회 시각이 이만큼 더 지나면 밀림으로 센다(homestamp.delivery.poll.overdue, #370 Q10)
+      overdue-after: 10m
       enabled: false
       initial-delay-ms: 5000
       interval-ms: 30000
@@ -215,6 +227,9 @@ notice:
   quiet-hours:
     start: "21:00"
     end: "08:00"
+  # 문자 모으기(06 0-1 notice.collect, NOTI-1): 회원 요청 문자는 이만큼 뒤에 보내고, 첫 줄을 보낼 때 그 보낼 시각 + 이만큼 안의 같은 사람·같은 호실 줄을
+  # 함께 묶는다(첫 줄 기준, 연장 없음)
+  collect: 2m
 
 # 대상별 사진 한도(06 0-1). 이름은 06 표와 같다. 정산 항목 한도는 그 기능을 만들 때 더한다
 photo:

@@ -146,6 +146,65 @@ class OutboxWorkerTest {
     return id;
   }
 
+  /** #677 1번: 요청·재통지 문자는 보내기 직전 요청이 기다림이 아니면 보내지 않고 보내기 전 취소로 끝낸다. */
+  @Test
+  void 요청이_이미_기다림이_아니면_요청_문자를_보내지_않고_보내기_전_취소로_끝낸다() {
+    for (String closed : new String[] {"ANSWERED", "WITHDRAWN", "UNCONFIRMED"}) {
+      for (NoticeKind kind : new NoticeKind[] {NoticeKind.REQUEST, NoticeKind.RENOTIFY}) {
+        UUID requestId = request("WAITING");
+        UUID noticeId = enqueue(kind, requestId);
+        jdbc.update("UPDATE response_request SET status = ? WHERE id = ?", closed, requestId);
+
+        worker.runOnce();
+
+        assertThat(gateway.sentBatchIds()).as(closed + "/" + kind).doesNotContain(noticeId);
+        assertThat(notice(noticeId).get("status")).as(closed + "/" + kind).isEqualTo("CANCELLED");
+        assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+        assertThat(notice(noticeId).get("sent_at")).isNull();
+      }
+    }
+  }
+
+  @Test
+  void 닫힌_요청의_문자도_보내기_전_취소이고_disabled에서도_같다() {
+    UUID requestId = request("WAITING");
+    UUID noticeId = enqueue(NoticeKind.REQUEST, requestId);
+    jdbc.update(
+        "UPDATE response_request SET status = 'CLOSED', closed_reason = 'SHARING_STOPPED',"
+            + " closed_at = CURRENT_TIMESTAMP WHERE id = ?",
+        requestId);
+    worker.runOnce();
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+
+    SmsGateway never = mock(SmsGateway.class);
+    UUID answered = request("WAITING", "CLOSE_CONFIRM");
+    UUID cancelledWhileDisabled = enqueue(NoticeKind.REQUEST, answered);
+    jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", answered);
+    UUID stillWaiting = enqueue(NoticeKind.REQUEST, request("WAITING", "AMOUNT_CONFIRM"));
+
+    workerWith(recipients, never, "disabled").runOnce();
+
+    verifyNoInteractions(never);
+    // 닫힌 요청은 꺼진 동안에도 취소, 기다리는 요청은 지금처럼 줄만 끝내고 통지는 발송 요청됨
+    assertThat(notice(cancelledWhileDisabled).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(stillWaiting).get("status")).isEqualTo("REQUESTED");
+    assertThat(outboxStatus(stillWaiting)).isEqualTo("FAILED");
+  }
+
+  @Test
+  void 기다리는_요청의_문자와_요청이_닫혀도_초대_문자는_보낸다() {
+    UUID waiting = enqueue(NoticeKind.REQUEST, request("WAITING"));
+    UUID closedRequest = request("WAITING", "CLOSE_CONFIRM");
+    UUID invite = enqueue(NoticeKind.INVITE, closedRequest);
+    jdbc.update("UPDATE response_request SET status = 'ANSWERED' WHERE id = ?", closedRequest);
+
+    worker.runOnce();
+
+    assertThat(gateway.sentBatchIds()).contains(waiting, invite);
+    assertThat(notice(waiting).get("status")).isEqualTo("SENT");
+    assertThat(notice(invite).get("status")).isEqualTo("SENT");
+  }
+
   @Test
   void 트랜잭션_밖에서_넣으면_거절한다() {
     assertThatThrownBy(() -> noticeOutbox.enqueueSms(command()))
@@ -904,14 +963,11 @@ class OutboxWorkerTest {
         "fake");
   }
 
-  /** 번호가 없는 세 결과는 phoneOfRecipient가 빈 값을 주던 때와 같다: 보내지 않고 줄만 끝내며, 업체 실패가 아니라 통지는 최종 실패가 아니다. */
+  /** 받을 회원이 없는 두 결과는 보내지 않고 줄만 끝내며, 업체 실패가 아니라 통지는 최종 실패가 아니다. */
   @Test
   void 보낼_번호가_없으면_보내지_않고_통지를_최종_실패로_두지_않는다() {
     List<Recipient> withoutPhone =
-        List.of(
-            new Recipient.UnverifiedMember(UUID.randomUUID()),
-            new Recipient.InviteeWithoutPhone(),
-            new Recipient.Unavailable());
+        List.of(new Recipient.InviteeWithoutPhone(), new Recipient.Unavailable());
     for (Recipient recipient : withoutPhone) {
       recipients.seedRecipient(party, recipient);
       UUID noticeId = enqueue();
@@ -922,6 +978,22 @@ class OutboxWorkerTest {
       assertThat(outboxStatus(noticeId)).as(recipient.toString()).isEqualTo("FAILED");
       assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
     }
+  }
+
+  /**
+   * 번호가 풀린 회원(#100)은 보내지 않고 통지를 보내기 전 취소로 끝낸다(줄도 취소). 서비스 안 알림 시각으로 세는 것은 {@code
+   * ConnectedRenotifyTest}가 실제 요청으로 본다.
+   */
+  @Test
+  void 번호가_풀린_회원에게는_보내지_않고_통지를_취소로_끝낸다() {
+    recipients.seedRecipient(party, new Recipient.UnverifiedMember(UUID.randomUUID()));
+    UUID noticeId = enqueue();
+
+    worker.runOnce();
+
+    assertThat(notice(noticeId).get("status")).isEqualTo("CANCELLED");
+    assertThat(outboxStatus(noticeId)).isEqualTo("CANCELLED");
+    assertThat(gateway.sentBatchIds()).doesNotContain(noticeId);
   }
 
   /** 번호가 있는 두 결과만 보내고, 업체에는 resolve가 준 번호가 그대로 간다. */
@@ -1097,6 +1169,31 @@ class OutboxWorkerTest {
 
   private SmsNoticeCommand command() {
     return new SmsNoticeCommand(room, party, NoticeKind.REQUEST, null, null);
+  }
+
+  private UUID request(String status) {
+    return request(status, "END_REQUEST");
+  }
+
+  /** 대상 없는 종류의 요청. 같은 종류의 기다림은 호실마다 하나다(ux_response_request_waiting). */
+  private UUID request(String status, String kind) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO response_request (id, room_record_id, kind, requested_by_side, status,
+          created_at, version)
+        VALUES (?, ?, ?, 'TENANT', ?, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        kind,
+        status);
+    return id;
+  }
+
+  private UUID enqueue(NoticeKind kind, UUID requestId) {
+    return transaction.execute(status ->
+        noticeOutbox.enqueueSms(new SmsNoticeCommand(room, party, kind, requestId, null)));
   }
 
   private UUID enqueue() {

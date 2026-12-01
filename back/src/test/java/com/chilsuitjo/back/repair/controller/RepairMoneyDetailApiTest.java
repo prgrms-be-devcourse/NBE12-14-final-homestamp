@@ -4,6 +4,7 @@ import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.idOf;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.seen;
 import static com.chilsuitjo.back.proposal.MoneyAgendaFixture.split;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
@@ -20,7 +21,9 @@ import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -455,8 +458,56 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
         .andExpect(jsonPath("$.money.payments[0].responseReason").value(nullValue()))
         .andExpect(jsonPath("$.money.payments[0].confirmedAmount").value(nullValue()))
+        // 그만두기 전의 보류와 보충은 보이므로 도장과 다음 시각도 지금과 같다
+        .andExpect(jsonPath("$.money.payments[0].stamped").value(true))
+        .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(notNullValue()))
         .andExpect(jsonPath("$.money.pendingTotal").value(82_000))
         .andExpect(jsonPath("$.money.confirmedTotal").value(0));
+  }
+
+  @Test
+  void MONEY_2b_보충_뒤_PENDING이어도_도장은_남고_다음_요청_시각은_보충부터_7일_뒤다() throws Exception {
+    UUID payment = recordPayment(f.tenant, "m1", 82_000);
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.payments[0].stamped").value(false))
+        .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(nullValue()));
+
+    respond(payment, f.landlord, "r1", "NEED_MORE").andExpect(status().isOk());
+    detail(f.tenant)
+        .andExpect(jsonPath("$.money.payments[0].stamped").value(true))
+        .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(nullValue()));
+
+    Instant before = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    supplement(payment, f.tenant, "s1").andExpect(status().isOk());
+    Instant after = Instant.now();
+
+    String body =
+        detail(f.tenant)
+            .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+            .andExpect(jsonPath("$.money.payments[0].stamped").value(true))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    Instant next = Instant.parse(JsonPath.read(body, "$.money.payments[0].nextRerequestAt"));
+    assertThat(next).isBetween(before.plus(Duration.ofDays(7)), after.plus(Duration.ofDays(7)));
+    // 상대에게도 같은 시각이 보인다(하자 Defect.nextRerequestAt과 같은 모양)
+    detail(f.landlord)
+        .andExpect(jsonPath("$.money.payments[0].stamped").value(true))
+        .andExpect(jsonPath("$.money.payments[0].nextRerequestAt").value(next.toString()));
+  }
+
+  @Test
+  void 공유를_그만둔_뒤_상대가_남긴_보류는_그만둔_사람에게_도장_전으로_보인다() throws Exception {
+    repair = registered();
+    UUID payment = recordPayment(f.tenant, "m1", 30_000);
+    stopSharing(PartySide.TENANT);
+    respond(payment, f.landlord, "r1", "NEED_MORE").andExpect(status().isOk());
+
+    detail(f.tenant)
+        .andExpect(jsonPath("$.asOf").value(notNullValue()))
+        .andExpect(jsonPath("$.money.payments[0].response").value("PENDING"))
+        .andExpect(jsonPath("$.money.payments[0].stamped").value(false));
+    detail(f.landlord).andExpect(jsonPath("$.money.payments[0].stamped").value(true));
   }
 
   @Test
@@ -553,6 +604,29 @@ class RepairMoneyDetailApiTest {
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"));
+  }
+
+  /** 첫 판에 보류·이견으로 답한다(사유 필요). */
+  private ResultActions respond(UUID payment, UUID memberId, String key, String answer)
+      throws Exception {
+    return mvc.perform(
+        post("/api/payments/{id}/respond", payment)
+            .with(loginAs(memberId))
+            .header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                "{\"answer\":\""
+                    + answer
+                    + "\",\"reason\":\"영수증을 더 보여 주세요\",\"seenVersionNo\":1}"));
+  }
+
+  private ResultActions supplement(UUID payment, UUID memberId, String key) throws Exception {
+    return mvc.perform(
+        post("/api/payments/{id}/supplement", payment)
+            .with(loginAs(memberId))
+            .header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"description\":\"영수증 내역을 덧붙였어요\"}"));
   }
 
   /** 정산을 마친 호실로 만든다: 호실 단계를 정산 완료로 두고, 정산 완료가 하듯 기다리던 수리비 안만 비운다(상태 칸은 그대로). */

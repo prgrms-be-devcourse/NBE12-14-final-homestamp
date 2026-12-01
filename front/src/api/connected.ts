@@ -26,15 +26,16 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/repair-cases\/[^/]+\/(ask-progress|progress-notes)$/,
   },
   { method: "POST", path: /^\/api\/progress-notes\/[^/]+\/respond$/ },
-  // 지불 기록·부담 제안·금액 응답(06 4-6, MONEY-1~3, #543). 버튼은 수리 건 상세 money의 availableActions로만 그려요.
-  // 지불 보충(supplement)은 서버에 아직 없어요
+  // 지불 기록·부담 제안·금액 응답(06 4-6, MONEY-1~3, #543). 버튼은 수리 건 상세 money의 availableActions로만 그려요
   {
     method: "POST",
     path: /^\/api\/repair-cases\/[^/]+\/(payments|proposals)$/,
   },
   { method: "POST", path: /^\/api\/payments\/[^/]+\/respond$/ },
-  // 수리 건 고친 내용: 고치기·응답·다시 요청·거두기·모두 확인(06 4-6, REP-7, #345).
-  // 점검·지불 고친 내용은 그 상세가 서버 availableActions에 corrections를 주지 않아 버튼이 없어요
+  // 지불 보충하고 다시 확인 요청(06 4-6, MONEY-2b, #668). 버튼은 지불의 availableActions(supplement)로만 그려요
+  { method: "POST", path: /^\/api\/payments\/[^/]+\/supplement$/ },
+  // 고친 내용: 고치기·응답·다시 요청·거두기·모두 확인(06 4-6, REP-7, #345). 수리 건 내용과 지불(#668, 지불마다 corrections)이
+  // 같은 주소를 써요. 점검 항목은 점검 상세가 서버 availableActions에 corrections를 주지 않아 버튼이 없어요
   { method: "POST", path: /^\/api\/corrections$/ },
   {
     method: "POST",
@@ -92,7 +93,7 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/settlements\/[^/]+$/ },
-  // 보증금 금액 적기·정산 항목 직접 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607). 수리 건 후보 넣기는 후보 계산(#487) 뒤에 보내요
+  // 보증금 금액 적기·정산 항목 직접 넣기·수리 건 후보 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607·#513)
   {
     method: "POST",
     path: /^\/api\/settlements\/[^/]+\/(deposit-proposals|items)$/,
@@ -143,12 +144,19 @@ export const CONNECTED_APIS: readonly {
   // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
   { method: "GET", path: /^\/api\/me\/notifications$/ },
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
+  // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
+  { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },
+  // 확인할 것 목록·모은 문자의 남은 한 건을 그린 뒤 열람 적기(06 4-1 `POST /api/rooms/{id}/requests/shown`, #678)
+  { method: "POST", path: /^\/api\/rooms\/[^/]+\/requests\/shown$/ },
   // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
   { method: "GET", path: /^\/api\/me\/home$/ },
   // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303)
   { method: "POST", path: /^\/api\/public\/links\/view$/ },
   // 문자 그만 받기(06 4-4 `POST /api/public/links/stop`, NOTI-8a, #531)
   { method: "POST", path: /^\/api\/public\/links\/stop$/ },
+  // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, NOTI-4·6b, #536). 버튼은 줄의 resend가 있을 때만 보여요
+  { method: "GET", path: /^\/api\/rooms\/[^/]+\/sent-requests$/ },
+  { method: "POST", path: /^\/api\/notices\/[^/]+\/resend$/ },
 ]
 
 export const NOT_CONNECTED_MESSAGE = "아직 서버에 연결되지 않은 기능이에요."

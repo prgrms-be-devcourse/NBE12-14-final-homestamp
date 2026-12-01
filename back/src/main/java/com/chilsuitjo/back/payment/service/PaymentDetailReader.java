@@ -93,7 +93,7 @@ public class PaymentDetailReader {
    *
    * <p>지불은 기록한 측·기록한 시각이 {@code sees}를 지날 때만 보인다(공유를 그만둔 뒤 상대가 남긴 지불, 상대 탈퇴 때 탈퇴자가 중단 동안 남긴 지불은 빠짐.
    * 응답할 때 {@code PaymentStateStore}가 막는 범위와 같음). 공유 중단 시점으로 다시 계산할 때는 응답뿐 아니라 보이는 보충과 고치기 행동도 순서대로
-   * 적용한다.
+   * 적용한다. 도장과 다음 요청 시각도 그때는 보이는 응답·보충·고친 내용 다시 요청으로 정한다(공유를 그만둔 뒤 상대의 행동 시각이 드러나지 않게).
    *
    * <p>{@link PaymentView#respondable()}은 실제 응답과 같은 판단({@code AnswerSupport.canAnswer})을 지금 상태로
    * 본다(상세의 {@code availableActions} 원칙).
@@ -164,7 +164,10 @@ public class PaymentDetailReader {
               response == PaymentResponse.PENDING || answer == null ? null : answer.createdAt(),
               respondable,
               row.getResponse(),
-              row.getCreatedAt()));
+              row.getCreatedAt(),
+              recount ? shown.stamped() : row.getConfirmedVersionId() != null,
+              rules.nextRerequestAt(
+                  recount ? shown.lastRerequestAt() : store.lastRerequestAt(row.getId()))));
     }
     return new PaymentsSeen(views, confirmedTotal, pendingTotal, confirmedPayments);
   }
@@ -195,18 +198,41 @@ public class PaymentDetailReader {
     }
   }
 
-  private record Shown(int versionNo, PaymentResponse response, ActionEntry amountAnswer) {
-    private static final Shown INITIAL = new Shown(1, PaymentResponse.PENDING, null);
+  /**
+   * 보이는 행동을 적용한 지불 하나.
+   *
+   * @param stamped 보이는 금액 응답이 있었는지({@code Payment.confirmedVersionId}가 생기는 때와 같음)
+   * @param lastRerequestAt 보이는 보충·고친 내용 다시 요청 중 마지막 시각({@code PaymentStateStore.lastRerequestAt}과
+   *     같은 범위)
+   */
+  private record Shown(
+      int versionNo,
+      PaymentResponse response,
+      ActionEntry amountAnswer,
+      boolean stamped,
+      Instant lastRerequestAt) {
+    private static final Shown INITIAL = new Shown(1, PaymentResponse.PENDING, null, false, null);
 
     private Shown apply(ActionEntry action) {
       return switch (action.type()) {
-        case RESPOND_AMOUNT -> new Shown(action.seenVersionNo(), responseOf(action), action);
-        case SUPPLEMENT_PAYMENT -> new Shown(versionNo, PaymentResponse.PENDING, null);
-        case CORRECT -> new Shown(appliedVersionNo(action), response, amountAnswer);
+        case RESPOND_AMOUNT ->
+            new Shown(action.seenVersionNo(), responseOf(action), action, true, lastRerequestAt);
+        case SUPPLEMENT_PAYMENT ->
+            new Shown(versionNo, PaymentResponse.PENDING, null, stamped, action.createdAt());
+        case RESUBMIT_CORRECTION ->
+            new Shown(versionNo, response, amountAnswer, stamped, action.createdAt());
+        case CORRECT ->
+            new Shown(appliedVersionNo(action), response, amountAnswer, stamped, lastRerequestAt);
         case RESPOND_CORRECTION ->
             response == PaymentResponse.ACK
-                ? new Shown(appliedVersionNo(action), response, amountAnswer)
-                : new Shown(appliedVersionNo(action), PaymentResponse.PENDING, null);
+                ? new Shown(
+                    appliedVersionNo(action), response, amountAnswer, stamped, lastRerequestAt)
+                : new Shown(
+                    appliedVersionNo(action),
+                    PaymentResponse.PENDING,
+                    null,
+                    stamped,
+                    lastRerequestAt);
         default -> throw new IllegalArgumentException("지불을 바꾸는 행동이 아니에요: " + action.type());
       };
     }
@@ -296,6 +322,7 @@ public class PaymentDetailReader {
         .filter(entry ->
             entry.type() == ActionType.RESPOND_AMOUNT
                 || (recount && entry.type() == ActionType.SUPPLEMENT_PAYMENT)
+                || (recount && entry.type() == ActionType.RESUBMIT_CORRECTION)
                 || (recount && appliedVersionNo(entry) != null))
         .filter(entry -> sees.test(entry.actorSide(), entry.createdAt()))
         .sorted(Comparator.comparingLong(ActionEntry::roomSeq))
