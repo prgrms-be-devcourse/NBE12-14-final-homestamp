@@ -149,7 +149,11 @@ public class RequestsShownService {
               EnumSet.of(NoticeStatus.REQUESTED))
           .stream()
           .filter(n -> myParty.equals(n.getRecipientPartyId()))
-          .forEach(n -> candidates.add(n.getId()));
+          .forEach(n -> {
+            candidates.add(n.getId());
+            // 작업자가 바꿀 수 있는 문자 통지라 연 통지처럼 떼어 내고 잠그며 새로 읽는다(그 사이 보냈으면 SENT로 보고 취소하지 않음)
+            entityManager.detach(n);
+          });
     }
     Instant now = clock.instant();
     int viewed = 0;
