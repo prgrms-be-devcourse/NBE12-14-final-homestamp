@@ -134,9 +134,7 @@ export function RoomForm({
             </label>
           ))}
         </RadioGroup>
-        <small className="muted">
-          처음 알리거나 초대하기 전에는 호실 설정에서 고칠 수 있어요.
-        </small>
+        <small className="muted">호실을 만든 뒤에는 바꿀 수 없어요.</small>
       </div>
       <div className="field">
         <label htmlFor="room-region">주소 · 시·구·동까지</label>
@@ -155,7 +153,7 @@ export function RoomForm({
           required
         />
         <small className="muted">
-          상대가 문자로 알아보는 이름이에요. 처음 알린 뒤에는 바꿀 수 없어요.
+          상대가 문자로 알아보는 이름이에요. 만든 뒤에는 바꿀 수 없어요.
         </small>
       </div>
       <section
