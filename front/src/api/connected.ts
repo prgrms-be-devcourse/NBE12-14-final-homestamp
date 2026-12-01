@@ -71,7 +71,7 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
   // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
   // 버튼은 사진 카드의 availableActions로만 그려요. [지우고 가린 사본 올리기](redactedUpload)는 아직 보내지 않아요.
-  // 점검 사진은 HTTP에서 아직 사진을 받지 않아 보내지 않아요
+  // 점검 항목 사진도 같은 주소로 서버 사진 ID를 보내요(링크 숨김·다시 공개·잘못 올림 표시·떼기, #733). 점검 사진 지우기 버튼은 아직 없어요
   {
     method: "POST",
     path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong|erase)$/,
