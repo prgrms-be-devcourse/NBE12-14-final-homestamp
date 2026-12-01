@@ -35,7 +35,8 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
     jdbc.execute("GRANT USAGE ON SCHEMA state, record, log TO " + worker);
     jdbc.execute(
         "GRANT EXECUTE ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz),"
-            + " state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) TO "
+            + " state.purge_withdrawal_draft(uuid, text, uuid, timestamptz),"
+            + " state.purge_withdrawal_stopped(uuid, uuid, timestamptz) TO "
             + worker);
     jdbc.execute("GRANT SELECT ON state.withdrawal_purge_target TO " + worker);
     jdbc.execute(
@@ -121,6 +122,46 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
         jdbc.queryForObject(
             "SELECT status FROM withdrawal_purge_target WHERE id = ?", String.class, refused));
     assertEquals(0L, count("SELECT count(*) FROM room_record WHERE id = ?", solo));
+  }
+
+  /** ② 대상(행동 하나, V39): 탈퇴자 자기 공유 중단 뒤에 보인 수리 건에 남긴 사진 추가를 지운다(#775 4번). */
+  @Test
+  void deletesActionLeftAfterOwnStop() {
+    UUID member = UUID.randomUUID();
+    UUID shared = room();
+    jdbc.update(
+        "UPDATE room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP WHERE id = ?",
+        shared);
+    jdbc.update(
+        "INSERT INTO party (id, room_record_id, side, status, sharing_stopped_at, created_at,"
+            + " version) VALUES (gen_random_uuid(), ?, 'TENANT', 'WITHDRAWN',"
+            + " CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP, 0)",
+        shared);
+    party(shared, "LANDLORD", "CONNECTED");
+    UUID shown = repair(shared);
+    jdbc.update("UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP WHERE id = ?", shown);
+    UUID action = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO action (id, room_record_id, room_seq, prev_hash, hash, actor_side, actor_key,"
+            + " type, idempotency_key, request_id, hash_version, created_at, repair_case_id)"
+            + " VALUES (?, ?, 1, ?, ?, 'TENANT', 'test', 'ADD_PHOTO', ?, gen_random_uuid(), 1,"
+            + " CURRENT_TIMESTAMP, ?)",
+        action,
+        shared,
+        new byte[32],
+        new byte[32],
+        action.toString(),
+        shown);
+    UUID target = target(member, shared, "ACTION", action, NOW);
+
+    Summary summary = runAsWorker(100);
+
+    assertEquals(1, summary.count("DELETED"));
+    assertEquals(0L, count("SELECT count(*) FROM action WHERE id = ?", action));
+    assertEquals(
+        "DELETED",
+        jdbc.queryForObject(
+            "SELECT outcome FROM withdrawal_purge_target WHERE id = ?", String.class, target));
   }
 
   @Test

@@ -171,16 +171,27 @@ public final class WithdrawalPurgeJob {
   private String purge(Target target, Instant now) {
     Timestamp at = Timestamp.from(now);
     String outcome =
-        target.kind().equals("ROOM_RECORD")
-            ? jdbc.queryForObject(
-                "SELECT state.purge_withdrawn_room(?, ?)", String.class, target.room(), at)
-            : jdbc.queryForObject(
-                "SELECT state.purge_withdrawal_draft(?, ?, ?, ?)",
-                String.class,
-                target.room(),
-                target.kind(),
-                target.targetId(),
-                at);
+        switch (target.kind()) {
+          case "ROOM_RECORD" ->
+              jdbc.queryForObject(
+                  "SELECT state.purge_withdrawn_room(?, ?)", String.class, target.room(), at);
+          // ②: 탈퇴자가 자기 공유 중단 뒤에 남긴 행동 하나(#775 4번, V39)
+          case "ACTION" ->
+              jdbc.queryForObject(
+                  "SELECT state.purge_withdrawal_stopped(?, ?, ?)",
+                  String.class,
+                  target.room(),
+                  target.targetId(),
+                  at);
+          default ->
+              jdbc.queryForObject(
+                  "SELECT state.purge_withdrawal_draft(?, ?, ?, ?)",
+                  String.class,
+                  target.room(),
+                  target.kind(),
+                  target.targetId(),
+                  at);
+        };
     jdbc.update(
         "UPDATE state.withdrawal_purge_target SET status = 'DONE', outcome = ?, done_at = ?"
             + " WHERE id = ? AND status = 'PENDING'",

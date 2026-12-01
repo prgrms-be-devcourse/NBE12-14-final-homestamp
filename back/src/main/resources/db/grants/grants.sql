@@ -69,6 +69,7 @@ DECLARE
         'state.guard_room_delete()',
         'state.purge_room_record(uuid)',
         'state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)',
+        'state.purge_withdrawal_stopped(uuid, uuid, timestamp with time zone)',
         'state.purge_withdrawn_room(uuid, timestamp with time zone)'
     ];
     actual_functions text[];
@@ -430,6 +431,8 @@ BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawal_draft(uuid, text, uuid, timestamptz) TO %I',
                    purge_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawn_room(uuid, timestamptz) TO %I', purge_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION state.purge_withdrawal_stopped(uuid, uuid, timestamptz) TO %I',
+                   purge_role);
     -- Withdrawal purge target list (V38): the app only INSERTs it (schema default above, SELECT revoked above);
     -- the purge job only marks a row done. No DELETE, no other column (#775 Q1, D: no table DELETE for purge).
     EXECUTE format('GRANT UPDATE (status, outcome, done_at) ON TABLE state.withdrawal_purge_target TO %I', purge_role);
