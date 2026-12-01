@@ -118,6 +118,11 @@ public class PaymentTransitions implements Transitions<PaymentState> {
         state.answerable(), side, state.canAskAmount(), now, rerequestInterval);
   }
 
+  /** 다음에 보충·다시 요청할 수 있는 시각("○월 ○일부터 다시 요청할 수 있어요"). 둘 다 한 적이 없으면 null. */
+  public Instant nextRerequestAt(Instant lastRerequestAt) {
+    return lastRerequestAt == null ? null : lastRerequestAt.plus(rerequestInterval);
+  }
+
   /** 측이 있는 주체(회원)만. 서버·운영 주체는 지불을 남기거나 답하지 않는다. */
   private static void requireSide(ActionEntry action) {
     if (action.actorSide() == null) {
