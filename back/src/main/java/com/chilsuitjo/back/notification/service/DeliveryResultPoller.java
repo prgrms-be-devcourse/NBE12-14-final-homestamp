@@ -215,9 +215,9 @@ public class DeliveryResultPoller {
         waitStart.reached(notice, observedAt);
         return;
       }
-      if (outcome == DeliveryOutcome.FAILED) {
-        // 같은 조회의 명시적 최종 실패는 기한 만료 보호를 위한 예약 시각 이동과 무관하다.
-        notice.markDeliveryFailed(now);
+      if (outcome != null && outcome.failed()) {
+        // 같은 조회의 명시적 최종 실패는 기한 만료 보호를 위한 예약 시각 이동과 무관하다. 받는 사람 탓이 아닌 원인이면 함께 남긴다(#588)
+        notice.markDeliveryFailed(now, outcome.failureCause());
         return;
       }
       // 기한은 보낼 때 저장한 값이다. 지금 설정으로 다시 계산하지 않는다(06 0-1)

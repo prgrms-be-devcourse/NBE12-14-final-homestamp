@@ -4,7 +4,9 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,6 +27,16 @@ public interface WaitQuery {
    * 대상만, 금액 확인 제외)은 부르는 쪽이 고른다.
    */
   List<RequestView> awaiting(UUID roomRecordId, PartySide answeringSide);
+
+  /**
+   * 여러 호실의 {@link #awaiting}을 한 번에 읽는다(홈, #679). 키는 호실, 값은 그 호실에서 답할 측이다. 결과는 넘긴 호실마다 하나씩(없으면 빈
+   * 목록)이고, 호실마다의 내용은 {@link #awaiting}과 같다. 기본 구현은 호실마다 부른다.
+   */
+  default Map<UUID, List<RequestView>> awaitingIn(Map<UUID, PartySide> answeringSides) {
+    Map<UUID, List<RequestView>> result = new HashMap<>();
+    answeringSides.forEach((room, side) -> result.put(room, awaiting(room, side)));
+    return result;
+  }
 
   /**
    * 대상 하나·종류 하나에서 가장 최근에 만든 요청(닫힌 것 포함). 대상 ID가 한 호실의 기록이라 호실 범위는 대상으로 정해진다. 요청이 없으면 빈 값.
