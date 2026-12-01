@@ -6,6 +6,7 @@ import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -67,6 +68,7 @@ public class InspectionStateStore {
   private final WaitService waits;
   private final WaitQuery waitQuery;
   private final InspectionPhotos photos;
+  private final InspectionItemStateStore itemStore;
 
   /** 점검 시작(06 INSP-1a·2b)의 저장 방법. 종류와 채울 입주일은 payload에 있다. */
   public StateStore<InspectionState> starting() {
@@ -92,6 +94,43 @@ public class InspectionStateStore {
    */
   public InspectionState currentForLockAlone(Inspection row, PartySide side) {
     return current(row).withCanLockAlone(lockAloneReason(row, side).isPresent());
+  }
+
+  /**
+   * [확인 요청] 다시 판단({@code canRerequest}, #314 Q6)을 담은 이 점검 행의 지금 상태. 상세 조회의 버튼과 실제 확인 요청이 같은 값을
+   * 쓴다(06 4-0 "서버의 같은 함수"). 측을 모르면 판단하지 않는다(재계산과 같음).
+   */
+  public InspectionState currentForRequest(Inspection row, PartySide side) {
+    InspectionState now = current(row);
+    return side == null ? now : now.withCanRerequest(canRerequest(row, side));
+  }
+
+  /**
+   * 이 측이 지금 자기 방향의 [확인 요청]을 다시 할 수 있나(#314 Q6, 03 6-6 8번 "닫힌 요청은 되살리지 않는다"의 MVP 길). 공유 중단으로 닫힌 요청 중
+   * 점검 확인만 다시 보낸다: 답하지 않는 쪽이 공유를 그만뒀다가 다시 공유하는 것만으로 미확인·자동 잠금을 피하지 못하게 한다(1-4 "되풀이해도 기한이 새로 시작되지
+   * 않게"). 하자·고친 내용·지불 금액은 다시 보내는 길이 없는 것을 알려진 한계로 둔다(#370 Q6).
+   *
+   * <ol>
+   *   <li>작성 중이 아니다(작성 중의 [확인 요청]은 처음 요청, {@code InspectionTransitions})
+   *   <li>그 측이 요청한 방향의 마지막 점검 확인 요청이 공유 중단({@code SHARING_STOPPED})으로 닫혔다. 다시 연 요청이 기다림·미확인이거나 답했으면
+   *       다시 묻지 않는다
+   *   <li>지금 상대에게 물을 수 있다: 어느 쪽이든 공유 중단 제한이 없고 상대가 연결됐거나 연결 전이다({@link InspectionSight#reachable})
+   *   <li>그 방향에 답을 기다리는 것이 남았다({@code InspectionItemStateStore.awaitingAnswer})
+   * </ol>
+   */
+  private boolean canRerequest(Inspection row, PartySide side) {
+    if (row.getStatus() == InspectionStatus.DRAFT) {
+      return false;
+    }
+    boolean closedBySharingStop =
+        waitQuery
+            .latestInspectionConfirm(row.getId(), side)
+            .filter(view -> view.status() == RequestStatus.CLOSED)
+            .filter(view -> view.closedReason() == ClosedReason.SHARING_STOPPED)
+            .isPresent();
+    return closedBySharingStop
+        && InspectionSight.reachable(parties.read(row.getRoomRecordId(), side))
+        && itemStore.awaitingAnswer(row, side);
   }
 
   /**
@@ -227,6 +266,7 @@ public class InspectionStateStore {
         canOpen,
         null,
         row.isLate(),
+        null,
         null);
   }
 
@@ -284,7 +324,35 @@ public class InspectionStateStore {
 
     @Override
     public InspectionState load(ActionCommand command) {
-      return InspectionStateStore.this.load(command);
+      return currentForRequest(row(command), command.actor().side());
+    }
+
+    /**
+     * 작성 중인 점검이면 처음 확인 요청({@link #firstRequest}), 아니면 [확인 요청] 다시({@link #rerequest})다. 규칙({@code
+     * InspectionTransitions})이 이미 둘 중 하나로 받았다.
+     */
+    @Override
+    public SavedState save(ActionCommand command, InspectionState next) {
+      Inspection row = row(command);
+      if (row.getStatus() == InspectionStatus.DRAFT) {
+        return firstRequest(command, row, next);
+      }
+      return rerequest(command, row);
+    }
+
+    /**
+     * [확인 요청] 다시(#314 Q6): 누른 측이 요청한 방향의 점검 확인 요청을 새로 연다({@code WaitService#restart}: 닫혀 있으면 새 요청이고
+     * 기다림을 처음부터 센다). 점검 상태·{@code first_shown_at}·사진 공개 시각은 그대로다(처음 요청 때 이미 정해짐). 규칙이 {@code
+     * canRerequest}로 막아 여기 오면 상대에게 물을 수 있다.
+     */
+    private SavedState rerequest(ActionCommand command, Inspection row) {
+      waits.restart(
+          new OpenRequestCommand(
+              command.roomRecordId(),
+              RequestKind.INSPECTION_CONFIRM,
+              RequestTarget.of(TargetKind.INSPECTION, row.getId()),
+              command.actor().side()));
+      return SavedState.unchanged();
     }
 
     /**
@@ -311,9 +379,7 @@ public class InspectionStateStore {
      *
      * <p>이 행동은 판을 보지 않아 내용 지문이 없다(안내서 3-3).
      */
-    @Override
-    public SavedState save(ActionCommand command, InspectionState next) {
-      Inspection row = row(command);
+    private SavedState firstRequest(ActionCommand command, Inspection row, InspectionState next) {
       row.changeStatus(next.status());
       PartySide author = row.getAuthorSide();
       RoomParties room = parties.read(command.roomRecordId(), author);

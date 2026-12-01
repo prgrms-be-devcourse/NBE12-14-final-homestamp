@@ -128,7 +128,7 @@ public class InspectionQueryService {
         seen.asOf(),
         shownItems,
         rules.counterpartCanRequestAt(now),
-        actions(row, now, gate, seen),
+        actions(row, gate, seen),
         sideBySide);
   }
 
@@ -324,14 +324,14 @@ public class InspectionQueryService {
    * 지금 이 사람이 누를 수 있는 행동. 실제 요청과 같아야 해서 보이는 범위를 고정한 상태가 아니라 지금 상태로 계산한다(수리 건 상세와 같음): 그만둔 쪽은
    * pipeline이 막아({@code SHARING_STOPPED}) 버튼이 없다.
    */
-  private List<String> actions(
-      Inspection row, InspectionState now, RoomGate gate, InspectionSight.Sight seen) {
+  private List<String> actions(Inspection row, RoomGate gate, InspectionSight.Sight seen) {
     List<String> result = new ArrayList<>();
     if (InspectionItemTransitions.canAdd(row.getStatus(), gate.side())
         && gate.rejection(ActionType.ADD_ITEM).isEmpty()) {
       result.add("items");
     }
-    if (rules.canRequestConfirm(now, gate.side(), clock.instant())
+    if (rules.canRequestConfirm(
+            store.currentForRequest(row, gate.side()), gate.side(), clock.instant())
         && gate.rejection(ActionType.REQUEST_INSPECTION_CONFIRM).isEmpty()) {
       result.add("request-confirm");
     }

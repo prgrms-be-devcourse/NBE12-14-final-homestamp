@@ -122,9 +122,13 @@ class UnconfirmedWorkerTest {
         .satisfies(a ->
             assertThat(a)
                 .containsEntry("actor_key", "server")
-                .containsEntry("response_request_id", request)
+                // 하자 확인은 요청이 가리키는 수리 건이 대상이다(#689)
+                .containsEntry("repair_case_id", repair)
+                .containsEntry("response_request_id", null)
                 .containsEntry(
                     "idempotency_key", UnconfirmedKey.of(request, now.minusSeconds(60))));
+    // repair 리스너가 같은 트랜잭션에서 하자 인정을 상대 미확인으로 바꾼다
+    assertThat(defectAck()).isEqualTo("UNCONFIRMED");
     // 행동만 보고 어느 요청·종류·요청한 쪽인지 읽을 수 있다(decisions 2026-11-28 payload)
     assertThat(
             jdbc.queryForMap(
@@ -165,6 +169,14 @@ class UnconfirmedWorkerTest {
     assertThat(row(request))
         .containsEntry("status", "UNCONFIRMED")
         .containsEntry("solo_reason", "NOT_CONNECTED");
+    // 종료 확인 미확인은 수리 건을 바꾸지 않고 대상도 응답 요청 그대로다(#370)
+    assertThat(actions())
+        .singleElement()
+        .satisfies(a ->
+            assertThat(a)
+                .containsEntry("response_request_id", request)
+                .containsEntry("repair_case_id", null));
+    assertThat(defectAck()).isEqualTo("PENDING");
   }
 
   @Test
@@ -220,6 +232,7 @@ class UnconfirmedWorkerTest {
           .containsEntry("solo_reason", null);
       assertThat(actions()).isEmpty();
       assertThat(notifications(tenantMember)).isEmpty();
+      assertThat(defectAck()).isEqualTo("PENDING");
     } finally {
       FAIL_ROOMS.remove(room);
     }
@@ -444,9 +457,14 @@ class UnconfirmedWorkerTest {
 
   private List<Map<String, Object>> actions() {
     return jdbc.queryForList(
-        "SELECT actor_key, idempotency_key, response_request_id FROM record.action"
+        "SELECT actor_key, idempotency_key, response_request_id, repair_case_id FROM record.action"
             + " WHERE room_record_id = ? AND type = 'MARK_UNCONFIRMED'",
         room);
+  }
+
+  private String defectAck() {
+    return jdbc.queryForObject(
+        "SELECT defect_ack FROM repair_case WHERE id = ?", String.class, repair);
   }
 
   private List<Map<String, Object>> notifications(UUID memberId) {

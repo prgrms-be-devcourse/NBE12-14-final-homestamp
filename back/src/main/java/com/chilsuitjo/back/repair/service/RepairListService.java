@@ -9,6 +9,7 @@ import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.correction.service.CorrectionQueryService;
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -255,6 +256,22 @@ public class RepairListService {
   }
 
   /**
+   * 이 호실들 가운데 {@link #stale}이 빈 목록이 아닐 수 있는 호실(홈, #679). 오래 멈춘 건의 후보 상태({@link
+   * StaleRule#reasonOf})인 수리 건이 하나라도 있는 호실이다. 보이는 범위·기간·공유 중단은 보지 않으므로 여기 든 호실도 {@link #stale}이 빈
+   * 목록일 수 있다. 여기 들지 않은 호실은 {@link #stale}이 늘 빈 목록이라 부르지 않아도 된다. 당사자 확인을 하지 않으니 부르는 쪽이 자기 호실만 넘긴다.
+   * 호실 수와 상관없이 한 번 읽는다.
+   */
+  @Transactional(readOnly = true)
+  public Set<UUID> roomsWithStaleCandidates(Collection<UUID> roomRecordIds) {
+    if (roomRecordIds.isEmpty()) {
+      return Set.of();
+    }
+    return Set.copyOf(
+        cases.findRoomsWithStaleCandidates(
+            roomRecordIds, RepairStatus.IN_PROGRESS, RepairStatus.NOT_STARTED, AckState.NEED_MORE));
+  }
+
+  /**
    * 이 호실에서 돈이 남았는지 볼 수리 건의 돈 사실(홈 "수리비 정리가 남은 수리 건", 06 MONEY-5, #594). 다른 도메인이 부르는 창구다(정산의 {@code
    * MoneyLeftQuery}, 09 3장 "settlement → repair"). 판단은 부르는 쪽이 한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
    *
@@ -270,6 +287,24 @@ public class RepairListService {
    */
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public List<RepairMoneyFacts> moneyFacts(UUID roomRecordId, UUID memberId) {
+    return moneyFactsOf(roomRecordId, memberId, true);
+  }
+
+  /**
+   * 정산 후보를 셀 수리 건의 돈 사실(06 SET-2a, 4-8 {@code candidates}, #487). 다른 도메인이 부르는 창구다(정산의 {@code
+   * SettlementQueryService}). {@link #moneyFacts}와 같은 보이는 범위·같은 시점이지만 수리 상태로 거르지 않는다: 거주 종료 뒤에는 수리
+   * 상태가 멈춰도 돈 행동은 되므로(03 "상태별로 할 수 있는 일"), 처리 중으로 멈춘 수리 건의 돈도 정산에 올라야 한다. 올릴지는 부르는 쪽이 돈 상태와 지불 기록으로
+   * 정한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
+   *
+   * @return 보이는 수리 건마다 하나, 등록 순
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public List<RepairMoneyFacts> settlementMoneyFacts(UUID roomRecordId, UUID memberId) {
+    return moneyFactsOf(roomRecordId, memberId, false);
+  }
+
+  private List<RepairMoneyFacts> moneyFactsOf(
+      UUID roomRecordId, UUID memberId, boolean finishedOnly) {
     RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
     PartySide viewer = gate.side();
     RepairSight sight = store.sightFor(roomRecordId, viewer);
@@ -281,7 +316,9 @@ public class RepairListService {
     List<RepairMoneyFacts> facts = new ArrayList<>();
     for (Line line : lines(roomRecordId, memberId, sight, shown, gate.settled())) {
       RepairCaseList.Item item = line.item();
-      if (item.status() != RepairStatus.DONE && item.status() != RepairStatus.CLOSE_WAIT) {
+      if (finishedOnly
+          && item.status() != RepairStatus.DONE
+          && item.status() != RepairStatus.CLOSE_WAIT) {
         continue;
       }
       UUID id = item.id();

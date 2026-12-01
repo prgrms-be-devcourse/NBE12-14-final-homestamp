@@ -25,7 +25,16 @@ public class InspectionStartAvailability implements InspectionStartCheck {
   @Override
   @Transactional(readOnly = true)
   public boolean canStartMoveIn(UUID roomRecordId, PartySide side) {
-    InspectionKind kind = InspectionKind.MOVE_IN;
+    return canStart(roomRecordId, side, InspectionKind.MOVE_IN);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public boolean canStartMoveOut(UUID roomRecordId, PartySide side) {
+    return canStart(roomRecordId, side, InspectionKind.MOVE_OUT);
+  }
+
+  private boolean canStart(UUID roomRecordId, PartySide side, InspectionKind kind) {
     return rules.canStart(states.beforeStart(roomRecordId, kind, side), kind);
   }
 }

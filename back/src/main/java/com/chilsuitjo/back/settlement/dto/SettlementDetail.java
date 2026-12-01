@@ -16,8 +16,7 @@ import java.util.UUID;
 /**
  * 정산 화면(S-15, 06 4-8 {@code GET /api/settlements/{id}}).
  *
- * <p><b>현재 구현 범위의 한계</b>(06과 다른 점): 수리 건 후보(넣기 전), 세 칸, 합의된 항목으로 계산한 금액(과 "차이 ○원")은 아직 담지 않는다. 후보
- * 계산 연결(SET-2a·3, #487)에서 칸을 더한다.
+ * <p>"차이 ○원"(SET-4a)은 화면이 {@code sheet.calculatedAmount}와 송금 합계로 센다. 후보 넣기(SET-2c, #513)는 아직 없다.
  *
  * @param id 정산
  * @param roomRecordId 호실 기록
@@ -25,6 +24,8 @@ import java.util.UUID;
  * @param depositStatus 보증금 상태(화면 말은 "보증금 확인 전"/"둘 다 확인", 06 SET-1b)
  * @param deposit 보증금 금액(둘 다 확인한 금액과 답 기다리는 금액, SET-1)
  * @param items 정산 항목, 넣은 순서대로(SET-2). 제외된 항목도 이력으로 담는다
+ * @param candidates 아직 정산 항목으로 넣지 않은, 오갈 금액이 정해진 수리 건 후보(SET-2a), 수리 건 등록 순. 0원이면 없다
+ * @param sheet 세 칸과 합의된 항목으로 계산한 금액, 정해지지 않은 금액(SET-3a)
  * @param snapshotNo 정산 모습 번호. 끝내기 확인 때 {@code seenVersionNo}로 돌려보낸다(06 SET-5e)
  * @param createdAt 정산을 연 시각
  * @param settled 정산 완료인지(확인·혼자 끝내기·자동 마감)
@@ -42,6 +43,8 @@ public record SettlementDetail(
     DepositStatus depositStatus,
     Deposit deposit,
     List<Item> items,
+    List<Candidate> candidates,
+    Sheet sheet,
     int snapshotNo,
     Instant createdAt,
     boolean settled,
@@ -105,6 +108,37 @@ public record SettlementDetail(
       ItemWaiting waiting,
       ItemProposal last,
       List<String> availableActions) {}
+
+  /**
+   * 수리 건에서 온 정산 후보 하나(SET-2a, 03 I "후보 계산"). 순 지출로 센 두 당사자 사이에 오갈 금액이고 제3자 몫은 뺀다.
+   *
+   * @param repairCaseId 수리 건
+   * @param direction {@code ADD}(집주인 → 세입자, 반환에 더함)·{@code DEDUCT}(세입자 → 집주인, 반환에서 뺌)
+   * @param amount 0보다 큰 금액
+   */
+  public record Candidate(UUID repairCaseId, LineKind direction, long amount) {}
+
+  /**
+   * 정산 세 칸과 계산(SET-3a, 03 I). 칸은 {@code items}의 항목 ID로 준다. 제외된 항목은 어느 칸에도 없다.
+   *
+   * @param agreedItemIds 합의됨 칸
+   * @param pendingItemIds 확인 기다림·확인 없음 칸의 정산 항목
+   * @param undecidedRepairCaseIds 확인 기다림 칸에 함께 보일, 돈이 미정·합의 대기·이견이고 지불 기록이 있는 수리 건(아직 넣지 않은 것)
+   * @param disputeItemIds 이견 칸
+   * @param calculatedAmount 합의된 항목으로 계산한 금액 = 둘 다 확인한 보증금 − 합의된 공제 + 합의된 추가. 보증금 확인 전이면 null
+   * @param referenceAmount 보증금 확인 전, 답 기다리는 보증금으로 계산한 참고값(SET-1a). 보증금이 확인됐거나 적힌 것이 없으면 null
+   * @param openDeduct 합의되지 않은(확인 기다림·이견) 공제 금액의 합. 계산에는 넣지 않는다
+   * @param openAdd 합의되지 않은 추가 금액의 합
+   */
+  public record Sheet(
+      List<UUID> agreedItemIds,
+      List<UUID> pendingItemIds,
+      List<UUID> undecidedRepairCaseIds,
+      List<UUID> disputeItemIds,
+      Long calculatedAmount,
+      Long referenceAmount,
+      long openDeduct,
+      long openAdd) {}
 
   /**
    * 이미 끝난(답을 받았거나 닫힌) 정산 항목 안 하나. 누를 행동은 없다.

@@ -2,6 +2,7 @@ package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.RequestHandle;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
@@ -273,6 +274,16 @@ public class FakeWaitService implements WaitService, WaitQuery {
     }
     // 키마다 가장 최근에 연 요청 하나만 남는다(닫힌 뒤 새로 열면 덮어씀)
     return Optional.ofNullable(requests.get(Key.of(target, kind, null))).map(Request::view);
+  }
+
+  @Override
+  public Optional<RequestView> latestInspectionConfirm(
+      UUID inspectionId, PartySide requestedBySide) {
+    // 키마다 가장 최근에 연 요청 하나만 남는다(닫힌 뒤 새로 열면 덮어씀)
+    RequestTarget target = RequestTarget.of(TargetKind.INSPECTION, inspectionId);
+    return Optional.ofNullable(
+            requests.get(Key.of(target, RequestKind.INSPECTION_CONFIRM, requestedBySide)))
+        .map(Request::view);
   }
 
   // ---- 테스트·로컬에서 상황을 만드는 도구 ----

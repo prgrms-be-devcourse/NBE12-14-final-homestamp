@@ -144,6 +144,8 @@ export const CONNECTED_APIS: readonly {
   // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
   { method: "GET", path: /^\/api\/me\/notifications$/ },
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
+  // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
+  { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },
   // 홈 1단계(06 4-2 `GET /api/me/home`, #369·#510): 내가 답할 것은 기록 화면을 여는 카드로 보여요(http-answers)
   { method: "GET", path: /^\/api\/me\/home$/ },
   // 가입 전 링크 열람(06 4-4 `POST /api/public/links/view`, S-16, #303)

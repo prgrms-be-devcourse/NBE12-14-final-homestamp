@@ -39,6 +39,21 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
   List<Outbox> lockDueSms(@Param("now") Instant now, @Param("limit") int limit);
 
   /**
+   * 이 통지가 응답 요청에 걸린 요청·재통지 문자인데 그 요청이 이미 기다림({@code WAITING})이 아닌가(#677 1번). 초대 문자({@code
+   * INVITE}·{@code SETTLEMENT_INVITE})는 요청이 닫혀도 초대 자체라 보지 않는다.
+   */
+  @Query(
+      value =
+          """
+          SELECT EXISTS (
+            SELECT 1 FROM state.notice n
+            JOIN state.response_request r ON r.id = n.response_request_id
+            WHERE n.id = :noticeId AND n.kind IN ('REQUEST', 'RENOTIFY') AND r.status <> 'WAITING')
+          """,
+      nativeQuery = true)
+  boolean isRequestClosed(@Param("noticeId") UUID noticeId);
+
+  /**
    * 가져간 지 오래된 {@code SENDING} 문자 줄 후보(OPS-1, 04 4-2). 잠그지 않는다: 잠금은 통지 → 아웃박스 순서여야 해서(번호 고치기 취소·작업자
    * 결과 저장과 같은 순서) 복구가 줄마다 통지를 먼저 잠근 뒤 {@link #lockById}로 다시 읽어 확인한다. {@code SENDING} 동안 {@code
    * next_attempt_at}은 가져간 시각이다({@link Outbox#markSending}).
