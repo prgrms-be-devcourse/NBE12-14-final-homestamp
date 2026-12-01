@@ -141,7 +141,8 @@ class PhotoEraseApiTest extends PhotoAttachTestSupport {
     Map<String, Object> copyRow = photoRow(copyId);
     assertThat(copyRow.get("redacted_from_photo_id")).isEqualTo(photo);
     assertThat(copyRow.get("sort_order")).isEqualTo(photoRow(photo).get("sort_order"));
-    assertThat(copyRow.get("original_key")).isEqualTo(copy.photosOriginal());
+    assertThat(copyRow.get("upload_original_key")).isEqualTo(copy.pendingOriginal());
+    assertThat(store.keys()).contains((String) copyRow.get("original_key"));
     assertThat(
             jdbc.queryForObject(
                 "SELECT payload->'photos'->0->>'photoId' FROM record.action WHERE photo_id = ?",

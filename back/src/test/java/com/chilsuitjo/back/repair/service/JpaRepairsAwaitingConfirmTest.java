@@ -17,6 +17,7 @@ import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
 import com.chilsuitjo.back.notification.dto.RepairAwaitingConfirm;
+import com.chilsuitjo.back.notification.dto.RepairAwaitingReshare;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RequestKind;
@@ -32,8 +33,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
- * 초대 때 확인 요청을 열 수리 건 고르기(#562, #370 SV-05, {@code RepairsAwaitingConfirm}). 어느 건을 어느 종류로 주는지만 본다.
- * 초대와 이어 실제 요청이 열리는 것은 {@code RepairInviteRequestApiTest}가 DB로 본다.
+ * 초대 때(#562, #370 SV-05, {@code RepairsAwaitingConfirm})와 다시 공유 때(#700, {@code
+ * RepairsAwaitingReshare}) 확인 요청을 열 수리 건 고르기. 어느 건을 어느 종류로 주는지만 본다. 초대와 이어 실제 요청이 열리는 것은 {@code
+ * RepairInviteRequestApiTest}가 DB로 본다.
  */
 class JpaRepairsAwaitingConfirmTest {
 
@@ -166,6 +168,155 @@ class JpaRepairsAwaitingConfirmTest {
 
     assertThat(port.of(room)).isEmpty();
     assertThatThrownBy(() -> port.of(null)).isInstanceOf(NullPointerException.class);
+  }
+
+  // ---- 다시 공유(#700, RepairsAwaitingReshare) ----
+
+  /** 세입자가 공유를 그만둔 시각. 그 전 사실에는 요청이 있었고 이 시각에 SHARING_STOPPED로 닫혔다. */
+  private static final Instant STOPPED = Instant.parse("2026-11-20T00:00:00Z");
+
+  @Test
+  void 다시_공유_중단_동안_그만둔_사람이_등록한_새_하자는_등록_시각과_함께_나온다() {
+    RepairCase during =
+        repair(
+            PartySide.TENANT,
+            RepairStatus.NOT_STARTED,
+            AckState.PENDING,
+            STOPPED.plusSeconds(3600));
+    inRoom(during);
+    open(PartySide.TENANT);
+
+    List<RepairAwaitingReshare> result = port.ofResharing(room);
+
+    assertThat(result)
+        .containsExactly(
+            new RepairAwaitingReshare(
+                during.getId(),
+                RequestKind.DEFECT_CONFIRM,
+                PartySide.TENANT,
+                STOPPED.plusSeconds(3600)));
+    // 그 건에 하자 확인 요청이 한 번도 없었으니 부르는 쪽이 연다
+    assertThat(opens(result.getFirst(), null)).isTrue();
+  }
+
+  @Test
+  void 다시_공유_중단_동안_남은_사람이_낸_종료_요청은_그_요청_시각과_함께_나온다() {
+    RepairCase closeWait =
+        repair(
+            PartySide.TENANT, RepairStatus.CLOSE_WAIT, AckState.ACK, STOPPED.minusSeconds(86400));
+    inRoom(closeWait);
+    // 중단 전 종료 요청은 이미 답했고(아직이에요), 중단 동안 집주인이 다시 종료를 요청했다
+    Instant firstAsk = STOPPED.minusSeconds(7200);
+    Instant answered = STOPPED.minusSeconds(3600);
+    Instant secondAsk = STOPPED.plusSeconds(3600);
+    List<ActionTarget> targets = List.of(ActionTarget.repairCase(closeWait.getId()));
+    List<ActionEntry> history =
+        List.of(
+            action(closeWait, ActionType.REQUEST_CLOSE, PartySide.LANDLORD, firstAsk),
+            action(closeWait, ActionType.NOT_YET, PartySide.TENANT, answered),
+            action(closeWait, ActionType.REQUEST_CLOSE, PartySide.LANDLORD, secondAsk));
+    when(actions.findByTargets(room, targets)).thenReturn(history);
+    open(PartySide.LANDLORD);
+
+    List<RepairAwaitingReshare> result = port.ofResharing(room);
+
+    assertThat(result)
+        .containsExactly(
+            new RepairAwaitingReshare(
+                closeWait.getId(), RequestKind.CLOSE_CONFIRM, PartySide.LANDLORD, secondAsk));
+    // 같은 종류의 마지막 요청(첫 종료 요청)은 답으로 닫혔고, 이 종료 요청은 그 뒤라 새 판이다
+    assertThat(opens(result.getFirst(), answered)).isTrue();
+  }
+
+  @Test
+  void 다시_공유_중단_전에_요청이_있던_기록은_사실_시각이_닫힌_요청보다_앞서_열리지_않는다() {
+    // 둘 다 중단 전에 생겨 요청이 열렸고, 공유 중단(SHARING_STOPPED)으로 STOPPED에 닫혔다
+    RepairCase defect =
+        repair(
+            PartySide.LANDLORD,
+            RepairStatus.IN_PROGRESS,
+            AckState.PENDING,
+            STOPPED.minusSeconds(86400));
+    RepairCase closeWait =
+        repair(
+            PartySide.TENANT, RepairStatus.CLOSE_WAIT, AckState.ACK, STOPPED.minusSeconds(86400));
+    inRoom(defect, closeWait);
+    List<ActionTarget> targets = List.of(ActionTarget.repairCase(closeWait.getId()));
+    List<ActionEntry> history =
+        List.of(
+            action(
+                closeWait, ActionType.REQUEST_CLOSE, PartySide.TENANT, STOPPED.minusSeconds(60)));
+    when(actions.findByTargets(room, targets)).thenReturn(history);
+    open(PartySide.TENANT);
+    open(PartySide.LANDLORD);
+
+    List<RepairAwaitingReshare> result = port.ofResharing(room);
+
+    // 기록 상태로는 둘 다 기다리는 상태라 나오지만, 사실이 닫힌 요청 전에 생겨 부르는 쪽이 되살리지 않는다
+    assertThat(result).hasSize(2);
+    assertThat(result).noneMatch(c -> opens(c, STOPPED));
+  }
+
+  @Test
+  void 다시_공유_때_처리_완료_건은_혼자_끝냈어도_주지_않는다() {
+    // 혼자 끝내기는 물을 상대가 처음부터 없을 때만 되므로 공유 중단 동안 생기지 않는다. 그런 건은 초대 때 연다
+    inRoom(done(PartySide.TENANT, ClosedBy.TENANT), done(PartySide.TENANT, ClosedBy.BOTH));
+    open(PartySide.TENANT);
+
+    assertThat(port.ofResharing(room)).isEmpty();
+  }
+
+  @Test
+  void 다시_공유_때_하자_인정에_이미_답했으면_주지_않는다() {
+    inRoom(
+        repair(PartySide.TENANT, RepairStatus.NOT_STARTED, AckState.ACK, STOPPED.plusSeconds(1)));
+    open(PartySide.TENANT);
+
+    assertThat(port.ofResharing(room)).isEmpty();
+  }
+
+  @Test
+  void 다시_공유했어도_상대의_공유_중단_제한이_남아_있으면_주지_않는다() {
+    // 둘 다 그만뒀다가 세입자만 다시 공유했다(CONS-3f). 집주인이 다시 공유할 때 나온다
+    inRoom(
+        repair(
+            PartySide.TENANT, RepairStatus.NOT_STARTED, AckState.PENDING, STOPPED.plusSeconds(1)));
+    when(parties.read(room, PartySide.TENANT))
+        .thenReturn(
+            rooms(facts(PartyPresence.CONNECTED, null), facts(PartyPresence.CONNECTED, STOPPED)));
+
+    assertThat(port.ofResharing(room)).isEmpty();
+  }
+
+  @Test
+  void 다시_공유_때_종료_요청_행동이_없으면_숨기지_않고_실패하고_호실이_없으면_거절한다() {
+    RepairCase closeWait = repair(PartySide.TENANT, RepairStatus.CLOSE_WAIT, AckState.ACK, STOPPED);
+    inRoom(closeWait);
+    when(actions.findByTargets(any(), any())).thenReturn(List.of());
+
+    assertThatThrownBy(() -> port.ofResharing(room)).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> port.ofResharing(null)).isInstanceOf(NullPointerException.class);
+  }
+
+  /**
+   * 부르는 쪽이 지킬 계약({@link RepairAwaitingReshare#factAt()}): 그 건·종류에 요청이 없었거나, 사실이 마지막 요청이 닫힌 뒤에 생겼을
+   * 때만 연다. 포트가 준 시각이 이 판정을 바르게 가르는지 본다.
+   */
+  private static boolean opens(RepairAwaitingReshare c, Instant lastRequestClosedAt) {
+    return lastRequestClosedAt == null || c.factAt().isAfter(lastRequestClosedAt);
+  }
+
+  private static RepairCase repair(
+      PartySide createdBy, RepairStatus status, AckState ack, Instant createdAt) {
+    RepairCase row = repair(createdBy, status, ack);
+    when(row.getCreatedAt()).thenReturn(createdAt);
+    return row;
+  }
+
+  private static ActionEntry action(RepairCase row, ActionType type, PartySide side, Instant at) {
+    ActionEntry entry = action(row, type, side);
+    when(entry.createdAt()).thenReturn(at);
+    return entry;
   }
 
   private static final Instant NOW = Instant.parse("2026-11-30T00:00:00Z");

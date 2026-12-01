@@ -278,7 +278,9 @@ public class CorrectionService {
                 ActionType.RESUBMIT_CORRECTION,
                 store.resubmitting(
                     target, correctionId, description, request.uploadTickets(), memberId),
-                rules);
+                rules)
+            .beforeTransaction(() ->
+                target.prepareEvidence(row.getRoomRecordId(), memberId, request.uploadTickets()));
     BatchResult result = pipeline.executeAll(batch);
     return new Resubmitted(result.actions().getFirst().target().id(), result.replayed());
   }
