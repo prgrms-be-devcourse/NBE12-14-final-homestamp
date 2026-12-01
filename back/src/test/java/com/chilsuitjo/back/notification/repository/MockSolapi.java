@@ -42,6 +42,7 @@ public final class MockSolapi implements AutoCloseable {
   private final Map<String, ConcurrentLinkedDeque<Reply>> replies = new ConcurrentHashMap<>();
   private final List<Received> received = new CopyOnWriteArrayList<>();
   private final Map<String, String[]> listed = new ConcurrentHashMap<>();
+  private final Map<String, String> headers = new ConcurrentHashMap<>();
 
   public MockSolapi() {
     try {
@@ -78,6 +79,7 @@ public final class MockSolapi implements AutoCloseable {
           }
           byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
           exchange.getResponseHeaders().add("Content-Type", "application/json");
+          headers.forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
           try {
             exchange.sendResponseHeaders(reply.status(), bytes.length == 0 ? -1 : bytes.length);
             if (bytes.length > 0 && !reply.bodyStall().isZero()) {
@@ -140,8 +142,14 @@ public final class MockSolapi implements AutoCloseable {
     return List.copyOf(received);
   }
 
+  /** 이 뒤의 모든 응답에 붙일 머리(예: 호출 한도 {@code x-retry-after}). {@link #reset}으로 지운다. */
+  public void header(String name, String value) {
+    headers.put(name, value);
+  }
+
   public void reset() {
     replies.clear();
+    headers.clear();
     received.clear();
     listed.clear();
   }
