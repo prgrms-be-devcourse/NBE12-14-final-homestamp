@@ -30,7 +30,9 @@ import com.chilsuitjo.back.notification.rule.SoloRule;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -396,6 +398,21 @@ public class JpaWaitService implements WaitService, WaitQuery {
     return requests.findOpenRequestedBy(roomRecordId, counterpartOf(answeringSide)).stream()
         .map(JpaWaitService::view)
         .toList();
+  }
+
+  /** 호실 수와 상관없이 한 번 읽고 호실마다 요청한 측으로 나눈다(#679). 호실 안 순서는 {@link #awaiting}과 같은 만든 순서다. */
+  @Override
+  @Transactional(readOnly = true)
+  public Map<UUID, List<RequestView>> awaitingIn(Map<UUID, PartySide> answeringSides) {
+    Map<UUID, List<RequestView>> result = new HashMap<>();
+    answeringSides.keySet().forEach(room -> result.put(room, new ArrayList<>()));
+    for (ResponseRequest r : requests.findOpenIn(answeringSides.keySet())) {
+      PartySide answering = answeringSides.get(r.getRoomRecordId());
+      if (answering != null && r.getRequestedBySide() == counterpartOf(answering)) {
+        result.get(r.getRoomRecordId()).add(view(r));
+      }
+    }
+    return result;
   }
 
   @Override

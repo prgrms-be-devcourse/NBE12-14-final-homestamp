@@ -1,8 +1,11 @@
 package com.chilsuitjo.back.repair.repository;
 
+import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.repair.entity.RepairCase;
+import com.chilsuitjo.back.repair.rule.RepairStatus;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +19,19 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
 
   /** 그 호실의 수리 건. 다른 호실의 ID면 비어 있다(남의 기록은 있는지도 알 수 없게, ROOM-2a). */
   Optional<RepairCase> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
+
+  /**
+   * 이 호실들 가운데 오래 멈춘 건의 후보 상태({@code StaleRule.reasonOf}: 처리 중, 또는 시작 전이면서 하자 보충 요청됨)인 수리 건이 있는 호실.
+   * 보이는 범위·기간은 보지 않는다(후보가 없는 호실을 건너뛰는 데만 쓴다).
+   */
+  @Query(
+      "select distinct c.roomRecordId from RepairCase c where c.roomRecordId in :rooms"
+          + " and (c.status = :inProgress or (c.status = :notStarted and c.defectAck = :needMore))")
+  List<UUID> findRoomsWithStaleCandidates(
+      @Param("rooms") Collection<UUID> roomRecordIds,
+      @Param("inProgress") RepairStatus inProgress,
+      @Param("notStarted") RepairStatus notStarted,
+      @Param("needMore") AckState needMore);
 
   /** 이 측이 등록했고 아직 상대에게 보인 적 없는 수리 건(탈퇴 때 보인 시각 채우기, {@code RepairShownOnWithdrawal}). */
   List<RepairCase> findByRoomRecordIdAndCreatedBySideAndFirstShownAtIsNull(
