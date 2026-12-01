@@ -15,11 +15,13 @@ import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.service.DeliveryPollBacklog;
 import com.chilsuitjo.back.notification.service.DeliveryPollClaimer;
 import com.chilsuitjo.back.notification.service.DeliveryPollScheduler;
 import com.chilsuitjo.back.notification.service.DeliveryResultPoller;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.NoticeWaitStart;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -175,7 +177,8 @@ class DeliveryResultPollerTest {
             advancingClock,
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart)
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry())
         .runOnce(50);
 
     assertThat(reads.get()).isEqualTo(3);
@@ -193,6 +196,22 @@ class DeliveryResultPollerTest {
     assertThat(column(id, "status")).isEqualTo("FAILED");
     assertThat(time(id, "failed_at")).isEqualTo(FIRST_POLL);
     assertThat(time(id, "next_poll_at")).isNull();
+    assertThat(column(id, "failure_cause")).isNull();
+  }
+
+  @Test
+  void 운영_원인의_최종_실패면_원인을_함께_남기고_기한_만료_실패에는_원인이_없다() {
+    UUID operational = notice(FIRST_POLL);
+    UUID suspected = notice(FIRST_POLL);
+    fake.respondDelivery(operational, DeliveryOutcome.FAILED_OPERATIONAL);
+    fake.respondDelivery(suspected, DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED);
+
+    poller(FIRST_POLL, FIRST_POLL, fake).runOnce(50);
+
+    assertThat(column(operational, "status")).isEqualTo("FAILED");
+    assertThat(column(operational, "failure_cause")).isEqualTo("OPERATIONAL");
+    assertThat(column(suspected, "status")).isEqualTo("FAILED");
+    assertThat(column(suspected, "failure_cause")).isEqualTo("OPERATIONAL_SUSPECTED");
   }
 
   @Test
@@ -421,7 +440,8 @@ class DeliveryResultPollerTest {
             Clock.fixed(FIRST_POLL, ZoneOffset.UTC),
             transactionManager,
             Duration.ofMinutes(2),
-            waitStart);
+            waitStart,
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     CompletableFuture<Integer> polling = CompletableFuture.supplyAsync(() -> poller.runOnce(50));
     try {
       awaitLockWaiter();
@@ -681,7 +701,8 @@ class DeliveryResultPollerTest {
                 Clock.systemUTC(),
                 transactionManager,
                 Duration.ZERO,
-                waitStart))
+                waitStart,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() ->
             new DeliveryResultPoller(
@@ -691,7 +712,8 @@ class DeliveryResultPollerTest {
                 Clock.systemUTC(),
                 transactionManager,
                 Duration.ofMinutes(16),
-                waitStart))
+                waitStart,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -1082,6 +1104,7 @@ class DeliveryResultPollerTest {
           }
         };
 
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
     new DeliveryResultPoller(
             claimer(FIRST_POLL),
             notices,
@@ -1089,10 +1112,14 @@ class DeliveryResultPollerTest {
             advancingClock(FIRST_POLL, FIRST_POLL),
             transactionManager,
             Duration.ofMinutes(2),
-            failing)
+            failing,
+            meters)
         .runOnce(50);
 
     assertThat(column(id, "status")).isEqualTo("SENT");
+    // 저장이 실패하면 다음 조회 시각은 옮겨진 채라 밀림 지표에 보이지 않아 실패 수로 센다(#370 Q10)
+    assertThat(meters.counter("homestamp.delivery.poll.failed", "step", "record").count())
+        .isEqualTo(1);
     assertThat(time(id, "delivered_at")).isNull();
     assertThat(requestTime(request, "first_notified_at")).isNull();
 
@@ -1283,6 +1310,60 @@ class DeliveryResultPollerTest {
     };
   }
 
+  // #370 Q10: 결과 조회가 밀리거나 계속 실패하면 운영자가 알게 한다(기한에 한꺼번에 실패 → ⑤가 한꺼번에 열리기 전에)
+
+  @Test
+  void 업체_조회가_실패하면_실패_횟수를_세고_통지는_그대로다() {
+    UUID id = notice(FIRST_POLL);
+    fake.failQueries(true);
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+    new DeliveryResultPoller(
+            claimer(FIRST_POLL),
+            notices,
+            fake,
+            advancingClock(FIRST_POLL, FIRST_POLL),
+            transactionManager,
+            Duration.ofMinutes(2),
+            waitStart,
+            meters)
+        .runOnce(50);
+
+    assertThat(meters.counter("homestamp.delivery.poll.failed", "step", "query").count())
+        .isEqualTo(1);
+    assertThat(column(id, "status")).isEqualTo("SENT");
+  }
+
+  @Test
+  void 다음_조회_시각이_기준보다_더_지난_보낸_통지만_밀림으로_센다() {
+    Instant now = Instant.parse("2020-01-01T02:00:00Z");
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    new DeliveryPollBacklog(
+        notices, meters, Clock.fixed(now, java.time.ZoneOffset.UTC), Duration.ofMinutes(10));
+    double before = meters.get("homestamp.delivery.poll.overdue").gauge().value();
+
+    UUID stale = notice(now.minus(Duration.ofMinutes(11)));
+    notice(now.minus(Duration.ofMinutes(9))); // 기준 안
+    UUID failed = notice(now.minus(Duration.ofHours(1)));
+    jdbc.update(
+        "UPDATE notice SET status = 'FAILED', failed_at = ?, next_poll_at = NULL WHERE id = ?",
+        Timestamp.from(now),
+        failed); // 끝난 통지는 세지 않음
+
+    assertThat(meters.get("homestamp.delivery.poll.overdue").gauge().value()).isEqualTo(before + 1);
+    // 작업자가 가져가 다음 시각을 옮기면 빠진다
+    jdbc.update("UPDATE notice SET next_poll_at = ? WHERE id = ?", Timestamp.from(now), stale);
+    assertThat(meters.get("homestamp.delivery.poll.overdue").gauge().value()).isEqualTo(before);
+  }
+
+  @Test
+  void 밀림_기준은_0보다_커야_한다() {
+    assertThatThrownBy(() ->
+            new DeliveryPollBacklog(
+                notices, new SimpleMeterRegistry(), Clock.systemUTC(), Duration.ZERO))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
   private DeliveryResultPoller poller(Instant claimAt, Instant saveAt, SmsGateway gateway) {
     return poller(claimAt, advancingClock(claimAt, saveAt), gateway);
   }
@@ -1295,7 +1376,8 @@ class DeliveryResultPollerTest {
         workerClock,
         transactionManager,
         Duration.ofMinutes(2),
-        waitStart);
+        waitStart,
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
   }
 
   private static Clock sequenceClock(Instant... instants) {

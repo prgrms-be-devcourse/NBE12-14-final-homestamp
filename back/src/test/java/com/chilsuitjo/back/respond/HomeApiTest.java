@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.PaymentReader;
+import jakarta.persistence.EntityManagerFactory;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -19,6 +20,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,12 +42,17 @@ import org.springframework.test.web.servlet.ResultActions;
  * 건은 서버 시계를 옮겨 만든다.
  */
 @Import({TestcontainersConfiguration.class, HomeApiTest.TestClock.class})
-@SpringBootTest(properties = "test.notification.wait-service=jpa")
+@SpringBootTest(
+    properties = {
+      "test.notification.wait-service=jpa",
+      "spring.jpa.properties.hibernate.generate_statistics=true"
+    })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class HomeApiTest {
 
   @Autowired private MockMvc mvc;
+  @Autowired private EntityManagerFactory emf;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private MutableClock clock;
   @Autowired private PaymentReader payments;
@@ -277,6 +285,69 @@ class HomeApiTest {
   }
 
   // ---- 돕는 것 ----
+
+  /**
+   * #679: 호실이 늘어도 요청·오래 멈춘 건 후보는 한 번씩 읽는다. 후보 상태 수리 건이 없는 호실은 repair를 부르지 않는다. 후보가 있는 호실은 지금도 호실마다
+   * {@code stale}을 부르고(수리 쪽 묶어 읽기는 다음 일), Hibernate 경유 문장만 센다.
+   */
+  @Test
+  void 호실이_늘어도_오래_멈춘_건_후보가_없으면_홈의_조회_수는_늘지_않는다() throws Exception {
+    UUID owner = member();
+    Statistics statistics = emf.unwrap(SessionFactory.class).getStatistics();
+    long[] perRequest = new long[2];
+    int[] sizes = {1, 10};
+    for (int s = 0; s < sizes.length; s++) {
+      while (jdbc.queryForObject(
+              "SELECT count(*) FROM state.party WHERE member_id = ?", Integer.class, owner)
+          < sizes[s]) {
+        UUID other = member();
+        UUID added = room("LIVING", other, owner);
+        tenant = other;
+        register(added);
+      }
+      home(owner);
+      statistics.clear();
+      home(owner).andExpect(jsonPath("$.toAnswer", hasSize(sizes[s])));
+      perRequest[s] = statistics.getPrepareStatementCount();
+    }
+    assertThat(perRequest[1]).isEqualTo(perRequest[0]);
+  }
+
+  @Test
+  void 시작_전에_보충을_요청받은_건도_오래_멈추면_오래_멈춘_건에_나온다() throws Exception {
+    UUID caseId = register();
+    mvc.perform(
+            post("/api/repair-cases/{id}/respond", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "more-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"NEED_MORE\",\"reason\":\"사진이 흐려요\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    clock.advance(Duration.ofDays(14).plusMinutes(1));
+
+    home(tenant)
+        .andExpect(jsonPath("$.stale", hasSize(1)))
+        .andExpect(jsonPath("$.stale[0].repairCaseId").value(caseId.toString()))
+        .andExpect(jsonPath("$.stale[0].reason").value("NEED_MORE"));
+  }
+
+  @Test
+  void 호실마다_내_측이_달라도_그_호실에서_내가_답할_요청만_담는다() throws Exception {
+    // 같은 회원이 이 호실에서는 세입자, 다른 호실에서는 집주인이다
+    UUID otherTenant = member();
+    UUID owned = room("LIVING", otherTenant, tenant);
+    register(); // 세입자(tenant)가 보낸 하자 확인 → 이 호실 집주인이 답함
+    UUID me = tenant;
+    tenant = otherTenant;
+    UUID ownedCase = register(owned); // 다른 세입자가 보낸 하자 확인 → 내가(집주인) 답함
+    tenant = me;
+
+    home(me)
+        .andExpect(jsonPath("$.toAnswer", hasSize(1)))
+        .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(owned.toString()))
+        .andExpect(jsonPath("$.toAnswer[0].target.id").value(ownedCase.toString()));
+    home(landlord).andExpect(jsonPath("$.toAnswer", hasSize(1)));
+  }
 
   private ResultActions home(UUID member) throws Exception {
     return mvc.perform(get("/api/me/home").with(loginAs(member))).andExpect(status().isOk());

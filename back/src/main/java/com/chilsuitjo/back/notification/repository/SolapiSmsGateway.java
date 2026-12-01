@@ -42,10 +42,12 @@ import org.springframework.stereotype.Component;
  * </ul>
  *
  * <p>결과 조회: 메시지 ID가 있는 문자만 업체에 묻는다(메시지 ID 없이 보낸 문자는 {@link #findMessageIds}로 먼저 찾는다). 4000이면 {@code
- * DELIVERED}, 3000을 뺀 3xxx면 원인과 상관없이 {@code FAILED}(보내지 못한 사실, 받는 사람 탓이 아닌 코드는 error 로그), 공식 표의
- * 발송불가 2xxx({@link #PLATFORM_REJECTED_CODES})도 {@code FAILED}, 2000(발송대기: 잔액·한도로 보류)·3000·표에 없는
- * 2xxx·1xxx와 찾지 못한 것과 메시지 ID가 없는 것은 {@code NONE}(04 4-2, {@link DeliveryOutcome}). 업체가 돌려준 사용자 정의
- * 칸의 묶음 ID가 묻는 묶음과 다르면 그 결과를 쓰지 않는다(다른 문자의 결과로 기다림을 시작하지 않게).
+ * DELIVERED}, 3000을 뺀 3xxx와 공식 표의 발송불가 2xxx({@link #PLATFORM_REJECTED_CODES})는 실패다(보내지 못한 사실, 받는 사람
+ * 탓이 아닌 코드는 error 로그). 실패는 원인에 따라 {@link #failed}로 나눈다: 확인된 운영 원인 {@code FAILED_OPERATIONAL}, 확인되지
+ * 않은 운영 원인 {@code FAILED_OPERATIONAL_SUSPECTED}, 그 밖 {@code FAILED}(#588, 통지의 {@code
+ * failure_cause}로 남아 다시 보내기 횟수와 "문자가 가지 않음"에 쓰임). 2000(발송대기: 잔액·한도로 보류)·3000·표에 없는 2xxx·1xxx와 찾지 못한
+ * 것과 메시지 ID가 없는 것은 {@code NONE}(04 4-2, {@link DeliveryOutcome}). 업체가 돌려준 사용자 정의 칸의 묶음 ID가 묻는 묶음과
+ * 다르면 그 결과를 쓰지 않는다(다른 문자의 결과로 기다림을 시작하지 않게).
  */
 @Component
 @ConditionalOnProperty(name = "app.sms.mode", havingValue = "solapi")
@@ -69,8 +71,28 @@ public class SolapiSmsGateway implements SmsGateway {
   static final Set<String> PLATFORM_REJECTED_CODES =
       Set.of("2011", "2012", "2024", "2025", "2061", "2062", "2064", "2065", "2230", "2254");
 
-  /** 발송불가 가운데 받는 사람이 수신을 거부한 것. 나머지는 계정·발신번호·형식·업체 원인이라 운영자가 알아야 한다. */
-  private static final Set<String> RECIPIENT_REJECTED_CODES = Set.of("2061", "2065");
+  /**
+   * 발송불가 가운데 받는 사람이 수신을 거부한 것(080 무료수신거부). 2065(발신자에 의해 수신거부됨)는 받는 사람이 아니라 보내는 쪽 목록에 걸린 것으로 보고
+   * 뺀다(#588 D 해석, 앱의 수신 거부는 솔라피 목록에 넣지 않음). 나머지는 계정·발신번호·형식·업체 원인이라 운영자가 알아야 한다.
+   */
+  private static final Set<String> RECIPIENT_REJECTED_CODES = Set.of("2061");
+
+  /**
+   * 운영 원인 실패(#588 코드 표 7273398225, A 확인 7276769316): 안 갔다는 공식 묶음 문장(3xxx "발송 실패(환급 대상)", 2xxx "발송은
+   * 진행되지 않습니다")과 우리 탓이라는 뜻(발신번호·계정·잔액·업체 서버)이 둘 다 있는 코드. 근거 페이지: message-processing(2026.04.30),
+   * message-status-codes(2026.09.17), msgstatus(2026.03.25). 공식 문서가 바뀌면 다시 본다.
+   */
+  static final Set<String> OPERATIONAL_CODES =
+      Set.of("3012", "3013", "3024", "3059", "3112", "2024", "2025", "2062", "2230");
+
+  /**
+   * 운영 원인으로 읽히지만 확인되지 않은 코드: KISA 신고 차단(2064, 주체 없음), 플랫폼 내부 스팸(2254), 발신자에 의해 수신거부됨(2065, "우리 솔라피
+   * 계정의 수신거부 목록"은 D 해석). 문자가 가지 않음(⑤)의 근거에서만 뺀다.
+   */
+  static final Set<String> OPERATIONAL_SUSPECTED_CODES = Set.of("2064", "2254", "2065");
+
+  /** 운영 원인 실패 수(코드 묶음만: operational·suspected). 1건이라도 오면 운영자가 보고 전체 보류를 건다(런북, 자동 보류 없음). */
+  private static final String OPERATIONAL_FAILED = "homestamp.sms.delivery.operational_failed";
 
   /** 보낸 시각 뒤로 찾는 여유(서버가 적은 보낸 시각은 복구 시각이라 실제 호출보다 늦다). */
   static final Duration LOOKUP_AFTER = Duration.ofMinutes(10);
@@ -103,6 +125,10 @@ public class SolapiSmsGateway implements SmsGateway {
 
   public SolapiSmsGateway(SolapiClient client) {
     this(client, false, Duration.ofDays(1));
+  }
+
+  public SolapiSmsGateway(SolapiClient client, MeterRegistry meters) {
+    this(client, false, Duration.ofDays(1), meters);
   }
 
   SolapiSmsGateway(SolapiClient client, boolean batchLookup, Duration lookback) {
@@ -186,7 +212,7 @@ public class SolapiSmsGateway implements SmsGateway {
           query.batchLeadId(),
           id == null || id.isBlank()
               ? DeliveryOutcome.NONE
-              : outcome(query, found.get(id), unknownCodes));
+              : counted(outcome(query, found.get(id), unknownCodes)));
     }
     if (!unknownCodes.isEmpty()) {
       // 결과 없음은 다음 주기에 다시 묻는다. 문자마다 남기면 3일 동안 같은 줄이 쌓여 한 번의 조회에 코드별 개수 한 줄만 남긴다(ID·번호 없음)
@@ -293,6 +319,19 @@ public class SolapiSmsGateway implements SmsGateway {
     lookupPausedUntil.accumulateAndGet(until, (a, b) -> a.isAfter(b) ? a : b);
   }
 
+  /**
+   * 운영 원인 실패를 묶음별로 센다(번호·ID 없음). 조회한 때 세므로, 결과를 적기 전에 작업자가 바뀌거나 저장이 실패해 다음 판에 다시 물으면 같은 문자를 한 번 더 셀
+   * 수 있다(경보는 "1이라도 늘면 본다"라 영향 없음).
+   */
+  private DeliveryOutcome counted(DeliveryOutcome outcome) {
+    if (outcome == DeliveryOutcome.FAILED_OPERATIONAL) {
+      meters.counter(OPERATIONAL_FAILED, "cause", "operational").increment();
+    } else if (outcome == DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED) {
+      meters.counter(OPERATIONAL_FAILED, "cause", "suspected").increment();
+    }
+    return outcome;
+  }
+
   private static DeliveryOutcome outcome(
       DeliveryQuery query, SolapiClient.ListedMessage message, Map<String, Integer> unknownCodes) {
     if (message == null) {
@@ -309,19 +348,19 @@ public class SolapiSmsGateway implements SmsGateway {
     }
     if (code != null && code.length() == 4 && code.startsWith("3") && !"3000".equals(code)) {
       // 공식 처리 가이드: 3xxx는 발송 실패(환급 대상)다. 보내지 못했다는 사실이라 원인과 상관없이 실패로 적는다. 다만 발신번호·업체
-      // 서버·알 수 없는 상태처럼 받는 사람 탓이 아닌 원인은 운영자가 알아야 해서 따로 남긴다(통지에는 원인 칸이 없음, A에 전달)
+      // 서버·알 수 없는 상태처럼 받는 사람 탓이 아닌 원인은 운영자가 알아야 해서 따로 남긴다. 원인 나누기는 {@link #failed}(#588)
       if (OPERATIONAL_RESULT_CODES.contains(code)) {
         log.error("솔라피 발송 실패의 원인이 받는 사람이 아님(설정·업체 확인): code={}", code);
       }
-      return DeliveryOutcome.FAILED;
+      return failed(code);
     }
     if (PLATFORM_REJECTED_CODES.contains(code)) {
-      // 결과 조회가 실패를 알 뿐이다. 다시 보내기·혼자 진행은 이 결과로 정하지 않는다(통지에는 원인 칸이 없음, A에 전달). 실패가 되면 더
-      // 묻지 않아 이 로그는 문자마다 한 번이다
+      // 원인 나누기는 {@link #failed}(#588). 실패가 기록되면 더 묻지 않아 이 로그는 보통 문자마다 한 번이다(기록 전에 작업자가 바뀌면 다시 셀 수
+      // 있음)
       if (!RECIPIENT_REJECTED_CODES.contains(code)) {
         log.error("솔라피가 이통사 전달 전 발송불가로 끝냄(계정·발신번호·형식 확인): code={}", code);
       }
-      return DeliveryOutcome.FAILED;
+      return failed(code);
     }
     if (code != null
         && code.length() == 4
@@ -331,5 +370,16 @@ public class SolapiSmsGateway implements SmsGateway {
       unknownCodes.merge(code, 1, Integer::sum);
     }
     return DeliveryOutcome.NONE;
+  }
+
+  /** 끝난 실패 코드의 원인 나누기(#588). 확인된 운영 원인·확인되지 않은 운영 원인·그 밖(받는 사람 탓, 상태를 모름 3014·3048, 2011·2012). */
+  static DeliveryOutcome failed(String code) {
+    if (OPERATIONAL_CODES.contains(code)) {
+      return DeliveryOutcome.FAILED_OPERATIONAL;
+    }
+    if (OPERATIONAL_SUSPECTED_CODES.contains(code)) {
+      return DeliveryOutcome.FAILED_OPERATIONAL_SUSPECTED;
+    }
+    return DeliveryOutcome.FAILED;
   }
 }
