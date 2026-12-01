@@ -21,6 +21,8 @@ import com.chilsuitjo.back.inspection.repository.InspectionRepository;
 import com.chilsuitjo.back.inspection.rule.InspectionStatus;
 import com.chilsuitjo.back.inspection.rule.LockReason;
 import com.chilsuitjo.back.notification.dto.InspectionAwaitingReshare;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
+import com.chilsuitjo.back.notification.rule.RequestKind;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -171,6 +173,74 @@ class JpaInspectionsAwaitingReshareTest {
         .containsExactly(new InspectionAwaitingReshare(row.getId(), PartySide.TENANT, T1));
   }
 
+  // ---- 쓴 측 항목 없는 "하자 기록 없음" 확인(INSP-1c, #745 D 7303738566) ----
+
+  @Test
+  void 쓴_측_항목_없이_확인_요청_상태면_마지막_확인_요청_시각으로_쓴_측_방향을_준다() {
+    // 상대가 그만둔 동안 보낸 [확인 요청]은 점검만 확인 요청 상태로 바꾸고 요청을 열지 않는다
+    Inspection row = inspection(PartySide.TENANT, InspectionStatus.REQUESTED, null);
+    rows(row);
+    items(row);
+    history(
+        row,
+        action(ActionType.REQUEST_INSPECTION_CONFIRM, PartySide.TENANT, T1),
+        action(ActionType.REQUEST_INSPECTION_CONFIRM, PartySide.TENANT, T2));
+
+    assertThat(port.ofResharing(room))
+        .containsExactly(new InspectionAwaitingReshare(row.getId(), PartySide.TENANT, T2));
+  }
+
+  @Test
+  void 상대_측_항목만_있으면_하자_기록_없음_확인과_상대_측_방향을_함께_준다() {
+    Inspection row = inspection(PartySide.TENANT, InspectionStatus.REQUESTED, null);
+    rows(row);
+    items(row, item(PartySide.LANDLORD, AckState.PENDING, T3));
+    history(row, action(ActionType.REQUEST_INSPECTION_CONFIRM, PartySide.TENANT, T1));
+
+    assertThat(port.ofResharing(room))
+        .containsExactlyInAnyOrder(
+            new InspectionAwaitingReshare(row.getId(), PartySide.TENANT, T1),
+            new InspectionAwaitingReshare(row.getId(), PartySide.LANDLORD, T3));
+  }
+
+  @Test
+  void 상대가_하자_기록_없음을_확인했으면_쓴_측_방향을_주지_않는다() {
+    Inspection row = inspection(PartySide.TENANT, InspectionStatus.REQUESTED, null);
+    rows(row);
+    items(row);
+    history(
+        row,
+        action(ActionType.REQUEST_INSPECTION_CONFIRM, PartySide.TENANT, T1),
+        action(ActionType.CONFIRM_ALL, PartySide.LANDLORD, T2));
+
+    assertThat(port.ofResharing(room)).isEmpty();
+  }
+
+  @Test
+  void 쓴_측_방향이_미확인으로_끝났으면_하자_기록_없음_확인을_주지_않는다() {
+    Inspection row = inspection(PartySide.TENANT, InspectionStatus.REQUESTED, null);
+    rows(row);
+    items(row);
+    ActionEntry unconfirmed = action(ActionType.MARK_UNCONFIRMED, null, T2);
+    UnconfirmedPayload payload =
+        new UnconfirmedPayload(UUID.randomUUID(), RequestKind.INSPECTION_CONFIRM, PartySide.TENANT);
+    when(unconfirmed.payloadAs(UnconfirmedPayload.class)).thenReturn(payload);
+    history(row, action(ActionType.REQUEST_INSPECTION_CONFIRM, PartySide.TENANT, T1), unconfirmed);
+
+    assertThat(port.ofResharing(room)).isEmpty();
+  }
+
+  @Test
+  void 작성_중이거나_잠긴_점검은_항목이_없어도_하자_기록_없음_확인을_주지_않는다() {
+    Inspection draft = inspection(PartySide.TENANT, InspectionStatus.DRAFT, null);
+    Inspection locked = inspection(PartySide.TENANT, InspectionStatus.LOCKED, LockReason.NO_ITEMS);
+    rows(draft, locked);
+    items(draft);
+    items(locked);
+
+    assertThat(port.ofResharing(room)).isEmpty();
+  }
+
   @Test
   void 점검이_없으면_빈_목록이다() {
     rows();
@@ -209,6 +279,18 @@ class JpaInspectionsAwaitingReshareTest {
     when(row.getStatus()).thenReturn(status);
     when(row.getCreatedAt()).thenReturn(createdAt);
     return row;
+  }
+
+  private void history(Inspection row, ActionEntry... entries) {
+    when(actions.findByTarget(ActionTarget.inspection(row.getId()))).thenReturn(List.of(entries));
+  }
+
+  private static ActionEntry action(ActionType type, PartySide side, Instant at) {
+    ActionEntry entry = mock(ActionEntry.class);
+    when(entry.type()).thenReturn(type);
+    when(entry.actorSide()).thenReturn(side);
+    when(entry.createdAt()).thenReturn(at);
+    return entry;
   }
 
   private static ActionEntry entry(ActionType type, UUID itemId, Instant at) {

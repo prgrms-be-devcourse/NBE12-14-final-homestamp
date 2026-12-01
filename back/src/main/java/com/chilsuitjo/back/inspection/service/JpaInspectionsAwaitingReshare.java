@@ -13,6 +13,7 @@ import com.chilsuitjo.back.inspection.repository.InspectionItemRepository;
 import com.chilsuitjo.back.inspection.repository.InspectionRepository;
 import com.chilsuitjo.back.inspection.rule.InspectionStatus;
 import com.chilsuitjo.back.notification.dto.InspectionAwaitingReshare;
+import com.chilsuitjo.back.notification.dto.UnconfirmedPayload;
 import com.chilsuitjo.back.notification.service.InspectionsAwaitingReshare;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -37,6 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>작성 중 점검의 쓴 측 항목은 주지 않는다: 확인 요청을 보낼 때 함께 묻는다({@code InspectionItemStateStore} 항목 더하기와 같은 기준).
  * 상대 미확인({@code UNCONFIRMED}) 항목은 요청을 받았던 항목이라 사실 시각에 넣지 않는다.
+ *
+ * <p>쓴 측 항목 없이 확인 요청 상태인 점검은 "하자 기록 없음" 확인을 기다리는 쓴 측 방향으로 주고, 사실 시각은 마지막 [확인 요청]({@code
+ * REQUEST_INSPECTION_CONFIRM}) 시각이다. 그래서 다시 공유 때 점검 방향은 이 포트 하나로 판정한다(#745 D 7303738566).
  *
  * <p>다시 공유 저장({@code ConnectionFollowUp.onResharing}, CONS-3m) 안(호실 행 잠금 뒤)에서만 불린다. 그래서 트랜잭션은 부르는 쪽
  * 것에 참여하고, 없으면 거절한다.
@@ -58,24 +63,55 @@ public class JpaInspectionsAwaitingReshare implements InspectionsAwaitingReshare
     List<InspectionAwaitingReshare> result = new ArrayList<>();
     for (Inspection row :
         inspections.findByRoomRecordIdAndStatusInOrderByCreatedAtAsc(roomRecordId, ALL)) {
+      List<InspectionItem> all = items.findByInspectionIdOrderByIdAsc(row.getId());
       List<InspectionItem> waiting =
-          items.findByInspectionIdOrderByIdAsc(row.getId()).stream()
+          all.stream()
               .filter(item -> item.getStatus() == AckState.PENDING)
               .filter(item -> !askedWithRequest(row, item))
               .toList();
-      if (waiting.isEmpty()) {
-        continue;
-      }
-      Map<UUID, Instant> supplemented = lastSupplementAt(roomRecordId, waiting);
       Map<PartySide, Instant> factAt = new EnumMap<>(PartySide.class);
-      for (InspectionItem item : waiting) {
-        Instant at = latest(item.getCreatedAt(), supplemented.get(item.getId()));
-        factAt.merge(item.getAddedBySide(), at, JpaInspectionsAwaitingReshare::latest);
+      if (!waiting.isEmpty()) {
+        Map<UUID, Instant> supplemented = lastSupplementAt(roomRecordId, waiting);
+        for (InspectionItem item : waiting) {
+          Instant at = latest(item.getCreatedAt(), supplemented.get(item.getId()));
+          factAt.merge(item.getAddedBySide(), at, JpaInspectionsAwaitingReshare::latest);
+        }
       }
+      noItemsRequestedAt(row, all).ifPresent(at -> factAt.put(row.getAuthorSide(), at));
       factAt.forEach(
           (side, at) -> result.add(new InspectionAwaitingReshare(row.getId(), side, at)));
     }
     return result;
+  }
+
+  /**
+   * 쓴 측 항목 없이 확인 요청 상태인 점검의 "하자 기록 없음" 확인(INSP-1c). 상대의 {@code CONFIRM_ALL}도, 쓴 측 방향의 미확인 처리도 아직
+   * 없으면 마지막 [확인 요청] 시각을 사실 시각으로 준다({@code InspectionItemStateStore.awaitingAnswer}와 같은 기준). 상대가 공유를
+   * 그만둔 동안 보낸 [확인 요청]은 점검만 확인 요청 상태로 바꾸고 요청을 열지 않는다.
+   */
+  private Optional<Instant> noItemsRequestedAt(Inspection row, List<InspectionItem> all) {
+    PartySide author = row.getAuthorSide();
+    if (row.getStatus() != InspectionStatus.REQUESTED
+        || all.stream().anyMatch(item -> item.getAddedBySide() == author)) {
+      return Optional.empty();
+    }
+    List<ActionEntry> history = actions.findByTarget(ActionTarget.inspection(row.getId()));
+    if (history.stream().anyMatch(entry -> noItemsAnswered(entry, author))) {
+      return Optional.empty();
+    }
+    return history.stream()
+        .filter(entry -> entry.type() == ActionType.REQUEST_INSPECTION_CONFIRM)
+        .map(ActionEntry::createdAt)
+        .max(Instant::compareTo);
+  }
+
+  /** 쓴 측 방향의 답이 된 행동인가: 상대의 "하자 기록 없음" 확인, 또는 쓴 측이 요청한 방향의 미확인 처리. */
+  private static boolean noItemsAnswered(ActionEntry entry, PartySide author) {
+    if (entry.type() == ActionType.CONFIRM_ALL) {
+      return entry.actorSide() != null && entry.actorSide() != author;
+    }
+    return entry.type() == ActionType.MARK_UNCONFIRMED
+        && entry.payloadAs(UnconfirmedPayload.class).requestedBySide() == author;
   }
 
   /** 작성 중 점검의 쓴 측 항목은 확인 요청을 보낼 때 함께 묻는다(03 H). */
