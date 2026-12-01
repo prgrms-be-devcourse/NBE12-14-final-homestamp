@@ -225,17 +225,13 @@ public class Party {
    * 공유를 그만둔 회원이 다시 공유한다(03 B "다시 공유하기", 06 CONS-3c): 공유 중단 → 연결됨, 그만둔 시각을 비운다(06 4장 ⑤ "S 비움"). 그만둔
    * 동안의 기록이 상대에게 보이는 것은 보이는 범위가 이 칸이 비었음을 보고 정한다. 규칙은 {@code PartyTransitions}가 먼저 본다. 공유 중단이 아니면
    * 부르는 쪽 버그라 {@code IllegalStateException}이다.
-   *
-   * @return 비우기 전의 그만둔 시각. 다시 공유 때 요청을 열 기록(중단 동안 생긴 것)을 가르는 데 쓴다(CONS-3m)
    */
-  public Instant resumeSharing() {
+  public void resumeSharing() {
     if (status != PartyStatus.SHARING_STOPPED || sharingStoppedAt == null) {
       throw new IllegalStateException("다시 공유할 수 없는 자리예요: " + id);
     }
-    Instant stoppedAt = sharingStoppedAt;
     this.sharingStoppedAt = null;
     this.status = PartyStatus.CONNECTED;
-    return stoppedAt;
   }
 
   /** 이 자리의 회원이 탈퇴할 수 있는 상태인가: 연결됨·공유 중단(03 B "탈퇴"). */

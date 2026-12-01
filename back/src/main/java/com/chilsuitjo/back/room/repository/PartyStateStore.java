@@ -26,7 +26,6 @@ import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.rule.PartyState;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.RoomStatus;
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -415,14 +414,17 @@ public class PartyStateStore {
    * <ul>
    *   <li>순서: 자리가 아직 공유 중단이면 요청 열기 검사({@code canOpen}·{@code canAsk})가 "상대 공유 중단"으로 거절한다. 그래서 연결됨을
    *       먼저 DB에 내보낸다
-   *   <li>그만둔 시각: DB 칸은 비우고(06 4장 ⑤ "S 비움". 남기면 보이는 범위가 계속 고정되어 CONS-3c가 깨짐), 비우기 전 값을 {@code
-   *       stoppedAt}에 받아 요청 열기에 넘긴다. 이 시각을 어떻게 쓸지는 종류마다 다르다: 고친 내용은 #651 {@code lastWaitingAt}과
-   *       마지막으로 닫힌 시각, 수리 건은 "그 판에 요청이 있었나", 점검은 Q6, 돈은 #471(#314 A 7297093837)
+   *   <li>부를 것: D 메서드 {@code ConnectionFollowUp.onResharing(roomRecordId, resumedPartyId)} 하나(#471
+   *       7298952277 4번, 개발 B). 그 안에서 #651 고친 내용·#703 수리 건·#692 돈 포트를 받는 측 둘 다로 부르고 {@code canAsk}와
+   *       그 건·종류의 마지막 요청으로 걸러 연다. 호실 단계({@code canOpen})도 부르는 쪽이 본다(#698 B 리뷰 6124121172)
+   *   <li>그만둔 시각: DB 칸은 비운다(06 4장 ⑤ "S 비움". 남기면 보이는 범위가 계속 고정되어 CONS-3c가 깨짐). 수리 건·고친 내용 판정은 이 시각을
+   *       쓰지 않는다. 돈 포트({@code MoneyAwaitingConfirm.of}의 {@code stoppedAt})가 제안 판정에 그만둔 시각을 계속 쓰기로
+   *       하면(#471 C 답 대기) 비우기 전에 {@code getSharingStoppedAt()}을 읽어 {@code onResharing}에 넘긴다. 요청 이력
+   *       기준으로 바뀌면 넘기지 않는다
    *   <li>같은 트랜잭션이라 다시 공유와 요청 열기가 함께 되돌아가고, 같은 키의 재시도는 pipeline이 처음 결과를 돌려준다(CONS-3m)
    * </ul>
    *
-   * <p>종류별 포트와 요청 열기는 #314 선행 계약 2번·#471에서 나눈 대로 들어온다(D 7282093845, A 7297093837). 그 호출이 들어오기 전에는 이
-   * 저장을 부르는 HTTP 입구를 열지 않는다.
+   * <p>그 호출이 들어오기 전에는 이 저장을 부르는 HTTP 입구를 열지 않는다.
    */
   private final class Resuming implements StateStore<PartyState> {
 
@@ -437,9 +439,9 @@ public class PartyStateStore {
 
     @Override
     public SavedState save(ActionCommand command, PartyState next) {
-      Instant stoppedAt = mySeat(command).resumeSharing();
+      mySeat(command).resumeSharing();
       parties.flush();
-      // CONS-3m: 여기서 종류별 요청 열기를 stoppedAt과 함께 부른다(호출이 들어오기 전에는 입구를 열지 않음)
+      // CONS-3m: 여기서 onResharing을 부른다(위 설명. 호출이 들어오기 전에는 입구를 열지 않음)
       return SavedState.unchanged();
     }
   }
