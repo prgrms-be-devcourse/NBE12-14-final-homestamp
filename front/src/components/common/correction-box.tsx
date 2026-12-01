@@ -18,6 +18,7 @@ import {
   pendingRequest,
 } from "@/lib/corrections"
 import { reaskWaitDays } from "@/lib/reask"
+import { recordTimeText } from "@/lib/repair-rules"
 import { safeSharedText } from "@/lib/service-rules"
 import { sideName, sideText } from "@/lib/words"
 
@@ -86,7 +87,7 @@ export function CorrectionRow({
       ) : (
         <>
           <strong>
-            {c.field} 고친 내용 · {sideName(c.by)} · {c.at}
+            {c.field} 고친 내용 · {sideName(c.by)} · {recordTimeText(c.at)}
           </strong>
           <div className="badges my-2">
             <Status>{correctionLabel(c, stage)}</Status>
@@ -112,7 +113,7 @@ export function CorrectionRow({
             : c.status === "철회"
               ? "고친 쪽이 거둠"
               : "처리"}{" "}
-          · {c.decidedAt}
+          · {recordTimeText(c.decidedAt)}
         </small>
       )}
       {c.rejectReason && (
@@ -354,7 +355,7 @@ export function CorrectionHistory({
             <Status>{groupStatus(g)}</Status>
           </div>
           <small className="muted">
-            {sideName(g.by)} · {g.at}
+            {sideName(g.by)} · {recordTimeText(g.at)}
           </small>
           {g.reason && <p className="text-sm">고친 이유: {safe(g.reason)}</p>}
           {g.items.map((c) => (

@@ -102,6 +102,21 @@ export const recordDateText = (text?: string) => {
     ? text || "날짜 모름"
     : new Date(ms).toLocaleDateString("ko-KR")
 }
+// 서버 시각(ISO, UTC)을 한국 시각 "2026. 12. 1. 오전 11:16"으로 보여요. 목업이 남긴 글자(nowText)는 이미 읽기 쉬워 그대로 둬요
+export const recordTimeText = (text?: string) => {
+  if (!text || !/^\d{4}-\d{2}-\d{2}T/.test(text)) return text ?? ""
+  const ms = Date.parse(text)
+  return Number.isNaN(ms)
+    ? text
+    : new Date(ms).toLocaleString("ko-KR", {
+        timeZone: "Asia/Seoul",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+}
 
 export interface PendingRequest {
   key: string
