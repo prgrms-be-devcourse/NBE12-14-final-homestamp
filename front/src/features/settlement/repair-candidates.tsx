@@ -1,5 +1,6 @@
 import { post, settlementIdOf, type RecordRequest } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
+import { API_MODE } from "@/config"
 import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
 import {
@@ -58,6 +59,8 @@ export function RepairCandidates({
         const gap = moneyGap(r)
         return gap ? [{ r, gap }] : []
       })
+  // HTTP에서 서버 정산 ID가 없으면 넣을 곳이 없어요(목업 자리표 ID를 서버에 보내지 않아요)
+  const canAdd = !readOnly && (API_MODE !== "http" || Boolean(settlementId))
   if (!open.length && !candidates.length) return null
   return (
     <Panel className="mb-5" title="수리 건 · 정산 후보">
@@ -97,7 +100,7 @@ export function RepairCandidates({
                 {added ? (
                   <Status>{`정산 항목에 넣음 · ${added.status}`}</Status>
                 ) : (
-                  !readOnly && (
+                  canAdd && (
                     <Button
                       size="sm"
                       variant="outline"
