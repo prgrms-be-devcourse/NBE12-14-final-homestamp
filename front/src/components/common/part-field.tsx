@@ -15,7 +15,9 @@ const CUSTOM = "__custom__"
 const NO_ZONE = "구역 선택"
 
 // 구역 · 부위 칸(하자 등록 · 점검). 퇴거 때 같은 부위끼리 비교하는 기준이에요.
-// 호실 부위 목록(06 4-3)에서 고르고, 값은 부위 ID(roomPartId)예요. 숨긴 부위·꺼 둔 설비·가전은 고를 수 없어요(ROOM-3a·3d).
+// 호실 부위 목록(06 4-3)에서 고르고, 값은 부위 ID(roomPartId)예요. 숨긴 부위·꺼 둔 설비·가전은 그대로는 고를 수 없어요(ROOM-3a·3d).
+// 그래도 목록에는 "· 숨김"·"· 꺼 둠"으로 보여 주고, 고르면 그 자리에서 다시 보이게(show)·켜고(toggle) 골라요(테스트 피드백 1).
+// 창을 닫고 부위 관리에서 켠 뒤 다시 등록하지 않아도 돼요
 // 맞는 부위가 없으면 "기타 (직접 입력)"으로 고른 구역에 부위를 더하고 그 부위를 골라요(06 S-10 ② 부위, ROOM-3c).
 // value: 이 칸이 onChange로 넘긴 부위의 ID만 넣어요. 이전 기록의 부위 ID는 value가 아니라 defaultPart.id로 넘겨요.
 // 그래야 목록을 받기 전이나 고를 수 없는 ID일 때 화면은 "부위 선택"인데 제출에는 그 ID가 남는 일이 없어요(#402)
@@ -35,12 +37,22 @@ export function PartField({
   pickPart?: boolean
   defaultPart?: { id?: string; zone: string; name: string }
 }) {
-  const { parts: loaded, loading, error, reload, add } = useRoomParts(roomId)
-  // 방금 더한 부위는 목록을 다시 받기 전에도 고른 것으로 보여요
+  const {
+    parts: loaded,
+    loading,
+    error,
+    reload,
+    add,
+    show,
+    toggle,
+  } = useRoomParts(roomId)
+  // 방금 더하거나 다시 켠 부위는 목록을 다시 받기 전에도 고른 것으로 보여요
   const [added, setAdded] = useState<RoomPart>()
   const parts =
-    loaded && added && !loaded.some((p) => p.id === added.id)
-      ? [...loaded, added]
+    loaded && added
+      ? loaded.some((p) => p.id === added.id)
+        ? loaded.map((p) => (p.id === added.id ? added : p))
+        : [...loaded, added]
       : loaded
   // 숨겼거나 꺼 둔 부위(이전 기록의 부위 등)는 고른 것으로 두지 않아요. 서버도 새 기록에 받지 않아요(ROOM-3a·3d)
   const selected = parts?.find((p) => p.id === value && isPickable(p))
@@ -57,6 +69,26 @@ export function PartField({
   const zone = selected?.zone ?? pickedZone
   const pickable = (z: string) =>
     (parts ?? []).filter((p) => p.zone === z && isPickable(p))
+  // 숨겼거나 꺼 둔 부위(고르면 다시 켜요)
+  const dormant = (z: string) =>
+    (parts ?? []).filter((p) => p.zone === z && !isPickable(p))
+  const revive = (p: RoomPart) => {
+    if (adding) return
+    setAdding(true)
+    setAddError("")
+    ;(async () => {
+      let part = p
+      if (part.hidden) part = await show(part.id)
+      if (!part.enabled) part = await toggle(part.id, true)
+      return part
+    })()
+      .then((part) => {
+        setAdded(part)
+        onChange(part)
+      })
+      .catch((e) => setAddError(errorMessage(e)))
+      .finally(() => setAdding(false))
+  }
 
   // 처음 열 때 기본 부위를 골라 둬요(서버 목록을 받은 뒤 한 번)
   const defaulted = useRef(false)
@@ -102,6 +134,10 @@ export function PartField({
       label: same.length > 1 ? `${p.name} (${same.indexOf(p) + 1})` : p.name,
     }
   })
+  const sleeping = dormant(zone).map((p) => ({
+    value: p.id,
+    label: `${p.name} · ${p.hidden ? "숨김" : "꺼 둠"}(고르면 다시 켜요)`,
+  }))
   const pickZone = (z: string) => {
     setPickedZone(z)
     setCustom(false)
@@ -139,7 +175,11 @@ export function PartField({
           <Choice
             label="부위"
             value={custom ? CUSTOM : selected ? selected.id : "부위 선택"}
-            values={[...options, { value: CUSTOM, label: "기타 (직접 입력)" }]}
+            values={[
+              ...options,
+              ...sleeping,
+              { value: CUSTOM, label: "기타 (직접 입력)" },
+            ]}
             onChange={(id) => {
               setAddError("")
               if (id === CUSTOM) {
@@ -148,7 +188,9 @@ export function PartField({
                 return
               }
               setCustom(false)
-              onChange(parts.find((p) => p.id === id))
+              const part = parts.find((p) => p.id === id)
+              if (part && !isPickable(part)) revive(part)
+              else onChange(part)
             }}
           />
         </div>
@@ -180,9 +222,9 @@ export function PartField({
               부위 더하기
             </Button>
           </div>
-          {addError && <p className="muted">{addError}</p>}
         </div>
       )}
+      {addError && <p className="muted">{addError}</p>}
     </div>
   )
 }

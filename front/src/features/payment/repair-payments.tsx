@@ -84,6 +84,7 @@ export function RepairPayments({
   actionsOf,
   prefill,
   onPrefillUsed,
+  bare = false,
 }: {
   r: Repair
   room: Room
@@ -94,6 +95,8 @@ export function RepairPayments({
   actionsOf: (p: Payment) => readonly PaymentAction[]
   prefill?: { from: Role; to: Role; amount: number }
   onPrefillUsed?: () => void
+  // 수리비 카드 안의 한 칸으로 그려요(테스트 피드백 8)
+  bare?: boolean
 }) {
   const [mode, setMode] = useState<"add" | "fix" | "reject" | null>(null)
   const [target, setTarget] = useState("")
@@ -238,7 +241,7 @@ export function RepairPayments({
   const dup = list.find((p) => p.id === dupId)
 
   return (
-    <Panel title="지불 기록">
+    <Panel title={bare ? "낸 돈 · 지불 기록" : "지불 기록"} bare={bare}>
       <div className="mb-4">
         <MoneyLeftNotice
           r={r}
