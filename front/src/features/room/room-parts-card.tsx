@@ -133,13 +133,17 @@ export function RoomPartsCard({
   }
 
   return (
-    <Panel title="부위 목록">
-      <p className="muted">
-        {`보이는 부위 ${shown.length}개 · 숨긴 부위 ${hidden.length}개 · 꺼 둔 설비·가전 ${off.length}개`}
+    <Panel title="우리 집 부위 목록">
+      {/* 무슨 기능인지 먼저 한 줄로(테스트 피드백 1). 숫자는 그 아래 작게 */}
+      <p className="text-[15px] text-ink">
+        하자 등록·점검 때 고르는 우리 집 ‘어디’ 목록이에요. 없는 곳은 숨기고,
+        빠진 곳은 더하세요.
       </p>
-      <p className="muted">
-        숨긴 부위와 꺼 둔 설비·가전은 하자 등록·점검에서 고를 수 없어요. 이미
-        남긴 기록은 그대로예요.
+      <p className="muted text-sm">
+        <span>{`보이는 부위 ${shown.length}개 · 숨긴 부위 ${hidden.length}개 · 꺼 둔 설비·가전 ${off.length}개`}</span>
+        {
+          " · 숨기거나 꺼 둔 부위도 하자 등록 창에서 고르면 다시 켜져요. 이미 남긴 기록은 그대로예요."
+        }
       </p>
       {asOf && (
         // 공유를 그만둔 뒤에는 그 시각까지의 부위 상태로 보여요(03 6-6 9번, 06 4-3 asOf)
