@@ -440,9 +440,11 @@ public class PartyStateStore {
 
     @Override
     public SavedState save(ActionCommand command, PartyState next) {
-      mySeat(command).resumeSharing();
+      Party mine = mySeat(command);
+      mine.resumeSharing();
       parties.flush();
-      // CONS-3m: 여기서 onResharing을 부른다(위 설명. 호출이 들어오기 전에는 입구를 열지 않음)
+      // CONS-3m: 그만둔 동안 요청 없이 남은 수리 건·고친 내용의 확인 요청을 같은 트랜잭션에서 연다(위 설명, 돈 기록은 C 답 뒤)
+      connectionFollowUp.onResharing(command.roomRecordId(), mine.getId());
       return SavedState.unchanged();
     }
   }

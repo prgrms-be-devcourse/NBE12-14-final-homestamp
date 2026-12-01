@@ -24,4 +24,18 @@ public interface ConnectionFollowUp {
    * @return 초대한 쪽에 알림을 남겼으면 참
    */
   boolean onConnected(UUID roomRecordId, UUID connectedPartyId);
+
+  /**
+   * 공유를 그만뒀던 회원이 다시 공유한 뒤(CONS-3j~3m, #471 7298952277 4번). room의 다시 공유 저장({@code
+   * PartyStateStore.Resuming.save})이 자리를 연결됨으로 바꾸고 {@code flush}한 뒤 같은 트랜잭션에서 한 번 부른다. 그만둔 동안 요청 없이
+   * 남은 수리 건(하자 확인·종료 확인, {@link RepairsAwaitingReshare})과 고친 내용({@link
+   * CorrectionsAwaitingConfirm})의 확인 요청을 받는 측 둘 다로 연다. 열 수 없는 단계({@code canOpen})·{@link
+   * WaitService#canAsk}가 막는 것·그 판에 이미 물은 것(그 건·종류의 마지막 요청이 사실이 생긴 뒤에 닫히지 않았으면)은 열지 않는다. 그래서 공유 중단으로
+   * 닫힌 요청을 되살리지 않는다. 돈 기록(지불·제안)은 그만둔 시각을 판정에 쓸지 C 답을 기다려 아직 열지 않는다. 실패하면 다시 공유도 되돌아간다.
+   *
+   * @param roomRecordId 다시 공유한 호실
+   * @param resumedPartyId 다시 공유한 자리 행 id
+   * @return 새로 연 요청 수
+   */
+  int onResharing(UUID roomRecordId, UUID resumedPartyId);
 }

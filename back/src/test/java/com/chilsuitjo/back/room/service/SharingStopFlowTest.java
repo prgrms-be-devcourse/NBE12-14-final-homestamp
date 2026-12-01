@@ -439,6 +439,96 @@ class SharingStopFlowTest {
         .isEqualTo(1);
   }
 
+  // ---- 다시 공유 때 요청 열기(CONS-3m, #471 7298952277 4번) ----
+
+  @Test
+  void 그만둔_동안_요청_없이_남은_하자는_다시_공유하면_하자_확인_요청이_열린다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID caseId = register(); // 상대가 그만둔 동안이라 기록만 남는다(CONS-3o)
+    assertThat(requests(caseId)).isEmpty();
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent);
+
+    assertThat(requests(caseId))
+        .extracting(row -> row.get("kind"), row -> row.get("status"))
+        .containsExactly(tuple("DEFECT_CONFIRM", "WAITING"));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT requested_by_side FROM state.response_request WHERE repair_case_id = ?",
+                String.class,
+                caseId))
+        .isEqualTo("TENANT");
+  }
+
+  @Test
+  void 공유_중단으로_닫힌_수리_건_요청은_다시_공유해도_되살리지_않는다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = register();
+    act(caseId, tenant, "start").andExpect(status().isOk());
+    act(caseId, tenant, "request-close").andExpect(status().isOk());
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent);
+
+    assertThat(requests(caseId))
+        .extracting(row -> row.get("status"), row -> row.get("closed_reason"))
+        .containsExactlyInAnyOrder(
+            tuple("CLOSED", "SHARING_STOPPED"), tuple("CLOSED", "SHARING_STOPPED"));
+  }
+
+  @Test
+  void 둘_다_그만뒀으면_한쪽만_다시_공유해서는_열지_않고_나머지가_다시_공유할_때_연다() throws Exception {
+    // CONS-3f: 남은 제한이 있으면 빠지고 나머지가 다시 공유할 때 나온다
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID caseId = register();
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent);
+    assertThat(requests(caseId)).isEmpty();
+
+    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent);
+    assertThat(requests(caseId))
+        .extracting(row -> row.get("kind"), row -> row.get("status"))
+        .containsExactly(tuple("DEFECT_CONFIRM", "WAITING"));
+  }
+
+  @Test
+  void 그만둔_동안_고친_내용은_다시_공유하면_고친_내용_확인_요청이_열린다() {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    correction("WAITING");
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent);
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT status, requested_by_side FROM state.response_request"
+                    + " WHERE room_record_id = ? AND kind = 'CORRECTION_CONFIRM'",
+                room))
+        .extracting(row -> row.get("status"), row -> row.get("requested_by_side"))
+        .containsExactly(tuple("WAITING", "TENANT"));
+  }
+
+  @Test
+  void 같은_키로_다시_공유를_다시_보내도_요청은_하나다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID caseId = register();
+    String key = "resume-" + UUID.randomUUID();
+
+    sharing.resume(room, landlord, key, shareConsent);
+    assertThat(sharing.resume(room, landlord, key, shareConsent).replayed()).isTrue();
+
+    assertThat(requests(caseId)).hasSize(1);
+  }
+
   // ---- 도우미 ----
 
   private UUID correction(String status) {

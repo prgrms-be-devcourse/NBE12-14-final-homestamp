@@ -2,13 +2,20 @@ package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
+import com.chilsuitjo.back.notification.dto.CorrectionAwaitingConfirm;
 import com.chilsuitjo.back.notification.dto.InfoCommand;
 import com.chilsuitjo.back.notification.dto.MoneyAwaiting;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
+import com.chilsuitjo.back.notification.dto.RepairAwaitingReshare;
+import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
+import com.chilsuitjo.back.notification.rule.RequestKind;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -37,6 +44,9 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
   private final List<MoneyAwaitingConfirm> money;
   private final WaitService waits;
   private final ActionRequestContext requestContext;
+  private final RepairsAwaitingReshare repairs;
+  private final CorrectionsAwaitingConfirm corrections;
+  private final ResponseRequestRepository requests;
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
@@ -72,6 +82,71 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
     inApp.notify(
         InfoCommand.room(inviter.memberId(), roomRecordId, InAppTopic.COUNTERPART_CONNECTED));
     return true;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public int onResharing(UUID roomRecordId, UUID resumedPartyId) {
+    Objects.requireNonNull(roomRecordId, "roomRecordId");
+    Objects.requireNonNull(resumedPartyId, "resumedPartyId");
+    RoomParties parties = counterparts.read(roomRecordId, PartySide.LANDLORD);
+    PartyFacts resumed;
+    if (resumedPartyId.equals(parties.mine().partyId())) {
+      resumed = parties.mine();
+    } else if (resumedPartyId.equals(parties.counterpart().partyId())) {
+      resumed = parties.counterpart();
+    } else {
+      throw new IllegalArgumentException("그 호실의 자리가 아님");
+    }
+    if (resumed.presence() != PartyPresence.CONNECTED || resumed.sharingStoppedAt() != null) {
+      // 자리를 바꾸고 flush한 뒤에 부르는 계약이다. 어기면 공유 중단 제한 때문에 아무것도 열지 못하고 지나가므로 되돌린다
+      throw new IllegalStateException("다시 공유한 자리가 아님");
+    }
+    int opened = 0;
+    for (RepairAwaitingReshare repair : repairs.ofResharing(roomRecordId)) {
+      RequestTarget target = RequestTarget.of(TargetKind.REPAIR_CASE, repair.repairCaseId());
+      if (openIfUnasked(
+          parties, roomRecordId, repair.kind(), target, repair.baseSide(), repair.factAt())) {
+        opened++;
+      }
+    }
+    for (CorrectionAwaitingConfirm correction : corrections.of(roomRecordId)) {
+      if (openIfUnasked(
+          parties,
+          roomRecordId,
+          RequestKind.CORRECTION_CONFIRM,
+          correction.target(),
+          correction.baseSide(),
+          correction.lastWaitingAt())) {
+        opened++;
+      }
+    }
+    return opened;
+  }
+
+  /**
+   * 그 판에 묻지 않은 것만 연다(03 1-4 "그 판에 요청이 없었으면 만든다", #314 A 답 3번): 그 건·종류의 요청이 한 번도 없었거나, 마지막 요청이 사실이
+   * 생긴 시각({@code factAt}) 전에 닫혔을 때. 마지막 요청이 열려 있거나 그 뒤에 닫혔으면(공유 중단으로 닫힌 것 포함) 열지 않는다.
+   */
+  private boolean openIfUnasked(
+      RoomParties parties,
+      UUID roomRecordId,
+      RequestKind kind,
+      RequestTarget target,
+      PartySide baseSide,
+      Instant factAt) {
+    if (!parties.canOpen(kind)) {
+      return false;
+    }
+    boolean asked =
+        requests
+            .findLatest(kind, target)
+            .map(r -> r.getClosedAt() == null || !r.getClosedAt().isBefore(factAt))
+            .orElse(false);
+    if (asked || !waits.canAsk(roomRecordId, kind, baseSide)) {
+      return false;
+    }
+    return waits.open(new OpenRequestCommand(roomRecordId, kind, target, baseSide)).created();
   }
 
   /** 연결한 측이 받을 돈 확인 요청을 열고, 보이게 된 돈 기록의 공개 시각을 채운다. */
