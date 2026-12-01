@@ -59,14 +59,27 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 - <<'PY'
-          import os, re, sys
+          import os, re, subprocess, sys
           head, base, title = os.environ["HEAD_REF"], os.environ["BASE_REF"], os.environ["PR_TITLE"]
           errors = []
           if base == "main":
-              if head != "dev":
-                  errors.append(f"main으로 가는 PR은 dev에서만 올 수 있어요 (지금: {head})")
+              if re.fullmatch(r"chore/common/release-v[0-9]+-[0-9]+", head):
+                  # 릴리스 브랜치(2026-12-01 결정): dev의 지난 커밋 하나를 고정해 main에 올릴 때. dev에 없는 변경은 .github/만 허용한다
+                  # (앱·문서 코드는 반드시 dev에서 리뷰된 커밋 그대로)
+                  sha = os.environ["HEAD_SHA"]
+                  base_sha = subprocess.run(["git", "merge-base", "origin/dev", sha], capture_output=True, text=True).stdout.strip()
+                  if not base_sha:
+                      errors.append("릴리스 브랜치가 dev와 공통 조상이 없어요")
+                  else:
+                      extra = subprocess.run(["git", "diff", "--name-only", base_sha, sha], capture_output=True, text=True, check=True).stdout.split()
+                      bad = [f for f in extra if not f.startswith(".github/")]
+                      if bad:
+                          errors.append(f"릴리스 브랜치에 dev에 없는 .github/ 밖 변경이 있어요: {', '.join(bad[:5])}")
+              elif head != "dev":
+                  errors.append(f"main으로 가는 PR은 dev 또는 릴리스 브랜치(chore/common/release-vX-Y)에서만 올 수 있어요 (지금: {head})")
           elif not re.fullmatch(r"(feat|fix|test|docs|refactor|chore)/(back|front|common)/[a-z0-9-]+", head):
               errors.append(f"브랜치 이름이 규칙과 달라요: {head} (예: feat/back/repair-register)")
           if not re.fullmatch(r"(feat|fix|test|docs|refactor|chore): .{1,50}", title):
