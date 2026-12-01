@@ -8,6 +8,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,7 +114,9 @@ public class SolapiSmsGateway implements SmsGateway {
    * @param lookback 보낸 시각 앞으로 찾는 범위. 복구는 통지의 보낸 시각을 실제 업체 호출(줄을 가져간 때)이 아니라 <b>복구한 때</b>로 적는다. 둘의
    *     차이는 {@code stale-after}(10분)에 앱이 멈춰 있던 시간을 더한 것이라, 그 합이 이 값보다 길면 실제 문자가 범위 밖이라 찾지 못한다(지금처럼
    *     기한 뒤 실패)
-   * @param meters 찾기 결과별 수({@code homestamp.sms.lookup}, {@code result}): 같은 문자를 매 주기 못 찾는지 운영에서 본다
+   * @param meters 찾기 결과별 문자 수({@code homestamp.sms.lookup}, {@code result}:
+   *     found·none·multiple·incomplete·failed· rate_limited·paused·skipped): 같은 문자를 매 주기 못 찾는지 운영에서
+   *     본다
    */
   @Autowired
   public SolapiSmsGateway(
@@ -129,9 +133,11 @@ public class SolapiSmsGateway implements SmsGateway {
     this.meters = meters;
   }
 
-  /** 찾기 결과 하나를 센다(묶음 ID·번호 없음). */
-  private void count(String result) {
-    meters.counter("homestamp.sms.lookup", "result", result).increment();
+  /** 찾을 문자 {@code n}통의 결과를 센다(문자 단위, 묶음 ID·번호 없음). */
+  private void count(String result, int n) {
+    if (n > 0) {
+      meters.counter("homestamp.sms.lookup", "result", result).increment(n);
+    }
   }
 
   @Override
@@ -203,21 +209,31 @@ public class SolapiSmsGateway implements SmsGateway {
     if (!batchLookup || queries.isEmpty()) {
       return Map.of();
     }
+    // 찾을 문자(메시지 ID가 없고 보낸 시각을 알고 같은 묶음은 한 번). 지표는 모두 이 문자마다 한 번 센다
+    List<DeliveryQuery> targets = new ArrayList<>();
+    Set<UUID> seen = new HashSet<>();
+    for (DeliveryQuery query : queries) {
+      if ((query.providerMessageId() == null || query.providerMessageId().isBlank())
+          && query.sentAt() != null
+          && seen.add(query.batchLeadId())) {
+        targets.add(query);
+      }
+    }
+    if (targets.isEmpty()) {
+      return Map.of();
+    }
     if (client.clock().instant().isBefore(lookupPausedUntil.get())) {
-      count("paused");
+      count("paused", targets.size());
       return Map.of();
     }
     SolapiClient.PageBudget budget = new SolapiClient.PageBudget(LOOKUP_PAGES_PER_CALL);
     Map<UUID, String> found = new LinkedHashMap<>();
-    for (DeliveryQuery query : queries) {
+    int tried = 0;
+    for (DeliveryQuery query : targets) {
       if (budget.exhausted() || Thread.currentThread().isInterrupted()) {
         break;
       }
-      if ((query.providerMessageId() != null && !query.providerMessageId().isBlank())
-          || query.sentAt() == null
-          || found.containsKey(query.batchLeadId())) {
-        continue;
-      }
+      tried++;
       List<SolapiClient.ListedMessage> matches;
       try {
         matches =
@@ -230,16 +246,16 @@ public class SolapiSmsGateway implements SmsGateway {
       } catch (SolapiClient.Incomplete e) {
         // 장애가 아니라 이번에 다 보지 못한 것: 이 문자만 건너뛰고 남은 예산으로 다음 문자를 찾는다
         log.warn("메시지 ID 없는 문자의 목록을 정한 쪽 수 안에 다 보지 못해 이번에는 찾지 않음: batch={}", query.batchLeadId());
-        count("incomplete");
+        count("incomplete", 1);
         continue;
       } catch (SolapiClient.RateLimited e) {
         pauseLookups(e.retryAfter());
         log.warn("메시지 ID 없는 문자 찾기가 호출 한도에 걸려 쉼(결과 조회는 계속)");
-        count("rate_limited");
+        count("rate_limited", 1);
         break;
       } catch (RuntimeException e) {
         log.warn("메시지 ID 없는 문자를 묶음 ID로 찾지 못해 이번 찾기를 멈춤: error={}", e.getMessage());
-        count("failed");
+        count("failed", 1);
         break;
       }
       List<String> ids =
@@ -250,15 +266,17 @@ public class SolapiSmsGateway implements SmsGateway {
               .toList();
       if (ids.size() == 1) {
         found.put(query.batchLeadId(), ids.getFirst());
-        count("found");
+        count("found", 1);
       } else {
-        count(ids.isEmpty() ? "none" : "multiple");
+        count(ids.isEmpty() ? "none" : "multiple", 1);
         log.warn(
             "메시지 ID 없는 문자를 묶음 ID로 {}통 찾아 쓰지 않음(정확히 한 통만 씀): batch={}",
             ids.size(),
             query.batchLeadId());
       }
     }
+    // 예산·한도·실패로 이번에 시도하지 못한 문자(다음 주기에 다시 찾음). 같은 문자가 매 주기 밀리는지 본다
+    count("skipped", targets.size() - tried);
     return found;
   }
 

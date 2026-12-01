@@ -136,6 +136,8 @@ class SolapiBatchLookupTest {
             message("M1", "4000", batch.toString()),
             message("M2", "3040", batch.toString())));
     assertThat(find(gateway(true))).isNull();
+    assertThat(counted("none")).isEqualTo(1);
+    assertThat(counted("multiple")).isEqualTo(1);
   }
 
   @Test
@@ -197,6 +199,9 @@ class SolapiBatchLookupTest {
 
     assertThat(found).isEmpty();
     assertThat(solapi.received()).hasSize(SolapiSmsGateway.LOOKUP_PAGES_PER_CALL);
+    // 지표는 문자 단위: 찾아 본 5통은 없음, 예산이 없어 시도하지 못한 3통은 다음 주기로 밀림
+    assertThat(counted("none")).isEqualTo(SolapiSmsGateway.LOOKUP_PAGES_PER_CALL);
+    assertThat(counted("skipped")).isEqualTo(8 - SolapiSmsGateway.LOOKUP_PAGES_PER_CALL);
   }
 
   @Test
@@ -210,6 +215,8 @@ class SolapiBatchLookupTest {
 
     assertThat(gateway(true).findMessageIds(queries)).isEmpty();
     assertThat(solapi.received()).hasSize(1);
+    assertThat(counted("failed")).isEqualTo(1);
+    assertThat(counted("skipped")).isEqualTo(2);
   }
 
   @Test
