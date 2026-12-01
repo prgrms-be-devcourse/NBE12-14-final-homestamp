@@ -446,19 +446,20 @@ public class PartyStateStore {
 
     /**
      * 내 자리 상태, 상대 자리 상태(탈퇴했으면 규칙이 {@code INVALID_STATE}로 막음, CONS-3p), 미리보기 뒤 내 기록이 바뀌었는지(CONS-3h).
-     * 호실을 잠근 뒤라 미리보기와 다시 공유 사이에 남긴 기록도 센다. 내 자리가 공유 중단이 아니면(같은 키의 재시도로 이미 연결됨 등) 세지 않는다.
+     * 호실을 잠근 뒤라 미리보기와 다시 공유 사이에 남긴 기록도 센다. 내 자리가 공유 중단이 아니면(같은 키의 재시도로 이미 연결됨 등) 세지 않는다. 공유 중단인데
+     * 그만둔 시각이 없으면 미리보기와 같이 {@code IllegalStateException}이다({@link Party#requireSharingStoppedAt}).
      */
     @Override
     public PartyState load(ActionCommand command) {
       Party mine = mySeat(command);
       Party counterpart = seatOf(command.roomRecordId(), opposite(mine.getSide()));
       Boolean outdated = null;
-      if (mine.getStatus() == PartyStatus.SHARING_STOPPED && mine.getSharingStoppedAt() != null) {
+      if (mine.getStatus() == PartyStatus.SHARING_STOPPED) {
         ResumePreview now =
             ResumePreview.count(
                 actionReader.findByRoom(command.roomRecordId()),
                 mine.getSide(),
-                mine.getSharingStoppedAt());
+                mine.requireSharingStoppedAt());
         outdated = now.recordCount() != seenRecordCount;
       }
       return PartyState.ofResuming(mine.getStatus(), counterpart.getStatus(), outdated);

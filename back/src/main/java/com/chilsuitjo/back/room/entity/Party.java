@@ -234,6 +234,18 @@ public class Party {
     this.status = PartyStatus.CONNECTED;
   }
 
+  /**
+   * 공유 중단 자리의 그만둔 시각. 다시 공유 미리보기({@code SharingService.preview})와 다시 공유의 기록 수 비교({@code
+   * PartyStateStore} {@code Resuming.load})가 같이 쓴다. {@link #stopSharing}이 상태와 시각을 함께 적으므로 공유 중단인데
+   * 시각이 없으면 데이터 결함이라 {@code IllegalStateException}이다(#735 B 리뷰).
+   */
+  public Instant requireSharingStoppedAt() {
+    if (status != PartyStatus.SHARING_STOPPED || sharingStoppedAt == null) {
+      throw new IllegalStateException("공유 중단 자리에 그만둔 시각이 없어요: " + id);
+    }
+    return sharingStoppedAt;
+  }
+
   /** 이 자리의 회원이 탈퇴할 수 있는 상태인가: 연결됨·공유 중단(03 B "탈퇴"). */
   public boolean isOccupied() {
     return status == PartyStatus.CONNECTED || status == PartyStatus.SHARING_STOPPED;

@@ -62,7 +62,9 @@ public class SharingService {
   /**
    * 다시 공유 미리보기(06 CONS-3h, 03 6-2 "다시 공유할 때"). 잠그지 않고 행동을 남기지 않는다. 다시 공유할 수 없는 사람에게는 실제 다시 공유와 같은
    * 오류를 낸다: 당사자가 아니면 {@code NOT_FOUND}, 호실 단위 거절(합류 전 기록 {@code JOINED_RECORD})은 pipeline과 같은
-   * {@code RoomGate}로, 자리 상태는 같은 {@link PartyTransitions#resumable}로 본다({@code INVALID_STATE}).
+   * {@code RoomGate}로, 자리 상태는 같은 {@link PartyTransitions#resumable}로 본다({@code INVALID_STATE}). 공유
+   * 중단인데 그만둔 시각이 없으면 데이터 결함이라 다시 공유의 기록 비교와 같이 {@code IllegalStateException}이다({@link
+   * Party#requireSharingStoppedAt}).
    */
   @Transactional(readOnly = true)
   public ResumeSharingPreview preview(UUID roomRecordId, UUID memberId) {
@@ -83,7 +85,7 @@ public class SharingService {
             .orElseThrow(() -> new IllegalStateException("확인한 자리가 없어요: " + room.partyId()));
     ResumePreview counts =
         ResumePreview.count(
-            actions.findByRoom(roomRecordId), room.side(), mine.getSharingStoppedAt());
+            actions.findByRoom(roomRecordId), room.side(), mine.requireSharingStoppedAt());
     return ResumeSharingPreview.of(counts, room.roomStatus() == RoomStatus.SETTLED);
   }
 
