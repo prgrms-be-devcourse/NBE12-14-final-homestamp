@@ -29,10 +29,14 @@ class OrphanCheckWorkerGuardTest {
 
   @Test
   void prod에서_켰는데_사진_저장소_구현이_없으면_시작하지_않는다() {
-    assertThatThrownBy(() -> OrphanCheckWorkerGuard.check(env("prod", "true"), false))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("app.orphan-check.worker.enabled=true")
-        .hasMessageContaining("OrphanPhotoFiles");
+    // 작업자를 띄우는 조건(@ConditionalOnProperty)은 대소문자를 가리지 않으므로 그 값들도 켬으로 본다
+    for (String enabled : new String[] {"true", "TRUE", "True", " true "}) {
+      assertThatThrownBy(() -> OrphanCheckWorkerGuard.check(env("prod", enabled), false))
+          .as(enabled)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("app.orphan-check.worker.enabled=true")
+          .hasMessageContaining("OrphanPhotoFiles");
+    }
   }
 
   @Test

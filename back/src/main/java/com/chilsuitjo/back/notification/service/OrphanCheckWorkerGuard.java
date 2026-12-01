@@ -28,10 +28,19 @@ public class OrphanCheckWorkerGuard {
             beanFactory.getBeanNamesForType(OrphanPhotoFiles.class, true, false).length > 0);
   }
 
+  /**
+   * 작업자({@link OrphanCheckPoller})가 뜨는 값과 같게 본다: {@code @ConditionalOnProperty(havingValue =
+   * "true")}는 대소문자를 가리지 않는다. {@code "true".equals}로 보면 {@code TRUE}로 켠 판이 작업자는 뜨고 이 검사는 지나간다.
+   */
+  static boolean enabled(Environment environment) {
+    String value = environment.getProperty(ENABLED);
+    return value != null && value.trim().equalsIgnoreCase("true");
+  }
+
   /** 통과하지 못하면 {@link IllegalStateException}. */
   static void check(Environment environment, boolean storePresent) {
     boolean prod = environment.acceptsProfiles(Profiles.of("prod"));
-    if (prod && "true".equals(environment.getProperty(ENABLED)) && !storePresent) {
+    if (prod && enabled(environment) && !storePresent) {
       throw new IllegalStateException(
           "prod에서 고아 사진 확인 작업자("
               + ENABLED

@@ -201,7 +201,8 @@ ORDER BY created_at;
 - 지우기가 계속 실패해도 줄은 지우는 중(`SENDING`)으로 남고 `stale-after`(10분) 뒤 다시 꺼낸다. 포기하거나 `DONE`·`FAILED`로 끝내지 않는다: 카드 없는 개인정보 사진이 남으면 안 된다
 - 그래서 상한은 경고와 사람 확인으로만 쓴다. 지표 `homestamp.photo.orphan.check.overdue`(생긴 지 `app.orphan-check.overdue-after` 24시간이 지났는데 끝나지 않은 줄 수)가 0이 아니면 저장소 권한(`s3:DeleteObject`)·버킷·로그(`homestamp.photo.orphan.check` `result=failed`·`stopped`)를 본다
 - `homestamp.photo.orphan.check.failed`는 지울 키를 몰라 실패로 둔 줄이다(payload 망가짐). 손으로 확인한다
-- 배포 뒤 확인(켰을 때): `homestamp.photo.orphan.check.overdue = 0`, `homestamp.photo.orphan.check.failed = 0`
+- 배포 뒤 확인(켰을 때): `homestamp.photo.orphan.check.overdue = 0`, `homestamp.photo.orphan.check.failed = 0`. 작업자를 꺼 둔 판(기본)에서도 카드 저장 전에 멈춘 줄이 24시간 넘게 남으면 overdue가 그만큼 오른다(켜기 전 쌓인 양)
+- 끝난 줄과 같은 사진을 다시 등록하면 줄은 다시 대기가 되지만 만든 시각은 처음 그대로라, 처음 만든 지 24시간이 지났으면 확인 시각(1시간 뒤)까지 overdue에 잠깐 잡힐 수 있다
 
 **추적** (키에는 호실 ID가 있어 조회에 키를 꺼내지 않는다)
 ```sql
