@@ -457,6 +457,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
 
   static RequestView view(ResponseRequest r) {
     return new RequestView(
+        r.getId(),
         r.getKind(),
         r.target(),
         r.getRequestedBySide(),
