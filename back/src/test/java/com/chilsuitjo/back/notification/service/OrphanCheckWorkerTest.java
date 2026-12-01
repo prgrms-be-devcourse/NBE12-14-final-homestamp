@@ -178,10 +178,6 @@ class OrphanCheckWorkerTest {
                 + " AND dedupe_key LIKE ?",
             String.class,
             "orphan-check:" + prefix + "%");
-    // 지표는 DB 전체를 센다. runOnce가 다른 시험이 남긴 줄까지 꺼내 상태를 바꿀 수 있어서, 기준 값은 runOnce 뒤에 읽고
-    // 아래 두 변경(오래 남음·실패)만의 차이를 본다(#771 CI에서 시험 순서에 따라 흔들림)
-    double overdueBefore = gauge("overdue");
-    double failedBefore = gauge("failed");
     jdbc.update(
         "UPDATE state.outbox SET created_at = now() - interval '25 hours' WHERE dedupe_key = ?",
         stuckKey);
@@ -189,13 +185,46 @@ class OrphanCheckWorkerTest {
         "UPDATE state.outbox SET status = 'FAILED' WHERE dedupe_key = ?",
         "orphan-check:" + broken.originalKey());
 
-    assertThat(gauge("overdue") - overdueBefore).isEqualTo(1);
-    assertThat(gauge("failed") - failedBefore).isEqualTo(1);
+    // 지표는 DB 전체를 센다. 캐시된 다른 시험 맥락의 예약 작업도 같은 DB 줄을 언제든 바꿀 수 있어 앞뒤 차이로 보지 않는다(#771·#777 CI에서
+    // 흔들림). 이 시험 줄이 지표 조건에 드는지(접두어로 셈)와, 지표 값이 같은 순간 DB 전체를 같은 조건으로 센 값과 같은지를 본다
+    assertThat(own("status IN ('PENDING', 'SENDING') AND created_at < now() - interval '24 hours'"))
+        .isEqualTo(1);
+    assertThat(own("status = 'FAILED'")).isEqualTo(1);
+    assertGaugeMatchesDb(
+        "overdue", "status IN ('PENDING', 'SENDING') AND created_at < now() - interval '24 hours'");
+    assertGaugeMatchesDb("failed", "status = 'FAILED'");
     // 상한은 경고로만 쓴다: 오래 남은 줄도 지우는 중 그대로다
     assertThat(
             jdbc.queryForObject(
                 "SELECT status FROM state.outbox WHERE dedupe_key = ?", String.class, stuckKey))
         .isEqualTo("SENDING");
+  }
+
+  /** 이 시험이 만든 고아 확인 줄 가운데 조건에 드는 수. */
+  private long own(String condition) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.outbox WHERE kind = 'ORPHAN_CHECK' AND dedupe_key LIKE ? AND "
+            + condition,
+        Long.class,
+        "orphan-check:" + prefix + "%");
+  }
+
+  /**
+   * 지표 값이 DB 전체를 같은 조건으로 센 값과 같은지. 두 읽기 사이에 다른 맥락의 작업이 줄을 바꿀 수 있어, 앞뒤 DB 값이 같은 한 번을 찾을 때까지 몇 번 다시
+   * 읽는다.
+   */
+  private void assertGaugeMatchesDb(String name, String condition) {
+    String sql = "SELECT count(*) FROM state.outbox WHERE kind = 'ORPHAN_CHECK' AND " + condition;
+    long before = 0;
+    double value = 0;
+    long after = -1;
+    for (int i = 0; i < 20 && before != after; i++) {
+      before = jdbc.queryForObject(sql, Long.class);
+      value = gauge(name);
+      after = jdbc.queryForObject(sql, Long.class);
+    }
+    assertThat(before).as("DB 값이 계속 바뀌어 비교하지 못함").isEqualTo(after);
+    assertThat(value).isEqualTo((double) after);
   }
 
   private double gauge(String name) {
