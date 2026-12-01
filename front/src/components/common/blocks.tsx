@@ -75,7 +75,7 @@ export function Logo() {
   return (
     <div className="brand">
       <span className="logo-mark">
-        <House size={25} />
+        <House size={20} />
         <span />
       </span>
       <div>

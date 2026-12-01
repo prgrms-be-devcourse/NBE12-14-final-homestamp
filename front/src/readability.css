@@ -23,33 +23,41 @@
 .main-shell {
   margin-left: 240px;
 }
+.side-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid #e3e7eb;
+}
 .side-room-box {
   border-radius: 12px;
   border: 1px solid #e3e7eb;
-  background: #f5f6f8;
-  padding: 11px 12px;
+  background: #f7f8fa;
+  padding: 10px 11px;
+  margin-bottom: 10px;
 }
 .side-room-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
   color: #6b7a90;
   margin-bottom: 6px;
 }
 .side-room-name {
   display: block;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 750;
   color: #1f2a33;
 }
 .side-room-select [data-slot="select-trigger"] {
   width: 100%;
-  min-height: 38px;
+  min-height: 36px;
   height: auto;
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 700;
   background: #fff;
 }
 .brand small {
@@ -68,7 +76,7 @@
   flex-shrink: 0;
 }
 .profile {
-  min-height: 70px;
+  min-height: 54px;
   height: auto;
 }
 .profile > span:nth-child(2) {
@@ -123,6 +131,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px 18px;
+  min-height: 56px;
   margin-bottom: 18px;
 }
 .page-heading h1 {
@@ -218,14 +227,24 @@
 }
 .status,
 [data-slot="badge"] {
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.5;
   white-space: normal;
   overflow-wrap: anywhere;
   height: auto;
 }
 .status {
-  padding: 4px 8px;
+  padding: 3px 8px;
+}
+.status.status-tag {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 2px 8px;
+  gap: 5px;
+}
+.status.status-tag::before {
+  width: 6px;
+  height: 6px;
 }
 .repair-summary > strong,
 .task strong,
@@ -363,20 +382,22 @@
 .toast > button {
   flex-shrink: 0;
 }
-[data-slot="button"]:not(.photo-trigger) {
+[data-slot="button"]:not(.photo-trigger):not([data-variant="link"]):not(
+    [data-size="sm"]
+  ):not([data-size="xs"]):not([data-size^="icon"]) {
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.45;
   white-space: normal;
   height: auto;
   min-height: 40px;
   padding-top: 8px;
   padding-bottom: 8px;
 }
-.actions [data-slot="button"],
+.actions [data-slot="button"]:not([data-size="sm"]):not([data-variant="link"]),
 .heading-actions > button,
 .modal-footer button,
 .photo-viewer-controls button {
-  min-height: 44px;
+  min-height: 42px;
 }
 .guest-banner h1 {
   font-weight: 750;
@@ -593,6 +614,12 @@
   }
   .topbar {
     padding: 10px 20px;
+  }
+}
+/* PC에서는 빈 상단바를 숨기고 알림을 사이드바로 통합해요. 모바일(<=760px)에서만 슬림 상단바를 써요 */
+@media (min-width: 761px) {
+  .topbar {
+    display: none;
   }
 }
 /* PC는 내 계정을 옆 메뉴 아래에만 둔다(.avatar의 display: grid가 md:hidden보다 우선해서 여기서 숨김) */

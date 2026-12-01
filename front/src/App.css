@@ -32,45 +32,48 @@ button:disabled {
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  font-size: 25px;
+  gap: 10px;
+  font-size: 20px;
   font-weight: 850;
-  letter-spacing: -0.6px;
+  letter-spacing: -0.5px;
   font-family: var(--font-brand);
   color: var(--color-brand);
 }
 .brand small {
   display: block;
-  color: #93a0b3;
-  font-size: 14px;
+  color: #6f7a85;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: -0.2px;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 .logo-mark {
   background: var(--color-brand);
   color: #fff;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   position: relative;
+  flex-shrink: 0;
 }
 .logo-mark > span {
   position: absolute;
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   background: var(--color-stamp);
   border: 2px solid white;
   border-radius: 50%;
-  bottom: 8px;
-  right: 7px;
+  bottom: 6px;
+  right: 5px;
 }
 .side-top {
-  padding: 0 10px;
+  padding: 0 4px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 .sidebar nav {
   display: flex;
@@ -103,7 +106,7 @@ button:disabled {
 }
 .sidebar-bottom {
   margin-top: auto;
-  padding-top: 30px;
+  padding-top: 16px;
 }
 .profile {
   border-top: 1px solid #e3e7eb;
@@ -111,7 +114,7 @@ button:disabled {
   justify-content: flex-start;
   border-radius: 0;
   gap: 10px;
-  padding: 10px;
+  padding: 10px 6px 4px;
   text-align: left;
 }
 .profile > svg {
@@ -124,9 +127,9 @@ button:disabled {
 }
 .profile small {
   display: block;
-  font-size: 14px;
-  color: #94a0b1;
-  margin-top: 4px;
+  font-size: 12px;
+  color: #6f7a85;
+  margin-top: 2px;
 }
 .avatar {
   background: #eef1f5;
@@ -148,12 +151,19 @@ button:disabled {
   font-size: 14px;
 }
 .topbar {
-  padding: 0 38px;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  background: var(--color-topbar);
+  border-bottom: 1px solid var(--color-line-strong);
+}
+.topbar-inner {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--color-topbar);
-  border-bottom: 1px solid var(--color-line-strong);
   gap: 12px;
 }
 .top-left,
@@ -175,19 +185,19 @@ button:disabled {
   background: var(--color-turn);
 }
 main {
-  max-width: 1180px;
-  padding: 20px 32px 28px;
+  max-width: 960px;
+  padding: 18px 32px 48px;
   margin: 0 auto;
 }
 .page-heading {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 25px;
+  margin-bottom: 20px;
 }
 .eyebrow {
-  color: #8997ab;
-  font-size: 14px;
-  margin-bottom: 7px;
+  color: #6f7a85;
+  font-size: 13px;
+  margin-bottom: 6px;
   letter-spacing: 0.2px;
 }
 .page-heading h1 {
@@ -197,16 +207,16 @@ main {
   color: #22324a;
 }
 .page-heading p {
-  margin-top: 7px;
-  color: #91a0b5;
+  margin-top: 4px;
+  color: #5b6670;
 }
 .heading-actions {
   display: flex;
   align-items: center;
 }
 .heading-actions > button {
-  height: 38px;
-  padding: 0 15px;
+  height: 40px;
+  padding: 0 16px;
   font-size: 14px;
 }
 .room-select {
@@ -617,7 +627,8 @@ main {
   border-radius: 14px;
   text-align: center;
   padding: 25px;
-  min-width: 220px;
+  flex: 1 1 240px;
+  max-width: 340px;
 }
 .person-card > .avatar {
   margin: 0 auto 15px;

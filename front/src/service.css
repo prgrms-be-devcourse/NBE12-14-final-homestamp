@@ -83,10 +83,6 @@ main {
   color: var(--svc-sub);
   line-height: 1.6;
 }
-.svc-card button[data-slot="button"],
-.panel button[data-slot="button"] {
-  min-height: 44px;
-}
 .svc-note {
   display: flex;
   gap: 8px;
@@ -97,7 +93,7 @@ main {
   padding: 0 4px;
 }
 
-/* 호실 목록 */
+/* 호실 목록: PC 홈 2열 레이아웃의 주 열(약 520px)에 맞춰 카드가 가로로 과하게 늘어나지 않게 쌓아요 */
 .svc-room-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -109,7 +105,8 @@ main {
 }
 .svc-room-card-head {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   align-items: flex-start;
 }
 .svc-room-card-head h2 {
@@ -134,16 +131,6 @@ main {
   font-weight: 650;
   color: var(--svc-ink);
   overflow-wrap: anywhere;
-}
-@media (min-width: 768px) {
-  .svc-room-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (min-width: 1280px) {
-  .svc-room-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 /* 진행 단계 */
