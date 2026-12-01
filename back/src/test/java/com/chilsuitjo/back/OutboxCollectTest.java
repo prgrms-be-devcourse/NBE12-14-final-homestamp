@@ -503,6 +503,20 @@ class OutboxCollectTest {
         transaction.execute(status ->
             delayed.enqueueSms(new SmsNoticeCommand(room, member, NoticeKind.INFO, null, null)));
 
+    // 다시 보낸 요청 문자도 같은 판정이라 2분 뒤다(보낸 쪽 한 줄은 미룸이 아니라 "곧 보낼게요")
+    UUID failed =
+        transaction.execute(status ->
+            delayed.enqueueSms(
+                new SmsNoticeCommand(
+                    room, member, NoticeKind.REQUEST, request(room, "DEFECT_CONFIRM"), null)));
+    jdbc.update(
+        "UPDATE state.notice SET status = 'FAILED', failed_at = now() WHERE id = ?", failed);
+    UUID resent =
+        transaction.execute(
+            status -> delayed.enqueueResend(noticeRepository.findById(failed).orElseThrow()));
+    assertThat(dueAt(resent)).isEqualTo(t.plus(Duration.ofMinutes(2)));
+    assertThat(noticeRepository.findById(resent).orElseThrow().isDeferred(t)).isFalse();
+
     assertThat(dueAt(collectable)).isEqualTo(t.plus(Duration.ofMinutes(2)));
     assertThat(List.of(settleFinish, invite, noRequest))
         .allSatisfy(id -> assertThat(dueAt(id)).isEqualTo(t));
