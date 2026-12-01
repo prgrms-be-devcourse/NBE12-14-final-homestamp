@@ -4,6 +4,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel } from "@/components/common/blocks"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { PhotoField } from "@/components/common/photo-field"
+import { SentLine } from "@/components/common/sent-line"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import type { ProgressNote, Repair, Role } from "@/data/demo"
 import { recordDate } from "@/api/http-repair-view"
@@ -51,6 +52,13 @@ function NoteView({
           {sideName(n.by === "임차인" ? "임대인" : "임차인")} 확인 기다림 ·
           상황이 바뀌었어요
         </p>
+      )}
+      {/* 내가 남긴 "상황이 바뀌었어요" 확인 요청의 통지 상태(NOTI-4a) */}
+      {n.asksCheck && (
+        <SentLine
+          kind="SITUATION_CHECK"
+          target={{ kind: "PROGRESS_NOTE", id: n.id }}
+        />
       )}
       {n.response && (
         <p className="text-sm">
@@ -159,6 +167,12 @@ export function ProgressNotes({
       ) : (
         <p className="muted">아직 남긴 진행 상황이 없어요.</p>
       )}
+      {/* 내가 보낸 진행 상황 묻기의 통지 상태(NOTI-4a) */}
+      <SentLine
+        kind="PROGRESS_CHECK"
+        target={{ kind: "REPAIR_CASE", id: repair.id }}
+        className="mt-3"
+      />
       {(canNote || canAsk) && (
         <div className="actions mt-3">
           {canNote && (

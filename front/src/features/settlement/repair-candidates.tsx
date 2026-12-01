@@ -1,10 +1,4 @@
-import {
-  notInSpec,
-  post,
-  settlementIdOf,
-  type RecordRequest,
-} from "@/api/records"
-import { API_MODE } from "@/config"
+import { post, type RecordRequest } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
@@ -30,11 +24,14 @@ export function RepairCandidates({
   onOpen,
   onAct,
   serverCandidates,
+  settlementId,
 }: {
   repairs: Repair[]
   settlements: Settlement[]
   // HTTP: 서버가 센 후보(06 4-8 candidates, SET-2a). 있으면 화면이 다시 계산하지 않아요
   serverCandidates?: SettlementServerState["candidates"]
+  // 서버 정산 ID(room.settlement.id)
+  settlementId?: string
   role: Role
   readOnly: boolean
   onOpen: (id: string) => void
@@ -61,6 +58,8 @@ export function RepairCandidates({
         const gap = moneyGap(r)
         return gap ? [{ r, gap }] : []
       })
+  // 서버 정산 ID가 없으면 넣을 곳이 없어요
+  const addTo = readOnly ? undefined : settlementId
   if (!open.length && !candidates.length) return null
   return (
     <Panel className="mb-5" title="수리 건 · 정산 후보">
@@ -100,22 +99,16 @@ export function RepairCandidates({
                 {added ? (
                   <Status>{`정산 항목에 넣음 · ${added.status}`}</Status>
                 ) : (
-                  !readOnly && (
+                  addTo && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() =>
                         onAct(
-                          // 서버는 아직 후보 넣기를 받지 않아요(06 4-8 items는 직접 입력만, 후보 넣기는 #513)
-                          API_MODE === "http"
-                            ? notInSpec("수리 건 후보 넣기(#513)")
-                            : post(
-                                endpoints.settlementAction(
-                                  settlementIdOf(r.roomId),
-                                  "items",
-                                ),
-                                { repairCaseId: r.id },
-                              ),
+                          // 후보 넣기(06 4-8 items의 repairCaseId, #513). 금액·방향은 서버가 후보 계산으로 정해요
+                          post(endpoints.settlementAction(addTo, "items"), {
+                            repairCaseId: r.id,
+                          }),
                           `${r.title} · 수리 건 후보 정산 항목 넣기 제안`,
                           (d) => {
                             d.settlements.push({

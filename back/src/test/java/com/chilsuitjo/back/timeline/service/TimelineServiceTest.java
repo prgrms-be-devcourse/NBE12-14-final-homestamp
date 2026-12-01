@@ -6,8 +6,10 @@ import static org.mockito.Mockito.when;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
+import com.chilsuitjo.back.action.repository.SupplementRepository;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
@@ -38,7 +40,9 @@ class TimelineServiceTest {
   private final RoomAccessService access = mock(RoomAccessService.class);
   private final CounterpartReader parties = mock(CounterpartReader.class);
   private final ActionReader actions = mock(ActionReader.class);
-  private final TimelineService service = new TimelineService(access, parties, actions);
+  private final TimelineService service =
+      new TimelineService(
+          access, parties, actions, new SupplementReader(mock(SupplementRepository.class)));
   private final List<ActionEntry> log = new ArrayList<>();
 
   @BeforeEach

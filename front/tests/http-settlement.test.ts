@@ -7,6 +7,7 @@ import {
   type SettlementTransferBody,
 } from "../src/api/http-settlement-view"
 import { httpAvailableActions } from "../src/api/http-available-actions"
+import { paymentEditRequest } from "../src/features/repair/correction-requests"
 import { isConnected } from "../src/api/connected"
 import { ApiError } from "../src/api/errors"
 import type { HttpRequest } from "../src/api/http-client"
@@ -218,7 +219,7 @@ test("서버 정산의 끝내기 요청을 보낸 측을 화면 역할로 바꾼
   expect(settlementFromDetail(settlement()).finishRequestedBy).toBeNull()
 })
 
-test("서버 송금을 화면 모델로 바꾼다: 방향·기록한 측·받은 쪽 기록·묶인 송금·버튼(respond만)", () => {
+test("서버 송금을 화면 모델로 바꾼다: 방향·기록한 측·받은 쪽 기록·묶인 송금·버튼(respond·corrections)", () => {
   const [sent, received] = settlementFromDetail(
     settlement({
       transfers: [
@@ -246,8 +247,8 @@ test("서버 송금을 화면 모델로 바꾼다: 방향·기록한 측·받은
       byReceiver: false,
       confirmedAmount: null,
       sameAsTransferId: null,
-      // 송금 고치기는 고치기 API를 연결할 때 더해요
-      availableActions: ["respond"],
+      availableActions: ["respond", "corrections"],
+      corrections: [],
     },
   })
   // 세입자가 남긴 반환 = [받았어요(혼자)]
@@ -255,10 +256,77 @@ test("서버 송금을 화면 모델로 바꾼다: 방향·기록한 측·받은
     byReceiver: true,
     sameAsTransferId: "t-1",
   })
-  expect(httpAvailableActions.transfer(sent, "임차인")).toEqual(["respond"])
+  expect(httpAvailableActions.transfer(sent, "임차인")).toEqual([
+    "respond",
+    "corrections",
+  ])
   expect(
     httpAvailableActions.transfer(sent, "임차인", { readOnly: true }),
   ).toEqual([])
+})
+
+test("송금의 고친 내용을 지불의 고친 내용과 같은 모양으로 옮긴다(이전 값은 지금 금액, 행동은 서버가 준 것만)", () => {
+  const [t] = settlementFromDetail(
+    settlement({
+      transfers: [
+        transfer({
+          confirmedAmount: 9_845_000,
+          corrections: [
+            {
+              id: "c-1",
+              field: "amount",
+              newValue: 9_485_000,
+              requestedBySide: "LANDLORD",
+              reason: "잘못 적었어요",
+              status: "WAITING",
+              answer: "PENDING",
+              answerReason: null,
+              answeredAt: null,
+              closedReason: null,
+              createdAt: "2026-11-28T01:00:00Z",
+              responses: [],
+            },
+          ],
+        }),
+      ],
+    }),
+  ).transfers
+  expect(t.server?.corrections).toMatchObject([
+    {
+      id: "c-1",
+      by: "임대인",
+      field: "금액",
+      from: "9845000",
+      to: "9485000",
+      reason: "잘못 적었어요",
+      status: "확인 대기",
+      // 서버(CorrectionView)가 고친 내용마다 행동을 주지 않아 버튼이 없어요
+      availableActions: [],
+    },
+  ])
+  expect(
+    httpAvailableActions.correction(t.server!.corrections[0], "임차인", []),
+  ).toEqual([])
+})
+
+test("송금 고치기는 POST /api/corrections로 SETTLEMENT_TRANSFER의 바뀐 칸만 보낸다", () => {
+  expect(isConnected("POST", endpoints.corrections)).toBe(true)
+  expect(
+    paymentEditRequest(
+      { id: "t-1", amount: 9_845_000, paidOn: "2026-11-27" },
+      [],
+      { amount: 9_485_000, paidOn: "2026-11-27" },
+      "",
+      "SETTLEMENT_TRANSFER",
+    ),
+  ).toEqual(
+    post(endpoints.corrections, {
+      targetKind: "SETTLEMENT_TRANSFER",
+      targetId: "t-1",
+      changes: [{ field: "amount", newValue: 9_485_000 }],
+      reason: null,
+    }),
+  )
 })
 
 test("송금 기록·응답은 06 4-8 모양으로 보낸다(방향 REFUND/EXTRA, 본 판 번호)", async () => {
@@ -327,7 +395,8 @@ test("정산 화면에 들어가면 그 호실의 정산을 받고, 아직 열�
   const opts = { opened: false }
   const records = createHttpRecords(fakeServer(opts).request)
   await records.load(s)
-  expect(await records.loadSettlement(s, ROOM)).toBe("loaded")
+  // 아직 열지 않은 정산은 그릴 정산이 없어 "none"(모은 문자 링크의 한 건 열람을 적지 않음, #678)
+  expect(await records.loadSettlement(s, ROOM)).toBe("none")
   expect(roomOf(records).settlement).toBeNull()
 
   opts.opened = true

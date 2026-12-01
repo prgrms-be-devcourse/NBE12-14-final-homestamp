@@ -27,6 +27,8 @@ import { isAlone, roomSoloReason, soloReasonText } from "@/lib/repair-rules"
 import { other } from "@/data/demo"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
+import { SentLine } from "@/components/common/sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
@@ -352,6 +354,18 @@ export function RepairDetail(p: RepairDetailProps) {
                   ? `${ackText(r.ack)} · 72시간 동안 답이 오지 않았어요`
                   : ackText(r.ack)}
               </StatusTag>
+              {/* 내가 보낸 하자 확인 요청의 통지 상태(NOTI-4a) */}
+              <SentLine
+                kind="DEFECT_CONFIRM"
+                target={{ kind: "REPAIR_CASE", id: r.id }}
+                className="basis-full"
+              />
+              {/* 보류·이견 뒤 등록한 쪽이 덧붙인 설명(#728) */}
+              {r.supplements?.length ? (
+                <div className="basis-full">
+                  <SupplementNotes notes={r.supplements} by={r.author} />
+                </div>
+              ) : null}
             </div>
             {r.ack === "확인됨" && <Stamp seed={r.id} size={36} />}
           </div>
@@ -397,6 +411,11 @@ export function RepairDetail(p: RepairDetailProps) {
                 </li>
               ))}
             </ol>
+            {/* 내가 보낸 종료 확인 요청의 통지 상태(NOTI-4a) */}
+            <SentLine
+              kind="CLOSE_CONFIRM"
+              target={{ kind: "REPAIR_CASE", id: r.id }}
+            />
           </div>
         </div>
         {!p.isGuest && (

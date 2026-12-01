@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.repair.dto;
 
+import com.chilsuitjo.back.action.dto.SupplementView;
 import com.chilsuitjo.back.correction.rule.CorrectionStatus;
 import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.ClosedReason;
@@ -223,8 +224,10 @@ public record RepairCaseDetail(
    * @param nextRerequestAt 다음에 보충할 수 있는 시각("○월 ○일부터 다시 요청할 수 있어요"). 보충한 적이 없으면 null
    * @param ackAt 같이 확인한 시각(하자에 맞아요가 남은 시각). 아직이면 null. 사진 {@code createdAt}이 이보다 뒤면 화면이 "확인 뒤 추가"로
    *     보인다(06 REP-7g)
+   * @param supplements 하자에 남은 보충(남긴 순서). 보이는 범위는 그 보충 행동({@code SUPPLEMENT})과 같다(#728). 없으면 빈 목록
    */
-  public record Defect(AckState ack, Instant nextRerequestAt, Instant ackAt) {}
+  public record Defect(
+      AckState ack, Instant nextRerequestAt, Instant ackAt, List<SupplementView> supplements) {}
 
   /**
    * 돈 영역(06 4-6 {@code money}, S-13, #545). 합의한 안·기다리는 안·마지막 안은 정산 항목(06 4-8 {@code items})과 같은
@@ -278,6 +281,8 @@ public record RepairCaseDetail(
    *     {@code PENDING}이 돼도 true로 남는다
    * @param nextRerequestAt 다음에 [보충하고 다시 확인 요청]·[사진 더해서 다시 요청]을 할 수 있는 시각("○월 ○일부터 다시 요청할 수 있어요"). 둘
    *     다 한 적이 없으면 null
+   * @param supplements 이 지불에 남은 보충(남긴 순서). 보이는 범위는 그 보충 행동({@code SUPPLEMENT_PAYMENT})과 같다(#728).
+   *     없으면 빈 목록
    * @param photos 증빙 사진(단계 {@code EVIDENCE}). 보이는 범위는 사진 창구가 거른다
    * @param corrections 이 지불의 고친 내용
    * @param availableActions {@code respond}·{@code supplement}·{@code corrections}·{@code
@@ -300,6 +305,7 @@ public record RepairCaseDetail(
       Instant createdAt,
       boolean stamped,
       Instant nextRerequestAt,
+      List<SupplementView> supplements,
       List<PhotoCard> photos,
       List<Correction> corrections,
       List<String> availableActions) {}
@@ -346,7 +352,8 @@ public record RepairCaseDetail(
    * @param noCost 비용 없음 안인지
    * @param proposedBySide 낸 측
    * @param proposedAt 낸 시각
-   * @param round 회차
+   * @param round 회차. 화면은 이 값으로 회차와 3회째 안내를 보인다(03 1-2 "회차")
+   * @param disputeReason 이 안이 역제안이면 낸 측이 앞 안에 남긴 이견 사유(03 E "이견 + 역제안"). 아니면 null
    * @param availableActions 상대 안이면 {@code agree}·{@code dispute}, 내 안이면 {@code withdraw}
    */
   public record ProposalWaiting(
@@ -356,5 +363,6 @@ public record RepairCaseDetail(
       PartySide proposedBySide,
       Instant proposedAt,
       int round,
+      String disputeReason,
       List<String> availableActions) {}
 }

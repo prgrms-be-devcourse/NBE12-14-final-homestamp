@@ -11,6 +11,11 @@ import { ApiError } from "../src/api/errors"
 import type { PendingAcknowledgement } from "../src/api/auth"
 import App from "../src/App"
 
+vi.mock("../src/api/create-api", async () => {
+  const f = await import("./support/fake-server")
+  return { createApi: () => f.fakeApi(f.room302) }
+})
+
 // 화면 쪽(CONS-4a·b, 03 6-2, #332): 로그인 뒤 바뀐 약관이 있으면 확인 창을 먼저 띄우고, 확인 전에는 닫고 보기만 할 수 있어요.
 // 상태를 바꾸는 요청이 TERMS_UPDATE_REQUIRED로 거절되면 확인 창을 열고, 확인한 뒤에도 그 요청은 다시 보내지 않아요.
 const ctl = vi.hoisted(() => ({
@@ -21,10 +26,11 @@ const ctl = vi.hoisted(() => ({
 }))
 vi.mock("../src/api/auth", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/api/auth")>()
+  const fake = await import("./support/fake-auth")
   return {
     ...m,
     createAuth: () => {
-      const auth = m.createLocalAuth()
+      const auth = fake.createLocalAuth()
       const login = auth.login.bind(auth)
       const withPending = <T extends object>(a: T) => ({
         ...a,

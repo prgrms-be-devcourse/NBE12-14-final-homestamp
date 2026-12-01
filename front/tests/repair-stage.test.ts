@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
-import { createDemo, type Repair } from "../src/data/demo"
+import { type Repair } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import { moneyLabel } from "../src/lib/activity"
 import { nextForMe, repairGroup, repairStage } from "../src/lib/repair-stage"
 

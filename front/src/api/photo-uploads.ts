@@ -174,8 +174,3 @@ export function createHttpPhotoUploads(
     },
   }
 }
-
-// 목업: 서버가 없어 표 모양의 글자만 돌려줘요(목업 기록 규칙은 사진 data URL을 그대로 써요)
-export const mockPhotoUploads: PhotoUploadsApi = {
-  upload: async (_roomId, photos) => photos.map((_, i) => `mock-ticket-${i}`),
-}

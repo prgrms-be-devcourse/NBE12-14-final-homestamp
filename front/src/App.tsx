@@ -77,6 +77,7 @@ import {
   post,
   type ActionOptions,
   type RecordRequest,
+  type RoomLoad,
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { RoomEndCard } from "@/features/room/room-end-card"
@@ -131,7 +132,7 @@ import { sideName, sideText } from "@/lib/words"
 import { statusText } from "@/lib/plain-words"
 import { connectionText } from "@/lib/workflows"
 
-// 상대 초대를 보낼 수 있나. HTTP 모드에서는 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
+// 상대 초대를 보낼 수 있나. 초대 API(06 4-3 invite)가 연결 목록에 들어온 뒤에만 열어요(아직이면 [알리기]가 막다른 길)
 const CAN_INVITE = READY.invite()
 // "집주인이"·"세입자가"처럼 받침에 맞는 조사
 const subjectOf = (who: string) => `${who}${who.endsWith("자") ? "가" : "이"}`
@@ -188,7 +189,7 @@ const isShareLink = () => {
 }
 
 // 앱 진입점: 로그인 전에는 로그인·가입, 로그인 뒤에는 내 호실. 공유 링크(?share= 등)는 가입 전에도 그 기록 한 건만 읽어요.
-// 기록은 api(목업 또는 서버, api/create-api가 고름)로, 계정·인증은 api/auth(VITE_API_MODE=http면 서버)로 처리해요.
+// 기록은 api(서버, api/create-api)로, 계정·인증은 api/auth(서버)로 처리해요.
 export default function App() {
   const [api] = useState(() => createApi())
   const [auth] = useState(() => createAuth())
@@ -468,27 +469,33 @@ function HomeStampApp({
     if (loadedRoom.current === key && !listing) return
     loadedRoom.current = key
     const roomId = route.roomId
+    // 다른 받기(행동 뒤 다시 받기 등)에 밀려 이번 결과가 없으면 한 번 더 받아 그 결과로 정해요(한 번만)
+    const settle = (loaded: RoomLoad | void, retried: boolean) => {
+      // 모은 문자 링크의 남은 한 건: 이번 받기로 그 화면의 데이터가 실제로 들어왔을 때만 그 요청을 열람(#678).
+      // 더 늦은 받기에 밀렸으면 그 받기가 정해요. 호실이 404면 아무 화면도 그리지 않아 버려요.
+      // 수리 건·정산은 그 화면이 자기 데이터를 받아 그린 뒤에 불러요(맡긴 화면이 달라 여기서는 꺼내지 않음)
+      if (!loaded) {
+        if (!retried)
+          api.records.loadRoom({ accountId }, roomId).then(
+            (l) => settle(l, true),
+            () => dropShown(roomId),
+          )
+        return
+      }
+      if (!loaded.room) {
+        dropShown(roomId)
+        return
+      }
+      markHeldShown(api, accountId, roomId, "room")
+      if (loaded.timeline) markHeldShown(api, accountId, roomId, "timeline")
+      else dropShown(roomId, "timeline")
+      // 점검이 없으면 점검 화면은 입주일 입력만 그려요(needMoveInDate). 그 호실의 점검을 이번에 받았을 때만
+      if (loaded.inspections)
+        markHeldShown(api, accountId, roomId, "inspection")
+      else dropShown(roomId, "inspection")
+    }
     api.records.loadRoom({ accountId }, roomId).then(
-      (loaded) => {
-        // 모은 문자 링크의 남은 한 건: 이번 받기로 그 화면의 데이터가 실제로 들어왔을 때만 그 요청을 열람(#678).
-        // 더 늦은 받기에 밀렸으면 그 받기가 정해요. 호실이 404면 아무 화면도 그리지 않아 버려요.
-        // 수리 건·정산은 그 화면이 자기 데이터를 받아 그린 뒤에 불러요(맡긴 화면이 달라 여기서는 꺼내지 않음)
-        if (!loaded) return
-        if (!loaded.room) {
-          dropShown(roomId)
-          return
-        }
-        markHeldShown(api, accountId, roomId, "room")
-        if (loaded.timeline) markHeldShown(api, accountId, roomId, "timeline")
-        else dropShown(roomId, "timeline")
-        // 점검이 없으면 점검 화면은 입주일 입력만 그려요(needMoveInDate). 그 호실의 점검을 받았을 때만
-        const inspected = api.records
-          .getSnapshot()
-          .inspections.some((i) => i.roomId === roomId)
-        if (loaded.inspections && inspected)
-          markHeldShown(api, accountId, roomId, "inspection")
-        else dropShown(roomId, "inspection")
-      },
+      (loaded) => settle(loaded, false),
       (e) => {
         dropShown(roomId)
         toast(errorMessage(e))
@@ -501,13 +508,23 @@ function HomeStampApp({
   useEffect(() => {
     if (!accountId || !route.roomId || !inCheckout) return
     const roomId = route.roomId
-    void api.records.loadSettlement({ accountId }, roomId).then((loaded) => {
-      // 모은 문자 링크의 남은 한 건이 정산이면, 이번에 그 호실의 정산을 받아 그린 뒤에만 열람(#678).
-      // 앞서 받아 둔 정산으로는 적지 않아요. 받지 못했으면 버리고, 더 늦은 받기에 밀렸으면 그 받기가 정해요
+    // 모은 문자 링크의 남은 한 건이 정산이면, 이번에 그 호실의 정산을 받아 그린 뒤에만 열람(#678).
+    // 앞서 받아 둔 정산으로는 적지 않아요. 받지 못했거나 아직 열지 않았으면 버리고, 다른 받기에 밀렸으면 한 번 더 받아 정해요
+    const settle = (
+      loaded: "loaded" | "none" | "failed" | void,
+      retried: boolean,
+    ) => {
       if (loaded === "loaded")
         markHeldShown(api, accountId, roomId, "settlement")
-      else if (loaded === "failed") dropShown(roomId, "settlement")
-    })
+      else if (loaded || retried) dropShown(roomId, "settlement")
+      else
+        void api.records
+          .loadSettlement({ accountId }, roomId)
+          .then((l) => settle(l, true))
+    }
+    void api.records
+      .loadSettlement({ accountId }, roomId)
+      .then((l) => settle(l, false))
   }, [api, accountId, route.roomId, inCheckout])
   // 내 호실: 내가 만들었거나 연결을 수락한 호실. 호실마다 내 측(임차인/임대인)은 연결로 정해져요.
   const myRooms = db.rooms.filter((r) => {
@@ -562,15 +579,11 @@ function HomeStampApp({
   const repairListed = db.repairs.some(
     (r) => r.id === repairId && r.roomId === roomId,
   )
-  // http 모드는 목록을 받기 전(주소로 바로 연 상세)이나 목록을 다시 받기 전(방금 등록한 건)에도 상세 주소로 열고,
+  // 목록을 받기 전(주소로 바로 연 상세)이나 목록을 다시 받기 전(방금 등록한 건)에도 상세 주소로 열고,
   // 상세 화면이 서버에서 받아요(#179, #290). 남의 수리 건·없는 건이면 상세 화면이 서버의 404를 받아 '찾을 수 없음'을 보여요.
   // 빼면 그 두 경우에 '찾을 수 없음'이 잠깐 떴다가 바뀌어서 남겨요(#364). 그동안 '내 차례'는 waiting 없이 상태로 셉니다(lib/turn)
   const serverOnlyRepair =
-    api.mode === "http" &&
-    page === "detail" &&
-    Boolean(routeRoom) &&
-    repairId !== "" &&
-    !repairListed
+    page === "detail" && Boolean(routeRoom) && repairId !== "" && !repairListed
   const routeMissing =
     Boolean(route.notFound) ||
     (route.roomId !== "" && !routeRoom) ||
@@ -687,7 +700,6 @@ function HomeStampApp({
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
   const joinedName = db.rooms.find((x) => x.id === room.preJoinOf)?.name
   // 호실 단위 버튼(초대·하자 등록·거주 종료)은 서버가 준 availableActions로만 그려요(GET /api/rooms/{id}).
-  // 서버가 연결되면 응답 값을 그대로 쓰고, 그 전에는 Mock이 서버 대신 계산해요.
   const roomActions = api.actions.room(room, role, { guest, readOnly })
   const roomHas = (a: RoomAction) => hasAction(roomActions, a)
   // 입주 점검 작성 중에는 상대에게 내용 대신 '작성 중'만 보입니다(부위 사진 포함).
@@ -719,8 +731,6 @@ function HomeStampApp({
   const inspectionLocked = moveIn === "잠김"
   // INSP-2b: 입주일이 비어 있는 호실은 입주 점검을 시작하기 전에 입주일부터 받아요(그 전에는 시작하는 버튼을 숨김)
   const needMoveInDate = page === "inspection" && !session && !room.since
-  // 확인 요청 뒤에는 하자를 정정으로만 덧붙이고, 부위 사진은 작성자가 계속 올릴 수 있어요.
-  const moveInDefectClosed = moveIn === "확인 요청"
   // 호실마다 다음에 할 일 한 줄(홈·호실 목록 공통)
   // 홈 "다음 할 일" 카드의 버튼: 문장이 가리키는 화면으로 바로 가요
   const nextAction = (r: Room) => {
@@ -1098,8 +1108,6 @@ function HomeStampApp({
           kind={kind}
           room={room}
           role={role}
-          locked={inspectionLocked}
-          defectClosed={moveInDefectClosed}
           commit={commit}
           onCancel={closeModal}
         />
@@ -1223,17 +1231,6 @@ function HomeStampApp({
           roomId={roomId}
           settlementId={room.settlement?.id}
           role={role}
-          zones={Array.from(
-            new Set([
-              ...db.inspections
-                .filter((i) => i.roomId === roomId)
-                .map((i) => i.zone),
-              ...db.partPhotos
-                .filter((p) => p.roomId === roomId)
-                .map((p) => p.zone),
-              ...repairs.map((x) => x.zone),
-            ]),
-          )}
           commit={commit}
           onCancel={closeModal}
         />
@@ -1682,15 +1679,13 @@ function HomeStampApp({
                         roomHas={roomHas}
                         open={open}
                       />
-                      {/* 내려받기(S-19)는 읽기만 하는 호실도 돼요. 목업은 서버 기록이 없어 HTTP에서만 보여요.
+                      {/* 내려받기(S-19)는 읽기만 하는 호실도 돼요.
                           호실을 바꾸면 앞 호실의 준비 상태(받은 목록)가 남지 않게 새로 그려요(#323 리뷰) */}
-                      {api.mode === "http" && (
-                        <RoomDownload
-                          key={room.id}
-                          roomId={room.id}
-                          roomName={room.name}
-                        />
-                      )}
+                      <RoomDownload
+                        key={room.id}
+                        roomId={room.id}
+                        roomName={room.name}
+                      />
                     </>
                   )}
                   {page === "timeline" && (

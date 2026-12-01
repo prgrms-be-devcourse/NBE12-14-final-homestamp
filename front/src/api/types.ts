@@ -7,8 +7,9 @@ import type { RoomPartsApi } from "./parts"
 import type { PhotoUploadsApi } from "./photo-uploads"
 import type { AnswersApi } from "./answers"
 import type { NoticeOpened } from "./member-sms-link"
+import type { SentRequestsApi } from "./sent-requests"
 
-// 화면이 쓰는 API 모양. Mock과 HTTP가 같은 모양을 구현합니다.
+// 화면이 쓰는 API 모양. HTTP(api/http-api)가 구현하고, 테스트는 요청 함수만 바꿔 끼워요.
 // 명세에 응답 본문 형식이 아직 정해지지 않은 곳은 화면 모델(data/demo의 타입)을 그대로 쓰고, 백엔드 연결 때 변환 함수만 바꿉니다.
 // 로그인한 계정. 호실마다 어느 측인지는 호실 연결(room.members)로 정해져요.
 export interface Session {
@@ -29,7 +30,6 @@ export interface RegionOption {
   name: string | null
 }
 export interface HomeStampApi {
-  mode: "mock" | "http"
   // GET /api/rooms
   listRooms(session: Session): Promise<Room[]>
   // GET /api/me/notifications(응답 필요 먼저)
@@ -65,4 +65,6 @@ export interface HomeStampApi {
   photoUploads: PhotoUploadsApi
   // 확인 카드(03 1-4, 08 12장): 내가 답할 요청 목록과 고른 답 보내기
   answers: AnswersApi
+  // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, NOTI-4·6b, #536). 목업에는 두지 않아요(#711에서 목업이 빠지면 꼭 있는 칸으로 바꿔요)
+  sentRequests?: SentRequestsApi
 }

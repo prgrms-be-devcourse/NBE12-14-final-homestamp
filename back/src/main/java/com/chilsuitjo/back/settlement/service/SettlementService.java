@@ -40,6 +40,7 @@ import com.chilsuitjo.back.settlement.repository.SettlementRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
+import com.chilsuitjo.back.settlement.rule.RepairCandidates;
 import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
 import com.chilsuitjo.back.settlement.rule.SettlementState;
 import com.chilsuitjo.back.settlement.rule.SettlementTransitions;
@@ -48,6 +49,7 @@ import com.chilsuitjo.back.settlement.rule.TransferTransitions;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -71,6 +73,7 @@ public class SettlementService {
   private final SettlementItemStateStore itemStore;
   private final SettlementItemRepository items;
   private final RoomGateReader gates;
+  private final SettlementCandidateReader candidates;
 
   /** 정산 항목 종류 길이(V1 {@code settlement_item.category varchar(30)}). */
   static final int MAX_CATEGORY = 30;
@@ -86,8 +89,12 @@ public class SettlementService {
    */
   public SettlementCreated addItem(
       UUID settlementId, UUID memberId, String idempotencyKey, ItemRequest request) {
+    if (request != null && request.repairCaseId() != null) {
+      return includeCandidate(settlementId, memberId, idempotencyKey, request);
+    }
     if (request == null
         || request.amount() == null
+        || request.amount() < 1
         || request.category() == null
         || request.category().isBlank()
         || request.category().codePointCount(0, request.category().length()) > MAX_CATEGORY) {
@@ -110,6 +117,63 @@ public class SettlementService {
         pipeline.executeAll(
             ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
                 .step(ActionStep.creating(ActionType.ADD_SETTLEMENT_ITEM, adding, rules))
+                .step(propose));
+    return new SettlementCreated(result.first().target().id(), result.first().replayed());
+  }
+
+  /** 후보 넣기의 첫 안에 사유를 적지 않았을 때 남기는 사유. 정산 항목 안은 사유가 꼭 있다({@code REASON_REQUIRED}). */
+  static final String CANDIDATE_REASON = "수리 건에서 계산한 금액";
+
+  /**
+   * 후보가 아닐 때 첫 안 단계를 만들려고 쓰는 줄. 모양 검사(금액 1 이상)만 지나고 저장되지 않는다: 처음 요청은 잠근 뒤 {@code recheck}가 거절하고, 다시
+   * 온 요청은 pipeline이 처음 결과로 답한다.
+   */
+  private static final MoneyLine NEVER_SAVED_LINE = new MoneyLine(LineKind.DEDUCT, null, 1);
+
+  /**
+   * 수리 건 후보 넣기(06 4-8 {@code items}의 {@code repairCaseId}, 03 I "후보 넣기", SET-2). 한 요청에서 항목 행({@code
+   * INCLUDE_CANDIDATE}, 출처 수리 건)과 첫 제안({@code PROPOSE})을 함께 남긴다. 금액·방향은 받지 않고 조회의 {@code
+   * candidates}와 같은 계산으로 서버가 정한다(SET-2a). 사유는 적지 않으면 {@link #CANDIDATE_REASON}이다.
+   *
+   * <p>금액·방향·종류를 함께 보내면 {@code VALIDATION_FAILED}, 그 수리 건이 지금 후보가 아니면(0원, 돈이 정해지지 않음, 이미 넣음, 보이지 않는
+   * 수리 건) {@code INVALID_STATE}다. 후보는 잠그기 전에 세어 첫 안을 만들고, 잠근 뒤 다시 세어 다르면 {@code INVALID_STATE}다(그사이
+   * 수리 건 돈이 바뀜). 나머지 오류는 {@link #addItem}과 같다.
+   */
+  private SettlementCreated includeCandidate(
+      UUID settlementId, UUID memberId, String idempotencyKey, ItemRequest request) {
+    if (request.direction() != null || request.amount() != null || request.category() != null) {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    }
+    UUID repairCaseId = request.repairCaseId();
+    UUID roomRecordId = roomOf(settlementId);
+    Optional<RepairCandidates.Amount> seen =
+        candidates.openAmount(roomRecordId, settlementId, memberId, repairCaseId);
+    Runnable recheck =
+        () -> {
+          if (seen.isEmpty()
+              || !seen.equals(
+                  candidates.openAmount(roomRecordId, settlementId, memberId, repairCaseId))) {
+            throw new BusinessException(ErrorCode.INVALID_STATE);
+          }
+        };
+    SettlementItemStateStore.Adding adding =
+        itemStore.addingCandidate(settlementId, repairCaseId, recheck);
+    // 후보가 없어도 단계는 만든다: 같은 키로 다시 온 요청(이미 넣어 후보가 아님)은 pipeline이 처음 결과로 답하고,
+    // 처음 요청이면 잠근 뒤 recheck가 INVALID_STATE로 거절한다
+    MoneyLine line = seen.map(RepairCandidates.Amount::line).orElse(NEVER_SAVED_LINE);
+    String reason =
+        request.reason() == null || request.reason().isBlank()
+            ? CANDIDATE_REASON
+            : request.reason();
+    ActionStep<?> propose =
+        proposals.proposeStep(
+            AgendaKind.SETTLEMENT_ITEM,
+            adding::createdId,
+            new ProposalCommand(List.of(line), false, false, reason));
+    BatchResult result =
+        pipeline.executeAll(
+            ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
+                .step(ActionStep.creating(ActionType.INCLUDE_CANDIDATE, adding, rules))
                 .step(propose));
     return new SettlementCreated(result.first().target().id(), result.first().replayed());
   }
@@ -141,8 +205,9 @@ public class SettlementService {
 
   /**
    * 정산 항목 [바꾸기](06 4-8 {@code settlement-items/{id}/proposals}, SET-2d·2e). 금액·방향·사유가 한 새 제안이다: 답
-   * 전이면 내 안을 바꾸고(같은 요청, 기한은 다시 셈), 합의 뒤면 바꾸자는 안이라 상대가 동의할 때까지 지금 합의가 쓰인다(03 1-2). 수리 건에서 온 항목이면
-   * {@code SOURCE_IS_REPAIR}다. 나머지 오류는 {@link #addItem}·{@link #proposeExclude}와 같다.
+   * 전이면 내 안을 바꾸고(같은 요청, 기한은 다시 셈), 상대 안에 답하면 역제안이다. 상대가 동의할 때까지 지금 합의가 쓰인다(03 1-2). 기존 항목에는 0원 금액안을
+   * 낼 수 있다. 수리 건에서 온 항목이면 {@code SOURCE_IS_REPAIR}다. 나머지 오류는 {@link #addItem}·{@link
+   * #proposeExclude}와 같다.
    *
    * @return 만든 제안 ID
    */
@@ -171,7 +236,8 @@ public class SettlementService {
                 false,
                 false,
                 request.reason(),
-                request.seenProposalId()));
+                request.seenProposalId(),
+                request.disputeReason()));
     return new SettlementCreated(result.proposalId(), result.replayed());
   }
 

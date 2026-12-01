@@ -137,6 +137,21 @@ public class OrphanCheckOutbox {
   public record DueCheck(UUID checkId, PhotoFiles files, Instant checkAt) {}
 
   /**
+   * 아직 끝나지 않은(대기·지우는 중) 줄 가운데 {@code createdBefore} 전에 생긴 수. 계속 실패해도 줄을 끝내지 않으므로(개인정보 사진이 남으면 안 됨)
+   * 이 수가 경고·사람 확인의 근거다({@link OrphanCheckBacklog}). 개인정보 없는 지표용이다.
+   */
+  @Transactional(readOnly = true)
+  public long countOverdue(Instant createdBefore) {
+    return outbox.countOpenOrphanChecksCreatedBefore(Objects.requireNonNull(createdBefore));
+  }
+
+  /** 지울 키를 몰라 실패로 둔 줄 수(손으로 확인). */
+  @Transactional(readOnly = true)
+  public long countFailed() {
+    return outbox.countFailedOrphanChecks();
+  }
+
+  /**
    * 확인할 시각({@code next_attempt_at})이 지난 줄을 {@code limit}개까지 잠가 꺼낸다. {@link OrphanCheckWorker}가 한
    * 줄씩({@code limit} 1, 줄마다 시각을 새로 읽음) 부른다. 순서(#541 A 리뷰, #554 C 7298590886):
    *
@@ -149,8 +164,9 @@ public class OrphanCheckOutbox {
    *
    * <p>지우기가 실패하거나 멈추거나 그 사이 앱이 멈추면 줄은 지우는 중 그대로 남고, 가져간 지 {@code app.outbox.recovery.stale-after}가
    * 지나면 이 메서드가 다시 꺼낸다(대기로 되돌리지 않음: 반쯤 지운 파일을 카드가 가리키지 않게). 지우는 중에는 카드 저장이 거절되므로 다시 꺼낸 줄에는 카드가 없다.
-   * 같은 사진의 재등록은 잡힌 줄을 기다린다(04 5-1). 다른 확인 작업이 잡은 줄은 건너뛴다. 끝낸 줄({@code DONE})은 다시 꺼내지 않는다. payload가
-   * 망가졌거나 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code FAILED}로 둔다(지울 키를 모르면 지우지 않음).
+   * 같은 사진의 재등록은 지우는 중인 줄이 있으면 복사 전에 거절된다({@code PHOTO_CHECK_FAILED}, #370 Q8, #715). 다른 확인 작업이 잡은
+   * 줄은 건너뛴다. 끝낸 줄({@code DONE})은 다시 꺼내지 않는다. payload가 망가졌거나 원본 키가 중복 방지 키와 어긋난 줄은 꺼내지 않고 {@code
+   * FAILED}로 둔다(지울 키를 모르면 지우지 않음).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<DueCheck> lockDue(Instant now, int limit) {

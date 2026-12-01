@@ -29,8 +29,9 @@ import java.util.function.Supplier;
 public interface ProposalService {
 
   /**
-   * 제안을 낸다({@code PROPOSE}, 06 MONEY-3). {@code POST /api/repair-cases/{id}/proposals}는 {@code
-   * RepairController}가 받아 이 호실의 수리 건인지 확인한 뒤 부른다(decisions 2026-11-17).
+   * 제안 또는 역제안을 낸다({@code PROPOSE}·{@code COUNTER}, 06 MONEY-3·4). {@code POST
+   * /api/repair-cases/{id}/proposals}는 {@code RepairController}가 받아 이 호실의 수리 건인지 확인한 뒤
+   * 부른다(decisions 2026-11-17).
    *
    * <p>{@code ActionPipeline}을 지나므로 부르는 쪽은 {@code @Transactional}을 두지 않는다. 회원의 측은 pipeline이 잠금 뒤에
    * 정하므로 넘기지 않는다(09 3-1 "계약"). 같은 {@code idempotencyKey}로 다시 오면 처음 결과를 {@link
@@ -43,16 +44,16 @@ public interface ProposalService {
    *     <p>화면이 본 기다리는 안({@link ProposalCommand#seenProposalId()})이 잠근 뒤 지금 기다리는 안과 같아야
    *     받는다(decisions 2026-11-29). 기다리는 안이 없으면 새 제안이다: 미정·이견이면 합의 대기, 합의됨·비용 없음이면 합의는 그대로이고 새 안은
    *     바꾸자는 안이다(MONEY-3d). 기다리는 안이 내 안이면 [바꾸기]다: 새 제안 행({@code replaces_id} = 이전 안, 회차 그대로)이 기다리는
-   *     안이 되고 상태·합의는 그대로이며 응답 요청은 같은 요청에 묶인다(MONEY-3f). 상대 안이 기다리는 중이면 역제안이라 아직 받지 않는다. 지금은 수리비
-   *     부담({@code REPAIR_BURDEN})과 보증금({@code DEPOSIT}, 줄은 {@code DEPOSIT} 하나·금액 1 이상)만 받는다.
-   * @param cmd 금액 줄·비용 없음·사유·본 안
+   *     안이 되고 상태·합의는 그대로이며 응답 요청은 같은 요청에 묶인다(MONEY-3f). 수리비·정산 항목에서 상대의 안이 기다리면 이견 사유와 함께 역제안한다. 기존
+   *     합의를 유지하고, 지난 요청을 답함으로 닫은 뒤 역제안의 응답 요청을 연다(MONEY-4a).
+   * @param cmd 금액 줄·비용 없음·사유·본 안·역제안의 이견 사유
    * @return 만든 제안 ID와 재요청 여부. {@link ProposalResult#agenda()}는 {@code null}이다(만드는 행동의 응답은 만든 ID만,
    *     06 4-0)
    * @throws com.chilsuitjo.back.global.error.BusinessException 줄 모양이 안건에 맞지 않으면 {@code
-   *     VALIDATION_FAILED}, 제3자 설명이 주민등록번호 형태면 {@code RESIDENT_ID_BLOCKED}, 본 안이 지금 기다리는 안과 다르면
-   *     {@code NOT_CURRENT_PROPOSAL}, 상대 안이 기다리는 중이면 {@code INVALID_STATE}, 줄 금액의 합이 전체 금액과 다르면
-   *     {@code SUM_MISMATCH}, 다른 호실의 대상이면 {@code NOT_FOUND}, 호실 단위 거절은 pipeline의 오류({@code SETTLED}
-   *     등)
+   *     VALIDATION_FAILED}, 제3자 설명이나 이견 사유가 주민등록번호 형태면 {@code RESIDENT_ID_BLOCKED}, 본 안이 지금 기다리는 안과
+   *     다르면 {@code NOT_CURRENT_PROPOSAL}, 역제안에 이견 사유가 빠지면 {@code REASON_REQUIRED}, 역제안할 수 없는 안이면
+   *     {@code INVALID_STATE}, 줄 금액의 합이 전체 금액과 다르면 {@code SUM_MISMATCH}, 다른 호실의 대상이면 {@code
+   *     NOT_FOUND}, 호실 단위 거절은 pipeline의 오류({@code SETTLED} 등)
    */
   ProposalResult propose(
       UUID roomRecordId,
@@ -80,6 +81,34 @@ public interface ProposalService {
    * @param agenda 바탕 금액이 바뀐 안건
    */
   void rebase(UUID roomRecordId, AgendaRef agenda);
+
+  /**
+   * 수리 건에서 온 정산 항목을 수리 건 금액에 다시 맞추는 안(03 I "(자동) 수리 건 변경", 06 SET-2c). 수리 건 합의가 새로 정해지거나 같이 확인한 금액이
+   * 바뀌어 후보가 달라졌을 때 settlement가 부른다. {@link #rebase}처럼 원인 행동에 딸린 일이라 그 트랜잭션 안에서 호실을 잠근 뒤에만 부른다.
+   *
+   * <p>{@code side}가 낸 새 안이 기다리는 안이 되고 합의는 풀려 확인 대기다(이전 합의는 이력). 기다리던 안이 같은 측의 금액 안이면 그 안을 바꾸는 것이라
+   * 같은 요청에 묶이고 문자는 다시 가지 않는다. 그 밖의 기다리던 안은 "금액이 바뀌어 닫힘"이다. 전이는 {@code
+   * ProposalTransitions.fromSource}다. 행동 기록은 원인 행동에 딸린 서버 행동 {@code PROPOSE}(대상은 새 안, payload
+   * {@code source} {@code REPAIR}·{@code side})이고, 같은 전이로 다시 쌓인다. 같은지 비교는 부르는 쪽이 한다(같으면 부르지 않음).
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 정산 항목 안건({@code SETTLEMENT_ITEM})
+   * @param side 새 안을 낸 측으로 남길 측(원인 행동을 한 측)
+   * @param cmd 금액 줄 하나(공제·추가) 또는 빼기 안, 사유
+   * @return 새 안 ID
+   */
+  UUID reproposeFromSource(
+      UUID roomRecordId, AgendaRef agenda, PartySide side, ProposalCommand cmd);
+
+  /**
+   * 수리 건 돈이 다시 정해지지 않았을 때 그 수리 건에서 온 정산 항목의 합의를 풀고 기다리던 안을 닫는다(06 SET-2c). 새 안은 없고 기다리는 안이 없는 확인
+   * 대기(금액 미정)다. {@link #rebase}처럼 행동으로 남기지 않고 원인 행동의 트랜잭션 안에서만 부른다. 전이는 {@code
+   * ProposalTransitions.releaseForSource}다.
+   *
+   * @param roomRecordId 안건이 속한 호실 기록 ID
+   * @param agenda 정산 항목 안건({@code SETTLEMENT_ITEM})
+   */
+  void releaseFromSource(UUID roomRecordId, AgendaRef agenda);
 
   /**
    * 정산 완료 때 그 호실의 기다리는 안을 모두 비운다(03 3장 G "정산 완료 때 … 기다리던 제안 … 정산 완료로 닫힘", 06 SET-5f). {@link

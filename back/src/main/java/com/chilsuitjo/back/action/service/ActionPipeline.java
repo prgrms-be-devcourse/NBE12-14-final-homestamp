@@ -326,7 +326,7 @@ public class ActionPipeline {
    */
   private <S> SavedState save(
       StateStore<S> store, ActionCommand command, S next, UUID requestId, Instant at) {
-    requestContext.begin(requestId, at);
+    requestContext.begin(requestId, at, command.actor().side());
     try {
       return store.save(command, next);
     } finally {

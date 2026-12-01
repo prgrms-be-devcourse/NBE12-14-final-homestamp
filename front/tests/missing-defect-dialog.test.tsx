@@ -5,7 +5,8 @@ import { createHttpApi } from "../src/api/http-api"
 import type { HttpRequest } from "../src/api/http-client"
 import { endpoints } from "../src/api/endpoints"
 import type { ApiRequest } from "../src/api/records"
-import { createDemo, type Room } from "../src/data/demo"
+import { type Room } from "../src/data/demo"
+import { createDemo } from "./support/demo"
 import {
   MISSING_DEFECT_FAILED,
   MissingDefectDialog,
@@ -60,7 +61,6 @@ function renderDialog(onAct: () => Promise<boolean>) {
       <MissingDefectDialog
         open
         kind="in"
-        db={createDemo()}
         room={room()}
         role="임차인"
         onClose={onClose}

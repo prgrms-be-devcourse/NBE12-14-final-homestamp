@@ -1,7 +1,6 @@
 import { ApiError } from "./errors"
-import { API_MODE } from "@/config"
 
-// HTTP 모드에서 실제 서버로 보내도 되는 API 목록. 06 4장 주소와 요청·응답 모양을 서버와 맞춰 연결을 마친 것만 적어요.
+// 실제 서버로 보내도 되는 API 목록. 06 4장 주소와 요청·응답 모양을 서버와 맞춰 연결을 마친 것만 적어요.
 // 목록에 없는 요청은 서버로 보내지 않고 "아직 서버에 연결되지 않은 기능"으로 안내해요.
 // 모양이 다른 요청이 서버에 가서 400·404가 나거나 잘못 기록되는 일을 막으려는 것이에요.
 // 연결 작업(API 연동 PR)에서 기능을 하나 연결할 때마다 여기에 한 줄씩 더해요. 예: { method: "POST", path: /^\/api\/auth\/login$/ }
@@ -70,11 +69,12 @@ export const CONNECTED_APIS: readonly {
   // 호실 기록 내려받기 목록과 사진 주소 받기(06 4장·4-5, DL-1·S-19, #321)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
-  // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543). 버튼은 사진 카드의 availableActions로만 그려요.
-  // 지우기(erase, PHO-5)는 서버가 생기면 더해요. 점검 사진은 HTTP에서 아직 사진을 받지 않아 보내지 않아요
+  // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
+  // 버튼은 사진 카드의 availableActions로만 그려요. [지우고 가린 사본 올리기](redactedUpload)는 아직 보내지 않아요.
+  // 점검 사진은 HTTP에서 아직 사진을 받지 않아 보내지 않아요
   {
     method: "POST",
-    path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong)$/,
+    path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong|erase)$/,
   },
   // 사진 올리기: 업로드 표 받기(06 4-5, PHO-1, #365). S3에는 화면이 presigned POST로 직접 올려요
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/upload-tickets$/ },
@@ -94,7 +94,7 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/settlement$/ },
   { method: "GET", path: /^\/api\/settlements\/[^/]+$/ },
-  // 보증금 금액 적기·정산 항목 직접 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607). 수리 건 후보 넣기는 후보 계산(#487) 뒤에 보내요
+  // 보증금 금액 적기·정산 항목 직접 넣기·수리 건 후보 넣기·빼기 제안·바꾸기(06 4-8, SET-1·2, #607·#513)
   {
     method: "POST",
     path: /^\/api\/settlements\/[^/]+\/(deposit-proposals|items)$/,
@@ -155,6 +155,9 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/public\/links\/view$/ },
   // 문자 그만 받기(06 4-4 `POST /api/public/links/stop`, NOTI-8a, #531)
   { method: "POST", path: /^\/api\/public\/links\/stop$/ },
+  // 보낸 쪽 통지 상태 한 줄과 다시 보내기(06 4-9, NOTI-4·6b, #536). 버튼은 줄의 resend가 있을 때만 보여요
+  { method: "GET", path: /^\/api\/rooms\/[^/]+\/sent-requests$/ },
+  { method: "POST", path: /^\/api\/notices\/[^/]+\/resend$/ },
 ]
 
 export const NOT_CONNECTED_MESSAGE = "아직 서버에 연결되지 않은 기능이에요."
@@ -164,14 +167,11 @@ export function isConnected(method: "GET" | "POST", path: string) {
   return CONNECTED_APIS.some((a) => a.method === method && a.path.test(bare))
 }
 
-// 이 행동을 지금 쓸 수 있나. 목업은 늘 쓸 수 있고, HTTP는 위 목록에 있을 때만. 버튼을 누르기 전에 "준비 중"으로 보여 줄 때 써요
-export const isReady = (method: "GET" | "POST", path: string) =>
-  API_MODE !== "http" || isConnected(method, path)
-// 아직 연결 전인 행동의 대표 주소(06 4장). 화면이 "준비 중"을 고를 때 써요
+// 아직 연결 전인 행동의 대표 주소(06 4장). 위 목록에 있을 때만 쓸 수 있어요. 화면이 버튼을 누르기 전에 "준비 중"을 고를 때 써요
 export const READY = {
-  invite: () => isReady("POST", "/api/rooms/_/invite"),
-  payments: () => isReady("POST", "/api/repair-cases/_/payments"),
-  proposals: () => isReady("POST", "/api/repair-cases/_/proposals"),
+  invite: () => isConnected("POST", "/api/rooms/_/invite"),
+  payments: () => isConnected("POST", "/api/repair-cases/_/payments"),
+  proposals: () => isConnected("POST", "/api/repair-cases/_/proposals"),
 }
 
 export const notConnected = () =>
