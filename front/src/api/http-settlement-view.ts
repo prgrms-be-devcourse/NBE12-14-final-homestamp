@@ -16,7 +16,7 @@ import type { HttpRequest } from "./http-client"
 import { receiverOf } from "@/lib/settlement-rules"
 
 // 정산 상세(GET /api/settlements/{id}, GET /api/rooms/{id}/settlement, 06 4-8)의 서버 모양. 칸 이름은 백엔드 응답과 같아요.
-// 정산 머리·보증금(#516)·정산 항목(#523)·송금을 받아요. 세 칸 계산·수리 건 후보는 아직 주지 않아요(#487)
+// 정산 머리·보증금(#516)·정산 항목(#523)·송금, 수리 건 후보와 세 칸 계산(#487)을 받아요
 type ServerSide = "TENANT" | "LANDLORD"
 type TransferDirection = "REFUND" | "EXTRA"
 // 정산 항목 방향(05 proposal_line.kind 중 정산에 쓰는 둘): 보증금에서 빼는 것(DEDUCT) / 더하는 것(ADD)
@@ -84,6 +84,24 @@ export interface SettlementTransferBody {
   availableActions: string[]
 }
 
+// 수리 건 후보(SET-2a): 아직 넣지 않은, 두 당사자 사이에 오갈 금액. ADD는 집주인 → 세입자, DEDUCT는 세입자 → 집주인
+export interface SettlementCandidateBody {
+  repairCaseId: string
+  direction: ItemDirection
+  amount: number
+}
+// 세 칸과 계산(SET-3a). 칸은 items의 항목 ID예요. 계산 금액은 보증금 확인 전이면 null이고 참고값이 따로 와요(SET-1a)
+export interface SettlementSheetBody {
+  agreedItemIds: string[]
+  pendingItemIds: string[]
+  undecidedRepairCaseIds: string[]
+  disputeItemIds: string[]
+  calculatedAmount: number | null
+  referenceAmount: number | null
+  openDeduct: number
+  openAdd: number
+}
+
 export interface SettlementDetailBody {
   id: string
   roomRecordId: string
@@ -92,6 +110,9 @@ export interface SettlementDetailBody {
   // 옛 응답(#516·#523 전)에는 없어요
   deposit?: SettlementDepositBody | null
   items?: SettlementItemBody[]
+  // 옛 응답(#487 전)에는 없어요
+  candidates?: SettlementCandidateBody[]
+  sheet?: SettlementSheetBody | null
   // 정산 모습 번호(05 settlement.snapshot_no). 끝내기 확인 때 seenVersionNo로 돌려보내요(SET-5e)
   snapshotNo: number
   createdAt: string
@@ -252,6 +273,21 @@ export const settlementFromDetail = (
   items: (b.items ?? []).map((i) =>
     settlementItemFromBody(b.roomRecordId, i, b.mySide),
   ),
+  candidates: (b.candidates ?? []).map((c) => ({
+    repairId: c.repairCaseId,
+    amount: c.amount,
+    from: c.direction === "ADD" ? "임대인" : "임차인",
+    owedTo: c.direction === "ADD" ? "임차인" : "임대인",
+  })),
+  sheet: b.sheet
+    ? {
+        undecidedRepairIds: b.sheet.undecidedRepairCaseIds,
+        calculatedAmount: b.sheet.calculatedAmount,
+        referenceAmount: b.sheet.referenceAmount,
+        openDeduct: b.sheet.openDeduct,
+        openAdd: b.sheet.openAdd,
+      }
+    : null,
   snapshotNo: b.snapshotNo,
   createdAt: b.createdAt,
   unansweredForMe: b.unansweredForMe,
