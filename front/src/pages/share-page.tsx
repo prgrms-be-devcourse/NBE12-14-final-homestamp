@@ -159,8 +159,7 @@ export function SharePage({
                 onAct={onAct}
               />
               <p className="muted">
-                현재 확인 상태만 표시합니다. 확인·이견 응답은 가입·번호
-                확인·호실 연결을 마친 뒤 회원 화면에서 남길 수 있어요.
+                확인·이견은 가입하고 연결한 뒤 남길 수 있어요.
               </p>
             </Panel>
           )}
@@ -197,8 +196,7 @@ export function SharePage({
         <Empty text="공유되지 않았거나 유효하지 않은 기록입니다." />
       )}
       <p className="guest-foot">
-        공유 범위는 이 기록 한 건입니다. 읽음·열람은 하자 확인이나 합의가
-        아닙니다.{" "}
+        이 기록 한 건만 보여요. 열어 봐도 확인이나 합의가 아니에요.{" "}
       </p>
     </div>
   )
