@@ -17,6 +17,7 @@ import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.NoticeResendState;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.LinkAddresses;
@@ -81,6 +82,9 @@ class OutboxCollectTest {
   @Autowired private com.chilsuitjo.back.notification.service.SmsSendHold sendHold;
   @Autowired private TransactionTemplate transaction;
   @Autowired private JdbcTemplate jdbc;
+
+  @Autowired
+  private com.chilsuitjo.back.notification.service.NoticeResendEligibility resendEligibility;
 
   private static final java.util.concurrent.atomic.AtomicInteger DAY =
       new java.util.concurrent.atomic.AtomicInteger();
@@ -517,6 +521,47 @@ class OutboxCollectTest {
     for (UUID id : List.of(first, second)) {
       assertThat(notice(id).get("status")).isEqualTo("SENT");
       assertThat(notice(id).get("batch_lead_id")).isEqualTo(first);
+    }
+  }
+
+  @Test
+  void 모은_문자가_실패해도_다시_보내기는_통지마다_따로이고_다시_보낸_문자는_새_묶음_ID다() {
+    doReturn(SmsSendResult.rejected()).when(gateway).send(any());
+    UUID a = enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    UUID b = enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    worker().runOnce();
+    assertThat(notice(a).get("batch_lead_id")).isEqualTo(a);
+    assertThat(notice(b).get("batch_lead_id")).isEqualTo(a);
+
+    // a만 다시 보낸다: 같은 실제 문자로 실패했어도 b의 다시 보내기 자격은 쓰지 않는다(자격은 통지·요청마다, 묶음과 무관)
+    UUID a2 =
+        transaction.execute(
+            status -> noticeOutbox.enqueueResend(noticeRepository.findById(a).orElseThrow()));
+    assertThat(resendEligibility.check(noticeRepository.findById(a).orElseThrow()))
+        .isEqualTo(NoticeResendState.Block.USED);
+    assertThat(resendEligibility.check(noticeRepository.findById(b).orElseThrow()))
+        .isNotEqualTo(NoticeResendState.Block.USED);
+    UUID b2 =
+        transaction.execute(
+            status -> noticeOutbox.enqueueResend(noticeRepository.findById(b).orElseThrow()));
+
+    doAnswer(call -> SmsSendResult.sent("m-" + call.<SmsMessage>getArgument(0).batchLeadId()))
+        .when(gateway)
+        .send(any());
+    worker().runOnce();
+
+    // 다시 보낸 두 통지는 새 실제 발송이라 새 묶음(이끄는 통지 a2)이고 처음 묶음 ID·메시지 ID와 섞이지 않는다
+    for (UUID id : List.of(a2, b2)) {
+      assertThat(notice(id).get("status")).as(id.toString()).isEqualTo("SENT");
+      assertThat(notice(id).get("batch_lead_id")).isEqualTo(a2);
+      assertThat(notice(id).get("provider_message_id")).isEqualTo("m-" + a2);
+    }
+    assertThat(notice(a2).get("resend_of_notice_id")).isEqualTo(a);
+    assertThat(notice(b2).get("resend_of_notice_id")).isEqualTo(b);
+    for (UUID id : List.of(a, b)) {
+      assertThat(notice(id).get("status")).isEqualTo("FAILED");
+      assertThat(notice(id).get("batch_lead_id")).isEqualTo(a);
+      assertThat(notice(id).get("provider_message_id")).isNull();
     }
   }
 
