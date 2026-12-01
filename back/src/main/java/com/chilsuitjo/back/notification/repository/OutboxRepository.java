@@ -173,6 +173,22 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       nativeQuery = true)
   long countFailedS3Deletes();
 
+  /** 아직 끝나지 않은 고아 파일 확인 줄 가운데 {@code createdBefore} 전에 생긴 수(지표, OPS-2 켜기 조건 #699). */
+  @Query(
+      value =
+          """
+          SELECT count(*) FROM state.outbox
+          WHERE kind = 'ORPHAN_CHECK' AND status IN ('PENDING', 'SENDING') AND created_at < :createdBefore
+          """,
+      nativeQuery = true)
+  long countOpenOrphanChecksCreatedBefore(@Param("createdBefore") Instant createdBefore);
+
+  /** 지울 키를 몰라 실패로 둔 고아 파일 확인 줄 수(지표). */
+  @Query(
+      value = "SELECT count(*) FROM state.outbox WHERE kind = 'ORPHAN_CHECK' AND status = 'FAILED'",
+      nativeQuery = true)
+  long countFailedOrphanChecks();
+
   /** 고아 파일 확인 줄의 키와 상태. */
   interface OrphanCheckState {
     String getDedupeKey();

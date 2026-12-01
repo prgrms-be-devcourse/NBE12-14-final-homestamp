@@ -72,7 +72,7 @@ app:
       run-budget: 10s
     # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.erase.overdue로 센다(제안값, #554)
     overdue-after: 24h
-  # 고아 사진 파일 확인(OPS-2, outbox ORPHAN_CHECK, #554). 기본은 꺼 둔다. 사진 저장소 구현(C)이 없으면 켜도 아무것도 하지 않는다
+  # 고아 사진 파일 확인(OPS-2, outbox ORPHAN_CHECK, #554). 기본은 꺼 둔다. 사진 저장소 구현(C)이 없으면 local·test는 켜도 아무것도 하지 않고, prod는 시작하지 않는다(OrphanCheckWorkerGuard)
   orphan-check:
     worker:
       enabled: false
@@ -82,6 +82,8 @@ app:
       retry: 1m
       retry-max: 1h
       run-budget: 10s
+    # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.orphan.check.overdue로 센다(제안값, #699). 계속 실패해도 줄은 끝내지 않는다
+    overdue-after: 24h
   # 06 0-1 설정값
   # 서비스 안 알림 보관(06 0-1 notification.ttl). 만들 때 만료 시각으로 저장해서 값을 바꿔도 이미 만든 알림은 그대로다
   notification:
