@@ -42,6 +42,8 @@ config="$here/deploy.env"
 mode=deploy
 image=""
 previous_rollback=""
+# 계획된 API 점검 배포(--maintenance): 이전 앱의 쓰기를 멈춘 뒤에만 Migration한다(V34처럼 이전 앱과 같은 줄을 다루는 데이터 Migration, 런북 "계획된 점검 배포")
+planned=false
 while (($#)); do
   case "$1" in
     --config)
@@ -57,6 +59,10 @@ while (($#)); do
       (($# >= 2)) || die $EXIT_USAGE "--previous-rollback 뒤에 safe 또는 unsafe가 없습니다"
       previous_rollback=$2
       shift 2
+      ;;
+    --maintenance)
+      planned=true
+      shift
       ;;
     -*) die $EXIT_USAGE "모르는 옵션입니다" ;;
     *)
@@ -179,6 +185,7 @@ stop_confirmed() {
 
 if [[ $mode == status ]]; then
   [[ -z $image ]] || die $EXIT_USAGE "--status에는 이미지를 주지 않습니다"
+  [[ $planned == false ]] || die $EXIT_USAGE "--status에는 --maintenance를 주지 않습니다"
   echo "active: $(read_active)"
   for s in blue green; do
     n="$(slot_name "$s")"
@@ -246,9 +253,9 @@ finish() {
   ((rc == 0)) || failed_step="\"$step\""
   active="$(read_active)"
   local record
-  record="$(printf '{"deploy_id":"%s","image":"%s","started_at":"%s","finished_at":"%s","result":"%s","exit_code":%d,"failed_step":%s,"prev_slot":"%s","prev_running":%s,"active_slot":"%s","rolled_back":%s,"db_changes_rolled_back":false,"previous_rollback":"%s","maintenance":%s}' \
+  record="$(printf '{"deploy_id":"%s","image":"%s","started_at":"%s","finished_at":"%s","result":"%s","exit_code":%d,"failed_step":%s,"prev_slot":"%s","prev_running":%s,"active_slot":"%s","rolled_back":%s,"db_changes_rolled_back":false,"previous_rollback":"%s","maintenance":%s,"planned_maintenance":%s}' \
     "$deploy_id" "$image" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$result" "$rc" "$failed_step" \
-    "$prev_slot" "$prev_running" "$active" "$rolled_back" "$previous_rollback" "$maintenance")"
+    "$prev_slot" "$prev_running" "$active" "$rolled_back" "$previous_rollback" "$maintenance" "$planned")"
   append "$record"
   printf '%s\n' "$record" >"$STATE_DIR/last.json.tmp" && mv "$STATE_DIR/last.json.tmp" "$STATE_DIR/last.json"
   rm -f "$STATE_DIR/in-progress.json"
@@ -322,6 +329,9 @@ if [[ $active == maintenance ]]; then
     stop_confirmed "$(slot_name "$old_slot")" ||
       die $EXIT_STATE "점검 중 이전 판 앱($(slot_name "$old_slot"))이 멈춘 것을 확인하지 못했습니다. 아무것도 바꾸지 않았습니다. 손으로 멈추고 확인한 뒤 다시 배포하세요(런북 \"API 점검\")"
   fi
+  # 실패했던 슬롯의 앱도 Migration 전에 멈춘다(17로 두 앱이 남은 경우 등). 트래픽은 받지 않아도 예약 작업이 쓸 수 있다. 5단계에서 지우고 새로 띄운다
+  stop_confirmed "$(slot_name "$target")" ||
+    die $EXIT_STATE "점검 중 실패했던 슬롯의 앱($(slot_name "$target"))이 멈춘 것을 확인하지 못했습니다. 아무것도 바꾸지 않았습니다. 손으로 멈추고 확인한 뒤 다시 배포하세요(런북 \"API 점검\")"
 else
   # upstream이 기준이다: 점검 주소가 아니면 남은 점검 기록은 끝난 것이다(점검 전환이 실패해 17로 끝난 경우 등)
   if [[ -f $maint_file ]]; then
@@ -334,6 +344,10 @@ else
     target="$(other_slot "$active")"
     if c_running "$(slot_name "$active")"; then prev_running=true; fi
   fi
+fi
+if [[ $planned == true ]]; then
+  [[ $active != none ]] || die $EXIT_USAGE "활성 슬롯이 없어 계획된 점검 배포가 필요 없습니다(--maintenance 없이 배포)"
+  [[ $active != maintenance ]] || log "이미 API 점검 중입니다. --maintenance는 점검 중 배포와 같습니다"
 fi
 target_name="$(slot_name "$target")"
 target_port="$(slot_port "$target")"
@@ -353,6 +367,16 @@ docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | 
 
 # 같은 이미지라도 바로 noop으로 끝내지 않는다. 전환 뒤 확인 전에 배포가 멈췄으면(SSM 제한 시간·재시작) upstream은
 # 확인한 적 없는 슬롯을 가리킬 수 있다. 활성 슬롯의 헬스와 전환 뒤 확인을 통과해야 noop이고, 아니면 바꾸지 않고 4로 멈춘다
+# 계획된 점검 배포는 바꿀 것이 있을 때만 한다. 같은 이미지가 활성 슬롯에서 돌면 점검으로 들어가지 않고 noop으로도 끝내지 않는다.
+# 다만 끊긴 배포가 확인하지 않은 슬롯일 수 있어 noop과 같은 확인을 먼저 한다: 통과하면 2(바꾼 것 없음), 아니면 4.
+# 활성 앱이 멈춰 있으면(prev_running=false) 같은 이미지라도 복구 배포로 진행한다
+if [[ $planned == true && $prev_running == true && "$(c_field "$(slot_name "$active")" '{{.Config.Image}}')" == "$image" ]]; then
+  step=noop-check
+  if ! healthy "$(slot_port "$active")" || ! verify "$active"; then
+    die $EXIT_STATE "같은 이미지가 활성 슬롯($active)에 있지만 헬스나 전환 뒤 확인을 통과하지 못했습니다. 점검으로 들어가지 않고 아무것도 바꾸지 않습니다(런북 \"같은 이미지인데 확인 실패\")"
+  fi
+  die $EXIT_USAGE "활성 슬롯($active)이 이미 이 이미지이고 확인을 통과했습니다. 계획된 점검 배포를 하지 않습니다(아무것도 바꾸지 않음)"
+fi
 if [[ $prev_running == true && "$(c_field "$(slot_name "$active")" '{{.Config.Image}}')" == "$image" ]]; then
   step=noop-check
   if ! healthy "$(slot_port "$active")" || ! verify "$active"; then
@@ -430,6 +454,43 @@ check_migration_secrets() {
 step=migrate
 check_migration_secrets ||
   die $EXIT_MIGRATE "Migration 비밀 폴더 검사에 실패했습니다. Migration을 하지 않고 새 앱을 시작하지 않습니다"
+
+# ---- 3a. 계획된 API 점검(--maintenance, 점검 중이 아닐 때): 503으로 바꾸고 이전 앱이 멈춘 것을 확인한 뒤에만 Migration한다.
+# nginx 503은 새 요청만 막는다. 이미 들어온 요청·예약 작업의 쓰기는 이전 앱 프로세스가 끝나야 끝난다(커밋하지 못한 트랜잭션은
+# 연결이 끊겨 PostgreSQL이 되돌림). 그래서 Running=false를 확인하지 못하면 Migration하지 않는다.
+# 여기서부터는 점검 중 배포와 같다: 실패하면 점검(503)에 남고 이전 판으로 돌아가지 않는다(이전 앱은 손으로 멈춘 것이라 재부팅해도 뜨지 않음)
+if [[ $planned == true && $active != maintenance ]]; then
+  step=maintenance
+  rc=0
+  curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$MAINTENANCE_PORT/" 2>/dev/null || rc=$?
+  ((rc == 7)) || die $EXIT_STATE "점검 포트 $MAINTENANCE_PORT에 연결이 거절되지 않습니다(curl $rc). 점검으로 바꾸지 않았습니다. 아무것도 바꾸지 않았습니다"
+  { printf '{"deploy_id":"%s","prev_slot":"%s","failed_slot":"%s","entered_at":"%s","image":"%s","planned":true}\n' \
+    "$deploy_id" "$active" "$target" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" >"$maint_file.tmp" &&
+    mv "$maint_file.tmp" "$maint_file" && chmod 0640 "$maint_file"; } 2>/dev/null ||
+    die $EXIT_STATE "점검 기록($maint_file)을 쓰지 못해 점검으로 바꾸지 않았습니다. 아무것도 바꾸지 않았습니다"
+  if ! "$SWITCH_CMD" "127.0.0.1:$MAINTENANCE_PORT"; then
+    rm -f "$maint_file"
+    die $EXIT_SWITCH "점검 주소로 전환하지 못했습니다(전환기가 이전 주소로 되돌림). Migration하지 않았고 이전 앱이 그대로 답합니다"
+  fi
+  if ! verify maintenance; then
+    if [[ $prev_running == true ]] && "$SWITCH_CMD" "127.0.0.1:$(slot_port "$active")" && verify "$active"; then
+      rm -f "$maint_file"
+      die $EXIT_SWITCH "점검(503)을 확인하지 못해 이전 슬롯($active)으로 되돌렸습니다. Migration하지 않았습니다"
+    fi
+    die $EXIT_ROLLBACK "점검(503)을 확인하지 못했고 이전 슬롯으로 되돌린 것도 확인하지 못했습니다. Migration하지 않았습니다(런북 \"손으로 되돌리기\")"
+  fi
+  in_maintenance=true
+  maintenance=true
+  old_slot=$active
+  log "계획된 API 점검: /api/ 503 확인. 이전 앱($(slot_name "$active"))을 멈춥니다"
+  stop_confirmed "$(slot_name "$active")" ||
+    die $EXIT_ROLLBACK "API 점검(503)으로 바꿨지만 이전 앱($(slot_name "$active"))이 멈춘 것을 확인하지 못했습니다. Migration하지 않았습니다. 손으로 멈추고 확인한 뒤 같은 이미지로 다시 배포하세요(점검 중 배포, 런북 \"계획된 점검 배포\")"
+  # 트래픽을 받지 않는 다른 슬롯의 앱도 멈춘다(끊긴 배포가 남긴 앱, 손으로 띄운 앱). 예약 작업이 Migration과 겹쳐 쓰지 않게
+  stop_confirmed "$target_name" ||
+    die $EXIT_ROLLBACK "API 점검(503)으로 바꿨지만 다른 슬롯의 앱($target_name)이 멈춘 것을 확인하지 못했습니다. Migration하지 않았습니다. 손으로 멈추고 확인한 뒤 같은 이미지로 다시 배포하세요(점검 중 배포, 런북 \"계획된 점검 배포\")"
+  log "두 슬롯의 앱 멈춤 확인(Running=false). Migration을 시작합니다"
+  step=migrate
+fi
 # 떼어 놓고 돌려 끝날 때까지(최대 제한 시간) 기다린다. 끝나면 출력(#173·#299: 값을 넣지 않는 문장)을 옮기고 지운다.
 # 제한 시간을 넘기면 멈추고, 멈춘 것을 확인한 뒤에만 실패로 끝낸다. 멈춘 컨테이너는 docker logs로 보도록 남기고
 # 다음 배포가 지운다. 멈추지 못하면 다음 배포는 그것이 끝날 때까지 종료 5로 거절한다(잠금이 풀려도 겹치지 않게)
@@ -521,8 +582,8 @@ enter_maintenance() {
   curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$MAINTENANCE_PORT/" 2>/dev/null || rc=$?
   ((rc == 7)) || die $EXIT_ROLLBACK "점검 포트 $MAINTENANCE_PORT에 연결이 거절되지 않습니다(curl $rc). 점검으로 바꾸지 않고 두 앱을 남깁니다(런북 \"손으로 되돌리기\")"
   # 기록 없이 점검 주소로 바꾸면 다음 배포가 이전 판을 모른다(4). 쓰지 못하면 바꾸지 않고 17
-  { printf '{"deploy_id":"%s","prev_slot":"%s","failed_slot":"%s","entered_at":"%s","image":"%s"}\n' \
-    "$deploy_id" "$old_slot" "$target" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" >"$maint_file.tmp" &&
+  { printf '{"deploy_id":"%s","prev_slot":"%s","failed_slot":"%s","entered_at":"%s","image":"%s","planned":%s}\n' \
+    "$deploy_id" "$old_slot" "$target" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image" "$planned" >"$maint_file.tmp" &&
     mv "$maint_file.tmp" "$maint_file" && chmod 0640 "$maint_file"; } 2>/dev/null ||
     die $EXIT_ROLLBACK "점검 기록($maint_file)을 쓰지 못해 점검으로 바꾸지 않았습니다. upstream은 새 슬롯이고 두 앱을 남깁니다(런북 \"손으로 되돌리기\")"
   if "$SWITCH_CMD" "127.0.0.1:$MAINTENANCE_PORT" && verify maintenance; then

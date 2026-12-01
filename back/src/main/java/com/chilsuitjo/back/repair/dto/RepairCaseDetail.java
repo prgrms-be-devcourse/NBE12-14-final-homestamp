@@ -346,7 +346,8 @@ public record RepairCaseDetail(
    * @param noCost 비용 없음 안인지
    * @param proposedBySide 낸 측
    * @param proposedAt 낸 시각
-   * @param round 회차
+   * @param round 회차. 화면은 이 값으로 회차와 3회째 안내를 보인다(03 1-2 "회차")
+   * @param disputeReason 이 안이 역제안이면 낸 측이 앞 안에 남긴 이견 사유(03 E "이견 + 역제안"). 아니면 null
    * @param availableActions 상대 안이면 {@code agree}·{@code dispute}, 내 안이면 {@code withdraw}
    */
   public record ProposalWaiting(
@@ -356,5 +357,6 @@ public record RepairCaseDetail(
       PartySide proposedBySide,
       Instant proposedAt,
       int round,
+      String disputeReason,
       List<String> availableActions) {}
 }

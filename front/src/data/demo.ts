@@ -54,8 +54,10 @@ export interface TransferServerState {
   confirmedAmount: number | null
   // 같은 송금으로 묶인 보낸 쪽 기록(SET-4e: 금액이 달라 받은 금액을 따로 적음)
   sameAsTransferId: string | null
-  // 이 송금에 지금 누를 수 있는 행동(respond)
+  // 이 송금에 지금 누를 수 있는 행동(respond·corrections)
   availableActions: string[]
+  // 이 송금의 고친 내용(금액·날짜, 03 G). 고친 내용마다의 행동은 서버가 준 availableActions예요
+  corrections: FactCorrection<string>[]
 }
 export interface CauseClaim {
   id: string
@@ -323,7 +325,7 @@ export interface PhotoServerState {
   id: string
   // 내가 올린 사진인지(서버 uploadedBy가 내 측). '내 사진 관리'에는 내 사진만 보여요
   mine: boolean
-  // 지금 누를 수 있는 사진 행동(hide-on-link·show-on-link·mark-wrong·unmark-wrong)
+  // 지금 누를 수 있는 사진 행동(hide-on-link·show-on-link·mark-wrong·unmark-wrong·erase)
   availableActions: string[]
 }
 // 점검 하자 항목의 이견 기록(누가·사유·시각). 원본 기록은 그대로 두고 덧붙입니다.
