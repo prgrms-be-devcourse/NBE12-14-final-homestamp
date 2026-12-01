@@ -314,8 +314,9 @@ app:
   origin: http://localhost:5173
 
 ---
-# 운영 문자 방식(decisions 2026-11-25 운영 문자 모드). 솔라피 연동 전에는 disabled: 보내지 않고 실패로 남긴다(인증은 SMS_SEND_FAILED).
-# 이 상태는 배포 검증용이고 실제 사용자에게 열지 않는다. solapi로 바꾸는 것은 솔라피 연동 PR과 오픈 승인 때 한다. fake는 prod에서 기동하지 않는다(SmsModeGuard)
+# 운영 문자 방식(decisions 2026-11-25 운영 문자 모드). v0.2 팀 내부 사용 판은 solapi + 범위 team-only: 허용 목록(SSM, 번호 HMAC)의 팀원 번호로만
+# 인증 문자·업무 문자를 보낸다(런북 배포-블루그린 11장 "켜는 순서"). 첫 disabled 배포 뒤 이 구역만 바꾼 커밋의 새 이미지로 켠다. 다시 끄려면 mode를
+# disabled로 되돌린 새 이미지지만, 긴급 중단은 그것이 아니라 전체 보류(--sms-hold-start)다. fake는 prod에서 기동하지 않는다(SmsModeGuard)
 spring:
   config:
     activate:
@@ -330,14 +331,18 @@ app:
       enabled: true
       paused: false
   sms:
-    mode: disabled
-    # solapi로 바꾸는 판에는 app.delivery.poller.enabled: true도 이 구역에 같이 넣는다(SmsModeGuard가 prod 솔라피에서 결과 조회 꺼짐을 막음, #653)
+    mode: solapi
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
       base-url: https://api.solapi.com
       # 운영 문자 범위(#588): solapi일 때만 본다. team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만
       recipients: team-only
+      # 메시지 ID 없이 보낸 문자를 묶음 ID로 찾기(#686)는 기본 꺼짐 그대로 둔다(켜기 전 --sms-lookup-check, #725)
+  # prod 솔라피는 아웃박스 작업자와 상관없이 전달 결과 조회가 켜져야 시작한다(SmsModeGuard, #653). 아웃박스는 기본(켜짐) 그대로다
+  delivery:
+    poller:
+      enabled: true
 # 사진 창구는 실제 구현만(PhotoServiceGuard가 prod에서 jpa가 아니면 시작을 막음). 값이 없으면 가짜(메모리)가 떠 붙인 사진이 남지 않는다
 photo:
   service: jpa

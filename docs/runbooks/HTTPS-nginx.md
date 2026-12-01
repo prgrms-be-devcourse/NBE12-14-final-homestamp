@@ -162,13 +162,13 @@ cd /opt/homestamp/nginx
 sudo cp -a /opt/homestamp/nginx /opt/homestamp/nginx.bak-<날짜>     # 되돌릴 판(run/ 포함)
 echo 'LIMIT_REQ_DRY_RUN=on' | sudo tee -a homestamp.env              # 1. 값 먼저(on = 시험 운전)
 sudo cp -R <저장소>/infra/nginx/. /opt/homestamp/nginx/               # 2. 파일 교체(homestamp.env·run/은 저장소에 없어 그대로)
-sudo docker exec homestamp-nginx grep -c limit_req_zone /etc/nginx/nginx.conf   # 4가 나와야 한다(아래 "nginx.conf 먼저")
+sudo docker exec homestamp-nginx grep limit_req_zone /etc/nginx/nginx.conf | diff - <(grep limit_req_zone <저장소>/infra/nginx/nginx.conf) && echo same   # 6구역 줄이 승인 파일과 같아야 한다(아래 "nginx.conf 먼저")
 sudo ./render.sh homestamp.env                                         # 3. ... limit_req_dry_run=on 이 나와야 한다
 sudo docker exec homestamp-nginx nginx -t && sudo docker exec homestamp-nginx nginx -s reload
 curl -s -o /dev/null -w '%{http_code}\n' https://homestamp.cloud/api/   # 배포 전환 뒤 확인과 같은 경로, 앱이 답하는 401(nginx의 404·503·429가 아님)
 ```
 
-- **nginx.conf 먼저**: 컨테이너는 `nginx.conf`를 파일 하나로 묶고(`compose.yaml`) 나머지는 `run/`에서 읽는다. 새 `nginx.conf` + 이전 `run/`은 `nginx -t`가 통과하고(영역만 정의, 제한 없음), **이전 `nginx.conf` + 새 `run/`은 실패한다**(없는 영역을 부름). 그래서 파일을 먼저 바꾸고 render한다. `nginx.conf`는 `cp`로 덮어쓴다(`mv`로 바꾸면 파일 하나 묶기가 이전 파일을 계속 본다). 위 `grep -c`가 4가 아니면 render하지 않는다
+- **nginx.conf 먼저**: 컨테이너는 `nginx.conf`를 파일 하나로 묶고(`compose.yaml`) 나머지는 `run/`에서 읽는다. 새 `nginx.conf` + 이전 `run/`은 `nginx -t`가 통과하고(영역만 정의, 제한 없음), **이전 `nginx.conf` + 새 `run/`은 실패한다**(없는 영역을 부름). 그래서 파일을 먼저 바꾸고 render한다. `nginx.conf`는 `cp`로 덮어쓴다(`mv`로 바꾸면 파일 하나 묶기가 이전 파일을 계속 본다). 위 비교가 같지 않으면 render하지 않는다. 개수만 보지 않는다: 2026-12-01 운영에서 이 줄의 옛 기준 "4"(구역 4개 때)로 멈춘 적이 있다. 지금 구역은 로그인·인증 문자·비밀번호 변경·비밀번호 재설정·링크 열람·링크 멈춤 6개다
 - **실패해도 서비스는 그대로**: `render.sh`가 실패하면(값 없음·형식 오류) `run/`은 바뀌지 않는다. `nginx -t`가 실패하면 reload하지 않으므로 돌고 있는 nginx는 이전 설정 그대로다. 둘 중 하나라도 실패하면 거기서 멈추고 원인을 고친다. 이때 컨테이너를 다시 띄우지 않는다(다시 띄우면 지금 파일로 뜬다)
 - **시험 운전(`on`) 동안**: 막지 않고 넘은 요청만 nginx 오류 로그에 남는다. `sudo docker logs homestamp-nginx 2>&1 | grep 'limiting requests, dry run'`으로 영역(`zone="homestamp_login"` 등)별로 세어 보고, 정상 사용자(같은 공유기·통신사 NAT 뒤 여러 사람)가 걸리는지 본다. 기간과 확인 결과는 대장에 적는다
 - **막기(`off`)**: 팀이 수치를 정한 뒤 `homestamp.env`의 값을 `off`로 → `render.sh` → `nginx -t` → reload. 넘은 요청은 앱에 닿지 않고 429 Problem Details(`code: RATE_LIMITED`)와 `Retry-After`(초, 60 ÷ 분당 수)를 받는다. `Retry-After`는 "그쯤 한 자리가 빈다"는 뜻이지 다음 요청의 성공을 보장하지 않는다. 앱이 직접 낸 429는 그대로 지나간다

@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.config.YamlProcessor;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -97,7 +98,7 @@ class DeliveryPollSchedulerTest {
   }
 
   @Test
-  void 기본_설정_파일과_테스트_설정은_작업자를_끈다() {
+  void 기본_설정_파일의_기본_구역과_테스트_설정은_작업자를_끈다() {
     // 서비스를 열 때만 배포 설정으로 켠다. 기본 파일에서 켜진 채로 가짜 발송기와 함께 돌지 않게 값을 본다
     assertThat(yaml("application.yml").getProperty("app.delivery.poller.enabled"))
         .isEqualTo("false");
@@ -147,9 +148,17 @@ class DeliveryPollSchedulerTest {
         .run(context -> assertThat(context).hasFailed());
   }
 
+  /**
+   * 프로필 구역({@code spring.config.activate.on-profile})을 뺀 기본 구역만 읽는다. prod 구역은 운영 판에서 결과 조회를
+   * 켜므로(#746, SmsModeGuard) 파일 전체를 합치면 기본값을 볼 수 없다.
+   */
   private static Properties yaml(String path) {
     YamlPropertiesFactoryBean factory = new YamlPropertiesFactoryBean();
     factory.setResources(new ClassPathResource(path));
+    factory.setDocumentMatchers(properties ->
+        properties.containsKey("spring.config.activate.on-profile")
+            ? YamlProcessor.MatchStatus.NOT_FOUND
+            : YamlProcessor.MatchStatus.FOUND);
     return factory.getObject();
   }
 }

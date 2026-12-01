@@ -77,6 +77,34 @@ class RefreshTokenCleanupTest {
         .isEqualTo(1);
   }
 
+  /**
+   * 탈퇴한 회원의 행은 만료 전이어도 지운다(#775). 그 전 판에 탈퇴했거나 배포 전환 중 이전 판 앱이 처리한 탈퇴는 폐기만 해서 남기 때문이다. 활동 중인 회원의
+   * 폐기된 행은 재사용 감지가 읽으므로 그대로다.
+   */
+  @Test
+  void 탈퇴한_회원의_행은_만료_전이어도_사슬째_지운다() {
+    UUID gone = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO state.member (id, status, withdrawn_at, created_at, version)"
+            + " VALUES (?, 'WITHDRAWN', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)",
+        gone);
+    UUID active = member;
+    member = gone;
+    UUID family = UUID.randomUUID();
+    UUID next = token(family, NOW.plusSeconds(3600), NOW.minusSeconds(5), null);
+    UUID previous = token(family, NOW.plusSeconds(60), NOW.minusSeconds(10), next);
+    UUID other = token(UUID.randomUUID(), NOW.plus(TTL), NOW.minusSeconds(5), null);
+    member = active;
+    UUID revokedLive = token(UUID.randomUUID(), NOW.plusSeconds(60), NOW.minusSeconds(10), null);
+
+    assertThat(cleanup(500, 20).purgeExpired()).isEqualTo(3);
+
+    assertThat(exists(next)).isFalse();
+    assertThat(exists(previous)).isFalse();
+    assertThat(exists(other)).isFalse();
+    assertThat(exists(revokedLive)).isTrue();
+  }
+
   @Test
   void 재발급으로_이어진_토큰은_묶음이_작아도_앞에서부터_모두_지운다() {
     UUID family = UUID.randomUUID();

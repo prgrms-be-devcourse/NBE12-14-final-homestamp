@@ -173,6 +173,86 @@ class WithdrawCloseOutTest {
         .isZero();
   }
 
+  /**
+   * 삭제 대상 목록(#775 1번, V38): 혼자 쓴 호실은 호실 한 줄, 공동 기록은 내가 만든 보인 적 없는 머리마다 한 줄. 같은 종류 초안이 여럿이어도 모두 든다.
+   */
+  @Test
+  void 혼자_쓴_호실은_통째로_공동_기록은_보인_적_없는_내_초안마다_삭제_대상에_넣는다() {
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP"
+            + " WHERE id = ?",
+        room);
+    UUID firstDraft = repairCase(room, "TENANT", false);
+    UUID secondDraft = repairCase(room, "TENANT", false);
+    repairCase(room, "TENANT", true);
+    repairCase(room, "LANDLORD", false);
+    UUID solo = room();
+    seat(solo, "TENANT", me, "CONNECTED");
+    seat(solo, "LANDLORD", null, "INVITED");
+
+    withdrawals.withdraw(me, new WithdrawRequest(PASSWORD));
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT room_record_id || ' ' || target_kind || ' ' || target_id || ' ' || status"
+                    + " FROM state.withdrawal_purge_target WHERE member_id = ?",
+                String.class,
+                me))
+        .containsExactlyInAnyOrder(
+            solo + " ROOM_RECORD " + solo + " PENDING",
+            room + " REPAIR_CASE " + firstDraft + " PENDING",
+            room + " REPAIR_CASE " + secondDraft + " PENDING");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.withdrawal_purge_target t JOIN state.member m"
+                    + " ON m.id = t.member_id WHERE t.member_id = ? AND t.withdrawn_at = m.withdrawn_at",
+                Integer.class,
+                me))
+        .isEqualTo(3);
+  }
+
+  private UUID repairCase(UUID roomId, String side, boolean shown) {
+    UUID id = UUID.randomUUID();
+    UUID content = UUID.randomUUID();
+    UUID part = UUID.randomUUID();
+    // 수리 건 → 지금 판 FK는 지연 검사라, 자동 커밋이면 판보다 먼저 넣은 건이 바로 거절된다. 한 트랜잭션으로 넣는다
+    transaction.executeWithoutResult(
+        status -> insertRepairCase(roomId, side, shown, id, content, part));
+    return id;
+  }
+
+  private void insertRepairCase(
+      UUID roomId, String side, boolean shown, UUID id, UUID content, UUID part) {
+    jdbc.update(
+        "INSERT INTO state.room_part (id, room_record_id, zone, name, sort_order, created_at,"
+            + " version) VALUES (?, ?, '안방', '천장', 0, CURRENT_TIMESTAMP, 0)",
+        part,
+        roomId);
+    jdbc.update(
+        """
+        INSERT INTO state.repair_case (id, room_record_id, current_content_id, status, defect_ack,
+          money_status, created_by_side, first_shown_at, created_at, version)
+        VALUES (?, ?, ?, 'NOT_STARTED', 'PENDING', 'UNDECIDED', ?,
+          CASE WHEN ? THEN CURRENT_TIMESTAMP END, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        roomId,
+        content,
+        side,
+        shown);
+    jdbc.update(
+        """
+        INSERT INTO record.repair_content (id, room_record_id, repair_case_id, no, room_part_id,
+          title, created_by_side, created_at)
+        VALUES (?, ?, ?, 1, ?, '누수', ?, CURRENT_TIMESTAMP)
+        """,
+        content,
+        roomId,
+        id,
+        part,
+        side);
+  }
+
   @Test
   void 상대_탈퇴_알림_저장이_실패하면_요청_닫기_링크_무효_문자_취소_자리_회원까지_모두_되돌아간다() {
     UUID waiting = request(room, "CORRECTION_CONFIRM", "LANDLORD", "WAITING");

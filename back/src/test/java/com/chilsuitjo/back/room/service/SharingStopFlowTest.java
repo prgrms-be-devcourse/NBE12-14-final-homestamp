@@ -4,6 +4,7 @@ import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -18,6 +19,8 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.CorrectionAwaitingConfirm;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.service.CorrectionsAwaitingConfirm;
+import com.chilsuitjo.back.notification.service.InspectionsAwaitingReshare;
+import com.chilsuitjo.back.notification.service.UnconfirmedWorker;
 import com.chilsuitjo.back.payment.dto.PayeeRequest;
 import com.chilsuitjo.back.payment.dto.PayerRequest;
 import com.chilsuitjo.back.payment.dto.PaymentCreateRequest;
@@ -41,6 +44,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -51,7 +56,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * HTTP 입구는 아직 없어 {@link SharingService}를 직접 부르고, 결과는 수리 건 상세 API로 본다.
  */
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = "test.notification.wait-service=jpa")
+@SpringBootTest(
+    properties = {
+      "test.notification.wait-service=jpa",
+      "app.wait.unconfirmed-worker.kinds=INSPECTION_CONFIRM"
+    })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class SharingStopFlowTest {
@@ -65,6 +74,8 @@ class SharingStopFlowTest {
   @Autowired private RoomAccessService access;
   @Autowired private RoomWithdrawalService withdrawals;
   @Autowired private com.chilsuitjo.back.room.service.RoomQueryService roomQueries;
+  @Autowired private UnconfirmedWorker unconfirmedWorker;
+  @MockitoSpyBean private InspectionsAwaitingReshare inspectionsAwaiting;
 
   @Value("${terms.version.share-consent}")
   private String shareConsent;
@@ -792,12 +803,13 @@ class SharingStopFlowTest {
   }
 
   @Test
-  void 그만둔_동안_보낸_점검_확인은_다시_공유하면_점검_확인_요청이_열린다() {
+  void 그만둔_동안_보낸_점검_확인은_다시_공유하면_점검_확인_요청이_열린다() throws Exception {
     // 남은 세입자가 [확인 요청]을 보냈지만 상대가 그만둔 동안이라 점검만 확인 요청 상태다(InspectionStateStore 첫 요청)
     connected(PartySide.TENANT, tenant);
     connected(PartySide.LANDLORD, landlord);
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
-    UUID inspection = inspection("REQUESTED");
+    UUID inspection = requestedInspection(0);
+    assertThat(inspectionRequests(inspection)).isEmpty();
 
     sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, seen(landlord));
 
@@ -811,9 +823,9 @@ class SharingStopFlowTest {
     connected(PartySide.TENANT, tenant);
     connected(PartySide.LANDLORD, landlord);
     UUID payment = pay(register()); // 연결된 상대라 바로 금액 확인이 열린다
-    UUID inspection = inspection("REQUESTED");
-    closedInspectionRequest(inspection);
+    UUID inspection = requestedInspection(1); // 연결된 상대라 바로 점검 확인이 열린다
     assertThat(paymentRequests(payment)).hasSize(1);
+    assertThat(inspectionRequests(inspection)).hasSize(1);
 
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
     sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, seen(landlord));
@@ -821,9 +833,141 @@ class SharingStopFlowTest {
     assertThat(paymentRequests(payment))
         .extracting(row -> row.get("status"), row -> row.get("closed_reason"))
         .containsExactly(tuple("CLOSED", "SHARING_STOPPED"));
+    // 공유 중단으로 닫힌 요청이 덮던 항목만 남았으니 되살리지 않는다(03 6-6 8번, 요청한 쪽의 [확인 요청] 다시)
+    assertThat(inspectionRequests(inspection))
+        .extracting(row -> row.get("status"), row -> row.get("closed_reason"))
+        .containsExactly(tuple("CLOSED", "SHARING_STOPPED"));
+  }
+
+  // ---- 그만둔 동안 더하거나 보충한 점검 항목(#737) ----
+
+  @Test
+  void 그만둔_동안_상대_측이_잠긴_뒤_더한_항목은_다시_공유하면_그_방향_요청이_열린다() throws Exception {
+    // 세입자가 쓴 점검이 집주인의 답으로 잠긴 뒤, 세입자가 그만둔 동안 집주인이 "잠긴 뒤 추가"를 더한다(INSP-1e)
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID inspection = requestedInspection(1);
+    respondItem(landlord, itemsOf(inspection, "TENANT").getFirst(), "ACK", null);
+    assertThat(inspectionStatus(inspection)).isEqualTo("LOCKED");
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    addItem(landlord, inspection);
+    assertThat(inspectionRequests(inspection, "LANDLORD")).isEmpty();
+
+    sharing.resume(room, tenant, "resume-" + UUID.randomUUID(), shareConsent, seen(tenant));
+
+    assertThat(inspectionRequests(inspection, "LANDLORD"))
+        .extracting(row -> row.get("status"))
+        .containsExactly("WAITING");
+    // 답해서 닫힌 세입자 방향은 다시 묻지 않는다
+    assertThat(inspectionRequests(inspection, "TENANT"))
+        .extracting(row -> row.get("status"))
+        .containsExactly("ANSWERED");
+  }
+
+  @Test
+  void 공유_중단으로_닫힌_방향에_그만둔_동안_항목을_더하면_새_요청을_열고_옛_요청의_근거는_쓰지_않는다() throws Exception {
+    // decisions 2026-12-01 #737 (가): 같은 방향의 옛 항목도 새 요청의 기한을 따르고, 닫힌 옛 요청은 그대로다(D 7303738024)
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID inspection = requestedInspection(1);
+    UUID old = (UUID) inspectionRequests(inspection).getFirst().get("id");
+    // 옛 요청은 전달·열람까지 되어 기다림이 시작됐다(시간 경과 흉내)
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = now() - interval '1 day',"
+            + " renotify_due_at = now() + interval '1 day',"
+            + " unconfirmed_due_at = now() + interval '2 days' WHERE id = ?",
+        old);
+    jdbc.update(
+        "UPDATE state.notice SET status = 'VIEWED', delivered_at = now() - interval '1 day',"
+            + " viewed_at = now() - interval '1 day' WHERE response_request_id = ?",
+        old);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    Map<String, Object> oldBefore = requestRow(old);
+    List<Map<String, Object>> oldNotices = noticesOf(old);
+    addItem(tenant, inspection); // 상대가 그만둔 동안이라 요청은 열리지 않는다
+    assertThat(inspectionRequests(inspection)).hasSize(1);
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, seen(landlord));
+    Instant resumedAt = lastActionAt("RESUME_SHARING");
+
+    List<Map<String, Object>> rows = inspectionRequests(inspection, "TENANT");
+    assertThat(rows)
+        .extracting(row -> row.get("status"), row -> row.get("closed_reason"))
+        .containsExactly(tuple("CLOSED", "SHARING_STOPPED"), tuple("WAITING", null));
+    UUID fresh = (UUID) rows.get(1).get("id");
+    // 옛 요청 행과 그 통지는 그대로다(되살리지 않음)
+    assertThat(requestRow(old)).isEqualTo(oldBefore);
+    assertThat(noticesOf(old)).isEqualTo(oldNotices);
+    // 새 기한은 새 요청 행·새 첫 통지로만 시작한다: 옛 요청의 전달·열람 시각을 이어받지 않는다
+    Map<String, Object> created = requestRow(fresh);
+    assertThat(toInstant(created.get("created_at"))).isEqualTo(resumedAt);
+    for (String column : List.of("first_notified_at", "renotify_due_at", "unconfirmed_due_at")) {
+      Instant at = toInstant(created.get(column));
+      assertThat(at == null || !at.isBefore(resumedAt)).as(column).isTrue();
+    }
+    assertThat(noticesOf(fresh))
+        .isNotEmpty()
+        .allSatisfy(n -> assertThat(toInstant(n.get("created_at"))).isAfterOrEqualTo(resumedAt))
+        .allSatisfy(n -> assertThat(n.get("delivered_at")).isNull())
+        .allSatisfy(n -> assertThat(n.get("viewed_at")).isNull());
+    // 같은 방향의 옛 항목도 확인 기다림 그대로 새 요청 아래에 있다
+    assertThat(itemStatuses(inspection, "TENANT")).hasSize(2).containsOnly("PENDING");
+  }
+
+  @Test
+  void 그만둔_동안_보충한_항목은_다시_공유하면_그_방향_요청이_열린다() throws Exception {
+    // 03 H "잠기는 조건": 상대가 그만뒀으면 보충은 남되 요청은 다시 열지 않는다. 다시 공유할 때 보충 시각이 새 사실이다
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID inspection = requestedInspection(2);
+    UUID item = itemsOf(inspection, "TENANT").getFirst();
+    respondItem(landlord, item, "NEED_MORE", "사진이 흐려요");
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    supplementItem(tenant, item);
+    assertThat(itemStatuses(inspection, "TENANT")).containsOnly("PENDING");
     assertThat(inspectionRequests(inspection))
         .extracting(row -> row.get("status"))
         .containsExactly("CLOSED");
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, seen(landlord));
+
+    assertThat(inspectionRequests(inspection, "TENANT"))
+        .extracting(row -> row.get("status"), row -> row.get("closed_reason"))
+        .containsExactly(tuple("CLOSED", "SHARING_STOPPED"), tuple("WAITING", null));
+  }
+
+  @Test
+  void 미확인으로_열린_방향은_다시_공유해도_새_요청이_없고_옛_미확인_항목의_상태와_시각은_그대로다() throws Exception {
+    // D 7303738024: 상대 미확인 항목은 그대로여야 한다. 미확인 요청은 공유 중단으로 닫히지 않아(CloseAllScope, #370 Q4) 그 방향에
+    // 상대 미확인 항목이 있으면 요청은 늘 열려 있다. 그래서 그만둔 동안 더한 항목은 그 요청에 묶이고(03 H "미확인 뒤 더한 항목") 새 요청은 없다
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID inspection = requestedInspection(1);
+    UUID old = (UUID) inspectionRequests(inspection).getFirst().get("id");
+    jdbc.update(
+        "UPDATE state.response_request SET first_notified_at = now() - interval '4 days',"
+            + " renotify_due_at = now() - interval '2 days',"
+            + " unconfirmed_due_at = now() - interval '1 minute' WHERE id = ?",
+        old);
+    unconfirmedWorker.runOnce(50);
+    UUID unconfirmed = itemsOf(inspection, "TENANT").getFirst();
+    Map<String, Object> itemBefore = itemRow(unconfirmed);
+    assertThat(itemBefore).containsEntry("status", "UNCONFIRMED");
+    Instant markedAt = lastActionAt("MARK_UNCONFIRMED");
+
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    Map<String, Object> requestBefore = requestRow(old);
+    assertThat(requestBefore).containsEntry("status", "UNCONFIRMED");
+    addItem(tenant, inspection); // 모두 미확인으로 자동 잠긴 뒤 추가
+
+    sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, seen(landlord));
+
+    assertThat(inspectionRequests(inspection, "TENANT"))
+        .extracting(row -> row.get("id"))
+        .containsExactly(old);
+    assertThat(requestRow(old)).isEqualTo(requestBefore);
+    assertThat(itemRow(unconfirmed)).isEqualTo(itemBefore);
+    assertThat(lastActionAt("MARK_UNCONFIRMED")).isEqualTo(markedAt);
   }
 
   @Test
@@ -834,7 +978,7 @@ class SharingStopFlowTest {
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
     pay(register());
     correction("WAITING");
-    inspection("REQUESTED");
+    requestedInspection(1);
     jdbc.update(
         "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
             + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -858,7 +1002,7 @@ class SharingStopFlowTest {
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
     UUID caseId = register();
     UUID payment = pay(caseId);
-    UUID inspection = inspection("REQUESTED");
+    UUID inspection = requestedInspection(1);
     jdbc.update(
         "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
         room);
@@ -876,19 +1020,14 @@ class SharingStopFlowTest {
 
   @Test
   void 요청을_열다_실패하면_다시_공유와_먼저_연_요청이_함께_되돌아간다() throws Exception {
-    // CONS-3m: 같은 트랜잭션. 혼자 잠그기 행동이 없는 SOLO 점검은 점검 포트가 IllegalStateException으로 거절한다
+    // CONS-3m: 같은 트랜잭션. 점검 포트가 읽지 못하면 예외를 그대로 올린다(빈 목록으로 바꾸지 않음)
     connected(PartySide.TENANT, tenant);
     connected(PartySide.LANDLORD, landlord);
     sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
     UUID caseId = register(); // 점검보다 먼저 여는 하자 확인
-    jdbc.update(
-        "INSERT INTO state.inspection"
-            + " (id, room_record_id, kind, author_side, status, locked_at, lock_reason,"
-            + " created_at, version)"
-            + " VALUES (?, ?, 'MOVE_IN', 'TENANT', 'LOCKED', CURRENT_TIMESTAMP, 'SOLO',"
-            + " CURRENT_TIMESTAMP, 0)",
-        UUID.randomUUID(),
-        room);
+    doThrow(new IllegalStateException("점검을 읽지 못함"))
+        .when(AopTestUtils.<InspectionsAwaitingReshare>getUltimateTargetObject(inspectionsAwaiting))
+        .ofResharing(room);
 
     assertThatThrownBy(() ->
             sharing.resume(
@@ -941,36 +1080,129 @@ class SharingStopFlowTest {
 
   private List<Map<String, Object>> inspectionRequests(UUID inspection) {
     return jdbc.queryForList(
-        "SELECT status, requested_by_side FROM state.response_request"
-            + " WHERE inspection_id = ? AND kind = 'INSPECTION_CONFIRM'",
+        "SELECT id, status, closed_reason, requested_by_side FROM state.response_request"
+            + " WHERE inspection_id = ? AND kind = 'INSPECTION_CONFIRM' ORDER BY created_at, id",
         inspection);
   }
 
-  /** 세입자가 쓴 항목 없는 입주 점검("하자 기록 없음" 확인을 기다림, INSP-1c). */
-  private UUID inspection(String status) {
-    UUID id = UUID.randomUUID();
-    jdbc.update(
-        "INSERT INTO state.inspection (id, room_record_id, kind, author_side, status, created_at,"
-            + " version) VALUES (?, ?, 'MOVE_IN', 'TENANT', ?, CURRENT_TIMESTAMP, 0)",
-        id,
-        room,
-        status);
-    return id;
+  private List<Map<String, Object>> inspectionRequests(UUID inspection, String requestedBy) {
+    return jdbc.queryForList(
+        "SELECT id, status, closed_reason FROM state.response_request"
+            + " WHERE inspection_id = ? AND kind = 'INSPECTION_CONFIRM' AND requested_by_side = ?"
+            + " ORDER BY created_at, id",
+        inspection,
+        requestedBy);
   }
 
-  /** 세입자가 그 점검에 요청했다가 닫힌 점검 확인 요청. */
-  private void closedInspectionRequest(UUID inspection) {
-    jdbc.update(
-        """
-        INSERT INTO state.response_request
-          (id, room_record_id, kind, inspection_id, requested_by_side, status, closed_reason,
-           closed_at, created_at, version)
-        VALUES (?, ?, 'INSPECTION_CONFIRM', ?, 'TENANT', 'CLOSED', 'SHARING_STOPPED',
-                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
-        """,
-        UUID.randomUUID(),
-        room,
-        inspection);
+  private Map<String, Object> requestRow(UUID request) {
+    return jdbc.queryForMap(
+        "SELECT status, closed_reason, closed_at, first_notified_at, renotify_due_at,"
+            + " unconfirmed_due_at, created_at FROM state.response_request WHERE id = ?",
+        request);
+  }
+
+  private List<Map<String, Object>> noticesOf(UUID request) {
+    return jdbc.queryForList(
+        "SELECT id, channel, status, created_at, delivered_at, viewed_at FROM state.notice"
+            + " WHERE response_request_id = ? ORDER BY created_at, id",
+        request);
+  }
+
+  private Map<String, Object> itemRow(UUID item) {
+    return jdbc.queryForMap(
+        "SELECT status, confirmed_version_id, version FROM state.inspection_item WHERE id = ?",
+        item);
+  }
+
+  private List<UUID> itemsOf(UUID inspection, String addedBy) {
+    return jdbc.queryForList(
+        "SELECT id FROM state.inspection_item WHERE inspection_id = ? AND added_by_side = ?"
+            + " ORDER BY id",
+        UUID.class,
+        inspection,
+        addedBy);
+  }
+
+  private List<String> itemStatuses(UUID inspection, String addedBy) {
+    return jdbc.queryForList(
+        "SELECT status FROM state.inspection_item WHERE inspection_id = ? AND added_by_side = ?",
+        String.class,
+        inspection,
+        addedBy);
+  }
+
+  private String inspectionStatus(UUID inspection) {
+    return jdbc.queryForObject(
+        "SELECT status FROM state.inspection WHERE id = ?", String.class, inspection);
+  }
+
+  private static Instant toInstant(Object value) {
+    return value == null ? null : ((Timestamp) value).toInstant();
+  }
+
+  /** 세입자가 쓰고 항목 {@code count}개로 [확인 요청]을 보낸 입주 점검(INSP-1, 0개면 "하자 기록 없음" 확인 INSP-1c). */
+  private UUID requestedInspection(int count) throws Exception {
+    // 입주 점검은 입주일이 있어야 시작한다
+    jdbc.update("UPDATE state.room_record SET move_in_date = DATE '2026-03-01' WHERE id = ?", room);
+    String body =
+        mvc.perform(
+                post("/api/rooms/{id}/inspections", room)
+                    .with(loginAs(tenant))
+                    .header("Idempotency-Key", "start-" + UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"kind\":\"MOVE_IN\"}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    UUID inspection = UUID.fromString(body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+    for (int i = 0; i < count; i++) {
+      addItem(tenant, inspection);
+    }
+    mvc.perform(
+            post("/api/inspections/{id}/request-confirm", inspection)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "request-" + UUID.randomUUID()))
+        .andExpect(status().isOk());
+    return inspection;
+  }
+
+  private void addItem(UUID member, UUID inspection) throws Exception {
+    mvc.perform(
+            post("/api/inspections/{id}/items", inspection)
+                .with(loginAs(member))
+                .header("Idempotency-Key", "item-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"roomPartId\":\""
+                        + part
+                        + "\",\"description\":\"벽지 찢어짐\",\"uploadTickets\":[]}"))
+        .andExpect(status().isCreated());
+  }
+
+  private void respondItem(UUID member, UUID item, String answer, String reason) throws Exception {
+    mvc.perform(
+            post("/api/inspection-items/{id}/respond", item)
+                .with(loginAs(member))
+                .header("Idempotency-Key", "respond-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"answer\":\""
+                        + answer
+                        + "\""
+                        + (reason == null ? "" : ",\"reason\":\"" + reason + "\"")
+                        + ",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+  }
+
+  private void supplementItem(UUID member, UUID item) throws Exception {
+    mvc.perform(
+            post("/api/inspection-items/{id}/supplement", item)
+                .with(loginAs(member))
+                .header("Idempotency-Key", "supplement-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"description\":\"밝게 다시 찍었어요\"}"))
+        .andExpect(status().isOk());
   }
 
   private Instant firstShownAt(UUID payment) {
@@ -1105,6 +1337,26 @@ class SharingStopFlowTest {
     assertThat(roomQueries.withdrawalImpact(tenant))
         .satisfies(impact -> {
           assertThat(impact.unseenRecords()).isZero();
+          assertThat(impact.revealedRecords()).isEqualTo(1);
+        });
+  }
+
+  @Test
+  void 상대가_그만둔_동안_만든_건은_탈퇴하면_보이므로_그_뒤_내가_남긴_진행_상황은_삭제2로_센다() throws Exception {
+    // 그 건은 탈퇴 저장의 공개 시각 채우기(#580)로 ① 대상이 아니게 된다. 미리보기도 같은 기준으로 뺀다(#314 7315331443)
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID caseId = register(); // 세입자: 상대가 그만둔 동안이라 아직 보인 적 없음
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    noteProgress(caseId, "그만둔 뒤 남긴 진행 상황");
+
+    assertThat(roomQueries.withdrawalImpact(tenant))
+        .satisfies(impact -> {
+          assertThat(impact.unseenRecords()).isEqualTo(1);
           assertThat(impact.revealedRecords()).isEqualTo(1);
         });
   }

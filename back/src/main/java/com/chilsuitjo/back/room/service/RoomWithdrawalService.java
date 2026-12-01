@@ -4,15 +4,19 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.CounterpartWithdrawalNotices;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
 import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.room.entity.Party;
+import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
+import com.chilsuitjo.back.room.repository.WithdrawalPurgeTargets;
 import com.chilsuitjo.back.room.rule.PartyStatus;
+import com.chilsuitjo.back.room.rule.WithdrawalFate;
 import com.chilsuitjo.back.room.rule.WithdrawalReveal;
 import java.time.Instant;
 import java.util.Collection;
@@ -60,6 +64,8 @@ public class RoomWithdrawalService {
   private final List<ShownOnWithdrawal> shownOnWithdrawal;
   private final CounterpartWithdrawalNotices withdrawalNotices;
   private final ActionReader actionReader;
+  private final List<WithdrawalDrafts> withdrawalDrafts;
+  private final WithdrawalPurgeTargets purgeTargets;
 
   /**
    * 이 회원이 앉아 있는 호실을 ID 순으로 잠그고 그 ID를 돌려준다. 회원 행을 잠그기 전에 부른다. 범위는 탈퇴 전 안내와 같은 {@link
@@ -93,9 +99,11 @@ public class RoomWithdrawalService {
    *       동시에 탈퇴해도 호실 잠금에서 차례가 정해지고, 뒤에 온 쪽은 남은 사람이 이미 탈퇴함이라 알림을 만들지 않는다. 남은 사람이 공유를 그만둔 동안 탈퇴자가 남긴
    *       기록이 이제 보이면 {@code revealed}를 참으로 넘긴다({@link WithdrawalReveal}, 03 6-4 "이제 보여요", #314
    *       7308035785). 자리를 바꾸기 전 두 자리의 공유 중단 시각으로 판단한다
+   *   <li>삭제 대상 목록에 넣는다({@link #addPurgeTargets}, 05 2-10 "목록은 탈퇴 트랜잭션에서 확정", #775 1번). 지우는 것은 삭제
+   *       작업({@code --purge-withdrawals})이 나중에 한다
    * </ol>
    *
-   * <p>넷 다 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
+   * <p>모두 실패를 숨기지 않으므로 하나라도 던지면 탈퇴 전체가 되돌아간다.
    *
    * <p><b>공유를 그만둔 적 있는 호실</b>(#314 (라), decisions 2026-11-30): 상태 행은 다시 계산하지 않는다. 그만둔 사람은 공동 상태를 바꿀
    * 수 없어(03 B) 뺄 것이 없다. 탈퇴자 자신의 지금 {@code sharing_stopped_at} 뒤 기록은 탈퇴 기준 시각({@code
@@ -103,8 +111,8 @@ public class RoomWithdrawalService {
    * 공동 기록으로 남는다. 자리를 바꿀 때 {@code sharing_stopped_at}은 지우지 않는다(그 값이 탈퇴 기준 시각이다).
    *
    * <p>상대가 연결된 적 없는 호실(06 KEEP-4a)도 같은 방법으로 자리만 바꾼다. 그 호실은 받은 초대·연결에서 빠지고({@code
-   * InvitationQueryService}, {@code JpaRoomGateReader#lockAndReadAsInvitee}) 통째 삭제는 삭제 작업이 한다(아직
-   * 없음).
+   * InvitationQueryService}, {@code JpaRoomGateReader#lockAndReadAsInvitee}) 통째 삭제는 삭제 작업이 목록을 보고
+   * 한다(#775).
    *
    * @param locked {@link #lockRoomsOf}가 잠근 호실
    * @param at 탈퇴 시각(회원 {@code withdrawn_at}과 같은 값)
@@ -126,6 +134,9 @@ public class RoomWithdrawalService {
     Map<UUID, Boolean> revealed = new LinkedHashMap<>();
     seats.forEach(
         (roomId, ofRoom) -> revealed.put(roomId, revealsRecords(roomId, ofRoom, memberId)));
+    // 운명은 자리를 바꾸기 전에 본다(WithdrawalFate, 탈퇴 전 안내와 같은 판단). 상대 자리가 없는 호실도 거절하지 않는다
+    Map<UUID, WithdrawalFate> fates = new LinkedHashMap<>();
+    seats.forEach((roomId, ofRoom) -> fates.put(roomId, fateOf(roomId, ofRoom, memberId)));
     // 자리를 바꾸기 전에, 탈퇴 삭제 ①보다 먼저 공개 시각을 채운다(#580)
     seats.forEach((roomId, ofRoom) ->
         revealingSeat(ofRoom, memberId)
@@ -147,6 +158,8 @@ public class RoomWithdrawalService {
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
       withdrawalNotices.counterpartWithdrew(
           roomId, withdrawerSide(seats.get(roomId), memberId), revealed.get(roomId));
+      addPurgeTargets(
+          memberId, roomId, fates.get(roomId), withdrawerSide(seats.get(roomId), memberId), at);
     }
     return true;
   }
@@ -171,6 +184,36 @@ public class RoomWithdrawalService {
         leaving.getSide(),
         leaving.getSharingStoppedAt(),
         remaining.getSharingStoppedAt());
+  }
+
+  /**
+   * 이 호실에서 지울 것을 목록에 넣는다. 혼자 쓴 호실·양쪽 다 탈퇴한 호실은 호실 한 줄({@code ROOM_RECORD}), 공동 기록은 탈퇴하는 측의 보인 적 없는
+   * 머리마다 한 줄(초안 ①). 공동 기록은 {@link ShownOnWithdrawal}이 이미 보이게 될 머리를 채운 뒤라 남은 것만 고른다.
+   */
+  private void addPurgeTargets(
+      UUID memberId, UUID roomId, WithdrawalFate fate, PartySide side, Instant at) {
+    if (fate != WithdrawalFate.SHARED) {
+      purgeTargets.add(memberId, roomId, TargetKind.ROOM_RECORD, roomId, at);
+      return;
+    }
+    for (WithdrawalDrafts drafts : withdrawalDrafts) {
+      drafts
+          .draftsOf(roomId, side)
+          .forEach(id -> purgeTargets.add(memberId, roomId, drafts.kind(), id, at));
+    }
+  }
+
+  private WithdrawalFate fateOf(UUID roomId, List<Party> ofRoom, UUID memberId) {
+    RoomRecord room = rooms.findById(roomId).orElseThrow();
+    PartySide mine = withdrawerSide(ofRoom, memberId);
+    PartyStatus counterpart =
+        ofRoom.stream()
+            .filter(party -> party.getSide() != mine)
+            .map(Party::getStatus)
+            .findFirst()
+            .orElse(null);
+    return WithdrawalFate.of(
+        room.isJoinedAway(), room.getCounterpartFirstConnectedAt() != null, counterpart);
   }
 
   /** 이 호실에서 탈퇴하는 회원의 자리. {@link #leave}는 그 회원이 앉아 있는 호실만 돌므로 늘 있다. */
