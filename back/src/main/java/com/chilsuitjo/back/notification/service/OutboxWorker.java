@@ -95,6 +95,10 @@ public class OutboxWorker {
   private final DeliveryPollSchedule deliveryPollSchedule;
   private final SmsSendGate gate;
   private final SmsSendHold sendHold;
+
+  /** 번호가 풀린 회원의 문자(#100). 직접 만든 테스트 작업자에서는 없고, 그때는 줄만 끝낸다. */
+  private final MemberWithoutPhoneNotices withoutPhone;
+
   private final SmsRecipientScope scope;
 
   /** 운영 문자 범위 없이(모두 보냄) 만든다. 범위를 보지 않는 테스트가 쓴다. 앱은 범위를 받는 생성자로 만든다. */
@@ -209,7 +213,50 @@ public class OutboxWorker {
         sendHold);
   }
 
-  /** 운영 생성자. {@code scope}는 운영 문자 범위(#588), {@code sendHold}는 전체 신규 문자 보류(#623)다. */
+  /** 번호 없는 회원 처리 없이(줄만 끝냄) 범위·보류를 받는다. 직접 만드는 테스트가 쓴다. */
+  public OutboxWorker(
+      OutboxRepository outbox,
+      NoticeRepository notices,
+      InviteLinks inviteLinks,
+      LinkAddresses linkAddresses,
+      RecipientDirectory recipients,
+      SmsOptOuts smsOptOuts,
+      SmsGateway gateway,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      int batchSize,
+      List<Duration> retryDelays,
+      Duration giveUpAfter,
+      DeliveryPollSchedule deliveryPollSchedule,
+      SmsSendGate gate,
+      String smsMode,
+      SmsRecipientScope scope,
+      SmsSendHold sendHold) {
+    this(
+        outbox,
+        notices,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        batchSize,
+        retryDelays,
+        giveUpAfter,
+        deliveryPollSchedule,
+        gate,
+        smsMode,
+        scope,
+        sendHold,
+        null);
+  }
+
+  /**
+   * 운영 생성자. {@code scope}는 운영 문자 범위(#588), {@code sendHold}는 전체 신규 문자 보류(#623), {@code
+   * withoutPhone}은 번호가 풀린 회원에게 가는 문자를 서비스 안 알림으로 셈(#100)이다.
+   */
   @Autowired
   public OutboxWorker(
       OutboxRepository outbox,
@@ -228,7 +275,8 @@ public class OutboxWorker {
       SmsSendGate gate,
       @Value("${" + SmsMode.PROPERTY + ":}") String smsMode,
       SmsRecipientScope scope,
-      SmsSendHold sendHold) {
+      SmsSendHold sendHold,
+      MemberWithoutPhoneNotices withoutPhone) {
     if (retryDelays.isEmpty()) {
       throw new IllegalArgumentException("app.notice.send.retry가 비어 있어요");
     }
@@ -254,6 +302,7 @@ public class OutboxWorker {
     this.deliveryPollSchedule = deliveryPollSchedule;
     this.gate = gate;
     this.sendHold = sendHold;
+    this.withoutPhone = withoutPhone;
     this.scope = Objects.requireNonNull(scope, "scope");
     // 값 검사·조합 거절은 SmsModeGuard가 기동 전에 한다. 여기서는 모르는 값을 조용히 다른 방식으로 읽지 않게만 막는다
     this.sendingDisabled =
@@ -310,6 +359,7 @@ public class OutboxWorker {
   private void process(UUID outboxId, Instant dueAt) {
     Optional<Notice> notice;
     Optional<String> phone;
+    boolean memberWithoutPhone = false;
     boolean optedOut;
     Optional<String> address = Optional.empty();
     boolean linkUnsendable = false;
@@ -353,6 +403,7 @@ public class OutboxWorker {
       }
       Recipient recipient = recipients.resolve(notice.get().getRecipientPartyId());
       phone = phoneOf(recipient);
+      memberWithoutPhone = recipient instanceof Recipient.UnverifiedMember;
       // 수신 거부는 서비스 전체에서 그 번호로 보내지 않는다(03 K "수신 중단"). 넣을 때가 아니라 업체를 부르기 직전에 다시 본다: 넣은 뒤 거부한 번호에
       // 가지 않게(decisions 2026-11-27 수신 거부 조회 "발송 직전 재확인"). 조회가 실패하면 예외라 아래에서 보내지 않고 다시 시도로 둔다(false로
       // 바꾸지 않음)
@@ -376,6 +427,11 @@ public class OutboxWorker {
     } catch (RuntimeException e) {
       log.warn("보내기 전 단계 실패, 다시 시도: outbox={}, error={}", outboxId, e.getClass().getName());
       finish(outboxId, null, SmsSendResult.retry());
+      return;
+    }
+    if (phone.isEmpty() && memberWithoutPhone && withoutPhone != null) {
+      // 번호가 풀린 회원(#100): 문자를 끈 회원과 같이 서비스 안 알림 시각으로 세고 통지는 취소로 끝낸다
+      withoutPhone.settle(outboxId, notice.get().getId());
       return;
     }
     if (phone.isEmpty()) {
@@ -623,9 +679,8 @@ public class OutboxWorker {
    * 보낼 번호가 없다. 수신 거부·탈퇴·합류처럼 요청을 닫는 일이 넣은 뒤에 일어났거나, 문자 대신 서비스 안 알림으로 갔어야 하는 경우다. 업체 실패가 아니므로 통지를 최종
    * 실패로 두지 않는다("문자가 가지 않았어요"와 [다시 보내기]가 뜨면 이유가 틀리다). 줄만 보내지 않은 채 끝내고 운영이 볼 수 있게 남긴다.
    *
-   * <p><b>남는 빈틈(NOTI-1에서 닫음)</b>: 연결된 회원의 번호 인증이 풀린 경우(다른 계정이 같은 번호를 인증, 불변식 8)는 요청이 열린 채 남아 통지가
-   * {@code REQUESTED}에 멈추고 기다림이 시작되지 않는다(원칙 4). 05 {@code notice}대로 넣을 때 채널을 고르고(문자를 끈 회원·인증이 풀린
-   * 계정은 {@code IN_APP}), 보낼 때 번호가 사라진 회원은 {@code IN_APP}으로 바꾼다. 기다림 타이머가 돌기 전에 넣는다(#93).
+   * <p>연결된 회원의 번호 인증이 풀린 경우(다른 계정이 같은 번호를 인증, 불변식 8)는 여기로 오지 않고 {@link MemberWithoutPhoneNotices}가
+   * 통지를 취소하고 서비스 안 알림 시각으로 센다(#100). 여기는 받을 회원이 없는 자리(번호 없는 초대 자리·거절·받을 사람 없음)와 그 처리가 없는 테스트 작업자다.
    *
    * <p>번호를 고쳐 다시 초대할 때 옛 링크의 보내지 않은 문자를 막는 것은 이 작업자가 아니다. room이 {@code save} 안에서 넘긴 링크 ID의 줄을
    * {@link SmsCancellation}으로 취소하고(03 K "보내기 전 취소", room 호출은 아직 없음), 작업자는 {@code PENDING}만 가져가서 취소된
