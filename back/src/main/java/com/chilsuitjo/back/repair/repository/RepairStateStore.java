@@ -525,14 +525,25 @@ public class RepairStateStore {
    * 판의 내용 지문 재료. 칸 순서도 형식의 일부라 바꾸면 옛 지문과 달라진다(05 2-3, 테스트로 고정). 고치기({@code RepairCorrectable})도 쓴다.
    */
   public static DigestInput digest(RepairContent content) {
-    return new DigestInput(
-        CONTENT_KIND,
+    return digest(
         content.getId(),
         content.getNo(),
+        content.getRoomPartId(),
+        content.getTitle(),
+        content.getDescription());
+  }
+
+  /** 판 칸 값으로 만든 지문 재료. 체인 검증({@link RepairContentDigestSource})이 저장된 판 행에서 같은 값을 다시 만든다(#749). */
+  static DigestInput digest(
+      UUID contentId, int no, UUID roomPartId, String title, String description) {
+    return new DigestInput(
+        CONTENT_KIND,
+        contentId,
+        no,
         List.of(
-            new DigestField("room_part_id", content.getRoomPartId().toString()),
-            new DigestField("title", content.getTitle()),
-            new DigestField("description", content.getDescription())));
+            new DigestField("room_part_id", roomPartId.toString()),
+            new DigestField("title", title),
+            new DigestField("description", description)));
   }
 
   /**

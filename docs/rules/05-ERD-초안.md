@@ -180,7 +180,7 @@ erDiagram
 
 | 영역 | 행동 종류 |
 |---|---|
-| 호실·참여 | `CREATE_ROOM`, `EDIT_ROOM_INFO`(내 쪽·주소·별칭, 처음 알리기·초대 전만), `ADD_PART`, `HIDE_PART`, `SHOW_PART`(숨긴 부위 다시 보이기, V5), `TOGGLE_PART`, `INVITE`, `CHANGE_INVITE_PHONE`, `REJECT_INVITE`, `CONNECT`, `JOIN`, `SHARE_CONSENT`, `STOP_SHARING`, `RESUME_SHARING`, `MOVE_OUT`, `REQUEST_END`, `CONFIRM_END`, `REJECT_END`("아직 살고 있어요", 사유, 06 4-3 `/move-out/reject`), `CONFIRM_LIVING` |
+| 호실·참여 | `CREATE_ROOM`, `EDIT_ROOM_INFO`(쓰지 않음: 호실 정보 고치기는 이번 프로젝트에서 만들지 않는다(06 ROOM-1 Won't, #752). enum과 V1 `ck_action_type`에는 그대로 두고 지우지 않는다), `ADD_PART`, `HIDE_PART`, `SHOW_PART`(숨긴 부위 다시 보이기, V5), `TOGGLE_PART`, `INVITE`, `CHANGE_INVITE_PHONE`, `REJECT_INVITE`, `CONNECT`, `JOIN`, `SHARE_CONSENT`, `STOP_SHARING`, `RESUME_SHARING`, `MOVE_OUT`, `REQUEST_END`, `CONFIRM_END`, `REJECT_END`("아직 살고 있어요", 사유, 06 4-3 `/move-out/reject`), `CONFIRM_LIVING` |
 | 링크·통지 | `LINK_VIEW`(`link:<ID>`), `OPT_OUT`, `RESEND_NOTICE`, `RENOTIFY`(서버), `MARK_UNCONFIRMED`(서버), `MARK_UNDELIVERED`(서버) |
 | 수리 | `REGISTER`, `SUPPLEMENT`, `RESPOND_DEFECT`, `START_REPAIR`, `REQUEST_CLOSE`, `CONFIRM_CLOSE`, `NOT_YET`, `CLOSE_ALONE`, `REOPEN`(CHECK에는 남기고 받지 않음, decisions 2026-11-25), `ADD_PHOTO`, `ASK_PROGRESS`, `NOTE_PROGRESS`, `RESPOND_SITUATION`, `NOTE_CAUSE`, `RESPOND_CAUSE` |
 | 고치기 | `CORRECT`, `RESPOND_CORRECTION`, `ACCEPT_ALL_CORRECTIONS`(쓰지 않음: [모두 확인]은 고친 내용마다 `RESPOND_CORRECTION`을 한 요청에 남기고 payload `acceptAll`로 표시, #278), `RESUBMIT_CORRECTION`, `WITHDRAW_CORRECTION` |
@@ -273,7 +273,7 @@ erDiagram
 | 지우는 것 | 초안과 딸린 행 전부: 머리(C), 판(B), 원인 설명·진행 상황, 제안·제안 줄, 고친 내용, 응답 요청·통지(있으면), 사진 카드(파일은 아웃박스 `S3_DELETE`), **그 초안을 대상으로 한 행동 행**. 한 트랜잭션에서 소유자 권한을 가진 전용 경로로 처리한다(부분 삭제 함수는 후속 구현). 외래 키 때문에 행동 행 → 딸린 행 → 머리 순서로 지운다. 보인 적이 없어 상대의 행동은 없다 |
 | 남기는 것 | 보인 기록과 그 행동 전부(공동 기록, 회원 한 줄만 가림). 다른 행동 행은 고치지 않아 `prev_hash`도 그대로다. 체인 머리(`action_chain_head`, 2-3)도 고치지 않는다 |
 | 지운 뒤 새 행동 | 지운 행동이 그 호실의 마지막이어도 번호를 다시 쓰지 않는다(#128). 다음 번호·이전 해시는 남은 행동이 아니라 체인 머리에서 정하므로, 41까지 남고 42가 지워졌으면 새 행동은 `room_seq` 43, `prev_hash` = 42의 해시(`deletion_log.action_hash`)다. 앱은 `deletion_log`를 읽지 않는다(INSERT만, 0장) |
-| 해시 체인 | 번호 1부터 체인 머리의 `last_seq`까지 번호마다 `action` 또는 `deletion_log`(`target_kind = 'ACTION'`) 중 **정확히 한 곳**에 있어야 한다. 둘 다 있거나 둘 다 없으면 끊김이다. 번호 n의 `prev_hash`(행동이면 `action.prev_hash`, 지웠으면 `deletion_log.prev_hash`)는 n−1의 해시(행동이면 `action.hash`, 지웠으면 `deletion_log.action_hash`, n = 1이면 32바이트 0)와 같아야 하고, 남은 행동은 해시를 다시 계산해 `action.hash`와 같아야 한다. 연속 삭제 41 → 42도 이 비교를 생략하지 않는다. 마지막으로 `last_hash`가 `last_seq` 자리의 해시와 같아야 한다(머리가 있어 끝 행동이 기록 없이 사라진 것도 끊김으로 드러남). 검증은 `deletion_log`를 읽어야 해서 삭제 작업 역할(또는 같은 권한의 검증 작업)이 한다. 이는 검증 로직의 계약이며 현재 구현은 저장 제약까지다 |
+| 해시 체인 | 번호 1부터 체인 머리의 `last_seq`까지 번호마다 `action` 또는 `deletion_log`(`target_kind = 'ACTION'`) 중 **정확히 한 곳**에 있어야 한다. 둘 다 있거나 둘 다 없으면 끊김이다. 번호 n의 `prev_hash`(행동이면 `action.prev_hash`, 지웠으면 `deletion_log.prev_hash`)는 n−1의 해시(행동이면 `action.hash`, 지웠으면 `deletion_log.action_hash`, n = 1이면 32바이트 0)와 같아야 하고, 남은 행동은 해시를 다시 계산해 `action.hash`와 같아야 한다. 연속 삭제 41 → 42도 이 비교를 생략하지 않는다. 마지막으로 `last_hash`가 `last_seq` 자리의 해시와 같아야 한다(머리가 있어 끝 행동이 기록 없이 사라진 것도 끊김으로 드러남). 검증은 `deletion_log`를 읽어야 해서 삭제 작업 역할(또는 같은 권한의 검증 작업)이 한다. 구현은 운영 명령 `--verify-chain`(`ActionChainVerifier`, #749)이고 사람 읽기 역할로 돌린다(앱 역할은 `deletion_log`를 읽지 못함). 둘 다 있는 번호는 `DUPLICATE`, 둘 다 없는 번호·머리보다 짧은 끝은 `GAP`으로 알린다 |
 
 한계는 지금과 같다: DB를 다룰 수 있는 사람은 행동을 지우고 삭제 기록을 꾸밀 수 있어 관리자 위조까지 증명하지는 못한다(04 해시 체인).
 
