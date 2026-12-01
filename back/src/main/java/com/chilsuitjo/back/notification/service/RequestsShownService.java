@@ -13,6 +13,8 @@ import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -67,6 +69,7 @@ public class RequestsShownService {
   private final NoticeWaitStart waitStart;
   private final Clock clock;
   private final SeenSmsCancellation unsentCancel;
+  @PersistenceContext private EntityManager entityManager;
 
   public RequestsShownService(
       NoticeRepository notices,
@@ -149,6 +152,8 @@ public class RequestsShownService {
     int viewed = 0;
     List<Notice> unsent = new ArrayList<>();
     for (Notice notice : notices.lockAllInIdOrder(candidates)) {
+      // 앞서 후보를 찾느라 읽어 둔 통지는 잠금만으로 다시 읽히지 않는다. 잠근 뒤 값으로 본다(그 사이 작업자가 보냈을 수 있음)
+      entityManager.refresh(notice);
       if (!myParty.equals(notice.getRecipientPartyId())
           || !shown.containsKey(notice.getResponseRequestId())) {
         continue;
