@@ -38,7 +38,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 06 SET-2a·SET-3a 정산 조회의 수리 건 후보와 세 칸·계산 금액(4-8 {@code GET /api/settlements/{id}}의 {@code
@@ -147,15 +146,111 @@ class SettlementSheetApiTest {
 
   @Test
   void 이미_정산_항목으로_넣은_수리_건은_후보에서_빠진다() throws Exception {
-    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 65_000);
-    UUID proposal = f.proposed(f.landlord, "p1", split(65_000, 0));
-    f.agree(proposal, f.tenant, "a1").andExpect(status().isOk());
-    repairStatus("DONE");
+    agreedRepairCandidate();
     UUID item = repairItem();
 
     detail(f.tenant)
         .andExpect(jsonPath("$.candidates", empty()))
         .andExpect(jsonPath("$.sheet.pendingItemIds", contains(item.toString())));
+  }
+
+  @Test
+  void 후보를_넣으면_서버가_센_금액으로_확인_대기가_되고_상대가_한_번_눌러_합의한다() throws Exception {
+    agreedDeposit(10_000_000);
+    agreedRepairCandidate();
+    UUID item = repairItem();
+
+    detail(f.tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.candidates", empty()))
+        .andExpect(jsonPath("$.items[0].id").value(item.toString()))
+        .andExpect(jsonPath("$.items[0].source").value("REPAIR"))
+        .andExpect(jsonPath("$.items[0].repairCaseId").value(f.repair.toString()))
+        .andExpect(jsonPath("$.items[0].status").value("PENDING"))
+        .andExpect(jsonPath("$.items[0].waiting.terms.direction").value("ADD"))
+        .andExpect(jsonPath("$.items[0].waiting.terms.amount").value(65_000))
+        .andExpect(jsonPath("$.items[0].waiting.terms.reason").value("수리 건에서 계산한 금액"))
+        .andExpect(jsonPath("$.items[0].waiting.proposedBySide").value("LANDLORD"))
+        .andExpect(jsonPath("$.items[0].waiting.availableActions", contains("agree", "dispute")))
+        .andExpect(jsonPath("$.sheet.pendingItemIds", contains(item.toString())))
+        .andExpect(jsonPath("$.sheet.openAdd").value(65_000));
+    Integer actions =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM record.action WHERE settlement_item_id = ? AND type ="
+                + " 'INCLUDE_CANDIDATE'",
+            Integer.class,
+            item);
+    org.assertj.core.api.Assertions.assertThat(actions).isEqualTo(1);
+
+    agree(f.tenant, item, "include-agree");
+    detail(f.landlord)
+        .andExpect(jsonPath("$.items[0].status").value("AGREED"))
+        .andExpect(jsonPath("$.items[0].agreed.amount").value(65_000))
+        .andExpect(jsonPath("$.sheet.agreedItemIds", contains(item.toString())))
+        .andExpect(jsonPath("$.sheet.calculatedAmount").value(10_065_000));
+  }
+
+  @Test
+  void 후보_넣기를_같은_키로_다시_보내면_처음_항목으로_답한다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+
+    includeCandidate(f.landlord, "include", "{\"repairCaseId\":\"" + f.repair + "\"}")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.id").value(item.toString()));
+    Integer rows =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM state.settlement_item WHERE settlement_id = ?",
+            Integer.class,
+            settlement);
+    org.assertj.core.api.Assertions.assertThat(rows).isEqualTo(1);
+  }
+
+  @Test
+  void 이미_넣은_수리_건을_다시_넣으면_INVALID_STATE() throws Exception {
+    agreedRepairCandidate();
+    repairItem();
+
+    includeCandidate(f.tenant, "include-2", "{\"repairCaseId\":\"" + f.repair + "\"}")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+  }
+
+  @Test
+  void 돈이_정해지지_않은_수리_건은_후보로_넣지_못한다() throws Exception {
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+
+    includeCandidate(f.tenant, "include", "{\"repairCaseId\":\"" + f.repair + "\"}")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+  }
+
+  @Test
+  void 후보_넣기에_금액이나_방향을_함께_보내면_VALIDATION_FAILED() throws Exception {
+    agreedRepairCandidate();
+
+    includeCandidate(
+            f.tenant,
+            "include",
+            "{\"repairCaseId\":\"" + f.repair + "\",\"direction\":\"DEDUCT\",\"amount\":1}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+  }
+
+  @Test
+  void 수리_건에서_온_항목은_바꾸기가_없고_SOURCE_IS_REPAIR() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+
+    detail(f.landlord).andExpect(jsonPath("$.items[0].availableActions", contains("exclude")));
+    mvc.perform(
+            post("/api/settlement-items/{id}/proposals", item)
+                .with(loginAs(f.landlord))
+                .header("Idempotency-Key", "change")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"direction\":\"ADD\",\"amount\":50000,\"reason\":\"깎자\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SOURCE_IS_REPAIR"));
   }
 
   @Test
@@ -315,20 +410,27 @@ class SettlementSheetApiTest {
         new RespondRequest(Answer.ACK, null, 1));
   }
 
-  /** 수리 건에서 온 항목(후보 넣기는 #513에서 열리므로 행을 직접 넣는다). */
-  private UUID repairItem() {
-    UUID item = UUID.randomUUID();
-    new TransactionTemplate(transactionManager)
-        .executeWithoutResult(status ->
-            jdbc.update(
-                "INSERT INTO state.settlement_item (id, room_record_id, settlement_id, source,"
-                    + " repair_case_id, category, status, created_at, version)"
-                    + " VALUES (?, ?, ?, 'REPAIR', ?, '누수', 'PENDING', CURRENT_TIMESTAMP, 0)",
-                item,
-                f.room,
-                settlement,
-                f.repair));
-    return item;
+  /** 수리 건 후보 넣기({@code repairCaseId}만 보냄, #513). */
+  private UUID repairItem() throws Exception {
+    return created(
+        includeCandidate(f.landlord, "include", "{\"repairCaseId\":\"" + f.repair + "\"}"));
+  }
+
+  private ResultActions includeCandidate(UUID member, String key, String body) throws Exception {
+    return mvc.perform(
+        post("/api/settlements/{id}/items", settlement)
+            .with(loginAs(member))
+            .header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body));
+  }
+
+  /** 집주인 부담 65,000을 세입자가 업체에 냈고 둘이 합의했다(후보 "집주인 → 세입자 65,000", SET-2a). */
+  private void agreedRepairCandidate() throws Exception {
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 65_000);
+    UUID proposal = f.proposed(f.landlord, "p1", split(65_000, 0));
+    f.agree(proposal, f.tenant, "a1").andExpect(status().isOk());
+    repairStatus("DONE");
   }
 
   private void repairStatus(String status) {

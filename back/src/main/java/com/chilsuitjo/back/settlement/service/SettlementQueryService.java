@@ -23,7 +23,6 @@ import com.chilsuitjo.back.proposal.dto.MoneyLine;
 import com.chilsuitjo.back.proposal.dto.ProposalBrief;
 import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
-import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.settlement.dto.SettlementDetail;
 import com.chilsuitjo.back.settlement.entity.Settlement;
 import com.chilsuitjo.back.settlement.entity.SettlementItem;
@@ -35,7 +34,6 @@ import com.chilsuitjo.back.settlement.repository.SettlementStateStore;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferRepository;
 import com.chilsuitjo.back.settlement.repository.SettlementTransferVersionRepository;
 import com.chilsuitjo.back.settlement.repository.TransferStateStore;
-import com.chilsuitjo.back.settlement.rule.RepairCandidates;
 import com.chilsuitjo.back.settlement.rule.SettlementItemSource;
 import com.chilsuitjo.back.settlement.rule.SettlementItemStatus;
 import com.chilsuitjo.back.settlement.rule.SettlementSheet;
@@ -78,7 +76,7 @@ public class SettlementQueryService {
   private final ActionReader actions;
   private final ProposalService proposals;
   private final SettlementItemRepository items;
-  private final RepairListService repairs;
+  private final SettlementCandidateReader candidateReader;
 
   /**
    * 정산 화면(06 4-8 {@code GET /api/settlements/{id}}). 없는 정산·당사자가 아니면 {@code NOT_FOUND}다(ROOM-2a).
@@ -155,7 +153,7 @@ public class SettlementQueryService {
                 deposit.agreedAmount(),
                 deposit.waiting() == null ? null : deposit.waiting().amount()),
             itemViews.stream().map(SettlementQueryService::sheetItem).toList(),
-            candidatesOf(row.getRoomRecordId(), memberId));
+            candidateReader.all(row.getRoomRecordId(), memberId));
     // 끝내기 버튼은 실제 요청과 같은 판단이다(06 4-0): 호실 단위 거절은 RoomGate, 정산 규칙은 SettlementTransitions
     SettlementState state = settlementStore.current(row, viewer);
     if (gate.rejection(ActionType.PROPOSE_FINISH).isEmpty()
@@ -199,18 +197,6 @@ public class SettlementQueryService {
         confirmedTotal(views, TransferDirection.REFUND),
         confirmedTotal(views, TransferDirection.EXTRA),
         List.copyOf(actions));
-  }
-
-  /**
-   * 수리 건 후보(SET-2a). 보이는 돈 사실(합의한 줄, 같이 확인한 지불 {@code PaymentsSeen.confirmed})은 홈의 돈이 남은 건과 같은 계산으로
-   * repair가 준다({@code RepairListService.settlementMoneyFacts}). 홈과 달리 수리 상태로 거르지 않는다: 거주 종료 뒤 처리
-   * 중으로 멈춘 수리 건의 돈도 정산에 오른다. 공유를 그만둔 뒤에도 수리 건 상세 돈 칸과 같은 시점이다.
-   */
-  private List<RepairCandidates.Candidate> candidatesOf(UUID roomRecordId, UUID memberId) {
-    return RepairCandidates.of(
-        repairs.settlementMoneyFacts(roomRecordId, memberId).stream()
-            .map(MoneyLeftQuery::money)
-            .toList());
   }
 
   /**
