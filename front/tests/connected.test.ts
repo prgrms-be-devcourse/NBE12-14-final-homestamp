@@ -28,7 +28,7 @@ describe("HTTP 모드는 연결을 마친 API만 서버로 보내요", () => {
     vi.stubGlobal("fetch", fetch)
     const request = createHttpClient({ baseUrl: "" })
     await expect(
-      request("GET", "/api/rooms/r1/sent-requests"),
+      request("GET", "/api/me/notifications/unread-count"),
     ).rejects.toMatchObject({
       code: "NOT_CONNECTED",
     })

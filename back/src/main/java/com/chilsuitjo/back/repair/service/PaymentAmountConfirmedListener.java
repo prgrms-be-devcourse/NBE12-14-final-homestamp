@@ -6,6 +6,7 @@ import com.chilsuitjo.back.proposal.rule.AgendaKind;
 import com.chilsuitjo.back.proposal.service.ProposalService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,6 +30,13 @@ public class PaymentAmountConfirmedListener {
    *
    * @param event 같이 확인된 지불의 호실·수리 건·지불
    */
+  /**
+   * 이 리스너의 순서. 같은 이벤트를 듣는 정산 항목 다시 맞추기(settlement {@code RepairSourceListener}, SET-2c)는 이보다 뒤에 돌아
+   * 풀린 합의를 본다.
+   */
+  public static final int ORDER = 0;
+
+  @Order(ORDER)
   @EventListener
   public void rebaseRepairBurden(PaymentAmountConfirmed event) {
     proposals.rebase(
