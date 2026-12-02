@@ -5,6 +5,7 @@ import com.chilsuitjo.back.auth.service.PhoneHmacPrintCommand;
 import com.chilsuitjo.back.notification.service.AuditWriteConfirmCommand;
 import com.chilsuitjo.back.notification.service.SmsHoldCommand;
 import com.chilsuitjo.back.notification.service.SmsLookupCheckCommand;
+import com.chilsuitjo.back.photo.service.PhotoThirdPartyCommand;
 import com.chilsuitjo.back.repair.repository.RepairContentDigestSource;
 import com.chilsuitjo.back.room.service.WithdrawalPurgeCommand;
 import java.util.List;
@@ -42,6 +43,11 @@ public class BackApplication {
     if (WithdrawalPurgeCommand.isRequested(args)) {
       // 탈퇴 삭제 작업(#775). Purge 역할 접속으로만 돈다. 운영 타이머는 7번(D)이 연결한다
       System.exit(WithdrawalPurgeCommand.execute(args));
+      return;
+    }
+    // 사진 속 다른 사람의 요청(#691)은 이 명령의 인자만 받는다. 다른 명령 인자와 섞이면 앞의 명령들이 먼저 종료 2로 거절한다
+    if (PhotoThirdPartyCommand.isRequested(args)) {
+      System.exit(PhotoThirdPartyCommand.execute(args, BackApplication.class));
       return;
     }
     if (MigrationMode.isRequested(args)) {

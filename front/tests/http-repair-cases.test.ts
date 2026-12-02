@@ -73,6 +73,14 @@ describe("수리 건 상세 응답을 화면 모델로 바꿔요", () => {
     expect(ack("UNCONFIRMED")).toBe("상대 미확인")
   })
 
+  test("하자의 다음 다시 요청 시각에서 마지막 보충 시각(7일 전)을 채워요", () => {
+    const reasked = (nextRerequestAt: string | null) =>
+      repairFromDetail(body({ defect: { ack: "PENDING", nextRerequestAt } }))
+        .repair.reaskedAt
+    expect(reasked("2026-12-09T06:05:00Z")).toBe("2026-12-02T06:05:00.000Z")
+    expect(reasked(null)).toBeUndefined()
+  })
+
   test("시작 전은 하자 인정으로 나누고, 종료 확인 대기는 처리 중 + 요청한 측", () => {
     expect(repairFromDetail(body()).repair.status).toBe("확인 전")
     expect(

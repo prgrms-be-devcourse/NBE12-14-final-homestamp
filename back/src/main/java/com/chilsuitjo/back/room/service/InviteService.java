@@ -89,8 +89,8 @@ public class InviteService {
    * pipeline 거절, 지금 초대 번호와 같으면 {@code VALIDATION_FAILED}, 만든 측이 아니거나 거주 종료이거나 초대됨·거절됨 자리가 아니면
    * {@code INVALID_STATE}, 내 인증 번호면 {@code SELF_INVITE}, 수신 거부 목록에 있는 번호면 {@code PHONE_OPTED_OUT}.
    *
-   * <p>호실 상세 {@code availableActions}에는 아직 넣지 않는다. 초대 링크를 새로 발급하므로 상대 초대와 같이 #370 활성화 조건이 채워진 뒤
-   * 더한다.
+   * <p>호실 상세 {@code availableActions}의 {@code counterpart-phone}은 {@code
+   * RoomViewService.inviteActions}가 같은 판단으로 준다(#430).
    */
   public Invited.Result changePhone(
       UUID roomRecordId, UUID memberId, String idempotencyKey, CounterpartPhoneRequest request) {

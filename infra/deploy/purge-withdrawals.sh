@@ -93,17 +93,43 @@ fi
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 
-c_running() { [[ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == true ]]; }
+# 컨테이너 상태: running | stopped | gone(없음) | unknown(조회 실패: 데몬 응답 없음 등).
+# unknown을 멈춤으로 보지 않는다. 돌고 있을지 모르는 동안 배포 잠금을 놓으면 파기와 Migration이 겹칠 수 있다(#791 리뷰)
+c_state() {
+  local out
+  if out=$(docker container inspect -f '{{.State.Running}}' "$CONTAINER" 2>&1); then
+    [[ $out == true ]] && echo running || echo stopped
+  elif grep -qi 'no such container' <<<"$out"; then
+    echo gone
+  else
+    echo unknown
+  fi
+}
+c_stopped() {
+  local st
+  st=$(c_state)
+  [[ $st == stopped || $st == gone ]]
+}
 
-# 컨테이너를 멈추고 멈춘 것을 확인한다. 끝내 멈추지 못하면 배포 잠금을 쥔 감시 프로세스를 남긴다(0 멈춤, 1 못 멈춤)
+# 컨테이너를 멈추고 멈춘 것을 확인한다(0 멈춤 확인, 1 확인 못 함).
+# 확인하지 못하면(계속 돌거나 조회가 실패) 멈춤·없음이 확인될 때까지 배포 잠금(fd 9)을 쥐고 다시 보는 감시 프로세스를 남긴다
 stop_container() {
-  c_running || return 0
+  c_stopped && return 0
   docker stop -t "$STOP_TIMEOUT" "$CONTAINER" >/dev/null 2>&1 || true
-  c_running && docker kill "$CONTAINER" >/dev/null 2>&1 || true
-  c_running || return 0
-  log "$CONTAINER를 멈추지 못했습니다. 끝날 때까지 배포 잠금을 쥐는 감시를 남깁니다(docker wait)"
+  c_stopped && return 0
+  docker kill "$CONTAINER" >/dev/null 2>&1 || true
+  c_stopped && return 0
+  log "$CONTAINER가 멈춘 것을 확인하지 못했습니다($(c_state)). 확인될 때까지 배포 잠금을 쥐는 감시를 남깁니다"
   # shellcheck disable=SC2016 # $1은 안쪽 bash가 받는 인자
-  setsid bash -c 'docker wait "$1" >/dev/null 2>&1' _ "$CONTAINER" </dev/null >/dev/null 2>&1 &
+  setsid bash -c '
+    while :; do
+      if out=$(docker container inspect -f "{{.State.Running}}" "$1" 2>&1); then
+        [ "$out" = true ] || exit 0
+      elif printf "%s" "$out" | grep -qi "no such container"; then
+        exit 0
+      fi
+      sleep 5
+    done' _ "$CONTAINER" </dev/null >/dev/null 2>&1 &
   return 1
 }
 
@@ -126,16 +152,17 @@ run_once() {
     --mount "type=bind,src=$SECRETS_DIR,dst=/run/secrets/homestamp-purge,readonly" \
     -e TZ=UTC -e SPRING_CONFIG_IMPORT=configtree:/run/secrets/homestamp-purge/ \
     "$image" --purge-withdrawals >/dev/null || return 68
-  local deadline=$((SECONDS + RUN_TIMEOUT))
-  while c_running; do
+  local deadline=$((SECONDS + RUN_TIMEOUT)) state
+  # 조회가 실패(unknown)해도 끝난 것으로 보지 않고 계속 본다(제한 시간은 그대로 센다)
+  while state=$(c_state) && [[ $state == running || $state == unknown ]]; do
     if ((SECONDS >= deadline)); then
-      log "${RUN_TIMEOUT}초 안에 끝나지 않아 멈춥니다(커밋된 대상은 DONE, 나머지는 PENDING으로 남음)"
+      log "${RUN_TIMEOUT}초 안에 끝난 것을 확인하지 못해 멈춥니다(커밋된 대상은 DONE, 나머지는 PENDING으로 남음, 마지막 상태 $state)"
       stop_container || true
       return 68
     fi
     sleep 2
   done
-  [[ "$(docker container inspect -f '{{.State.Status}}' "$CONTAINER")" == exited ]] || return 68
+  [[ $state == stopped && "$(docker container inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null)" == exited ]] || return 68
   local code
   code=$(docker container inspect -f '{{.State.ExitCode}}' "$CONTAINER")
   # 결과 줄(purge-withdrawals deleted=… overdue=…)만 stdout, 명령의 오류 문장은 stderr로 옮긴다
