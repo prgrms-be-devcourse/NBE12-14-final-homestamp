@@ -51,6 +51,9 @@ export interface RoomDetailBody {
   endRequest: RoomEndRequest | null
   endedAt: string | null
   endSoloReason: string | null
+  // 정산 자동 마감 예정 시각(06 KEEP-2, #537). 거주 종료일 때만 오고 거주 중·정산 완료면 null이에요. 화면에서 계산하지 않아요.
+  // 옛 서버(칸이 없음)는 undefined라 없는 것으로 봐요
+  autocloseDueAt?: string | null
 }
 // 서버 행동 이름(API 끝 단어, 06 4-0) → 화면 행동 이름. 거주 종료 요청의 답만 화면에서 이름을 달리 써요
 const ROOM_ACTION_NAMES: Record<string, string> = {
@@ -151,6 +154,7 @@ export function roomFromDetail(
       endRequest: b.endRequest,
       endedAt: b.endedAt,
       endSoloReason: b.endSoloReason,
+      autocloseDueAt: b.autocloseDueAt ?? null,
     },
   }
 }

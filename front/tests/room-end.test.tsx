@@ -7,6 +7,7 @@ import {
   RoomEndCard,
 } from "../src/features/room/room-end-card"
 import {
+  autocloseDueOf,
   dayCount,
   moveOutEndsNow,
   roomEndView,
@@ -369,6 +370,57 @@ describe("정산 완료 뒤", () => {
       endedAt: "2026-11-28T01:00:00Z",
       soloReason: null,
     })
+  })
+})
+
+describe("정산 자동 마감 예정일(06 4-3 autocloseDueAt, #537)", () => {
+  // 서버 값은 거주 종료 시각 + 90일로 저장돼요. 화면은 그 값을 한국 날짜로만 바꿔요(2026-03-01T15:00Z = 3월 2일)
+  const ended = (patch: Partial<RoomDetailBody> = {}) =>
+    body({
+      status: "ENDED",
+      endedAt: "2025-12-01T15:00:00Z",
+      availableActions: [],
+      autocloseDueAt: "2026-03-01T15:00:00Z",
+      ...patch,
+    })
+
+  test("거주 종료면 서버가 준 날짜를 거주 종료 카드에 보인다", () => {
+    card(ended(), "임차인")
+    expect(
+      screen.getByText(
+        "12월 2일 거주 종료 · 3월 2일에 정산이 지금 상태 그대로 마감돼요",
+      ),
+    ).toBeTruthy()
+  })
+
+  test("기한이 지났어도 아직 거주 종료면 저장된 날짜를 그대로 보인다(작업자가 돌기 전)", () => {
+    const room = roomFromDetail(
+      ended({ autocloseDueAt: "2025-11-30T15:00:00Z" }),
+      "me",
+    )
+    expect(autocloseDueOf(room)).toBe("2025-11-30T15:00:00Z")
+  })
+
+  test("정산 완료·거주 중이면 날짜가 없다", () => {
+    for (const status of ["SETTLED", "LIVING"] as const) {
+      const room = roomFromDetail(
+        ended({ status, autocloseDueAt: "2026-03-01T15:00:00Z" }),
+        "me",
+      )
+      expect(autocloseDueOf(room)).toBeUndefined()
+    }
+  })
+
+  test("옛 서버(칸 없음)나 null이면 날짜 없이 예전처럼 보인다", () => {
+    const { autocloseDueAt: _, ...old } = ended()
+    void _
+    for (const b of [old as RoomDetailBody, ended({ autocloseDueAt: null })]) {
+      const room = roomFromDetail(b, "me")
+      expect(autocloseDueOf(room)).toBeUndefined()
+      const { unmount } = card(b, "임차인")
+      expect(screen.getByText("12월 2일 거주 종료")).toBeTruthy()
+      unmount()
+    }
   })
 })
 
