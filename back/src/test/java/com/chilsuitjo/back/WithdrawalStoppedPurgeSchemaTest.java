@@ -114,7 +114,7 @@ class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {
             "s3-delete:" + originalKey(second)));
   }
 
-  /** 03 6-4 "나만 보는 기록 전부": 거주 확인은 행동만 지운다(#775 B 확인 전이라 목록에 넣는 쪽은 아직 없음). */
+  /** 03 6-4 "나만 보는 기록 전부": 거주 확인은 행동만 지운다(B 7330965917 동의: 상태 행에 남는 값이 없음). */
   @Test
   void deletesConfirmLivingActionOnly() {
     UUID action = action("CONFIRM_LIVING", "TENANT", STOPPED.plusSeconds(5), null);
