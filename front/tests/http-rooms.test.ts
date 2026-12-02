@@ -403,6 +403,60 @@ describe("호실의 수리 건 목록(06 4-6, #290)", () => {
     ).toMatchObject({ status: "처리 완료", soloClosed: "임차인" })
   })
 
+  test("대표 사진은 받은 썸네일 주소 한 장으로, 없으면 빈 사진으로 보인다", () => {
+    const urls = new Map([["p1", "https://thumb/p1"]])
+    expect(
+      repairFromListItem(item({ coverPhotoId: "p1" }), "r1", urls).photos,
+    ).toEqual(["https://thumb/p1"])
+    expect(
+      repairFromListItem(item({ coverPhotoId: null }), "r1", urls).photos,
+    ).toEqual([])
+    // 주소를 받지 못한 사진은 비워 둬요(목록은 빈 그림으로)
+    expect(
+      repairFromListItem(item({ coverPhotoId: "p2" }), "r1", urls).photos,
+    ).toEqual([])
+  })
+
+  test("목록의 대표 사진 썸네일은 끝까지 받은 뒤 한 번에 받는다", async () => {
+    const urlCalls: unknown[] = []
+    const request = (async (
+      _m: string,
+      path: string,
+      init?: { body?: { photoIds: string[] } },
+    ) => {
+      if (path === endpoints.photoViewUrls) {
+        urlCalls.push(init?.body?.photoIds)
+        return {
+          items: (init?.body?.photoIds ?? []).map((photoId) => ({
+            photoId,
+            url: `https://thumb/${photoId}`,
+          })),
+        }
+      }
+      if (path.startsWith(`${endpoints.rooms}?`))
+        return { items: [summary()], nextCursor: null }
+      if (path === endpoints.room("r1")) return detail()
+      if (path === endpoints.repairCasePage("r1", 100))
+        return {
+          asOf: null,
+          mySide: "LANDLORD",
+          items: [
+            item({ coverPhotoId: "p1" }),
+            item({ id: "c0", coverPhotoId: null }),
+          ],
+          nextCursor: null,
+        }
+      return []
+    }) as HttpRequest
+    const records = createHttpRecords(request)
+    await records.load({ accountId: "me" })
+    expect(urlCalls).toEqual([["p1"]])
+    expect(records.getSnapshot().repairs.map((r) => r.photos)).toEqual([
+      ["https://thumb/p1"],
+      [],
+    ])
+  })
+
   test("N일째는 서버의 lastActionAt부터 센다", () => {
     const r = repairFromListItem(item(), "r1")
     expect(lastActivity(r, [])).toBe(Date.parse("2026-11-24T03:00:00Z"))
