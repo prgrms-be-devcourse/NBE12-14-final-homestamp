@@ -208,6 +208,28 @@ public interface OutboxRepository extends JpaRepository<Outbox, UUID> {
       @Param("staleBefore") Instant staleBefore,
       @Param("limit") int limit);
 
+  /** 보낼 시각이 지났는데 아직 꺼내지 않은 문자 줄 수(지표 {@code homestamp.sms.outbox.due}). */
+  @Query(
+      value =
+          """
+          SELECT count(*) FROM state.outbox
+          WHERE status = 'PENDING' AND kind = 'SMS' AND next_attempt_at <= :now
+          """,
+      nativeQuery = true)
+  long countDueSms(@Param("now") Instant now);
+
+  /** 보낼 시각이 지난 대기 문자 줄 가운데 가장 이른 줄이 {@code now}까지 기다린 초(지표). 없으면 null. */
+  @Query(
+      value =
+          """
+          SELECT CAST(floor(EXTRACT(EPOCH FROM (CAST(:now AS timestamptz) - min(next_attempt_at))))
+                 AS bigint)
+          FROM state.outbox
+          WHERE status = 'PENDING' AND kind = 'SMS' AND next_attempt_at <= :now
+          """,
+      nativeQuery = true)
+  Long oldestDueSmsWaitSeconds(@Param("now") Instant now);
+
   /** 아직 끝나지 않은(대기·지우는 중) 사진 파일 삭제 줄 가운데 {@code createdBefore} 전에 생긴 수(지표). */
   @Query(
       value =
