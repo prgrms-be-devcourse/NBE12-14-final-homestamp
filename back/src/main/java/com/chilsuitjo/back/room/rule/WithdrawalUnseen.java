@@ -31,16 +31,19 @@ import java.util.UUID;
  * <ul>
  *   <li>그 건이 지워질 것으로 세는 것은 행동 기록에 보이는 ①의 남김 조건이 하나도 없을 때뿐이다: 그 건에 대고 남긴 행동(측 상관없이)에 붙은 사진 가운데 지운
  *       사진(누가 지웠든)이 있거나, 그 건에 상대 측 행동이 있으면 남긴다({@link #keptCases})
- *   <li><b>미해결</b>: ①의 나머지 남김 조건(요청·링크·고친 내용·알림·보충·정산 항목·재발)은 행동 기록에 없어 여기서 볼 수 없다. 그런 조건으로 ①이 건을
- *       남기면 안내 수가 실제 삭제보다 많아진다. C는 지불 쪽에 더할 것이 없다고 확인했고(7313832422 2번), 수리 건·진행 상황 쪽은 B 답을
- *       기다린다(#314 7311473259 확인 2). 답이 오기 전에는 조건을 더하지도 빼지도 않는다
+ *   <li>①의 나머지 남김 조건(요청·링크·고친 내용·알림·보충·정산 항목·재발)은 행동 기록에 없어 여기서 볼 수 없다. 그만둔 뒤 만든 건에는 생기지 않는다: 그만둔
+ *       사람은 {@code WHILE_SHARING_STOPPED} 행동만 남기고 상대는 그 건을 보지 못해 응답·요청이 생기지 않는다(B 7330965415 2번, C
+ *       7313832422 2번 지불). <b>남은 한계</b>: 그만두기 전에 만든 보인 적 없는 건({@code draftCaseIds})은 이 확인 밖이라, 그런
+ *       조건으로 ①이 남기면 안내 수가 실제 삭제보다 많을 수 있다
  * </ul>
  *
  * <p><b>②가 맡는 것</b>({@link #partialItems}): ①이 맡지 않는 수리 건(전에 보인 건)에 남긴 {@code NOTE_PROGRESS}·{@code
  * ADD_PHOTO}. 행동 하나가 한 단위이고, 그 행동의 payload {@code photos} 가운데 하나라도 지운 사진이면 행동과 사진 전체를 남긴다({@link
  * #keptItems}, KEEP-4j). 사진 하나씩 나눠 지우지 않는다.
  *
- * <p>거주 확인({@code CONFIRM_LIVING})은 후보가 아니다. ②가 지울지는 B 답을 기다린다.
+ * <p><b>거주 확인</b>({@code CONFIRM_LIVING}): 탈퇴자 측이 지금 중단 뒤에 남긴 것은 ②가 행동만 지운다(03 6-4 "나만 보는 기록 전부",
+ * #775 B 7330965917 1번: 상태 행에 남는 값이 없음). 화면의 "기록"이 아니라 {@link #records}에는 넣지 않고 {@link
+ * #livingConfirmations}로 따로 준다.
  */
 public final class WithdrawalUnseen {
 
@@ -48,16 +51,19 @@ public final class WithdrawalUnseen {
   private final List<ActionEntry> partialItems;
   private final Set<UUID> keptCases;
   private final List<ActionEntry> keptItems;
+  private final List<ActionEntry> livingConfirmations;
 
   private WithdrawalUnseen(
       List<ActionEntry> draftCaseActions,
       List<ActionEntry> partialItems,
       Set<UUID> keptCases,
-      List<ActionEntry> keptItems) {
+      List<ActionEntry> keptItems,
+      List<ActionEntry> livingConfirmations) {
     this.draftCaseActions = List.copyOf(draftCaseActions);
     this.partialItems = List.copyOf(partialItems);
     this.keptCases = Set.copyOf(keptCases);
     this.keptItems = List.copyOf(keptItems);
+    this.livingConfirmations = List.copyOf(livingConfirmations);
   }
 
   /** ① 대상 머리를 모를 때(그만둔 뒤 만든 건만 ①로 본다). */
@@ -82,7 +88,7 @@ public final class WithdrawalUnseen {
     Objects.requireNonNull(withdrawerSide, "withdrawerSide");
     Objects.requireNonNull(draftCaseIds, "draftCaseIds");
     if (withdrawerStoppedAt == null) {
-      return new WithdrawalUnseen(List.of(), List.of(), Set.of(), List.of());
+      return new WithdrawalUnseen(List.of(), List.of(), Set.of(), List.of(), List.of());
     }
     Set<UUID> erased = ActionPhotos.erased(roomActions).keySet();
     List<ActionEntry> candidates =
@@ -125,7 +131,13 @@ public final class WithdrawalUnseen {
         }
       }
     }
-    return new WithdrawalUnseen(inFirst, partial, kept, keptPartial);
+    List<ActionEntry> living =
+        roomActions.stream()
+            .filter(entry -> entry.type() == ActionType.CONFIRM_LIVING)
+            .filter(entry -> entry.actorSide() == withdrawerSide)
+            .filter(entry -> entry.createdAt().isAfter(withdrawerStoppedAt))
+            .toList();
+    return new WithdrawalUnseen(inFirst, partial, kept, keptPartial, living);
   }
 
   /**
@@ -142,6 +154,14 @@ public final class WithdrawalUnseen {
    */
   public List<ActionEntry> partialItems() {
     return partialItems;
+  }
+
+  /**
+   * #775 ②가 행동만 지울 거주 확인({@code CONFIRM_LIVING}): 탈퇴자 측이 지금 중단 뒤에 남긴 것. 딸린 행·사진이 없고 남김 조건도 없다. 안내
+   * 수({@link #records})에는 들지 않는다.
+   */
+  public List<ActionEntry> livingConfirmations() {
+    return livingConfirmations;
   }
 
   /** ②가 남길 행동(지운 사진이 하나라도 붙음). #775가 남긴 수를 맞춰 볼 때 쓴다. */

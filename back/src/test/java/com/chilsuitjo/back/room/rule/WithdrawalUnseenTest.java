@@ -62,6 +62,26 @@ class WithdrawalUnseenTest {
   }
 
   @Test
+  void 그만둔_뒤_거주_확인은_삭제2_대상이지만_기록_수에는_넣지_않는다() {
+    // #775 B 7330965917 1번: 행동만 지운다. 화면의 "기록"이 아니다
+    List<ActionEntry> actions =
+        List.of(
+            entry(ActionType.CONFIRM_LIVING, PartySide.TENANT, STOPPED, null, List.of()),
+            entry(ActionType.CONFIRM_LIVING, PartySide.TENANT, after(1), null, List.of()),
+            entry(ActionType.CONFIRM_LIVING, PartySide.LANDLORD, after(2), null, List.of()));
+
+    WithdrawalUnseen unseen = WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED);
+
+    assertThat(unseen.livingConfirmations())
+        .singleElement()
+        .satisfies(entry -> assertThat(entry.createdAt()).isEqualTo(after(1)));
+    assertThat(unseen.records()).isZero();
+    assertThat(unseen.partialItems()).isEmpty();
+    assertThat(WithdrawalUnseen.of(actions, PartySide.TENANT, null).livingConfirmations())
+        .isEmpty();
+  }
+
+  @Test
   void 새_수리_건에_지운_사진이_하나라도_있으면_그_건은_통째로_남긴다() {
     // ① V37 KEPT_REFERENCED와 같은 판단. 누가 지웠든(운영 명령 지우기 포함) 같다(#314 7313832422 2번)
     UUID newCase = UUID.randomUUID();
