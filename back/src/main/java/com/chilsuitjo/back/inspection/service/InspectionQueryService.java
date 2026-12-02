@@ -4,9 +4,11 @@ import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.RoomGate;
+import com.chilsuitjo.back.action.dto.SupplementView;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
@@ -73,6 +75,7 @@ public class InspectionQueryService {
   private final InspectionSight sight;
   private final CounterpartReader parties;
   private final ActionReader actionReader;
+  private final SupplementReader supplementReader;
   private final InspectionTransitions rules;
   private final InspectionItemTransitions itemRules;
   private final Clock clock;
@@ -253,6 +256,13 @@ public class InspectionQueryService {
     Map<PhotoTarget, List<PhotoCard>> cards =
         photos.cards(access.require(roomRecordId, memberId), targets);
     Map<UUID, Instant> lastSupplements = lastSupplements(loaded.recorded());
+    // 보충 설명은 그 보충 행동과 같은 경계로 거른다(06 4-7 supplements, #728)
+    Map<UUID, List<SupplementView>> supplements =
+        supplementReader.read(
+            roomRecordId,
+            TargetKind.INSPECTION_ITEM,
+            shown.stream().map(InspectionItem::getId).toList(),
+            seen::seesSupplement);
     // 점검 확인 요청을 열 수 있나는 항목을 더한 측마다 같아 측마다 한 번만 읽는다
     Map<PartySide, Boolean> canOpen = new EnumMap<>(PartySide.class);
     Instant at = clock.instant();
@@ -288,6 +298,7 @@ public class InspectionQueryService {
               cards.getOrDefault(
                   new PhotoTarget.Ref(PhotoTargetType.INSPECTION_ITEM, item.getId()), List.of()),
               itemRules.nextRerequestAt(shownState),
+              supplements.getOrDefault(item.getId(), List.of()),
               itemActions(now, gate, at)));
     }
     return List.copyOf(result);

@@ -25,6 +25,8 @@ import java.util.Objects;
  *     → X로 다시 초대했을 때 예전 초대 화면의 늦은 요청을 막음, #370 ①). 재계산이거나 보지 않는 행동이면 null
  * @param counterpartStatus 상대 자리 상태. 공유 그만두기·다시 공유하기만 본다(그만두기는 보여 줄 상대가 있을 때만, 다시 공유는 상대가 탈퇴하지 않았을
  *     때만, {@code PartyTransitions}). 재계산이거나 보지 않는 행동이면 null
+ * @param previewOutdated 다시 공유 요청이 미리보기에서 본 내 기록 수가 지금과 다른지(06 CONS-3h). 다시 공유하기만 본다. 재계산이거나 보지 않는
+ *     행동이면 null
  */
 public record PartyState(
     PartyStatus status,
@@ -35,7 +37,8 @@ public record PartyState(
     Boolean alreadyInRoom,
     Boolean optedOut,
     Boolean currentInvite,
-    PartyStatus counterpartStatus) {
+    PartyStatus counterpartStatus,
+    Boolean previewOutdated) {
 
   public PartyState {
     Objects.requireNonNull(status, "status");
@@ -60,6 +63,7 @@ public record PartyState(
         alreadyInRoom,
         optedOut,
         currentInvite,
+        null,
         null);
   }
 
@@ -74,7 +78,27 @@ public record PartyState(
         null,
         null,
         null,
-        Objects.requireNonNull(counterpartStatus));
+        Objects.requireNonNull(counterpartStatus),
+        null);
+  }
+
+  /**
+   * 다시 공유하기의 상태: 내 자리 상태, 상대 자리 상태, 미리보기 뒤 내 기록이 바뀌었는지(CONS-3h). 내 자리가 공유 중단이 아니어서 세지 않았으면 {@code
+   * previewOutdated}는 null.
+   */
+  public static PartyState ofResuming(
+      PartyStatus status, PartyStatus counterpartStatus, Boolean previewOutdated) {
+    return new PartyState(
+        status,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        Objects.requireNonNull(counterpartStatus),
+        previewOutdated);
   }
 
   /** {@code currentInvite}를 보지 않는 행동(초대·번호 고치기)의 상태. */

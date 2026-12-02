@@ -28,6 +28,9 @@ export type Answer = "ACK" | "NEED_MORE" | "DISPUTE"
 export interface AnswerCard {
   // 응답 요청 ID. 고른 것·멱등 키·보낸 결과를 이 값으로 묶어요
   requestId: string
+  // 서버가 준 응답 요청 ID(06 4-2 toAnswer.requestId). 없으면 requestId는 화면이 만든 임시 키라
+  // requests/shown에는 이 값이 있는 카드만 보내요(#751)
+  serverRequestId?: string
   kind: AnswerKind
   // 답할 기록(수리 건·지불·고친 내용·진행 상황·제안·송금·정산·호실). 보낼 주소를 이 값으로 만들어요
   targetId: string
@@ -203,10 +206,26 @@ export async function sendAnswers(
   return results
 }
 
+// 홈 "수리비 정리가 남은 수리 건" 한 줄(06 4-2 moneyLeft, MONEY-5a·5b, #369). 판단은 서버(C 창구)가 하고 화면은 다시 계산하지 않아요.
+// transfer는 AMOUNT_GAP일 때만 있어요(합의 전 금액은 보이지 않음)
+export type MoneyLeftReason =
+  "UNDECIDED" | "WAITING_AGREEMENT" | "DISPUTED" | "AMOUNT_GAP"
+export interface HomeMoneyLine {
+  roomId: string
+  repairCaseId: string
+  reason: MoneyLeftReason
+  transfer: { from: Role; to: Role; amount: number } | null
+}
+
 // 확인 카드 API. 뒤에는 HTTP(api/http-answers.ts)가 들어가요
 export interface AnswersApi {
-  // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요
-  list(s: Session): Promise<{ cards: AnswerCard[]; connected: boolean }>
+  // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요.
+  // moneyLeft는 같은 응답의 수리비 정리가 남은 건이에요(없는 구현은 주지 않음)
+  list(s: Session): Promise<{
+    cards: AnswerCard[]
+    connected: boolean
+    moneyLeft?: HomeMoneyLine[]
+  }>
   // 고른 것을 보내요(기록마다 따로, 결과는 고른 순서대로)
   send(
     s: Session,

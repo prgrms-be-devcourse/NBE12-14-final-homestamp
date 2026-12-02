@@ -40,7 +40,8 @@ import org.springframework.stereotype.Component;
  *       정산 완료 뒤·내가 그만둔 상태에서도 pipeline이 막지 않는다({@code ActionType}의 {@code AFTER_SETTLED}·{@code
  *       WHILE_SHARING_STOPPED}, CONS-3i). 상대가 탈퇴했어도 {@code INVALID_STATE}다: 함께 볼 상대가 없어 제한이 이미
  *       풀렸고(03 B, CONS-3p), 공유할 상대가 없는 동의({@code SHARE_CONSENT})를 남기지 않는다. 탈퇴한 상대가 있으면 보이는 범위는 내 공유
- *       중단 시각을 보지 않으므로({@code RoomSeats.counterpartCutoffFor}) 막아도 잃는 것이 없다
+ *       중단 시각을 보지 않으므로({@code RoomSeats.counterpartCutoffFor}) 막아도 잃는 것이 없다. 위를 지난 뒤 미리보기에서 본 내 기록
+ *       수가 지금과 다르면 {@code VERSION_CONFLICT}다(CONS-3h, 다시 미리보기를 보여 줌. 세는 법은 {@link ResumePreview})
  * </ul>
  */
 @Component
@@ -72,14 +73,25 @@ public class PartyTransitions implements Transitions<PartyState> {
         yield withStatus(now, PartyStatus.SHARING_STOPPED);
       }
       case RESUME_SHARING -> {
-        if (now.status() != PartyStatus.SHARING_STOPPED
-            || now.counterpartStatus() == PartyStatus.WITHDRAWN) {
+        if (!resumable(now)) {
           throw invalidState();
+        }
+        if (Boolean.TRUE.equals(now.previewOutdated())) {
+          throw new BusinessException(ErrorCode.VERSION_CONFLICT);
         }
         yield withStatus(now, PartyStatus.CONNECTED);
       }
       default -> throw invalidState();
     };
+  }
+
+  /**
+   * 다시 공유할 수 있는 자리인가: 내 자리가 공유 중단이고 상대가 탈퇴하지 않았다. 다시 공유 미리보기({@code SharingService.preview})와 실제 다시
+   * 공유({@link #apply})가 이 함수 하나를 쓴다(06 4-0 "버튼과 실제 요청은 서버의 같은 함수"). 미리보기 뒤 기록 비교는 따로 본다.
+   */
+  public static boolean resumable(PartyState now) {
+    return now.status() == PartyStatus.SHARING_STOPPED
+        && now.counterpartStatus() != PartyStatus.WITHDRAWN;
   }
 
   /**
@@ -143,7 +155,8 @@ public class PartyTransitions implements Transitions<PartyState> {
         now.alreadyInRoom(),
         now.optedOut(),
         now.currentInvite(),
-        now.counterpartStatus());
+        now.counterpartStatus(),
+        now.previewOutdated());
   }
 
   private static BusinessException invalidState() {

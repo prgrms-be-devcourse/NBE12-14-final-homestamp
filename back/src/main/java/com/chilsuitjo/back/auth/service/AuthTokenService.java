@@ -117,6 +117,24 @@ public class AuthTokenService {
   }
 
   /**
+   * 탈퇴한 회원의 리프레시 토큰 행을 모두 지운다(06 KEEP-4, #775: 폐기만 하면 만료까지 {@code refresh.ttl} 14일 남아 탈퇴 파기 5일보다
+   * 길다). 부르는 쪽 트랜잭션 안에서만, 회원 행을 쓰기 잠금한 뒤 부른다.
+   *
+   * <p>폐기({@link #revokeAll})와 같이 묶음 잠금을 ID 순으로 모두 잡은 뒤 지운다. 그래서 진행 중인 재발급이 만든 새 토큰까지 지우고, 잠금을 기다리던
+   * 재발급·로그아웃은 행이 없어 {@code LOGIN_REQUIRED}·아무것도 안 함이다. 회원 행을 잡은 뒤라 새 로그인이 새 묶음을 만들 수 없다(로그인은 회원 행
+   * 공유 잠금 뒤 탈퇴한 회원을 거절). 지운 뒤 남은 토큰이 다시 오면 재사용 감지({@code REFRESH_REUSED}) 대신 모르는 토큰({@code
+   * LOGIN_REQUIRED})이다: 탈퇴한 회원은 어느 쪽이든 다시 들어올 수 없어 막는 것은 같다. 잠금 순서는 {@link #revokeOthers}와 같다.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void deleteAllOf(UUID memberId) {
+    Objects.requireNonNull(memberId);
+    for (UUID familyId : tokens.findFamilyIds(memberId)) {
+      lockFamily(familyId);
+    }
+    tokens.deleteAllOfMember(memberId);
+  }
+
+  /**
    * 지금 기기(묶음 {@code keepFamilyId})를 뺀 그 회원의 모든 리프레시 토큰을 폐기한다(06 ACC-4a 비밀번호 변경). 부르는 쪽 트랜잭션 안에서만
    * 부른다.
    *

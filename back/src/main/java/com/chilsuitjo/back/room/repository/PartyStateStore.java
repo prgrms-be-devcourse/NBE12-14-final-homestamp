@@ -3,6 +3,7 @@ package com.chilsuitjo.back.room.repository;
 import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.SavedState;
+import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
 import com.chilsuitjo.back.correction.service.CorrectionCloser;
@@ -25,6 +26,7 @@ import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.rule.PartyState;
 import com.chilsuitjo.back.room.rule.PartyStatus;
+import com.chilsuitjo.back.room.rule.ResumePreview;
 import com.chilsuitjo.back.room.rule.RoomStatus;
 import java.util.List;
 import java.util.UUID;
@@ -53,6 +55,7 @@ public class PartyStateStore {
   private final CorrectionCloser corrections;
   private final ConnectionFollowUp connectionFollowUp;
   private final ActionRequestContext requestContext;
+  private final ActionReader actionReader;
 
   /**
    * 초대({@code INVITE})의 저장 방법. 자리를 초대됨으로 바꾸고, 같은 트랜잭션에서 초대 링크를 만들고 초대 문자와 점검 확인 요청을 넣는다(06 ROOM-4c,
@@ -137,10 +140,13 @@ public class PartyStateStore {
   /**
    * 다시 공유하기({@code RESUME_SHARING}, 03 B, 06 CONS-3c)의 저장 방법. 자리는 행동하는 회원 자신의 자리다. 닫힌 확인 요청·링크는
    * 되살리지 않는다. <b>아직 하지 않는 것</b>: 그만둔 동안의 기록에 확인 요청 열기(CONS-3m, {@link Resuming} 참고), 상대에게 서비스 안
-   * 알림(D 알림 주제), 미리보기 기록 수 비교({@code VERSION_CONFLICT}, CONS-3h). 이 저장을 부르는 HTTP 입구도 아직 없다.
+   * 알림(D 알림 주제). 이 저장을 부르는 HTTP 입구도 아직 없다.
+   *
+   * @param seenRecordCount 미리보기에서 본 내 기록 수({@link ResumePreview#recordCount}). 잠근 뒤 다시 세어 다르면 규칙이
+   *     {@code VERSION_CONFLICT}로 막는다(CONS-3h)
    */
-  public StateStore<PartyState> resuming() {
-    return new Resuming();
+  public StateStore<PartyState> resuming(int seenRecordCount) {
+    return new Resuming(seenRecordCount);
   }
 
   /**
@@ -432,22 +438,45 @@ public class PartyStateStore {
    */
   private final class Resuming implements StateStore<PartyState> {
 
-    /** 내 자리 상태와 상대가 탈퇴했는지(탈퇴했으면 규칙이 {@code INVALID_STATE}로 막음, CONS-3p). */
+    private final int seenRecordCount;
+
+    private Resuming(int seenRecordCount) {
+      this.seenRecordCount = seenRecordCount;
+    }
+
+    /**
+     * 내 자리 상태, 상대 자리 상태(탈퇴했으면 규칙이 {@code INVALID_STATE}로 막음, CONS-3p), 미리보기 뒤 내 기록이 바뀌었는지(CONS-3h).
+     * 호실을 잠근 뒤라 미리보기와 다시 공유 사이에 남긴 기록도 센다. 내 자리가 공유 중단이 아니면(같은 키의 재시도로 이미 연결됨 등) 세지 않는다. 공유 중단인데
+     * 그만둔 시각이 없으면 미리보기와 같이 {@code IllegalStateException}이다({@link Party#requireSharingStoppedAt}).
+     */
     @Override
     public PartyState load(ActionCommand command) {
-      return sharingState(command);
+      Party mine = mySeat(command);
+      Party counterpart = seatOf(command.roomRecordId(), opposite(mine.getSide()));
+      Boolean outdated = null;
+      if (mine.getStatus() == PartyStatus.SHARING_STOPPED) {
+        ResumePreview now =
+            ResumePreview.count(
+                actionReader.findByRoom(command.roomRecordId()),
+                mine.getSide(),
+                mine.requireSharingStoppedAt());
+        outdated = now.recordCount() != seenRecordCount;
+      }
+      return PartyState.ofResuming(mine.getStatus(), counterpart.getStatus(), outdated);
     }
 
     @Override
     public SavedState save(ActionCommand command, PartyState next) {
-      mySeat(command).resumeSharing();
+      Party mine = mySeat(command);
+      mine.resumeSharing();
       parties.flush();
-      // CONS-3m: 여기서 onResharing을 부른다(위 설명. 호출이 들어오기 전에는 입구를 열지 않음)
+      // CONS-3m: 그만둔 동안 요청 없이 남은 수리 건·고친 내용·점검·지불의 확인 요청을 같은 트랜잭션에서 연다(위 설명, 제안은 C 답 뒤)
+      connectionFollowUp.onResharing(command.roomRecordId(), mine.getId());
       return SavedState.unchanged();
     }
   }
 
-  /** 공유 그만두기·다시 공유하기의 상태: 내 자리 상태와 상대 자리 상태. */
+  /** 공유 그만두기의 상태: 내 자리 상태와 상대 자리 상태. */
   private PartyState sharingState(ActionCommand command) {
     Party mine = mySeat(command);
     Party counterpart = seatOf(command.roomRecordId(), opposite(mine.getSide()));

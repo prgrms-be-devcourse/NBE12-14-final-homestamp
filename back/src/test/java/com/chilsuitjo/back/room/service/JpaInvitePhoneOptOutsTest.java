@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.dto.InviteSeat;
 import com.chilsuitjo.back.notification.rule.InvitePhoneClearResult;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InvitePhoneOptOuts;
@@ -12,9 +13,12 @@ import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -231,6 +235,140 @@ class JpaInvitePhoneOptOutsTest {
     assertThatThrownBy(() -> optOuts.clearInvitePhoneForOptOut(room, party, hmac(phone)))
         .isInstanceOf(IllegalTransactionStateException.class);
     assertThat(row(party)).containsEntry("invite_phone", phone);
+  }
+
+  // ---- 같은 번호로 초대된 다른 호실 자리 (#754) ----
+
+  @Test
+  void 같은_번호의_다른_호실_초대됨_거절됨_자리를_호실_ID_순으로_돌려주고_아무것도_바꾸지_않는다() {
+    String phone = newPhone();
+    UUID link = seat(room, "LANDLORD", null, "INVITED", phone);
+    UUID roomB = room("LIVING", null);
+    UUID invited = seat(roomB, "LANDLORD", null, "INVITED", phone);
+    UUID roomC = room("ENDED", null);
+    UUID rejected = seat(roomC, "TENANT", null, "REJECTED", phone);
+
+    List<InviteSeat> seats = others(room, link, hmac(phone));
+
+    assertThat(seats)
+        .containsExactlyElementsOf(
+            Stream.of(new InviteSeat(roomB, invited), new InviteSeat(roomC, rejected))
+                .sorted(Comparator.comparing(InviteSeat::roomRecordId))
+                .toList());
+    assertThat(row(link)).containsEntry("invite_phone", phone);
+    assertThat(row(invited)).containsEntry("invite_phone", phone);
+    assertThat(row(rejected)).containsEntry("invite_phone", phone);
+  }
+
+  @Test
+  void 초대됨_거절됨이_아니거나_번호가_다르거나_정산_완료_합류_전_호실이면_빼고_링크_자리도_뺀다() {
+    String phone = newPhone();
+    UUID link = seat(room, "LANDLORD", null, "INVITED", phone);
+    // 번호만 있는 자리(첫 초대 전)는 문자가 나간 적이 없어 대상이 아니다
+    seat(room("LIVING", null), "LANDLORD", null, "NUMBER_ONLY", phone);
+    seat(room("LIVING", null), "LANDLORD", null, "INVITED", newPhone());
+    seat(room("SETTLED", null), "LANDLORD", null, "INVITED", phone);
+    UUID target = room("LIVING", null);
+    UUID kept = seat(target, "LANDLORD", null, "INVITED", phone);
+    // 합류 전 기록(합류해 다른 호실로 들어간 쪽)
+    UUID joinedAway = room("LIVING", target);
+    seat(joinedAway, "LANDLORD", null, "INVITED", phone);
+
+    assertThat(others(room, link, hmac(phone))).containsExactly(new InviteSeat(target, kept));
+  }
+
+  @Test
+  void 링크_자리의_지금_번호가_입력과_다르면_옛_링크라_빈_목록이다() {
+    // #754 Q3 (a): 번호를 X에서 Y로 고친 뒤 X가 옛 링크로 그만 받으면 X 원문을 알 수 없어 다른 호실을 찾지 않는다
+    String oldPhone = newPhone();
+    UUID link = seat(room, "LANDLORD", null, "INVITED", newPhone());
+    seat(room("LIVING", null), "LANDLORD", null, "INVITED", oldPhone);
+
+    assertThat(others(room, link, hmac(oldPhone))).isEmpty();
+  }
+
+  @Test
+  void 링크_자리의_번호가_비었거나_이_호실의_자리가_아니면_빈_목록이다() {
+    String phone = newPhone();
+    UUID cleared = seat(room, "LANDLORD", null, "INVITED", null);
+    UUID elsewhere = seat(room("LIVING", null), "LANDLORD", null, "INVITED", phone);
+    seat(room("LIVING", null), "LANDLORD", null, "INVITED", phone);
+
+    assertThat(others(room, cleared, hmac(phone))).isEmpty();
+    assertThat(others(room, elsewhere, hmac(phone))).isEmpty();
+    assertThat(others(room, UUID.randomUUID(), hmac(phone))).isEmpty();
+  }
+
+  @Test
+  void 링크_호실이_정산_완료여도_다른_호실_자리는_돌려준다() {
+    UUID settled = room("SETTLED", null);
+    String phone = newPhone();
+    UUID link = seat(settled, "LANDLORD", null, "INVITED", phone);
+    UUID other = room("LIVING", null);
+    UUID seat = seat(other, "LANDLORD", null, "INVITED", phone);
+
+    assertThat(others(settled, link, hmac(phone))).containsExactly(new InviteSeat(other, seat));
+  }
+
+  @Test
+  void 돌려준_자리를_호실마다_따로_비우면_CLEARED이고_그사이_번호를_고쳤으면_UNCHANGED다() {
+    String phone = newPhone();
+    UUID link = seat(room, "LANDLORD", null, "INVITED", phone);
+    UUID roomB = room("LIVING", null);
+    seat(roomB, "TENANT", member(), "CONNECTED", null);
+    UUID seatB = seat(roomB, "LANDLORD", null, "INVITED", phone);
+    UUID roomC = room("LIVING", null);
+    UUID seatC = seat(roomC, "LANDLORD", null, "INVITED", phone);
+    // 링크 자리는 같은 트랜잭션에서 다른 자리를 찾은 뒤 비운다(부르는 순서)
+    List<InviteSeat> seats =
+        new TransactionTemplate(transactions)
+            .execute(status -> {
+              List<InviteSeat> found = optOuts.otherInviteSeats(room, link, hmac(phone));
+              assertThat(optOuts.clearInvitePhoneForOptOut(room, link, hmac(phone)))
+                  .isEqualTo(InvitePhoneClearResult.CLEARED);
+              return found;
+            });
+    // 호실 C는 그사이 번호를 고쳤다
+    String fixed = newPhone();
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(status -> parties.findById(seatC).orElseThrow().reinvite(fixed));
+
+    assertThat(seats).extracting(InviteSeat::partyId).containsExactlyInAnyOrder(seatB, seatC);
+    for (InviteSeat seat : seats) {
+      assertThat(clear(seat.roomRecordId(), seat.partyId(), hmac(phone)))
+          .isEqualTo(
+              seat.partyId().equals(seatB)
+                  ? InvitePhoneClearResult.CLEARED
+                  : InvitePhoneClearResult.UNCHANGED);
+    }
+
+    assertThat(row(seatB)).containsEntry("status", "INVITED").containsEntry("invite_phone", null);
+    assertThat(row(seatC)).containsEntry("invite_phone", fixed);
+    // 다시 해도 같다(키: 호실, 자리, HMAC)
+    assertThat(clear(roomB, seatB, hmac(phone))).isEqualTo(InvitePhoneClearResult.UNCHANGED);
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", "abc"})
+  void 다른_자리_찾기도_HMAC_형식이_아니면_IllegalArgumentException이다(String bad) {
+    UUID link = seat(room, "LANDLORD", null, "INVITED", newPhone());
+
+    assertThatThrownBy(() -> others(room, link, bad)).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void 다른_자리_찾기를_트랜잭션_밖에서_부르면_IllegalTransactionStateException이다() {
+    String phone = newPhone();
+    UUID link = seat(room, "LANDLORD", null, "INVITED", phone);
+
+    assertThatThrownBy(() -> optOuts.otherInviteSeats(room, link, hmac(phone)))
+        .isInstanceOf(IllegalTransactionStateException.class);
+  }
+
+  private List<InviteSeat> others(UUID roomRecordId, UUID partyId, String phoneHmac) {
+    return new TransactionTemplate(transactions)
+        .execute(status -> optOuts.otherInviteSeats(roomRecordId, partyId, phoneHmac));
   }
 
   private InvitePhoneClearResult clear(UUID roomRecordId, UUID partyId, String phoneHmac) {

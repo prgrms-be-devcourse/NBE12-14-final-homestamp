@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel, Status } from "@/components/common/blocks"
 import { WaitStatus } from "@/components/common/wait-status"
 import { SentLine } from "@/components/common/sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { tryOn } from "@/lib/try-on"
 import {
@@ -200,12 +201,14 @@ export function RepairPayments({
     setError("")
     setMode("add")
   }
-  // 홈의 '돌려줬다면 기록하기'에서 넘어오면 같은 지불 기록 창을 미리 채워 엽니다.
+  // 홈의 [수리 건에서 기록하기]에서 넘어오면 같은 지불 기록 창을 미리 채워 엽니다.
+  // 서버 수리비 칸(availableActions)을 받은 뒤 payments가 있을 때만 열어요. 받기 전(목록 값)에는 기다려요(#772).
+  // 받은 뒤에는 열지 못해도(허용 안 됨·읽기 전용) 다 쓴 것으로 부모에게 알려 버려요.
   // 새 미리 채움 값이 오면 그리는 중에 창을 열고(effect 안 setState 대신), 다 쓴 뒤 부모에게 알려요.
   const [usedPrefill, setUsedPrefill] = useState<typeof prefill>()
-  if (prefill && canAdd && prefill !== usedPrefill) {
+  if (prefill && server && prefill !== usedPrefill) {
     setUsedPrefill(prefill)
-    openAdd(prefill.from, prefill.to, String(prefill.amount))
+    if (canAdd) openAdd(prefill.from, prefill.to, String(prefill.amount))
   }
   useEffect(() => {
     if (prefill && prefill === usedPrefill) onPrefillUsed?.()
@@ -397,6 +400,8 @@ export function RepairPayments({
                       {d.reason && <p>{d.reason}</p>}
                     </div>
                   ))}
+                  {/* 보류·이견 뒤 기록한 쪽이 덧붙인 설명(#728) */}
+                  <SupplementNotes notes={p.supplements} by={p.by} />
                   {/* 고친 내용: 수리 건 내용과 같은 상자(확인 기다림·동의하지 않음은 위, 끝난 것은 고친 이력) */}
                   <CorrectionPanel
                     list={fixes}

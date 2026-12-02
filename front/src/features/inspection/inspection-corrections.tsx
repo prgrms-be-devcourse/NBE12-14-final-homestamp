@@ -57,13 +57,7 @@ import {
 import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
 import { maskOf, maskPhoto, objectToMask } from "@/lib/photo-privacy"
-import {
-  Camera,
-  History,
-  Image as ImageIcon,
-  Link2,
-  Pencil,
-} from "lucide-react"
+import { Camera, History, Image as ImageIcon, Pencil } from "lucide-react"
 import { MoreMenu } from "@/components/common/more-menu"
 import { PartField } from "@/components/common/part-field"
 import { ZONE_PART_ERROR } from "@/lib/record-commands"
@@ -98,7 +92,6 @@ export function InspectionItemCorrections({
   guest,
   onAct,
   history,
-  onShare,
   actions,
   correctionActionsOf,
 }: {
@@ -109,7 +102,6 @@ export function InspectionItemCorrections({
   guest?: boolean
   onAct: OnInspectionAct
   history?: ReactNode
-  onShare?: () => void
   // 이 항목에서 서버가 준 지금 누를 수 있는 행동(availableActions)
   actions: readonly InspectionItemAction[]
   // 고친 내용·빠뜨린 하자마다 서버가 준 지금 누를 수 있는 행동
@@ -264,7 +256,7 @@ export function InspectionItemCorrections({
           )
         }
       />
-      {/* 보조 행동(고치기 · 사진 추가 · 공유 링크 복사)은 카드 오른쪽 위 ⋯ 메뉴로. 노출 조건은 그대로 */}
+      {/* 보조 행동(고치기 · 사진 추가)은 카드 오른쪽 위 ⋯ 메뉴로. 노출 조건은 그대로 */}
       <MoreMenu
         className="absolute top-2 right-2"
         items={[
@@ -305,16 +297,6 @@ export function InspectionItemCorrections({
                     setError("")
                     setMode("photos")
                   },
-                },
-              ]
-            : []),
-          ...(onShare
-            ? [
-                {
-                  key: "share",
-                  label: "공유 링크 복사",
-                  icon: Link2,
-                  onSelect: onShare,
                 },
               ]
             : []),

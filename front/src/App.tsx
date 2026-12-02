@@ -39,6 +39,7 @@ import {
 import { NotificationsPage } from "@/pages/notifications-page"
 import { RepairDetailPage } from "@/pages/repair-detail-page"
 import { InspectionPage } from "@/pages/inspection-page"
+import { SentRequestsProvider } from "@/components/common/sent-line"
 import { ConnectionPage } from "@/pages/connection-page"
 import { TimelinePage } from "@/pages/timeline-page"
 import { HomePage } from "@/pages/home-page"
@@ -63,6 +64,7 @@ import { hasAction, type RoomAction } from "@/api/actions"
 import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
+import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
 import { recordRoute } from "@/lib/answer-cards"
@@ -73,7 +75,6 @@ import { createApi } from "@/api/create-api"
 import {
   inspectionIdIn,
   noRequest,
-  notInSpec,
   post,
   type ActionOptions,
   type RecordRequest,
@@ -90,7 +91,8 @@ import { ReceivedInvitations } from "@/features/room/received-invitations"
 import { RoomDownload } from "@/features/download/room-download"
 import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
-import { MoneyLeftNotice } from "@/features/payment/money-left"
+import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
+import { useRoomMoneyLeft } from "@/api/home-money"
 import { RepairAfterForm } from "@/features/repair/repair-after-form"
 import { PhoneForm } from "@/features/room/phone-form"
 import { ConnectForm } from "@/features/room/connect-form"
@@ -124,7 +126,6 @@ import {
 } from "@/lib/workflows"
 import { moneyLabel } from "@/lib/activity"
 import { nextForMe } from "@/lib/repair-stage"
-import { hasUnsettledMoney } from "@/lib/service-rules"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
@@ -183,12 +184,8 @@ const NO_ROOM: Room = {
   connection: "연결 전",
   received: false,
 }
-const isShareLink = () => {
-  const q = new URLSearchParams(window.location.search)
-  return q.has("share") || q.has("inspection") || q.has("photo")
-}
 
-// 앱 진입점: 로그인 전에는 로그인·가입, 로그인 뒤에는 내 호실. 공유 링크(?share= 등)는 가입 전에도 그 기록 한 건만 읽어요.
+// 앱 진입점: 로그인 전에는 로그인·가입, 로그인 뒤에는 내 호실. 가입 전 링크 열람은 /l·/r/ 링크 화면(LinkViewPage)이 맡아요(#225).
 // 기록은 api(서버, api/create-api)로, 계정·인증은 api/auth(서버)로 처리해요.
 export default function App() {
   const [api] = useState(() => createApi())
@@ -236,7 +233,6 @@ export default function App() {
       }),
     [auth],
   )
-  const link = isShareLink()
   // 링크 화면을 떠나면 주소에서 토큰(#)을 지워요. 연결은 토큰이 아니라 인증한 번호로 받은 초대에서 해요(06 4-3 invitations)
   const leaveLink = () => {
     replaceUrl(null, "", "/")
@@ -324,14 +320,12 @@ export default function App() {
       />
     )
   }
-  if (!account && (!(link || linkOpen) || authOpen))
+  if (!account && (!linkOpen || authOpen))
     return (
       <AuthScreen
         key={linkOpen ? `link-${authMode}` : "auth"}
         auth={auth}
-        initialMode={
-          ended ? "login" : linkOpen ? authMode : link ? "signup" : "login"
-        }
+        initialMode={ended ? "login" : linkOpen ? authMode : "login"}
         onDone={(a) => {
           setAccount(a)
           setAuthOpen(false)
@@ -339,7 +333,7 @@ export default function App() {
           if (linkOpen) leaveLink()
         }}
         onBack={
-          link || linkOpen
+          linkOpen
             ? () => {
                 setAuthOpen(false)
                 setEnded(undefined)
@@ -350,9 +344,7 @@ export default function App() {
           ended ??
           (linkOpen
             ? "링크로 받은 기록에 답하거나 호실에 연결하려면 가입한 뒤, 초대받은 번호로 인증해 주세요."
-            : link
-              ? "공유받은 기록에 응답하려면 가입한 뒤, 초대받은 번호로 호실에 연결해 주세요."
-              : undefined)
+            : undefined)
         }
       />
     )
@@ -406,7 +398,6 @@ function HomeStampApp({
   onLogout: () => Promise<void>
   onWithdraw: (password: string) => Promise<void>
 }) {
-  const query = new URLSearchParams(window.location.search)
   const accountId = account?.id
   // 바뀐 약관 다시 확인(CONS-4a). 이 화면은 계정마다 새로 그려져(key) 로그인·복원 직후 확인할 문구가 있으면 먼저 열어요(03 6-2)
   const [termsOpen, setTermsOpen] = useState(() =>
@@ -436,7 +427,7 @@ function HomeStampApp({
   const [route, navigate] = useRouter({
     page: "home",
     roomId: "",
-    repairId: query.get("share") || "",
+    repairId: "",
   })
   const { page, repairId } = route
   // 모은 문자 링크의 남은 한 건을 맡긴 주소가 아닌 곳으로 옮겼으면 버려요(#678, 그 상세를 보지 않음)
@@ -536,18 +527,9 @@ function HomeStampApp({
     navigate((r) => ({ ...r, roomId: id }), false)
   const setRepairId = (id: string) =>
     navigate((r) => ({ ...r, repairId: id }), false)
-  const [guest, setGuest] = useState(isShareLink())
-  const [sharedKind, setSharedKind] = useState<SharedKind>(
-    query.has("photo")
-      ? "part-photo"
-      : query.has("inspection")
-        ? "inspection"
-        : "repair",
-  )
-  const [sharedInspectionId, setSharedInspectionId] = useState(
-    query.get("inspection") || "",
-  )
-  const [sharedPhotoId, setSharedPhotoId] = useState(query.get("photo") || "")
+  // 받은 초대를 여는 화면(가입·연결 전). 기록 한 건 공유 데모 주소(?share=·?inspection=·?photo=)는 지웠어요(#225)
+  const [guest, setGuest] = useState(false)
+  const [sharedKind, setSharedKind] = useState<SharedKind>("invite")
   const [inviteRoomId, setInviteRoomId] = useState("")
   const [inviteTarget, setInviteTarget] = useState<
     { kind: "repair" | "inspection"; id: string } | undefined
@@ -556,13 +538,23 @@ function HomeStampApp({
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
   // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
   const [shareAskId, setShareAskId] = useState("")
+  // 홈 [수리 건에서 기록하기]가 넘긴 지불 창 미리 채움. 그 수리 건 상세에만 넘기고(다른 수리 건에서 앞 금액으로 열리지 않게),
+  // 상세가 서버 수리비 칸을 받으면 열었든 못 열었든 다 쓴 것으로 버려요(#772)
   const [moneyPrefill, setMoneyPrefill] = useState<{
+    repairId: string
     from: Role
     to: Role
     amount: number
   }>()
+
   // 지금 열린 입력 창(입력 상태는 창 부품마다 따로 가져요)
   const [modal, setModal] = useState<Modal>(null)
+  // 방금 연결한 호실: 그 호실의 확인할 것을 "확인할 것 N건"으로 보여요(06 LINK-1e, #751)
+  const [connectedRoomId, setConnectedRoomId] = useState<string>()
+  const closeConnectedRequests = useCallback(
+    () => setConnectedRoomId(undefined),
+    [],
+  )
   const [message, setMessage] = useState("")
   const [filter, setFilter] = useState("전체")
   const [search, setSearch] = useState("")
@@ -591,11 +583,6 @@ function HomeStampApp({
   const repair =
     db.repairs.find((r) => r.id === repairId) ??
     (serverOnlyRepair ? repairStub(repairId, roomId) : undefined)
-  const sharedInspection = db.inspections.find(
-    (i) => i.id === sharedInspectionId,
-  )
-  const sharedPhoto = db.partPhotos.find((p) => p.id === sharedPhotoId)
-  const sharedRepair = sharedKind === "repair" ? repair : undefined
   // HTTP의 받은 초대(GET /api/invitations)는 내 호실 목록 밖이라 따로 받아 둬요. 서버가 내 인증 번호로 온 것만 주니
   // 그 번호를 넣어 목업과 같은 받은 초대 확인을 지나게 해요(api/http-invitations)
   const invitationRooms = withAccountPhone(
@@ -603,15 +590,7 @@ function HomeStampApp({
     account?.phone ?? "",
   )
   const sharedRoom = [...db.rooms, ...invitationRooms].find(
-    (r) =>
-      r.id ===
-      (sharedKind === "part-photo"
-        ? sharedPhoto?.roomId
-        : sharedKind === "inspection"
-          ? sharedInspection?.roomId
-          : sharedKind === "invite" || sharedKind === "settlement"
-            ? inviteRoomId
-            : sharedRepair?.roomId),
+    (r) => r.id === inviteRoomId,
   )
   // 지금 화면의 내 쪽: 연결된 호실이면 연결된 쪽, 초대받은 호실이면 초대받는 자리. 수동으로 바꾸지 않아요.
   const roleRoom = guest && sharedRoom ? sharedRoom : routeRoom
@@ -692,9 +671,18 @@ function HomeStampApp({
     ? db.settlements.filter((s) => s.roomId === roomId)
     : []
   const openCount = repairs.filter((r) => r.status !== "처리 완료").length
-  const moneyLeft = repairs.filter(
-    (r) => r.status === "처리 완료" && hasUnsettledMoney(r),
+  // 수리비 정리가 남은 수리 건은 서버 판단(GET /api/me/home moneyLeft, 06 MONEY-5, #369)을 그대로 써요.
+  // 화면에서 다시 판정하지 않고, 이 호실 목록에 있는 수리 건만 그려요(볼 수 없게 된 건은 빠짐). 기록이 늘면 다시 읽어요
+  const moneyLines = useRoomMoneyLeft(
+    accountId,
+    hasRoomAccess ? roomId : undefined,
+    // 홈·수리 목록에 들어올 때, 공용 입력 창이 수리 건을 바꿨을 때, 기록이 늘었을 때 다시 읽어요
+    `${listing}:${repairTick}:${events.length}`,
   )
+  const moneyLineOf = new Map(
+    (moneyLines ?? []).map((m) => [m.repairCaseId, m] as const),
+  )
+  const moneyLeft = repairs.filter((r) => moneyLineOf.has(r.id))
   // 정산 완료 또는 상대 기록에 합류한 '합류 전 기록'은 읽기만
   const readOnly = room.status === "정산 완료" || isPreJoin(room)
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
@@ -856,57 +844,6 @@ function HomeStampApp({
       return true
     })
   }
-  // 공유받은 기록 한 건 보기(받은 초대에서 '공유받은 기록 보기')
-  function showShared(
-    type: "repair" | "inspection" | "part-photo",
-    id: string,
-  ) {
-    setSharedKind(type)
-    if (type === "repair") setRepairId(id)
-    else if (type === "inspection") setSharedInspectionId(id)
-    else setSharedPhotoId(id)
-    setGuest(true)
-    replaceUrl(
-      null,
-      "",
-      type === "repair"
-        ? `?share=${id}`
-        : type === "inspection"
-          ? `?inspection=${id}`
-          : `?photo=${id}`,
-    )
-    window.scrollTo({ top: 0 })
-  }
-  // 이 기록 한 건만 보이는 링크 복사. 링크에는 위치·개인정보가 없어요(실제 토큰 발급은 서버 연결 시 링크 API로 바꿉니다).
-  function copyShareLink(
-    type: "repair" | "inspection" | "part-photo",
-    id: string,
-  ) {
-    if (type === "part-photo") {
-      const photo = db.partPhotos.find((p) => p.id === id)
-      if (!photo || photo.author !== role || room.status !== "거주 중") return
-      if (!photo.sharedOnLink)
-        void act(
-          notInSpec("부위 사진 한 건 공유 링크 만들기"),
-          "부위 사진 · 이 기록만 읽기 전용 공유",
-          (d) => {
-            d.partPhotos.find((p) => p.id === id)!.sharedOnLink = true
-          },
-          false,
-          photo.roomId,
-          false,
-          role,
-        )
-    }
-    const url = `${window.location.origin}/?${type === "repair" ? "share" : type === "inspection" ? "inspection" : "photo"}=${encodeURIComponent(id)}`
-    const done = () =>
-      toast(
-        "공유 링크를 복사했어요. 받은 사람은 이 기록 한 건만 읽을 수 있어요.",
-      )
-    if (navigator.clipboard)
-      navigator.clipboard.writeText(url).then(done, () => toast(`링크: ${url}`))
-    else toast(`링크: ${url}`)
-  }
   function openReceivedInvite(invitation: Room) {
     if (
       !account ||
@@ -1054,16 +991,7 @@ function HomeStampApp({
           wrong === undefined || Boolean(i.wrongPhotos?.includes(n)) === wrong,
       )
       .map((n) => maskOf(i, String(n)))
-  const photoContent = (p: PartPhoto) => (
-    <PartPhotoContent
-      record={p}
-      onShare={
-        p.author === role && room.status === "거주 중"
-          ? () => copyShareLink("part-photo", p.id)
-          : undefined
-      }
-    />
-  )
+  const photoContent = (p: PartPhoto) => <PartPhotoContent record={p} />
 
   // 입력 창: 창마다 자기 칸 상태·확인·보내기를 가진 부품이에요(features/*/…-form). App은 무엇을 열지와 끝난 뒤 이동만 정해요.
   const closeModal = () => setModal(null)
@@ -1093,6 +1021,7 @@ function HomeStampApp({
             navigate((x) => ({ ...x, page: "home", roomId: r.id }))
             window.scrollTo({ top: 0 })
             toast(`${r.name}에 ${sideText(role)}으로 연결했어요.`)
+            if (r.id) setConnectedRoomId(r.id)
           }}
           onRejectToOwn={(own) => {
             setGuest(false)
@@ -1203,6 +1132,8 @@ function HomeStampApp({
           }
           // 탈퇴 전 안내(KEEP-4e). auth는 바뀌지 않아 같은 함수를 넘겨, 창이 다시 그려져도 한 번만 불러요.
           loadWithdrawPreview={auth.withdrawPreview}
+          // 공유 내역(S-18, #747). 같은 함수를 넘겨 창이 다시 그려져도 한 번만 불러요
+          loadSharingHistory={auth.sharingHistory}
           onWithdraw={onWithdraw}
           onOpenRooms={() => {
             closeModal()
@@ -1287,7 +1218,6 @@ function HomeStampApp({
       onOpenModal={open}
       onRecur={recur}
       onOpenRepair={detail}
-      onCopyShareLink={copyShareLink}
       onInvite={
         // 처음 알리기: 아직 초대 전인 호실에서 이 기록을 보여 주며 초대해요
         !isGuest &&
@@ -1306,7 +1236,9 @@ function HomeStampApp({
       inspections={visibleInspections}
       renderPartPhoto={photoContent}
       itemMasks={itemMasks}
-      moneyPrefill={moneyPrefill}
+      moneyPrefill={
+        moneyPrefill?.repairId === repairId ? moneyPrefill : undefined
+      }
       onPrefillUsed={() => setMoneyPrefill(undefined)}
       serverOnly={!isGuest && serverOnlyRepair}
     />
@@ -1350,14 +1282,6 @@ function HomeStampApp({
           account={account}
           sharedKind={sharedKind}
           sharedRoom={sharedRoom}
-          sharedRepair={sharedRepair}
-          sharedInspection={sharedInspection}
-          sharedPhoto={sharedPhoto}
-          db={db}
-          role={role}
-          renderRepair={(r) => detailView(r, true)}
-          itemMasks={itemMasks}
-          onAct={inspectionAct}
           onHome={() => {
             setGuest(false)
             replaceUrl(null, "", "/")
@@ -1579,19 +1503,32 @@ function HomeStampApp({
                           layout="compact"
                         />
                       )}
-                      moneyNotice={(r) => (
-                        <NotReady ready={READY.payments()}>
-                          <MoneyLeftNotice
-                            r={r}
-                            role={role}
-                            readOnly={readOnly}
-                            onRecord={(from, to, amount) => {
-                              setMoneyPrefill({ from, to, amount })
-                              detail(r.id)
-                            }}
-                          />
-                        </NotReady>
-                      )}
+                      moneyNotice={(r) => {
+                        const line = moneyLineOf.get(r.id)
+                        return (
+                          line && (
+                            <NotReady ready={READY.payments()}>
+                              <HomeMoneyNotice
+                                line={line}
+                                // 공유를 그만둔 본인은 그 시각까지 보기만 해요(서버 목록 asOf). 기록하러 가는 버튼을 숨겨요
+                                readOnly={
+                                  readOnly ||
+                                  Boolean(db.repairListAsOf?.[room.id])
+                                }
+                                onRecord={(from, to, amount) => {
+                                  setMoneyPrefill({
+                                    repairId: r.id,
+                                    from,
+                                    to,
+                                    amount,
+                                  })
+                                  detail(r.id)
+                                }}
+                              />
+                            </NotReady>
+                          )
+                        )
+                      }}
                     />
                   )}
                   {page === "home" && hasRoomAccess && (
@@ -1637,37 +1574,44 @@ function HomeStampApp({
                   )}
                   {page === "detail" && repair && detailView(repair)}
                   {(page === "inspection" || page === "checkout") && (
-                    <InspectionPage
-                      page={page}
-                      room={room}
-                      roomId={roomId}
-                      role={role}
-                      db={db}
-                      readOnly={readOnly}
-                      session={session}
-                      moveIn={moveIn}
-                      sessKind={sessKind}
-                      moveInMine={moveInMine}
-                      inspectionLocked={inspectionLocked}
-                      needMoveInDate={needMoveInDate}
-                      partPhotos={partPhotos}
-                      visibleInspections={visibleInspections}
-                      inspectionItems={inspectionItems}
-                      repairs={repairs}
-                      settlements={settlements}
-                      sessionPhone={sessionPhone}
-                      commit={commit}
-                      toast={toast}
-                      open={open}
-                      setKind={setKind}
-                      detail={detail}
-                      copyShareLink={copyShareLink}
-                      requestMoveInCheck={requestMoveInCheck}
-                      inspectionAct={inspectionAct}
-                      itemMasks={itemMasks}
-                      photoContent={photoContent}
-                      onRepairFrom={repairFromInspection}
-                    />
+                    // 내가 보낸 점검 확인 요청의 통지 상태(06 4-9, #736). 점검을 다시 받을 때(행동 뒤) 같이 다시 읽어요.
+                    // 링크로 보는 사람은 이 화면이 아니라 SharePage를 봐요
+                    <SentRequestsProvider
+                      roomId={room.id}
+                      enabled={!guest && Boolean(accountId)}
+                      refreshKey={session}
+                    >
+                      <InspectionPage
+                        page={page}
+                        room={room}
+                        roomId={roomId}
+                        role={role}
+                        db={db}
+                        readOnly={readOnly}
+                        session={session}
+                        moveIn={moveIn}
+                        sessKind={sessKind}
+                        moveInMine={moveInMine}
+                        inspectionLocked={inspectionLocked}
+                        needMoveInDate={needMoveInDate}
+                        partPhotos={partPhotos}
+                        visibleInspections={visibleInspections}
+                        inspectionItems={inspectionItems}
+                        repairs={repairs}
+                        settlements={settlements}
+                        sessionPhone={sessionPhone}
+                        commit={commit}
+                        toast={toast}
+                        open={open}
+                        setKind={setKind}
+                        detail={detail}
+                        requestMoveInCheck={requestMoveInCheck}
+                        inspectionAct={inspectionAct}
+                        itemMasks={itemMasks}
+                        photoContent={photoContent}
+                        onRepairFrom={repairFromInspection}
+                      />
+                    </SentRequestsProvider>
                   )}
                   {page === "connection" && (
                     <>
@@ -1762,12 +1706,8 @@ function HomeStampApp({
                             room.id,
                             true,
                           )
-                          const s = room.shareTarget
-                          if (s) showShared(s.kind, s.id)
-                          else {
-                            setSharedKind("invite")
-                            setGuest(true)
-                          }
+                          setSharedKind("invite")
+                          setGuest(true)
                         }}
                       >
                         공유받은 기록 보기
@@ -1815,6 +1755,16 @@ function HomeStampApp({
           {forms}
         </DialogContent>
       </Dialog>
+      {/* 연결할 때마다 새로 그려 앞 연결에서 읽은 목록을 쓰지 않아요. 약관 다시 확인 창이 떠 있으면 가려진 채 열람이
+          적히지 않게 그 창이 닫힌 뒤에 읽고 보여요(#756 리뷰) */}
+      {accountId && connectedRoomId && (
+        <RequestsShownDialog
+          accountId={accountId}
+          roomId={termsOpen ? undefined : connectedRoomId}
+          description="이 호실에서 내가 확인할 것이에요."
+          onClose={closeConnectedRequests}
+        />
+      )}
       {account && (
         <TermsReconfirmDialog
           open={termsOpen}

@@ -91,9 +91,11 @@ export function TransferCorrections({
               : `송금 고친 내용 ${answer === "NEED_MORE" ? "보충 요청" : "이견"}(${c.field}) · ${reason}`,
           )
         }
+        // 송금에는 사진이 붙지 않아요(서버가 업로드 표를 VALIDATION_FAILED로 거절). 처음부터 사진 칸을 빼고 설명만 더해 다시 요청해요
+        resubmitPhotos={false}
         onResubmit={(c, data) =>
           send(
-            resubmitRequest(c.id, data),
+            resubmitRequest(c.id, { text: data.text, photos: [] }),
             `송금 고친 내용 다시 요청(${c.field})`,
           )
         }

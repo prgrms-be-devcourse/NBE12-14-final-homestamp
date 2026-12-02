@@ -28,6 +28,8 @@ import {
   MissingDefectDialog,
 } from "@/features/inspection/inspection-corrections"
 import { InspectionDisputes } from "@/features/inspection/inspection-disputes"
+import { InspectionSentLine } from "@/features/inspection/inspection-sent-line"
+import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ComparisonRow } from "@/features/inspection/comparison-row"
 import { WrongPhotos } from "@/features/repair/repair-records"
 import { splitWrong } from "@/features/repair/record-photos"
@@ -109,7 +111,6 @@ export interface InspectionPageProps {
   open: (m: "repair" | "inspection" | "settlement") => void
   setKind: (k: "in" | "out") => void
   detail: (id: string) => void
-  copyShareLink: (kind: "inspection", id: string) => void
   requestMoveInCheck: () => void
   inspectionAct: (
     request: RecordRequest,
@@ -148,7 +149,6 @@ export function InspectionPage({
   open,
   setKind,
   detail,
-  copyShareLink,
   requestMoveInCheck,
   inspectionAct,
   itemMasks,
@@ -305,14 +305,13 @@ export function InspectionPage({
           }
           onAct={inspectionAct}
           history={
-            i.disputes?.length ? (
-              <InspectionDisputes disputes={i.disputes} />
+            i.disputes?.length || i.supplements?.length ? (
+              <>
+                <InspectionDisputes disputes={i.disputes} />
+                {/* 보류·이견 뒤 쓴 쪽이 덧붙인 설명(#728) */}
+                <SupplementNotes notes={i.supplements} by={i.author} />
+              </>
             ) : undefined
-          }
-          onShare={
-            i.author === role && i.publication !== "draft"
-              ? () => copyShareLink("inspection", i.id)
-              : undefined
           }
         />
       </div>
@@ -540,6 +539,8 @@ export function InspectionPage({
         {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 안내만 */}
         {
           <div className="mb-4 flex flex-wrap items-center gap-2 empty:hidden [&>small]:basis-full [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
+            {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
+            <InspectionSentLine session={session} className="basis-full" />
             {has("request-confirm") && (
               <Button onClick={requestMoveInCheck}>점검 확인 요청</Button>
             )}
