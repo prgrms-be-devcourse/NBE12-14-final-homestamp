@@ -9,6 +9,12 @@ cd "$(dirname "$0")"
 PERF_IP=${PERF_IP:-}
 [ -z "$PERF_IP" ] || [[ "$PERF_IP" =~ ^10\.0\.[0-9]+\.[0-9]+$ ]] || { echo "PERF_IP는 VPC 사설 IP만"; exit 1; }
 mountpoint -q /data || { echo "/data가 붙어 있지 않아요(데이터 볼륨)"; exit 1; }
+[ "$(findmnt -no SOURCE /data)" != "$(findmnt -no SOURCE /)" ] || { echo "/data가 루트 디스크예요"; exit 1; }
+
+# 다시 켤 때 데이터 볼륨이 안 붙으면 Docker(=세 컨테이너)를 띄우지 않는다. 루트 디스크의 빈 /data에 지표를 쓰지 않게
+mkdir -p /etc/systemd/system/docker.service.d
+printf '[Unit]\nRequiresMountsFor=/data\n' > /etc/systemd/system/docker.service.d/10-hs-data.conf
+systemctl daemon-reload
 
 PROM=prom/prometheus:v3.5.0
 GRAF=grafana/grafana:12.1.0
