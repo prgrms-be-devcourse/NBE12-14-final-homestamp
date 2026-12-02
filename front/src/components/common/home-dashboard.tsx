@@ -8,7 +8,12 @@ import type { Event, Notice, Repair, Role, Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
 import { theirWaits } from "@/lib/turn"
 import { isAlone } from "@/lib/repair-rules"
-import { moneySettled, nextForMe, repairStage } from "@/lib/repair-stage"
+import {
+  moneySettled,
+  nextForMe,
+  repairStage,
+  type ServerMoneyView,
+} from "@/lib/repair-stage"
 import { cn } from "cn"
 import {
   dropCheck,
@@ -107,6 +112,7 @@ export function RepairListItem({
   action,
   alone,
   ago,
+  serverMoney,
 }: {
   r: Repair
   onOpen: () => void
@@ -121,11 +127,13 @@ export function RepairListItem({
   alone?: boolean
   // 마지막 기록이 언제였나(예: "오늘", "3일 전"). 카드 오른쪽 위에 작게
   ago?: string
+  // 처리 완료 건의 "정리 남음"/"끝남"을 서버 moneyLeft로 고를 때(수리 목록, #778). 없으면 화면 계산
+  serverMoney?: ServerMoneyView
 }) {
   const turn = role ? nextForMe(r, role) : undefined
   // 상대의 답을 기다리는 요청(서버 목록 waiting, 06 4-6). 목업은 없음
   const waits = role ? theirWaits(r, role) : []
-  const stage = repairStage(r, alone)
+  const stage = repairStage(r, alone, serverMoney)
   const done = r.status === "처리 완료"
   const lead: { tone: StatusTone; text: string } = turn
     ? { tone: "turn", text: `내 차례 · ${statusText(turn)}` }
