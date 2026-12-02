@@ -10,7 +10,7 @@ V1은 부모 삭제 보호·수신 거부 UPDATE 금지·회원 확인 기록 �
 
 - 소유자 역할(Owner, NOLOGIN): 보호 테이블과 삭제 함수의 동일한 소유자. 마이그레이션 역할(Migration, LOGIN)은 객체를 직접 소유하지 않고 `SET ROLE`로 Owner가 되어 Flyway·GRANT를 실행한다(아래 역할 표). 앱·삭제 작업·Human에는 Owner 멤버십을 주지 않는다.
 - 앱 역할: superuser·소유권·관리 역할 멤버십·스키마 CREATE·TRUNCATE 없음. record의 A·B에는 SELECT·INSERT만, log의 삭제 감사에는 INSERT만 부여하고 직접 DELETE 및 `purge_room_record` EXECUTE는 주지 않는다. C의 DML과 신원 정보 삭제는 필요한 범위만 부여한다. 호실 밖 약관 확인 기록의 탈퇴 전용 함수만 아래 조건으로 EXECUTE를 허용한다.
-- 삭제 작업 역할: superuser·소유권·역할 관리 권한 없이, 승인된 작업을 준비할 조회·감사 기록·아웃박스 INSERT 권한과 `purge_room_record(uuid)`·`purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`purge_withdrawn_room(uuid, timestamptz)`·`purge_withdrawal_stopped(uuid, uuid, timestamptz)`(V39, ②) EXECUTE만 부여한다. A·B 직접 DELETE 권한은 없다. 탈퇴 삭제 대상 목록은 SELECT와 `status`·`outcome`·`done_at` 칸 UPDATE만(표 DELETE 없음).
+- 삭제 작업 역할: superuser·소유권·역할 관리 권한 없이, 승인된 작업을 준비할 조회·감사 기록·아웃박스 INSERT 권한과 `purge_room_record(uuid)`·`purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`purge_withdrawn_room(uuid, timestamptz)`·`purge_withdrawal_stopped(uuid, uuid, timestamptz)`(V43, ②) EXECUTE만 부여한다. A·B 직접 DELETE 권한은 없다. 탈퇴 삭제 대상 목록은 SELECT와 `status`·`outcome`·`done_at` 칸 UPDATE만(표 DELETE 없음).
 
 ### 운영 Role Bootstrap
 
@@ -152,7 +152,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 ### 탈퇴 삭제 작업 (`--purge-withdrawals`, #775)
 
 - 앱과 같은 이미지의 일회성 명령. 인자는 `--purge-withdrawals` 하나만 받고 다른 인자와 함께면 아무것도 하지 않고 종료 2다. Purge 역할 접속(Spring `spring.datasource.*`)으로 돌고 웹·작업자·JPA를 띄우지 않는다.
-- `withdrawal_purge_target`의 `PENDING` 줄을 ID 순으로 읽어 줄마다 트랜잭션 하나로 `purge_withdrawn_room`(`ROOM_RECORD`), `purge_withdrawal_stopped`(`ACTION`, ② 탈퇴자 자기 공유 중단 뒤 행동 하나, V39) 또는 `purge_withdrawal_draft`를 부르고, 돌려준 값으로 줄을 `DONE`으로 바꾼다. 호실 잠금(함수 안) → 목록 줄 순서라 탈퇴(호실 잠금 → 목록 INSERT)와 같은 방향이다. 함수가 거절하면 그 줄만 되돌려 `PENDING`으로 두고 다음 실행이 다시 한다. 기한 넘긴 줄도 지운다.
+- `withdrawal_purge_target`의 `PENDING` 줄을 ID 순으로 읽어 줄마다 트랜잭션 하나로 `purge_withdrawn_room`(`ROOM_RECORD`), `purge_withdrawal_stopped`(`ACTION`, ② 탈퇴자 자기 공유 중단 뒤 행동 하나, V43) 또는 `purge_withdrawal_draft`를 부르고, 돌려준 값으로 줄을 `DONE`으로 바꾼다. 호실 잠금(함수 안) → 목록 줄 순서라 탈퇴(호실 잠금 → 목록 INSERT)와 같은 방향이다. 함수가 거절하면 그 줄만 되돌려 `PENDING`으로 두고 다음 실행이 다시 한다. 기한 넘긴 줄도 지운다.
 - 기한: `withdrawn_at`을 Asia/Seoul 날짜로 바꿔 +5일 그날 끝까지(달력 기준, decisions 2026-11-15). V38 전에 탈퇴한 자리는 V38이 같은 기준으로 목록에 소급해 넣고, 기한은 회원의 실제 탈퇴 시각부터 센다.
 - 마지막 한 줄(수만): `purge-withdrawals deleted= not_found= kept_shown= kept_referenced= kept_occupied= kept_not_withdrawn= kept_joined= failed= remaining= due_soon= overdue=`(앞은 두 함수의 반환값별 개수, #775 D 7311073035). 종료 코드: 0 모두 처리(남은 대상 없음), 4 남은 대상 있음(실패했거나 실행 중에 새로 들어옴), 5 기한 초과 있음(4보다 먼저. `failed=`·`remaining=`도 함께 본다), 3 DB 연결 실패(타이머가 다시 시도), 2 인자 오류, 1 그 밖의 DB 오류(권한 포함).
 - 타이머(하루 2회)·비밀 파일 `/run/secrets/homestamp-purge/`·마지막 성공 시각 점검은 운영 연결(#775 7번, D)에서 정한다. 이 명령은 `AUDIT_WRITE` 작업자(#775 8번)를 기다리지 않는다. 작업자는 실제 삭제를 켜는 조건도 v0.2 릴리스의 선행 조건도 아니다(#775 Q4, decisions 2026-12-01).
