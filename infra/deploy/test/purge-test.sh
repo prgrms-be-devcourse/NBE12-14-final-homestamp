@@ -210,39 +210,195 @@ psqla -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIK
 expect "R3 잠금 풀린 뒤 다시 돌리면 0" "$(wrap r3)" 0
 expect "R3 남은 PENDING 0" "$(pending)" 0
 
-echo "== I. 컨테이너 조회가 실패해도 멈춤을 확인할 때까지 배포 잠금을 쥔다(#791 리뷰 P1)"
-# runner 안에서만 docker를 감싸 flag 파일이 있으면 'container inspect'만 실패시킨다(데몬 응답 없음 흉내). 실제 docker는 그대로
+echo "== I. 컨테이너 조회 실패·경고·시작 실패·응답 없음에도 멈춤을 확인할 때까지 배포 잠금을 쥔다(#791·#795 리뷰)"
+# runner 안에서만 docker를 감싼다. /flag의 파일로 고장을 고른다(실제 docker는 그대로)
+#   on: 'container inspect' 실패(데몬 응답 없음 흉내)   warn: 성공하면서 stderr에 경고
+#   hang: 'container inspect'가 30초 멈춤
+#   startfail: 'start'가 컨테이너를 띄운 뒤 실패로 답함   createfail: 'create'가 컨테이너를 만든 뒤 실패로 답함
+#   nostop: 'stop'·'kill'이 아무것도 안 하고 성공으로 답함  nosetsid: 감시를 띄우는 setsid가 바로 실패
 mkdir -p "$W/shim" "$W/flag"
 cat >"$W/shim/docker" <<'SHIM'
 #!/bin/sh
-if [ -e /flag/on ] && [ "$1" = container ] && [ "$2" = inspect ]; then
-  echo "Cannot connect to the Docker daemon (test)" >&2
+# on·hang은 파기 컨테이너 조회에만 건다(활성 앱 조회는 그대로라 래퍼가 파기 컨테이너 판정까지 간다)
+if [ "$1" = container ] && [ "$2" = inspect ]; then
+  case "$*" in *homestamp-purge-withdrawals*)
+    if [ -e /flag/hang ]; then exec sleep 30; fi
+    if [ -e /flag/on ]; then echo "Cannot connect to the Docker daemon (test)" >&2; exit 1; fi
+  esac
+  if [ -e /flag/warn ]; then
+    /usr/local/bin/docker "$@"
+    rc=$?
+    echo "WARNING: test warning on stderr" >&2
+    exit $rc
+  fi
+fi
+if { [ "$1" = stop ] || [ "$1" = kill ]; } && [ -e /flag/nostop ]; then exit 0; fi
+# createfail은 파기 컨테이너 만들기에만 건다(이미지 검사용 -probe 컨테이너는 그대로)
+if { [ "$1" = start ] && [ -e /flag/startfail ]; } ||
+  { [ "$1" = create ] && [ -e /flag/createfail ] && case " $* " in *" --name homestamp-purge-withdrawals "*) true ;; *) false ;; esac; }; then
+  /usr/local/bin/docker "$@" >/dev/null 2>&1
+  echo "error during connect (test)" >&2
   exit 1
 fi
 exec /usr/local/bin/docker "$@"
 SHIM
-chmod 755 "$W/shim/docker"
+cat >"$W/shim/setsid" <<'SHIM'
+#!/bin/sh
+[ -e /flag/nosetsid ] && exit 1
+exec /usr/bin/setsid "$@"
+SHIM
+chmod 755 "$W/shim/docker" "$W/shim/setsid"
 lock_free() { docker run --rm -v "$W/lock:/run/lock" $T-runner:local flock -n /run/lock/homestamp-deploy.lock true >/dev/null 2>&1; }
+purge_running() { [ -n "$(docker ps -q --filter "name=^$PURGE_C\$")" ]; }
+unlock_table() { psqla -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'BEGIN; LOCK TABLE%'" >/dev/null; }
+wait_free() { for _ in $(seq 1 30); do lock_free && { echo yes; return; }; sleep 1; done; echo no; }
+# 감싼 docker로 래퍼를 띄우고(runner는 끝난 뒤에도 남겨 감시 프로세스가 살아 있게), 종료 코드를 /flag/rc에 적는다
+wrapi_start() { # 래퍼에 더 줄 docker run 인자(-e …)
+  rm -f "$W/flag/rc"
+  docker rm -f $T-wrapi >/dev/null 2>&1
+  docker run -d --name $T-wrapi -v /var/run/docker.sock:/var/run/docker.sock -v "$SRC:$SRC:ro" -v "$SEC_BASE:$SEC_BASE" \
+    -v "$W/varlib:/var/lib/homestamp" -v "$W/lock:/run/lock" -v "$W/shim:/shim:ro" -v "$W/flag:/flag" \
+    -e PURGE_SECRETS_DIR="$SECP" -e PURGE_TIMEOUT=8 -e PURGE_INSPECT_TIMEOUT=2 \
+    -e PATH=/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@" \
+    $T-runner:local bash -c "bash $SRC/infra/deploy/purge-withdrawals.sh ${WRAPI_OUT:->/dev/null 2>&1}; echo \${PIPESTATUS[0]} >/flag/rc; sleep 180" >/dev/null
+}
+wrapi_rc() { for _ in $(seq 1 120); do [ -s "$W/flag/rc" ] && break; sleep 1; done; cat "$W/flag/rc" 2>/dev/null; }
+wait_purge_up() { for _ in $(seq 1 60); do purge_running && return; sleep 1; done; }
+
+# I1~I3: 실행 중 조회 실패 → 제한 시간 → 멈춤 확인 못 함 → 잠금 유지 → 조회 회복(멈춤) → 잠금 해제
 target '1 day' >/dev/null
-lock_table 60
-docker run -d --name $T-wrapi -v /var/run/docker.sock:/var/run/docker.sock -v "$SRC:$SRC:ro" -v "$SEC_BASE:$SEC_BASE" \
-  -v "$W/varlib:/var/lib/homestamp" -v "$W/lock:/run/lock" -v "$W/shim:/shim:ro" -v "$W/flag:/flag" \
-  -e PURGE_SECRETS_DIR="$SECP" -e PURGE_TIMEOUT=8 \
-  -e PATH=/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  $T-runner:local bash -c "bash $SRC/infra/deploy/purge-withdrawals.sh >/dev/null 2>&1; echo \$? >/flag/rc; sleep 120" >/dev/null
-for _ in $(seq 1 60); do [ -n "$(docker ps -q --filter "name=^$PURGE_C\$")" ] && break; sleep 1; done
+lock_table 90
+wrapi_start
+wait_purge_up
 touch "$W/flag/on"
-for _ in $(seq 1 60); do [ -s "$W/flag/rc" ] && break; sleep 1; done
-expect "I1 조회 실패 중 제한 시간 → 68" "$(cat "$W/flag/rc" 2>/dev/null)" 68
-[ -z "$(docker ps -q --filter "name=^$PURGE_C\$")" ] && ok "I1 컨테이너는 실제로 멈춤(stop·kill 진행)" || bad "I1 컨테이너가 돌고 있음"
+expect "I1 조회 실패 중 제한 시간 → 68" "$(wrapi_rc)" 68
+purge_running && bad "I1 컨테이너가 돌고 있음" || ok "I1 컨테이너는 실제로 멈춤(stop·kill 진행)"
 lock_free && bad "I1 조회 실패 동안 배포 잠금이 풀림" || ok "I1 멈춤을 확인할 때까지 배포 잠금을 쥠"
 rm -f "$W/flag/on"
-freed=no
-for _ in $(seq 1 20); do lock_free && { freed=yes; break; }; sleep 1; done
-expect "I2 조회가 돌아와 멈춤이 확인되면 잠금을 놓음" "$freed" yes
+expect "I2 조회가 돌아와 멈춤이 확인되면 잠금을 놓음" "$(wait_free)" yes
+unlock_table
+expect "I3 멈춘 이전 컨테이너를 지우고 다시 돌리면 0" "$(wrap i3)" 0
+
+# I4: 조회 실패 중 컨테이너가 밖에서 지워짐 → 조회 회복 때 '없음'으로 확인되면 잠금 해제(gone 경로)
+target '1 day' >/dev/null
+lock_table 90
+wrapi_start
+wait_purge_up
+touch "$W/flag/on"
+expect "I4 조회 실패 중 제한 시간 → 68" "$(wrapi_rc)" 68
+lock_free && bad "I4 조회 실패 동안 배포 잠금이 풀림" || ok "I4 잠금을 쥠"
+docker rm -f "$PURGE_C" >/dev/null 2>&1
+rm -f "$W/flag/on"
+expect "I4 컨테이너가 없어진 것이 확인되면 잠금을 놓음" "$(wait_free)" yes
+unlock_table
+
+# I5: 시작 전 이전 컨테이너 상태를 조회하지 못하면 띄우지 않고 68, 상태를 알 때까지 잠금은 감시가 쥔다
+touch "$W/flag/on"
+wrapi_start
+expect "I5 시작 전 상태 조회 실패 → 68" "$(wrapi_rc)" 68
+purge_running && bad "I5 컨테이너를 띄움" || ok "I5 컨테이너를 띄우지 않음"
+lock_free && bad "I5 상태를 모르는데 잠금이 풀림" || ok "I5 상태를 알 때까지 잠금을 쥠"
+rm -f "$W/flag/on"
+expect "I5 없음이 확인되면 잠금 해제" "$(wait_free)" yes
+
+# I5b: 이전 래퍼가 죽고 컨테이너만 돌고 있음(SIGKILL 흉내) → 띄우지 않고 68, 그 컨테이너가 멈출 때까지 잠금 유지
+docker run -d --name "$PURGE_C" $T-runner:local sleep 300 >/dev/null
+wrapi_start
+expect "I5b 이전 컨테이너가 돎 → 68" "$(wrapi_rc)" 68
+lock_free && bad "I5b 이전 컨테이너가 도는데 잠금이 풀림" || ok "I5b 이전 컨테이너가 멈출 때까지 잠금을 쥠"
+docker stop -t 1 "$PURGE_C" >/dev/null
+expect "I5b 이전 컨테이너가 멈추면 잠금 해제" "$(wait_free)" yes
+docker rm -f "$PURGE_C" >/dev/null 2>&1
+
+# I6: 조회가 성공하면서 stderr에 경고를 내도 '돌고 있음'을 놓치지 않는다(정상 끝까지 기다려 0)
+t6=$(target '1 day')
+touch "$W/flag/warn"
+wrapi_start
+expect "I6 stderr 경고가 섞여도 끝까지 기다려 0" "$(wrapi_rc)" 0
+expect "I6 대상 DONE" "$(psqla -At -c "SELECT status FROM state.withdrawal_purge_target WHERE id = '$t6'")" DONE
+rm -f "$W/flag/warn"
+expect "I6 잠금 해제" "$(wait_free)" yes
+
+# I7: docker start가 컨테이너를 띄우고도 실패로 답함 → 멈춤을 확인한 뒤에만 68로 끝남
+target '1 day' >/dev/null
+lock_table 90
+touch "$W/flag/startfail"
+wrapi_start
+expect "I7 시작 실패 응답 → 68" "$(wrapi_rc)" 68
+rm -f "$W/flag/startfail"
+purge_running && bad "I7 띄워진 컨테이너가 남아 돎" || ok "I7 띄워진 컨테이너를 멈춤"
+expect "I7 멈춤 확인 뒤 잠금 해제" "$(wait_free)" yes
+unlock_table
+
+# I7b: docker create가 만들고도 실패로 답함 → 시작하지 않고 지운 뒤 68
+touch "$W/flag/createfail"
+wrapi_start
+expect "I7b 만들기 실패 응답 → 68" "$(wrapi_rc)" 68
+rm -f "$W/flag/createfail"
+expect "I7b 만들어진 컨테이너를 지움" "$(docker ps -aq --filter "name=^$PURGE_C\$" | wc -l | tr -d ' ')" 0
+expect "I7b 잠금 해제" "$(wait_free)" yes
+
+# I8: 조회가 응답 없이 멈춤(hang) → 조회 제한 시간으로 빠져나와 68, 멈춤 확인 전까지 잠금 유지
+target '1 day' >/dev/null
+lock_table 120
+wrapi_start
+wait_purge_up
+touch "$W/flag/hang"
+t8=$SECONDS
+expect "I8 조회가 멈춰도 제한 시간 뒤 68로 끝남" "$(wrapi_rc)" 68
+[ $((SECONDS - t8)) -le 60 ] && ok "I8 60초 안에 끝남($((SECONDS - t8))초)" || bad "I8 조회 제한이 듣지 않음($((SECONDS - t8))초)"
+lock_free && bad "I8 조회가 멈춘 동안 잠금이 풀림" || ok "I8 잠금을 쥠"
+rm -f "$W/flag/hang"
+expect "I8 조회가 돌아오면 잠금 해제" "$(wait_free)" yes
+purge_running && bad "I8 컨테이너가 돌고 있음" || ok "I8 컨테이너 멈춤"
+unlock_table
+
+# I10: 멈추는 중에 INT·TERM·HUP이 거듭 와도 감시 없이 끝나지 않는다(멈춤 실패·조회 멈춤 흉내, 컨테이너는 계속 돎)
+sig() { docker exec $T-wrapi pkill "-$1" -f '^bash /[^ ]*/purge-withdrawals\.sh$' >/dev/null 2>&1; }
+target '1 day' >/dev/null
+lock_table 120
+wrapi_start -e PURGE_TIMEOUT=300
+wait_purge_up
+touch "$W/flag/hang" "$W/flag/nostop"
+sig INT; sleep 1; sig INT; sleep 1; sig TERM; sleep 1; sig HUP
+expect "I10 거듭된 신호에도 68로 끝남" "$(wrapi_rc)" 68
+expect "I10 기록은 interrupted" "$(tail -1 "$W/varlib/purge/history.jsonl" | grep -c '"result":"interrupted"')" 1
+# 컨테이너는 앱의 DB 잠금 대기 제한으로 스스로 끝날 수 있다. 조회가 멈춘 동안(상태 모름) 잠금을 쥐는지만 본다
+lock_free && bad "I10 상태를 모르는데 배포 잠금이 풀림" || ok "I10 감시가 잠금을 쥠"
+rm -f "$W/flag/hang" "$W/flag/nostop"
+unlock_table
+expect "I10 컨테이너가 끝나면 잠금 해제" "$(wait_free)" yes
+
+# I11: 감시를 띄우지 못하면(인계 확인 실패) 래퍼가 직접 기다리며 잠금을 쥔다
+target '1 day' >/dev/null
+lock_table 90
+wrapi_start
+wait_purge_up
+touch "$W/flag/on" "$W/flag/nosetsid"
+sleep 25
+expect "I11 인계 실패 때 래퍼가 끝나지 않음" "$(cat "$W/flag/rc" 2>/dev/null)" ""
+lock_free && bad "I11 감시 없이 잠금이 풀림" || ok "I11 래퍼가 잠금을 쥠"
+rm -f "$W/flag/on" "$W/flag/nosetsid"
+expect "I11 멈춤 확인 뒤 68로 끝남" "$(wrapi_rc)" 68
+expect "I11 잠금 해제" "$(wait_free)" yes
+unlock_table
+
+# I12: 출력 파이프가 먼저 닫힌 채(SSM 끊김 흉내) 중단 신호 → SIGPIPE로 죽지 않고 감시를 남긴다
+target '1 day' >/dev/null
+lock_table 120
+WRAPI_OUT='2>&1 | true' wrapi_start -e PURGE_TIMEOUT=300
+wait_purge_up
+touch "$W/flag/hang"
+# 파이프 안 명령은 SIGINT가 무시된 채 시작될 수 있어(셸 규칙) 끊김에 따라오는 TERM으로 보낸다
+sig TERM
+expect "I12 파이프가 끊겨도 68로 끝남" "$(wrapi_rc)" 68
+lock_free && bad "I12 상태를 모르는데 잠금이 풀림" || ok "I12 감시가 잠금을 쥠"
+rm -f "$W/flag/hang"
+unlock_table
+expect "I12 잠금 해제" "$(wait_free)" yes
+expect "I 준비 표시 파일이 남지 않음" "$(docker run --rm -v "$W/varlib:/v:ro" $T-runner:local sh -c 'ls -a /v/purge | grep -c "^watch-ready\." || true')" 0
 docker rm -f $T-wrapi >/dev/null 2>&1
-psqla -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'BEGIN; LOCK TABLE%'" >/dev/null
-expect "I3 잠금이 풀린 뒤 다시 돌리면 0" "$(wrap i3)" 0
+expect "I9 정리 뒤 다시 돌리면 0" "$(wrap i9)" 0
 
 echo "== U. 한 대상만 실패(시험 DB 전용 트리거가 그 줄의 완료 표시를 거절)"
 cp "$W/varlib/purge/last-success" "$W/out/ls.before"

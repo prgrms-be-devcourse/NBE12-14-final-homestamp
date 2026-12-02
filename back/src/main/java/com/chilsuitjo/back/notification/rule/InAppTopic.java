@@ -100,7 +100,7 @@ public enum InAppTopic {
    * 정산 자동 마감 예고(06 KEEP-2b, 03 A "(자동) 정산 자동 마감", #537): 거주 종료 뒤 자동 마감 기한 30일·7일 전에 양쪽 당사자에게 한 번씩
    * 간다(공유를 그만둔 사람에게도, 탈퇴한 사람은 빼고). 서비스 안내라 문자는 없고 대상 기록도 없는 호실 알림이다. 같은 호실·같은 차례는 한 줄만 두도록 {@link
    * com.chilsuitjo.back.notification.service.InAppNotifier#notifyOnce}로 저장한다. 자동 마감 작업자가 호실을 잠근
-   * 트랜잭션에서 저장한다(V43).
+   * 트랜잭션에서 저장한다(V44).
    */
   AUTOCLOSE_SOON(InAppKind.SERVICE, true);
 
