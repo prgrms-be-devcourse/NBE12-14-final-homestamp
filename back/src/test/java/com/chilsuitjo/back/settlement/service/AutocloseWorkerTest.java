@@ -2,6 +2,7 @@ package com.chilsuitjo.back.settlement.service;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,6 +13,8 @@ import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionPipeline;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.room.service.RoomQueryService;
@@ -36,7 +39,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 정산 자동 마감 작업자(06 KEEP-2a·2b, #537)를 pipeline·진짜 DB(PostgreSQL)까지 띄워 본다. 기한은 지금 시각 기준으로 DB에 직접
@@ -239,7 +244,8 @@ class AutocloseWorkerTest {
             counterparts,
             notifier,
             transactionManager,
-            Clock.systemUTC());
+            Clock.systemUTC(),
+            Duration.ofDays(30));
 
     once.runOnce(100);
     // 기한이 이른 호실이 먼저라 그 호실이 실패한다. 다른 시험의 기한 지난 호실이 앞에 있으면 그 호실이 실패를 받을 수 있어, 첫 실행 뒤에는 뒤 호실만 본다
@@ -249,6 +255,48 @@ class AutocloseWorkerTest {
     assertThat(roomStatus(first)).isEqualTo("SETTLED");
     assertThat(actions(first, "AUTOCLOSE")).isOne();
     assertThat(actions(second, "AUTOCLOSE")).isOne();
+  }
+
+  @Test
+  void 알림_만료가_예고_차례_창보다_짧으면_뜨지_않는다() {
+    assertThatThrownBy(() ->
+            new AutocloseWorker(
+                rooms,
+                settlements,
+                pipeline,
+                roomGates,
+                counterparts,
+                notifier,
+                transactionManager,
+                Clock.systemUTC(),
+                Duration.ofDays(22)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("23일");
+  }
+
+  @Test
+  void 한_번만_알림은_같은_키면_두_번째에_false이고_잘못된_입력은_막는다() {
+    Seats room = endedRoom(Duration.ofDays(40));
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    InfoCommand command = InfoCommand.room(room.tenant(), room.room(), InAppTopic.AUTOCLOSE_SOON);
+
+    assertThat((boolean) tx.execute(s -> notifier.notifyOnce(command, "once-test:" + room.room())))
+        .isTrue();
+    assertThat((boolean) tx.execute(s -> notifier.notifyOnce(command, "once-test:" + room.room())))
+        .isFalse();
+    assertThat(notices(room)).isOne();
+
+    assertThatThrownBy(() -> tx.execute(s -> notifier.notifyOnce(command, "x".repeat(121))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() ->
+            tx.execute(s ->
+                notifier.notifyOnce(
+                    InfoCommand.room(room.tenant(), room.room(), InAppTopic.PHOTO_ERASED),
+                    "digest")))
+        .isInstanceOf(IllegalArgumentException.class);
+    // 트랜잭션 밖에서는 부를 수 없다(MANDATORY)
+    assertThatThrownBy(() -> notifier.notifyOnce(command, "outside"))
+        .isInstanceOf(IllegalTransactionStateException.class);
   }
 
   // ---- 도우미 ----
