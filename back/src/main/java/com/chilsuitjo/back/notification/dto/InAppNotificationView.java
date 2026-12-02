@@ -14,6 +14,8 @@ import java.util.UUID;
  *     화면은 기본 문구로 보인다
  * @param roomRecordId 호실 알림이면 그 호실, 계정 알림이면 null
  * @param target 누르면 이동할 기록. 없거나 대상 종류를 이 앱이 모르면 null(이동 없음)
+ * @param parent 대상이 속한 상위 기록. 대상이 진행 기록·지불이면 그 수리 건, 그 밖에는 null. 홈 {@code toAnswer}의 {@code
+ *     parent}와 같은 규칙이고 {@code respond}가 채운다(notification은 도메인을 부르지 않음, 09). 화면은 이 기록 상세로 간다(#801)
  * @param createdAt 만든 시각
  * @param read 읽었으면 true(읽음은 응답이 아님)
  * @param count 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null
@@ -24,6 +26,14 @@ public record InAppNotificationView(
     String topic,
     UUID roomRecordId,
     RequestTarget target,
+    RequestTarget parent,
     Instant createdAt,
     boolean read,
-    Integer count) {}
+    Integer count) {
+
+  /** 상위 기록만 바꾼 줄. */
+  public InAppNotificationView withParent(RequestTarget parent) {
+    return new InAppNotificationView(
+        id, kind, topic, roomRecordId, target, parent, createdAt, read, count);
+  }
+}

@@ -8,12 +8,14 @@ import java.util.UUID;
 
 /**
  * 상대가 연결하거나 다시 공유할 때 열 돈 확인 요청을 읽는 포트(06 LINK-1e 둘째 줄, CONS-3j·3k, 03 1-4 "연결 전 상대" ②·"다시 공유한 뒤 새
- * 확인 요청", #471). notification이 두고 payment·proposal(C)이 각자 구현한다(두 도메인은 서로를 모름, 09 3장). 부르는 쪽은 {@code
- * List<MoneyAwaitingConfirm>}으로 받아 모두 부른다. {@link InspectionsAwaitingConfirm}과 같은 방식이다.
+ * 확인 요청", #471). notification이 두고 payment·proposal(C)·settlement(송금 수령 확인)가 각자 구현한다(세 도메인은 서로를 모름,
+ * 09 3장). 부르는 쪽은 {@code List<MoneyAwaitingConfirm>}으로 받아 모두 부른다. {@link
+ * InspectionsAwaitingConfirm}과 같은 방식이다.
  *
- * <p>연결 전·공유 중단 중에는 지불·제안이 요청 없이 기록만 남는다({@code PaymentStateStore.openAmountConfirm}, {@code
- * ProposalStateStore.canAsk}). 이 포트는 그렇게 남은 것 가운데 지금 답할 차례인 것만 준다. 호실 단계·공유 중단·받을 자리처럼 요청을 열지 말지는
- * 부르는 쪽이 {@code WaitService.canAsk}로 거른다. 호실 행을 잠근 뒤 같은 트랜잭션에서 부른다.
+ * <p>연결 전·공유 중단 중에는 지불·제안·송금이 요청 없이 기록만 남는다({@code PaymentStateStore.openAmountConfirm}, {@code
+ * ProposalStateStore.canAsk}, {@code TransferStateStore.canAsk}). 이 포트는 그렇게 남은 것 가운데 지금 답할 차례인 것만
+ * 준다. 호실 단계·공유 중단·받을 자리처럼 요청을 열지 말지는 부르는 쪽이 {@code WaitService.canAsk}로 거른다. 호실 행을 잠근 뒤 같은 트랜잭션에서
+ * 부른다.
  */
 public interface MoneyAwaitingConfirm {
 

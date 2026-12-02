@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
@@ -159,6 +160,21 @@ class JpaActionWriter implements ActionWriter, ActionReader {
         .stream()
         .map(JpaActionWriter::entryOf)
         .toList();
+  }
+
+  /** {@code uq_action_room_seq (room_record_id, room_seq)}를 거꾸로 읽어 한 줄만 본다. */
+  @Override
+  public Optional<Instant> lastAt(UUID roomRecordId) {
+    return entityManager
+        .createQuery(
+            "select a.createdAt from ActionRecord a where a.roomRecordId = :room"
+                + " order by a.roomSeq desc",
+            Instant.class)
+        .setParameter("room", roomRecordId)
+        .setMaxResults(1)
+        .getResultList()
+        .stream()
+        .findFirst();
   }
 
   /** {@link TargetKind#ROOM_RECORD}면 그 호실에서 대상 칸 없이 남은 행동(호실 기록 자체가 대상)을 돌려준다. */
