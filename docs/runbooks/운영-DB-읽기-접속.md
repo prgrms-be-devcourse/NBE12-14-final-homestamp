@@ -127,6 +127,8 @@ SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = :'role';
 - 결과별
   - `OK`: 끝. 3)으로 간다
   - `WAIT`: 팀원과 함께 접속 시험할 때 `ALTER ROLE hs_h_jinni1 LOGIN;` → 팀원이 접속. **접속이 안 되면 곧바로 `ALTER ROLE hs_h_jinni1 NOLOGIN PASSWORD NULL;`** 후 새 검증값을 받는다
+    - `LOGIN`은 팀원이 지금 접속을 시도할 수 있을 때만 켜고, 켠 같은 마스터 세션에서 결과를 기다린다. 팀원 연락이 끊기거나 시험을 끝까지 못 하거나 마스터 세션을 닫아야 하면, 접속 성공을 확인하지 못한 것으로 보고 위와 같이 `NOLOGIN PASSWORD NULL`로 되돌린다
+    - 끝나면 `SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = 'hs_h_jinni1';`로 확인한다. 접속 성공을 확인했을 때만 `t`이고, 그 밖에는 `f`여야 한다
   - `STOP`: 메시지대로 고친다. 로그인은 꺼진 채로 남는다
 - 화면·기록 파일: 검증값은 `\set` 변수로만 넣어 psql 기록 파일에는 `\set v \`cat 파일\``과 `:'v'`만 남고, 화면에도 나오지 않는다(로컬 확인)
 - **서버 로그는 psql 변수로 막을 수 없다.** 서버에는 값이 그대로 간다. 지금은 마스터 세션의 성공한 문장이 기록되지 않는 설정(`log_statement` none, `log_min_duration_statement` -1)이라 남지 않을 뿐이고, 블록 첫 줄의 `quiet_ok`가 검증값을 읽기 **전에** 그것을 확인한다(검증값이 든 확인 쿼리도 로그 설정이 켜져 있으면 남기 때문, 로컬 확인). 이 설정이 바뀌면(예: DB 전체 `log_statement`) 검증값이 로그에 남는다
