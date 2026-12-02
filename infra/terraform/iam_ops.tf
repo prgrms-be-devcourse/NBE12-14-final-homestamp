@@ -23,6 +23,10 @@ locals {
   ops_read_names  = ["cheeerry0", "yoo-sihun", "jinni1"]
   ops_admin_names = ["dewyflowers"]
 
+  # v0.2 임시: 파기 백업 담당(읽기 역할 이름 중 1명)만 기록되는 셸을 연다(#775 수동 파기, D 부재 시).
+  # sudo로 EC2 root가 되므로 최소 권한이 아니라 임시 신뢰 기반 운영 권한이다. v0.3 자동 파기를 운영에서 확인한 뒤 지운다
+  ops_backup_shell_names = ["cheeerry0"]
+
   ops_instance_arn = "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:instance/*"
   ops_session_arn  = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:session/*"
   ops_port_forward = "arn:aws:ssm:${var.region}::document/AWS-StartPortForwardingSession"
@@ -131,6 +135,17 @@ data "aws_iam_policy_document" "ops_read" {
     sid       = "PortForwardDocumentOnly"
     actions   = ["ssm:StartSession"]
     resources = [local.ops_port_forward]
+  }
+  # 파기 백업 담당만 기록 셸 문서를 쓴다(위 서버 문장과 함께여야 열림). 세션 이름 = aws:userid의 ":" 뒤
+  statement {
+    sid       = "BackupPurgeShellOnly"
+    actions   = ["ssm:StartSession"]
+    resources = [local.ops_shell_doc]
+    condition {
+      test     = "StringLike"
+      variable = "aws:userid"
+      values   = [for name in local.ops_backup_shell_names : "*:${name}"]
+    }
   }
 }
 
