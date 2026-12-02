@@ -10,6 +10,7 @@ import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.photo.dto.PhotoQuota;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.IllegalTransactionStateException;
 
 /**
@@ -31,6 +33,13 @@ import org.springframework.transaction.IllegalTransactionStateException;
  * 한도(decisions 2026-11-12·18·26).
  */
 class JpaPhotoServiceAttachTest extends PhotoAttachTestSupport {
+
+  @Autowired private MeterRegistry meters;
+
+  private double rejected(String reason) {
+    var counter = meters.find(JpaPhotoService.CHECK_REJECTED).tag("reason", reason).counter();
+    return counter == null ? 0 : counter.count();
+  }
 
   // ---- A. 거절: 한 장도 붙지 않는다 ----
 
@@ -106,6 +115,29 @@ class JpaPhotoServiceAttachTest extends PhotoAttachTestSupport {
       assertThat(store.exists(gps.pendingOriginal())).isFalse();
       assertThat(store.exists(gps.pendingThumb())).isFalse();
       assertNothingAttached();
+    }
+
+    @Test
+    void 위치_정보로_거절하면_content로_한_번_센다() {
+      double before = rejected("content");
+
+      assertRejected(
+          () -> attach(upload(TestJpegs.withGps(), TestJpegs.redrawn())),
+          ErrorCode.PHOTO_CHECK_FAILED,
+          0);
+
+      assertThat(rejected("content")).isEqualTo(before + 1);
+    }
+
+    @Test
+    void 파일이_없거나_체크섬이_다르면_file로_센다() {
+      double before = rejected("file");
+      Upload upload = upload();
+      store.put(upload.pendingOriginal(), TestJpegs.withExifWithoutGps());
+
+      assertRejected(() -> attach(upload), ErrorCode.PHOTO_CHECK_FAILED, 0);
+
+      assertThat(rejected("file")).isEqualTo(before + 1);
     }
 
     @Test

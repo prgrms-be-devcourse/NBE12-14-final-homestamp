@@ -35,6 +35,7 @@ import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
 import com.chilsuitjo.back.notification.service.SmsSendHold;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -108,6 +109,7 @@ class OutboxWorkerTest {
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private JpaSmsSendHold sendHold;
+  @Autowired private MeterRegistry meters;
 
   private UUID room;
   private UUID party;
@@ -1187,6 +1189,78 @@ class OutboxWorkerTest {
   @Test
   void 작업자를_끄면_예약_실행_부품이_없다() {
     assertThat(context.getBeanNamesForType(OutboxPoller.class)).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"SENT", "UNKNOWN", "REJECTED", "RETRY", "NOT_SENT", "HELD"})
+  void 보낸_결과를_결과별로_센다(String outcome) {
+    String result =
+        Map.of(
+                "SENT", "sent",
+                "UNKNOWN", "unknown",
+                "REJECTED", "rejected",
+                "RETRY", "retry",
+                "NOT_SENT", "not_sent",
+                "HELD", "held")
+            .get(outcome);
+    gateway.respondWith(SmsSendResult.Outcome.valueOf(outcome));
+    enqueue();
+    double before = sendResult(result);
+
+    worker.runOnce();
+
+    assertThat(sendResult(result)).isGreaterThanOrEqualTo(before + 1);
+  }
+
+  @Test
+  void 기한이_지나_포기한_문자는_gave_up으로_센다() {
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    double before = sendResult("gave_up");
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
+    assertThat(sendResult("gave_up")).isGreaterThanOrEqualTo(before + 1);
+  }
+
+  @Test
+  void 이미_끝난_줄을_다시_돌면_결과를_세지_않는다() {
+    enqueue();
+    worker.runOnce();
+    double before = sendResult("sent");
+
+    worker.runOnce();
+
+    assertThat(sendResult("sent")).isEqualTo(before);
+  }
+
+  @Test
+  void 보낼_시각이_지난_대기_줄만_적체로_세고_가장_오래_기다린_시간을_낸다() {
+    UUID noticeId = enqueue();
+    moveDue(noticeId, "- INTERVAL '2 hours'");
+    double due = meters.get("homestamp.sms.outbox.due").gauge().value();
+    assertThat(meters.get("homestamp.sms.outbox.oldest.due.seconds").gauge().value())
+        .isGreaterThanOrEqualTo(2 * 3600 - 60);
+
+    // 밤·한도로 미룬 줄(보낼 시각이 아직)은 밀린 것이 아니라 세지 않는다
+    moveDue(noticeId, "+ INTERVAL '2 hours'");
+
+    assertThat(meters.get("homestamp.sms.outbox.due").gauge().value()).isEqualTo(due - 1);
+  }
+
+  private void moveDue(UUID noticeId, String offset) {
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP " + offset + " WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+  }
+
+  private double sendResult(String result) {
+    var counter = meters.find(OutboxWorker.SEND_RESULT).tag("result", result).counter();
+    return counter == null ? 0 : counter.count();
   }
 
   private SmsNoticeCommand command() {

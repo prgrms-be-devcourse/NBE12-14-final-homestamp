@@ -12,6 +12,7 @@ import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeText;
 import com.chilsuitjo.back.notification.rule.OutboxStatus;
 import com.chilsuitjo.back.notification.rule.SmsMode;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -100,6 +101,18 @@ public class OutboxWorker {
   private final MemberWithoutPhoneNotices withoutPhone;
 
   private final SmsRecipientScope scope;
+
+  /**
+   * 문자 줄의 보낸 결과를 적은 수({@code result} 태그 하나, 번호·ID 없음, 04 11장 "서비스 숫자" 발송 성공·실패). 업체를 부른 결과와, 업체를
+   * 부르기 전 단계(번호·통지 조회 등)가 실패해 다시 시도하거나 포기한 줄을 센다. 결과를 적는 트랜잭션이 커밋된 뒤에만 센다. 모은 문자(NOTI-1)는 한 통으로 센다.
+   * 값: {@code sent}·{@code unknown}(결과 모름, 보낸 것으로 봄)·{@code rejected}(업체 거절)·{@code held}(우리 설정
+   * 오류)·{@code retry}·{@code not_sent}(다시 시도)·{@code gave_up}(기한이 지나 최종 실패). 보내기 전 취소·건너뛴 줄과 이미 끝난
+   * 줄은 세지 않는다.
+   */
+  public static final String SEND_RESULT = "homestamp.sms.send.result";
+
+  /** 직접 만든 테스트 작업자에서는 없고, 그때는 세지 않는다. */
+  private final MeterRegistry meters;
 
   /** 운영 문자 범위 없이(모두 보냄) 만든다. 범위를 보지 않는 테스트가 쓴다. 앱은 범위를 받는 생성자로 만든다. */
   public OutboxWorker(
@@ -253,9 +266,52 @@ public class OutboxWorker {
         null);
   }
 
+  /** 발송 결과 지표 없이 만든다. 직접 만드는 테스트가 쓴다. */
+  public OutboxWorker(
+      OutboxRepository outbox,
+      NoticeRepository notices,
+      InviteLinks inviteLinks,
+      LinkAddresses linkAddresses,
+      RecipientDirectory recipients,
+      SmsOptOuts smsOptOuts,
+      SmsGateway gateway,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      int batchSize,
+      List<Duration> retryDelays,
+      Duration giveUpAfter,
+      DeliveryPollSchedule deliveryPollSchedule,
+      SmsSendGate gate,
+      String smsMode,
+      SmsRecipientScope scope,
+      SmsSendHold sendHold,
+      MemberWithoutPhoneNotices withoutPhone) {
+    this(
+        outbox,
+        notices,
+        inviteLinks,
+        linkAddresses,
+        recipients,
+        smsOptOuts,
+        gateway,
+        clock,
+        transactionManager,
+        batchSize,
+        retryDelays,
+        giveUpAfter,
+        deliveryPollSchedule,
+        gate,
+        smsMode,
+        scope,
+        sendHold,
+        withoutPhone,
+        null);
+  }
+
   /**
    * 운영 생성자. {@code scope}는 운영 문자 범위(#588), {@code sendHold}는 전체 신규 문자 보류(#623), {@code
-   * withoutPhone}은 번호가 풀린 회원에게 가는 문자를 서비스 안 알림으로 셈(#100)이다.
+   * withoutPhone}은 번호가 풀린 회원에게 가는 문자를 서비스 안 알림으로 셈(#100), {@code meters}는 발송 결과 지표({@link
+   * #SEND_RESULT})다.
    */
   @Autowired
   public OutboxWorker(
@@ -276,7 +332,8 @@ public class OutboxWorker {
       @Value("${" + SmsMode.PROPERTY + ":}") String smsMode,
       SmsRecipientScope scope,
       SmsSendHold sendHold,
-      MemberWithoutPhoneNotices withoutPhone) {
+      MemberWithoutPhoneNotices withoutPhone,
+      MeterRegistry meters) {
     if (retryDelays.isEmpty()) {
       throw new IllegalArgumentException("app.notice.send.retry가 비어 있어요");
     }
@@ -303,6 +360,7 @@ public class OutboxWorker {
     this.gate = gate;
     this.sendHold = sendHold;
     this.withoutPhone = withoutPhone;
+    this.meters = meters;
     this.scope = Objects.requireNonNull(scope, "scope");
     // 값 검사·조합 거절은 SmsModeGuard가 기동 전에 한다. 여기서는 모르는 값을 조용히 다른 방식으로 읽지 않게만 막는다
     this.sendingDisabled =
@@ -797,8 +855,10 @@ public class OutboxWorker {
 
   /** {@code batchLeadId}는 이 문자를 이끈 통지(모으기가 아니면 자기 자신). 보냈으면 통지에 묶음 ID로 남는다. */
   private void finish(UUID outboxId, UUID noticeId, SmsSendResult result, UUID batchLeadId) {
-    transaction.executeWithoutResult(
-        status -> record(outboxId, noticeId, result, batchLeadId, clock.instant()));
+    String counted =
+        transaction.execute(
+            status -> record(outboxId, noticeId, result, batchLeadId, clock.instant()));
+    count(counted);
   }
 
   /**
@@ -807,27 +867,43 @@ public class OutboxWorker {
    */
   private void finishCollected(
       UUID leadOutboxId, UUID leadId, List<Collected> collected, SmsSendResult result) {
-    transaction.executeWithoutResult(status -> {
-      Instant now = clock.instant();
-      List<UUID> ids = new ArrayList<>();
-      ids.add(leadId);
-      collected.forEach(c -> ids.add(c.noticeId()));
-      ids.stream().sorted().forEach(notices::findForUpdate);
-      record(leadOutboxId, leadId, result, leadId, now);
-      for (Collected other : collected) {
-        record(other.outboxId(), other.noticeId(), result, leadId, now);
-      }
-    });
+    String counted =
+        transaction.execute(status -> {
+          Instant now = clock.instant();
+          List<UUID> ids = new ArrayList<>();
+          ids.add(leadId);
+          collected.forEach(c -> ids.add(c.noticeId()));
+          ids.stream().sorted().forEach(notices::findForUpdate);
+          String lead = record(leadOutboxId, leadId, result, leadId, now);
+          for (Collected other : collected) {
+            record(other.outboxId(), other.noticeId(), result, leadId, now);
+          }
+          return lead;
+        });
+    // 모은 문자는 업체에 한 통이라 이끄는 줄의 결과로 한 번 센다
+    count(counted);
   }
 
-  /** 한 줄의 결과를 적는다. 트랜잭션 안에서만 부른다. */
-  private void record(
+  /** 결과를 적는 트랜잭션이 커밋된 뒤에 부른다({@link #SEND_RESULT}). */
+  private void count(String result) {
+    if (meters == null || result == null) {
+      return;
+    }
+    try {
+      meters.counter(SEND_RESULT, "result", result).increment();
+    } catch (RuntimeException e) {
+      log.warn("문자 발송 결과 지표를 남기지 못함: result={}, error={}", result, e.getClass().getSimpleName());
+    }
+  }
+
+  /** 한 줄의 결과를 적고 지표에 셀 결과 이름을 돌려준다(세지 않으면 null). 트랜잭션 안에서만 부른다. */
+  private String record(
       UUID outboxId, UUID noticeId, SmsSendResult result, UUID batchLeadId, Instant now) {
     Outbox row = outbox.findById(outboxId).orElseThrow();
     if (!row.isSending()) {
       // 멈춘 줄 복구(SendingRecovery)가 이미 결과 모름으로 맞췄다. 되살리면(다시 시도) 자동으로 두 번 보내게 되고, 통지는 이미 앞으로 갔다
       log.warn("이미 끝난 문자 줄의 결과는 적지 않음: outbox={}, status={}", outboxId, row.getStatus());
-      return;
+      return null;
     }
     Notice notice = noticeId == null ? null : notices.findForUpdate(noticeId).orElse(null);
     switch (result.outcome()) {
@@ -843,12 +919,14 @@ public class OutboxWorker {
               deliveryCheckDueAt,
               batchLeadId);
         }
+        return result.outcome() == SmsSendResult.Outcome.SENT ? "sent" : "unknown";
       }
       case REJECTED -> {
         row.markDone();
         if (notice != null) {
           notice.markFailed(now);
         }
+        return "rejected";
       }
       case HELD -> {
         // 운영 설정 오류(#623 (가)): 포기하지 않고 마지막 간격으로 계속 다시 시도한다. 설정을 고치면 알아서 나가고, 요청이 닫히면 기존 취소 규칙이
@@ -862,6 +940,7 @@ public class OutboxWorker {
           target.leaveBatch();
         }
         row.retryAt(now.plus(retryDelays.getLast()));
+        return "held";
       }
       case RETRY, NOT_SENT -> {
         Instant next = now.plus(retryDelay(row.getAttempts()));
@@ -873,7 +952,7 @@ public class OutboxWorker {
             if (notice == null) {
               // 호실 삭제로 통지가 사라졌으면 보낼 대상도 없다.
               row.markDone();
-              return;
+              return null;
             }
           }
           row.markFailed();
@@ -882,14 +961,16 @@ public class OutboxWorker {
           if (notice != null && !sendingDisabled) {
             notice.markFailed(now);
           }
-        } else {
-          if (notice != null) {
-            notice.leaveBatch();
-          }
-          row.retryAt(next);
+          return "gave_up";
         }
+        if (notice != null) {
+          notice.leaveBatch();
+        }
+        row.retryAt(next);
+        return result.outcome() == SmsSendResult.Outcome.RETRY ? "retry" : "not_sent";
       }
     }
+    return null;
   }
 
   /**
