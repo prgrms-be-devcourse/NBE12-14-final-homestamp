@@ -1,4 +1,5 @@
 import type { Notice } from "@/data/demo"
+import { monthDay } from "@/lib/words"
 
 // 서비스 안 알림(06 4-1 GET /api/me/notifications, NOTI-7, #473). 서버는 문구를 저장하지 않아요(#116):
 // 화면이 kind·topic·target으로 문구를 골라요(06 S-04 "답할 것"·"알려 드려요"·"서비스 안내").
@@ -15,6 +16,10 @@ export interface InAppNotificationBody {
   read: boolean
   // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
   count?: number | null
+  // 거주 종료 안내(RESIDENCE_ENDED)에만: 정산 자동 마감 예정 시각(지금 값, 정산 완료 뒤 null)과
+  // 내가 요청했다가 거주 종료로 닫힌 확인 요청 수(#821). 다른 알림·이전 서버는 없어요
+  autocloseDueAt?: string | null
+  closedRequestCount?: number | null
 }
 
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
@@ -57,6 +62,24 @@ const TOPIC_TITLE: Record<string, string> = {
   AUTOCLOSE_SOON: "정산이 곧 지금 상태 그대로 마감돼요",
 }
 
+// 거주 종료 안내(03 A 204, 08 부록 "거주 종료 안내", #821). 날짜는 알림 시각(거주 종료와 같은 요청)을 한국 날짜로 써요.
+// 닫힌 건수가 0이거나 없으면 그 문장을, 마감 예정일이 없으면(정산 완료 뒤) 마지막 문장을 빼요. 날짜를 계산하지 않아요
+export function residenceEndedText(b: InAppNotificationBody): string {
+  const closed = b.closedRequestCount ?? 0
+  return [
+    `${monthDay(b.createdAt)} 거주 종료됐어요. 이제 정산을 마무리해요.`,
+    closed > 0
+      ? `기다리던 확인 요청 ${closed}건은 거주 종료로 닫혔어요(하자에 대한 의견은 정산이 끝나기 전까지 남길 수 있어요).`
+      : undefined,
+    "돈 문제는 정산 항목으로 올려 주세요.",
+    b.autocloseDueAt
+      ? `${monthDay(b.autocloseDueAt)}에는 지금 상태 그대로 마감돼요.`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ")
+}
+
 export function noticeTitle(b: InAppNotificationBody): string {
   if (b.kind === "RESPONSE") {
     const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
@@ -68,6 +91,7 @@ export function noticeTitle(b: InAppNotificationBody): string {
       ? `상대가 개인정보 때문에 사진 ${b.count}장을 지웠어요`
       : "상대가 개인정보 때문에 사진을 지웠어요"
   }
+  if (b.topic === "RESIDENCE_ENDED") return residenceEndedText(b)
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
   if (known) return known
   return b.kind === "INFO" ? "새 소식이 있어요" : "서비스 안내가 있어요"

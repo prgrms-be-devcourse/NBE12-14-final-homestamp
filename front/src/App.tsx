@@ -827,6 +827,8 @@ function HomeStampApp({
     }
     setRoomId(n.roomId)
     if (n.repairId) detail(n.repairId)
+    // 거주 종료 안내의 [정산 보기]: 퇴거·정산 화면(정산 완료 뒤에는 보기만, #821)
+    else if (n.topic === "RESIDENCE_ENDED") go("checkout")
     else go("timeline")
   }
   // 입력 창 열기. 창마다 칸 상태를 따로 가져서, 열 때마다 처음 값으로 시작해요.
