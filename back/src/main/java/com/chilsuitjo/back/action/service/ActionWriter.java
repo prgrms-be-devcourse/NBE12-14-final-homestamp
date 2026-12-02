@@ -4,6 +4,7 @@ import com.chilsuitjo.back.action.dto.ActionCommand;
 import com.chilsuitjo.back.action.dto.ActionEntry;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -32,4 +33,10 @@ interface ActionWriter {
    * requestId}로 모은다. 같은 호실의 다른 회원이 같은 키를 써도 섞이지 않고, 주체가 다른 딸린 행동({@code server})도 빠지지 않는다.
    */
   List<ActionEntry> findRequest(String actorKey, String idempotencyKey);
+
+  /**
+   * 이 호실에 남은 마지막 행동({@code room_seq}가 가장 큰 줄)의 시각. 행동이 없으면 빈 값. pipeline이 호실을 잠근 뒤 이 요청의 시각을 그보다 늦게
+   * 정할 때 쓴다(#799). 부분 삭제로 끝 행동이 지워졌으면 남은 행동의 시각이다.
+   */
+  Optional<Instant> lastAt(UUID roomRecordId);
 }

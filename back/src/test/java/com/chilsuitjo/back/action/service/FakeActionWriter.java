@@ -98,6 +98,14 @@ class FakeActionWriter implements ActionWriter, ActionReader {
   }
 
   @Override
+  public synchronized java.util.Optional<Instant> lastAt(UUID roomRecordId) {
+    return entries.stream()
+        .filter(e -> roomRecordId.equals(e.roomRecordId()))
+        .max(java.util.Comparator.comparingLong(ActionEntry::roomSeq))
+        .map(ActionEntry::createdAt);
+  }
+
+  @Override
   public synchronized List<ActionEntry> findByTarget(ActionTarget target) {
     if (target.kind() == TargetKind.ROOM_RECORD) {
       // 실제처럼: 호실 기록 자체가 대상인 행동은 대상 칸 없이 남는다.
