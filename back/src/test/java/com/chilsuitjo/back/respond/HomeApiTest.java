@@ -247,6 +247,47 @@ class HomeApiTest {
   }
 
   @Test
+  void 공유_중단_제한이_살아_있는_동안은_알림의_상위_기록을_비우고_다시_공유하면_준다() throws Exception {
+    UUID caseId = register();
+    mvc.perform(
+            post("/api/repair-cases/{id}/respond", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "ack-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    mvc.perform(
+            post("/api/repair-cases/{id}/payments", caseId)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "pay-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"payer\":{\"kind\":\"TENANT\"},\"payee\":{\"kind\":\"VENDOR\"},"
+                        + "\"amount\":82000,\"paidOn\":\"2026-11-27\"}"))
+        .andExpect(status().isCreated());
+    String payments = "$[?(@.target.kind == 'PAYMENT')]";
+    notifications(landlord).andExpect(jsonPath(payments + ".parent.id").value(caseId.toString()));
+
+    // 세입자가 공유를 그만두면(누가 그만뒀든 제한) 알림 줄은 남고 상위 기록만 비워 지금처럼 경과로 간다(#801)
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(clock.instant()),
+        room);
+    notifications(landlord)
+        .andExpect(jsonPath(payments, hasSize(1)))
+        .andExpect(
+            jsonPath(payments + ".parent").value(org.hamcrest.Matchers.contains(nullValue())));
+
+    // 다시 공유하면 제한이 풀려 다시 상위 수리 건을 준다
+    jdbc.update(
+        "UPDATE state.party SET status = 'CONNECTED', sharing_stopped_at = NULL"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+    notifications(landlord).andExpect(jsonPath(payments + ".parent.id").value(caseId.toString()));
+  }
+
+  @Test
   void 거주_중인_호실의_처리_중인_건이_오래_멈추면_오래_멈춘_건에_나오고_거주_종료_호실은_보지_않는다() throws Exception {
     UUID caseId = register();
     act(caseId, tenant, "start").andExpect(status().isOk());
