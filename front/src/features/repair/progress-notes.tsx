@@ -91,7 +91,7 @@ export function ProgressNotes({
   canAsk: boolean
   // 수리 건 API로 보내요(POST /repair-cases/{id}/progress-notes·ask-progress, /progress-notes/{id}/respond)
   onCommand: (call: RepairCommand) => Promise<string | undefined>
-  // 바뀔 때마다 남기기 창을 열어요(지금 할 일 버튼·수리 시작 뒤 물음에서)
+  // 수리 시작 뒤 남기기로 선택하면 창을 열어요.
   writeToken?: number
   // 이 호실에 아직 상대가 없나
   alone?: boolean
@@ -135,10 +135,7 @@ export function ProgressNotes({
       }),
     )
   return (
-    <Panel title="진행 상황">
-      <p className="muted mb-3 text-sm">
-        막힌 사정이나 바뀐 상황을 남겨요. 원래 하자 기록은 그대로예요.
-      </p>
+    <Panel title="진행 상황" bare>
       {notes.length ? (
         <ul className="m-0 list-none p-0">
           {notes.map((n) => (
@@ -165,7 +162,7 @@ export function ProgressNotes({
           ))}
         </ul>
       ) : (
-        <p className="muted">아직 남긴 진행 상황이 없어요.</p>
+        <p className="muted">진행 기록 없음</p>
       )}
       {/* 내가 보낸 진행 상황 묻기의 통지 상태(NOTI-4a) */}
       <SentLine

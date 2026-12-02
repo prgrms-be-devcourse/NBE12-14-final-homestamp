@@ -4,8 +4,7 @@ import { other, type Role, type Room } from "@/data/demo"
 import { sideName } from "@/lib/words"
 
 // 호실 연결 상태 안내(08-화면-기본-틀 8장, 09 5장 "같은 뜻은 한 부품").
-// 호실 안의 모든 화면 상단 고정 슬롯 한 자리에서 연결 상태와 초대·다시 초대 행동을 일관되게 보여요.
-// 정상 연결됨 상태에서는 08 8장대로 맨 위 줄이 사라져요.
+// 호실 머리말 아래에서 연결 상태와 초대·다시 초대 행동을 한 번 보여요(08 8장).
 export function CounterpartNotice({
   room,
   role,

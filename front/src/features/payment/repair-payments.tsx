@@ -291,7 +291,7 @@ export function RepairPayments({
   const dup = list.find((p) => p.id === dupId)
 
   return (
-    <Panel title={bare ? "낸 돈 · 지불 기록" : "지불 기록"} bare={bare}>
+    <Panel title="지불 기록" bare={bare}>
       <div className="mb-4">
         <MoneyLeftNotice
           r={r}
@@ -308,9 +308,7 @@ export function RepairPayments({
           >
             <Wallet size={22} />
           </span>
-          <p className="text-[15px] font-semibold text-ink">
-            누가 얼마를 냈는지 남겨 두면 정산이 쉬워져요
-          </p>
+          <p className="text-[15px] font-semibold text-ink">지불 기록 없음</p>
           {canAdd && (
             <Button onClick={() => openAdd()}>
               <Plus />

@@ -230,10 +230,7 @@ export function CostAgreement({
     )
   }
   return (
-    <Panel
-      title={bare ? "나누기 · 누가 얼마나 낼까" : "수리비 나누기"}
-      bare={bare}
-    >
+    <Panel title={bare ? "비용 나누기" : "수리비 나누기"} bare={bare}>
       {!bare && (
         <p className="muted">
           하자 사실·원인 설명·수리 진행과 독립적인 비용 합의입니다. 금액만 적고
@@ -241,7 +238,7 @@ export function CostAgreement({
         </p>
       )}
       <div className="badges">
-        <Status>{p?.status || "미정"}</Status>
+        {!bare && <Status>{p?.status || "미정"}</Status>}
         <WaitStatus stage={stage} />
       </div>
       {(confirmedTotal > 0 || pendingTotal > 0) &&

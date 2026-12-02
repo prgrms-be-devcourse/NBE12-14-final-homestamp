@@ -1,5 +1,5 @@
 import { useState, type ComponentType } from "react"
-import { Camera, RotateCcw, StickyNote, Wrench } from "lucide-react"
+import { Camera, RotateCcw, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Status } from "@/components/common/blocks"
@@ -148,6 +148,7 @@ interface Act {
   label: string
   icon?: ComponentType<{ size?: number; "aria-hidden"?: boolean }>
   outline?: boolean
+  responds?: boolean
   onClick: () => void
 }
 interface ActionsProps {
@@ -158,10 +159,7 @@ interface ActionsProps {
   actions: readonly RepairAction[]
   // 수리 건 API로 행동을 보내요(06 4장 /api/repair-cases/{id}/…). 오류면 문구를 돌려줘요.
   onCommand: (call: RepairCommand) => Promise<string | undefined>
-  onOpen: (m: "after") => void
   onRecur: (r: Repair) => void
-  // 진행 상황 남기기 창을 열어요(진행 상황 칸을 찾아가지 않고 지금 할 일 버튼에서 바로, 테스트 피드백 12)
-  onProgress?: () => void
   // 수리를 시작한 뒤 다음 할 일(진행 상황 남기기)을 이어서 물어요
   onStarted?: () => void
 }
@@ -171,9 +169,7 @@ export function RepairActions({
   role,
   actions,
   onCommand,
-  onOpen,
   onRecur,
-  onProgress,
   onStarted,
 }: ActionsProps) {
   const [mode, setMode] = useState<"notyet" | "reopen" | "close-ack" | null>(
@@ -210,6 +206,7 @@ export function RepairActions({
       key: "start",
       label: "수리 시작",
       icon: Wrench,
+      outline: has("respond"),
       onClick: () =>
         exec((api, s) => api.start(s, r.id)).then((e) => {
           if (!e) onStarted?.()
@@ -233,6 +230,7 @@ export function RepairActions({
     acts.push({
       key: "confirm-close",
       label: "수리 완료 확인",
+      responds: true,
       onClick: () => {
         if (r.author !== role && ackPending) {
           setCloseAck(CLOSE_WITH_ACK)
@@ -245,6 +243,7 @@ export function RepairActions({
       key: "notyet",
       label: "아직 안 됐어요",
       outline: true,
+      responds: true,
       onClick: () => setMode("notyet"),
     })
   if (has("close-alone") && r.closeBy === role)
@@ -258,6 +257,7 @@ export function RepairActions({
     acts.push({
       key: "confirm-solo",
       label: "수리 완료 확인",
+      responds: true,
       onClick: () => exec((api, s) => api.confirmClose(s, r.id)),
     })
   if (has("reopen"))
@@ -266,6 +266,7 @@ export function RepairActions({
       label: "다시 열기",
       icon: RotateCcw,
       outline: true,
+      responds: true,
       onClick: () => setMode("reopen"),
     })
   if (has("recur"))
@@ -275,24 +276,43 @@ export function RepairActions({
       outline: true,
       onClick: () => onRecur(r),
     })
-  if (has("photos") && r.status === "처리 중")
-    acts.push({
-      key: "after",
-      label: "수리 후 사진 추가",
-      icon: Camera,
-      outline: true,
-      onClick: () => onOpen("after"),
-    })
-  if (has("progress-notes") && onProgress && r.status === "처리 중")
-    acts.push({
-      key: "note",
-      label: "진행 상황 남기기",
-      icon: StickyNote,
-      outline: true,
-      onClick: onProgress,
-    })
+  const canRespond = has("respond")
+  const canSupplement = has("supplement")
+  const showReask =
+    r.author === role &&
+    (r.ack === "보충 요청" || r.ack === "이견") &&
+    reaskWaitDays(r.reaskedAt) > 0
+  const needsAfterPhoto =
+    has("photos") && r.status === "처리 중" && !r.closeBy && !hasAfterPhoto(r)
+  if (
+    !acts.length &&
+    !canRespond &&
+    !canSupplement &&
+    !showReask &&
+    !needsAfterPhoto &&
+    !error &&
+    !mode
+  )
+    return null
+  const responseActions = acts.filter((act) => act.responds)
+  const availableActions = acts.filter((act) => !act.responds)
+  const renderActions = (items: Act[]) => (
+    <div className="actions mt-1.5">
+      {items.map((act) => (
+        <Button
+          key={act.key}
+          size="sm"
+          variant={act.outline ? "outline" : "default"}
+          onClick={act.onClick}
+        >
+          {act.icon && <act.icon />}
+          {act.label}
+        </Button>
+      ))}
+    </div>
+  )
   return (
-    <div className="repair-actions space-y-3 mt-5">
+    <div className="repair-actions space-y-2">
       {reasons.length > 0 && (
         <div className="info-box">
           <div>
@@ -305,7 +325,7 @@ export function RepairActions({
           </div>
         </div>
       )}
-      {has("respond") && (
+      {canRespond && (
         <RespondButtons
           onRespond={respond}
           answered={
@@ -318,7 +338,7 @@ export function RepairActions({
           note="하자가 있다는 확인이에요. 수리비는 따로 정해요."
         />
       )}
-      {has("supplement") ? (
+      {canSupplement ? (
         <SupplementRequest
           waitDays={reaskWaitDays(r.reaskedAt)}
           onSupplement={(data) =>
@@ -327,26 +347,16 @@ export function RepairActions({
         />
       ) : (
         // 내가 등록한 하자가 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
-        r.author === role &&
-        (r.ack === "보충 요청" || r.ack === "이견") && (
-          <ReaskWait reaskedAt={r.reaskedAt} />
-        )
+        showReask && <ReaskWait reaskedAt={r.reaskedAt} />
       )}
-      {acts.length > 0 && (
-        <div className="actions">
-          {acts.map((a) => (
-            <Button
-              key={a.key}
-              variant={a.outline ? "outline" : "default"}
-              onClick={a.onClick}
-            >
-              {a.icon && <a.icon />}
-              {a.label}
-            </Button>
-          ))}
+      {responseActions.length > 0 && renderActions(responseActions)}
+      {availableActions.length > 0 && (
+        <div>
+          <h2 className="m-0 text-xs font-bold text-sub">할 수 있는 일</h2>
+          {renderActions(availableActions)}
         </div>
       )}
-      {r.status === "처리 중" && !r.closeBy && !hasAfterPhoto(r) && (
+      {needsAfterPhoto && (
         <p className="muted text-sm">
           <Camera size={14} className="mr-1 inline" />
           수리 완료에는 수리 후 사진 1장 이상이 필요해요.

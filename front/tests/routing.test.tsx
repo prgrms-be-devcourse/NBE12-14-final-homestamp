@@ -219,9 +219,13 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
 
   // 홈에서 호실 카드를 눌러 호실 상세(/rooms/:id)로 들어가면 요약·상대 연결·활동 이력 서브탭이 보여요
   fireEvent.click(screen.getByRole("button", { name: /호실 상태 보기/ }))
-  expect(
-    await screen.findByRole("heading", { level: 1, name: "연남하우스 302호" }),
-  ).toBeTruthy()
+  const expectHeadingFirst = async (name: string) => {
+    const heading = await screen.findByRole("heading", { level: 1, name })
+    expect(heading.closest("main")?.firstElementChild?.contains(heading)).toBe(
+      true,
+    )
+  }
+  await expectHeadingFirst("연남하우스 302호")
   const roomDetailSubtabs = await screen.findByRole("navigation", {
     name: "세부 메뉴",
   })
@@ -231,6 +235,10 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
       .getAttribute("aria-current"),
   ).toBe("page")
   expect(await screen.findByText("우리 집 부위 목록")).toBeTruthy()
+  expect(
+    screen.getByRole("img", { name: /연남하우스 302호 평면도/ }),
+  ).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "평면도 보기" })).toBeNull()
   expect(screen.queryByRole("button", { name: "부위 목록" })).toBeNull()
 
   fireEvent.click(
@@ -244,7 +252,11 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
   expect(
     await screen.findByText(/휴대폰 번호 인증으로 연결했다는 사실만 남아요/),
   ).toBeTruthy()
-  expect(screen.getByRole("button", { name: "기록 내려받기" })).toBeTruthy()
+  await expectHeadingFirst("연남하우스 302호")
+  const management = screen.getByRole("button", { name: "호실 관리" })
+  fireEvent.click(management)
+  expect(screen.getByRole("menuitem", { name: "기록 내려받기" })).toBeTruthy()
+  fireEvent.click(management)
 
   fireEvent.click(
     within(roomDetailSubtabs).getByRole("button", { name: /^활동 이력$/ }),
@@ -277,4 +289,16 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
   expect(screen.queryByRole("navigation", { name: "세부 메뉴" })).toBeNull()
   expect(await screen.findByRole("tab", { name: /전체/ })).toBeTruthy()
   expect(screen.getByRole("tab", { name: /수리비 남음/ })).toBeTruthy()
+  await expectHeadingFirst("하자 · 수리")
+  fireEvent.click(
+    within(desktopNav).getByRole("button", { name: /점검 · 정산/ }),
+  )
+  await expectHeadingFirst("점검 · 정산")
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "세부 메뉴" })).getByRole(
+      "button",
+      { name: "퇴거 · 정산" },
+    ),
+  )
+  await expectHeadingFirst("점검 · 정산")
 })

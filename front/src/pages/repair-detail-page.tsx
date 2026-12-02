@@ -2,7 +2,7 @@ import type { RecordRequest } from "@/api/records"
 import { useShownOnDisplay } from "@/features/link/use-shown-on-display"
 import { isAlone } from "@/lib/repair-rules"
 import { useRef, useState, type ReactNode } from "react"
-import { ClipboardCheck, ShieldCheck } from "lucide-react"
+import { ClipboardCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -232,9 +232,10 @@ export function RepairDetailPage({
         role={role}
         events={evs}
         isGuest={isGuest}
+        readOnly={readOnly}
         activeTab={tab}
         onTabChange={handleTabChange}
-        progressCount={(r.progressNotes?.length ?? 0) + (r.causes?.length ?? 0)}
+        onReplyProgress={has("progress-notes") ? openProgressNote : undefined}
         backLabel={`${room.name} 수리 기록`}
         onBack={onBack}
         notices={
@@ -384,9 +385,7 @@ export function RepairDetailPage({
               role={role}
               actions={actions}
               onCommand={command}
-              onOpen={onOpenModal}
               onRecur={onRecur}
-              onProgress={tab === "progress" ? undefined : openProgressNote}
               onStarted={() => setAskNote(true)}
             />
           ) : undefined
@@ -471,7 +470,7 @@ export function RepairDetailPage({
           ) : undefined
         }
         causes={
-          !isGuest ? (
+          !isGuest && (has("cause-notes") || Boolean(r.causes?.length)) ? (
             <CauseNotes
               repair={r}
               role={role}
@@ -549,15 +548,6 @@ export function RepairDetailPage({
             </Fold>
           ) : undefined
         }
-        extra={
-          !isGuest ? (
-            <p className="svc-note">
-              <ShieldCheck size={16} aria-hidden />
-              하자를 확인해도 비용을 누가 낼지는 따로 정해요. HomeStamp는 누가
-              맞는지 판단하지 않아요.
-            </p>
-          ) : undefined
-        }
         photoSettings={
           !isGuest && (canAct || hasErasablePhoto(r)) ? (
             <PhotoVisibility
@@ -575,8 +565,10 @@ export function RepairDetailPage({
             : undefined
         }
         onAddPhotos={
-          has("photos") && r.author === role
-            ? () => correctionsRef.current?.openPhotos()
+          has("photos") && (r.author === role || r.status === "처리 중")
+            ? r.status === "처리 중"
+              ? () => onOpenModal("after")
+              : () => correctionsRef.current?.openPhotos()
             : undefined
         }
         onNewRepair={canAddRepair ? () => onOpenModal("repair") : undefined}

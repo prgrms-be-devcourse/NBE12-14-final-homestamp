@@ -66,6 +66,8 @@ import { ApiProvider } from "@/api"
 import { useApi } from "@/api/hooks"
 import type { AnswerCard, HomeStaleRepair } from "@/api/answers"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
+import { HomeActionRow } from "@/components/common/home-action-row"
+import { MoreMenu } from "@/components/common/more-menu"
 import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
@@ -88,12 +90,11 @@ import {
 } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { RoomEndCard } from "@/features/room/room-end-card"
-import { SharingCard } from "@/features/room/sharing-card"
+import { SharingButtons } from "@/features/room/sharing-card"
 import { moveOutEndsNow, roomEndView } from "@/lib/room-end"
 import { createAuth, type Account, type AuthApi } from "@/api/auth"
 import { AuthScreen } from "@/features/auth/auth-screen"
 import { TermsReconfirmDialog } from "@/features/member/terms-reconfirm-dialog"
-import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { ReceivedInvitations } from "@/features/room/received-invitations"
 import { RoomDownload } from "@/features/download/room-download"
 import { PartPhotoContent } from "@/features/photo/part-photo-content"
@@ -184,6 +185,8 @@ type Modal =
   | "reinvite"
   | "parts"
   | "download"
+  | "room-end"
+  | "room-sharing"
   | null
 
 // 호실이 하나도 없을 때 화면 계산에 쓰는 빈 호실(화면에는 나타나지 않아요)
@@ -797,33 +800,23 @@ function HomeStampApp({
   // INSP-2b: 입주일이 비어 있는 호실은 입주 점검을 시작하기 전에 입주일부터 받아요(그 전에는 시작하는 버튼을 숨김)
   const needMoveInDate = page === "inspection" && !session && !room.since
   // 호실마다 다음에 할 일 한 줄(홈·호실 목록 공통)
-  // 홈 "다음 할 일" 카드의 버튼: 문장이 가리키는 화면으로 바로 가요
+  // 홈에서 행을 누르면 해당 화면을 열어요
   const nextAction = (r: Room) => {
     const text = nextStep(r)
     if (text.startsWith("상대를 초대"))
-      return CAN_INVITE
-        ? { label: "상대 연결 보기", onClick: () => go("connection") }
-        : undefined
+      return CAN_INVITE ? () => go("connection") : undefined
     if (text.startsWith("입주 점검"))
-      return {
-        label: "입주 점검 시작",
-        onClick: () => {
-          setKind("in")
-          go("inspection")
-        },
+      return () => {
+        setKind("in")
+        go("inspection")
       }
-    if (text.startsWith("퇴거 정산"))
-      return { label: "퇴거 · 정산 보기", onClick: () => go("checkout") }
-    if (text.startsWith("진행 중인 수리"))
-      return { label: "하자 · 수리 보기", onClick: () => go("repairs") }
+    if (text.startsWith("퇴거 정산")) return () => go("checkout")
+    if (text.startsWith("진행 중인 수리")) return () => go("repairs")
     if (text.startsWith("확인할 일")) {
       const card = firstAnswerOf(homeAnswers, r.id)
       if (!card) return undefined
-      return {
-        label: "확인하기",
-        // 그 호실의 가장 먼저 열린 요청을 답하는 화면으로(홈 확인 카드와 같은 규칙, lib/answer-cards recordRoute)
-        onClick: () => openAnswerRecord(card),
-      }
+      // 그 호실의 가장 먼저 열린 요청을 답하는 화면으로(홈 확인 카드와 같은 규칙, lib/answer-cards recordRoute)
+      return () => openAnswerRecord(card)
     }
     return undefined
   }
@@ -1154,8 +1147,133 @@ function HomeStampApp({
       .filter((r) => r.creator && r.members?.[r.creator] === accountId)
       .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))
       .at(-1)?.creator ?? "임차인"
+  const endView = roomEndView(room, role)
+  // 자동 마감의 7일 전 예고(KEEP-2b)부터 홈에서 바로 보여요.
+  const endDueSoon =
+    endView.kind === "ended" &&
+    Boolean(
+      endView.autocloseDueAt &&
+      Date.parse(endView.autocloseDueAt) - Date.now() <= 7 * 86_400_000,
+    )
+  const showRoomEnd =
+    endView.kind === "asked" ||
+    endView.kind === "waiting" ||
+    endView.kind === "still-living" ||
+    endDueSoon
+  const sharingAvailable = roomHas("stop-sharing") || roomHas("resume-sharing")
+  const roomEndCard = (
+    <RoomEndCard
+      view={endView}
+      bare
+      role={role}
+      canMoveOut={roomHas("move-out")}
+      canConfirm={roomHas("move-out-confirm")}
+      canReject={roomHas("move-out-reject")}
+      onMoveOut={() => {
+        // 바로 거주 종료가 되면 확인 창을 먼저 띄워요(되돌릴 수 없어서). 판단은 lib/room-end(moveOutEndsNow)
+        const direct = moveOutEndsNow(room, role)
+        commit(
+          post(endpoints.moveOut(roomId)),
+          role === "임차인"
+            ? "이사했어요 · 거주 종료"
+            : direct
+              ? "이사함 · 거주 종료"
+              : "거주 종료 요청",
+          (d) => {
+            const r = d.rooms.find((r) => r.id === roomId)!
+            if (direct) r.status = "거주 종료"
+            else r.endRequested = true
+          },
+        )
+      }}
+      onConfirm={() =>
+        commit(
+          post(endpoints.moveOutAnswer(roomId, "confirm")),
+          "거주 종료 요청에 맞아요 · 거주 종료",
+          (d) => {
+            const r = d.rooms.find((r) => r.id === roomId)!
+            r.status = "거주 종료"
+            r.endRequested = false
+            r.endWait = undefined
+          },
+        )
+      }
+      onReject={(reason) =>
+        commit(
+          post(endpoints.moveOutAnswer(roomId, "reject"), {
+            reason,
+          }),
+          `거주 종료 요청 · 아직 살고 있어요 · ${reason}`,
+          (d) => {
+            const r = d.rooms.find((r) => r.id === roomId)!
+            r.endRequested = false
+            r.endWait = undefined
+          },
+        )
+      }
+    />
+  )
+  const roomManagementItems = [
+    ...(sharingAvailable
+      ? [
+          {
+            key: "sharing",
+            label: "기록 공유",
+            onSelect: () => open("room-sharing"),
+          },
+        ]
+      : []),
+    ...(roomHas("move-out") || endView.kind !== "none"
+      ? [
+          {
+            key: "move-out",
+            label: "거주 종료",
+            onSelect: () => open("room-end"),
+          },
+        ]
+      : []),
+    {
+      key: "download",
+      label: "기록 내려받기",
+      icon: Download,
+      onSelect: () => open("download"),
+    },
+  ]
   const forms = (
     <>
+      {modal === "room-end" && hasRoomAccess && (
+        <>
+          <DialogHeader>
+            <DialogTitle>거주 종료</DialogTitle>
+          </DialogHeader>
+          {roomEndCard}
+        </>
+      )}
+      {modal === "room-sharing" && hasRoomAccess && (
+        <>
+          <DialogHeader>
+            <DialogTitle>기록 공유</DialogTitle>
+          </DialogHeader>
+          <SharingButtons
+            canStop={roomHas("stop-sharing")}
+            canResume={roomHas("resume-sharing")}
+            counterpartName={role === "임차인" ? "집주인" : "세입자"}
+            loadPreview={
+              api.sharing ? () => api.sharing!.preview(roomId) : undefined
+            }
+            onStop={async () => {
+              const saved = await stopSharing(roomId)
+              if (saved) closeModal()
+              return saved
+            }}
+            onResume={async (seen) => {
+              const saved = await resumeSharing(roomId, seen)
+              if (saved) closeModal()
+              return saved
+            }}
+          />
+        </>
+      )}
       {modal === "connect" && (
         <ConnectForm
           sharedRoom={sharedRoom}
@@ -1536,10 +1654,6 @@ function HomeStampApp({
                 />
               ) : hasRoomAccess ? (
                 <>
-                  {/* 상단 고정 상태 슬롯: '혼자 기록하고 있어요' 유무와 상관없이 모든 화면 제목 시작 높이를 똑같이 유지해요 */}
-                  <div className="mb-2 flex min-h-[30px] items-center">
-                    {counterpartBadge}
-                  </div>
                   {page !== "detail" && (
                     <PageHeading
                       title={
@@ -1580,20 +1694,16 @@ function HomeStampApp({
                           page === "connection" ||
                           page === "timeline" ? (
                           <>
-                            <Button
-                              variant="outline"
-                              className="bg-white"
-                              onClick={() => open("download")}
-                            >
-                              <Download />
-                              기록 내려받기
-                            </Button>
                             {roomHas("repair-cases") && (
                               <Button onClick={() => open("repair")}>
                                 <Plus />
                                 하자 등록
                               </Button>
                             )}
+                            <MoreMenu
+                              label="호실 관리"
+                              items={roomManagementItems}
+                            />
                           </>
                         ) : (
                           roomHas("repair-cases") &&
@@ -1614,6 +1724,9 @@ function HomeStampApp({
                       onChange={(next) => go(next)}
                     />
                   )}
+                  {counterpartBadge && (
+                    <div className="mb-3 empty:hidden">{counterpartBadge}</div>
+                  )}
                   {inRoom && room.status === "정산 완료" && (
                     <Notice className="mb-5" icon={<ShieldCheck aria-hidden />}>
                       정산 완료 · 읽기 전용으로 보관 중이에요. 정산 완료 뒤
@@ -1626,71 +1739,6 @@ function HomeStampApp({
                       {joinedName ? `(${joinedName})` : ""}에 합류해서 이 기록은
                       읽기만 할 수 있어요.
                     </Notice>
-                  )}
-                  {page === "home" && (
-                    <RoomEndCard
-                      view={roomEndView(room, role)}
-                      role={role}
-                      canMoveOut={roomHas("move-out")}
-                      canConfirm={roomHas("move-out-confirm")}
-                      canReject={roomHas("move-out-reject")}
-                      onMoveOut={() => {
-                        // 바로 거주 종료가 되면 확인 창을 먼저 띄워요(되돌릴 수 없어서). 판단은 lib/room-end(moveOutEndsNow)
-                        const direct = moveOutEndsNow(room, role)
-                        commit(
-                          post(endpoints.moveOut(roomId)),
-                          role === "임차인"
-                            ? "이사했어요 · 거주 종료"
-                            : direct
-                              ? "이사함 · 거주 종료"
-                              : "거주 종료 요청",
-                          (d) => {
-                            const r = d.rooms.find((r) => r.id === roomId)!
-                            if (direct) r.status = "거주 종료"
-                            else r.endRequested = true
-                          },
-                        )
-                      }}
-                      onConfirm={() =>
-                        commit(
-                          post(endpoints.moveOutAnswer(roomId, "confirm")),
-                          "거주 종료 요청에 맞아요 · 거주 종료",
-                          (d) => {
-                            const r = d.rooms.find((r) => r.id === roomId)!
-                            r.status = "거주 종료"
-                            r.endRequested = false
-                            r.endWait = undefined
-                          },
-                        )
-                      }
-                      onReject={(reason) =>
-                        commit(
-                          post(endpoints.moveOutAnswer(roomId, "reject"), {
-                            reason,
-                          }),
-                          `거주 종료 요청 · 아직 살고 있어요 · ${reason}`,
-                          (d) => {
-                            const r = d.rooms.find((r) => r.id === roomId)!
-                            r.endRequested = false
-                            r.endWait = undefined
-                          },
-                        )
-                      }
-                    />
-                  )}
-                  {page === "home" && (
-                    <SharingCard
-                      canStop={roomHas("stop-sharing")}
-                      canResume={roomHas("resume-sharing")}
-                      counterpartName={role === "임차인" ? "집주인" : "세입자"}
-                      loadPreview={
-                        api.sharing
-                          ? () => api.sharing!.preview(roomId)
-                          : undefined
-                      }
-                      onStop={() => stopSharing(roomId)}
-                      onResume={(seen) => resumeSharing(roomId, seen)}
-                    />
                   )}
                   {page === "home" && (
                     <HomePage
@@ -1713,7 +1761,7 @@ function HomeStampApp({
                             accountId={accountId}
                             roomId={room.id}
                             hideWhenEmpty
-                            title="이 호실에서 확인할 일"
+                            embedded
                             onStale={setStaleRepairs}
                             suspended={
                               termsOpen || Boolean(modal || connectedRoomId)
@@ -1727,8 +1775,21 @@ function HomeStampApp({
                           />
                         )
                       }
+                      roomActionSlot={
+                        <>
+                          {showRoomEnd && modal !== "room-end" && roomEndCard}
+                          {roomHas("resume-sharing") && (
+                            <HomeActionRow
+                              label="기록 다시 공유"
+                              opensDialog
+                              onClick={() => open("room-sharing")}
+                            />
+                          )}
+                        </>
+                      }
                       staleRepairs={staleRepairs}
                       moneyLeft={moneyLeft}
+                      serverMoney={repairMoney}
                       readOnly={readOnly}
                       nextStep={nextStep}
                       nextAction={nextAction}
@@ -1741,15 +1802,6 @@ function HomeStampApp({
                       }}
                       onNewRepair={() => open("repair")}
                       onNewRoom={() => open("room")}
-                      onOpenNotice={openNotice}
-                      thumb={(r) => (
-                        <PhotoGallery
-                          title={r.title}
-                          photos={r.photos}
-                          art={r.art}
-                          layout="compact"
-                        />
-                      )}
                       partsSlot={
                         hasRoomAccess && (
                           <RoomPartsCard
@@ -1760,47 +1812,38 @@ function HomeStampApp({
                           />
                         )
                       }
-                      moneyNotice={(r) => {
-                        const line = moneyLineOf.get(r.id)
-                        return (
-                          line && (
-                            <NotReady ready={READY.payments()}>
-                              <HomeMoneyNotice
-                                line={line}
-                                // 공유를 그만둔 본인은 그 시각까지 보기만 해요(서버 목록 asOf). 기록하러 가는 버튼을 숨겨요
-                                readOnly={
-                                  readOnly ||
-                                  Boolean(db.repairListAsOf?.[room.id])
-                                }
-                                onRecord={(from, to, amount) => {
-                                  setMoneyPrefill({
-                                    repairId: r.id,
-                                    from,
-                                    to,
-                                    amount,
-                                  })
-                                  detail(r.id)
-                                }}
-                              />
-                            </NotReady>
-                          )
-                        )
-                      }}
+                      moneyLineOf={moneyLineOf}
+                      moneyNotice={(line) => (
+                        <NotReady ready={READY.payments()}>
+                          <HomeMoneyNotice
+                            line={line}
+                            // 공유를 그만둔 본인은 그 시각까지 보기만 해요(서버 목록 asOf). 기록하러 가는 버튼을 숨겨요
+                            readOnly={
+                              readOnly || Boolean(db.repairListAsOf?.[room.id])
+                            }
+                            onRecord={(from, to, amount) => {
+                              setMoneyPrefill({
+                                repairId: line.repairCaseId,
+                                from,
+                                to,
+                                amount,
+                              })
+                              detail(line.repairCaseId)
+                            }}
+                          />
+                        </NotReady>
+                      )}
                     />
                   )}
                   {page === "rooms" && (
-                    <div className="space-y-6">
+                    <div className="space-y-4">
                       {(accountId || receivedInvitations.length > 0) && (
-                        <div
-                          className={
-                            accountId && receivedInvitations.length > 0
-                              ? "grid grid-cols-1 items-start gap-4 lg:grid-cols-2"
-                              : "space-y-4"
-                          }
-                        >
+                        <div className="flex flex-col gap-2.5 empty:hidden">
                           {accountId && (
                             <HomeConfirmCard
                               accountId={accountId}
+                              hideWhenEmpty
+                              compact
                               onStale={setStaleRepairs}
                               suspended={
                                 termsOpen || Boolean(modal || connectedRoomId)
@@ -1813,6 +1856,7 @@ function HomeStampApp({
                             />
                           )}
                           <ReceivedInvitations
+                            compact
                             className=""
                             rooms={receivedInvitations}
                             accountPhone={sessionPhone}

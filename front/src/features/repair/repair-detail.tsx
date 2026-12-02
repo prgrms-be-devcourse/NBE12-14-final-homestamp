@@ -1,15 +1,22 @@
 import { useState, type ReactNode } from "react"
-import { ArrowLeft, Camera, EyeOff, History, Pencil } from "lucide-react"
+import {
+  ArrowLeft,
+  Camera,
+  ChevronRight,
+  EyeOff,
+  History,
+  Pencil,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { CountChip, Fold } from "@/components/common/fold"
+import { Fold } from "@/components/common/fold"
 import { type Event, type Repair, type Role, type Room } from "@/data/demo"
 import { StatusTag, TurnBadge } from "@/components/common/home-dashboard"
 import { Stamp } from "@/components/common/stamp"
 import { repairSummary } from "@/features/repair/repair-summary"
 import { cn } from "cn"
 import { moneyLabel } from "@/lib/activity"
-import { myTurn } from "@/lib/turn"
+import { nextForMe } from "@/lib/repair-stage"
 import { isAlone } from "@/lib/repair-rules"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
@@ -18,7 +25,7 @@ import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
-export type DetailTab = "record" | "money" | "progress" | "timeline"
+export type DetailTab = "record" | "money" | "progress"
 
 // 하자 줄의 상태 표시(문구는 공통 ackText, 08-화면-기본-틀 1장). 기다림·보충 요청은 노랑(아직 안 끝남),
 // 이견·확인 없음은 색 없이 글로만 보여요
@@ -28,19 +35,6 @@ const ackTone: Record<Repair["ack"], StatusTone> = {
   "보충 요청": "wait",
   이견: "progress",
   "상대 미확인": "progress",
-}
-const REPAIR_STEPS: Repair["status"][] = [
-  "확인 전",
-  "확인 완료",
-  "처리 중",
-  "처리 완료",
-]
-// 진행 단계의 화면 말(서버 값은 그대로)
-const STEP_WORD: Record<Repair["status"], string> = {
-  "확인 전": "하자 확인 전",
-  "확인 완료": "하자 확인",
-  "처리 중": "고치는 중",
-  "처리 완료": "수리 끝",
 }
 const moneyTone = (r: Repair): StatusTone => {
   const m = moneyLabel(r)
@@ -60,9 +54,9 @@ export interface RepairDetailProps {
   role: Role
   events: Event[]
   isGuest?: boolean
+  readOnly?: boolean
   activeTab?: DetailTab
   onTabChange?: (tab: DetailTab) => void
-  progressCount?: number
   onBack: () => void
   backLabel: string
   gallery: ReactNode
@@ -76,10 +70,10 @@ export interface RepairDetailProps {
   progress?: ReactNode
   sameZone?: ReactNode
   notices?: ReactNode
-  extra?: ReactNode
   photoSettings?: ReactNode
   onEdit?: () => void
   onAddPhotos?: () => void
+  onReplyProgress?: () => void
   onNewRepair?: () => void
 }
 
@@ -92,8 +86,8 @@ const card =
   "min-w-0 gap-3.5 rounded-[18px] border border-line bg-white py-5 shadow-[0_1px_2px_#1f2a330a] ring-0"
 
 // 수리 건 상세(S-12):
-// - 상단 고정: 제목·빠른 도구 → 하자/수리/수리비 세 줄 요약(08 1장) → 지금 할 일(상태 안내·고친 내용·주 행동 버튼)
-// - 하단 탭(회원): [사진 · 내용] [수리비 · 지불] [진행 · 원인] [경과]로 분리해 한 화면에 쏟아지지 않게 정리
+// - 하자·수리·수리비 상태와 내 응답·실행할 수 있는 버튼은 상단에 모아요(08 1장).
+// - 경과는 진행·이력에서 펼쳐 보고 사진과 수리비는 각 탭에서 확인해요.
 // - 사진 추가·사진 가리기/관리는 케밥 메뉴를 거치지 않고 사진 영역 바로 위 도구 바에서 1클릭으로 열어요
 export function RepairDetail(p: RepairDetailProps) {
   const { r, role, room, events } = p
@@ -103,35 +97,24 @@ export function RepairDetail(p: RepairDetailProps) {
   const [showPhotos, setShowPhotos] = useState(false)
 
   const s = repairSummary(r, role, room, events)
-  const turn = p.isGuest ? undefined : myTurn(r, role)
+  const turn = p.isGuest || p.readOnly ? undefined : nextForMe(r, role)
   const moneyTurn = isMoneyTurn(turn)
-  const step =
-    r.status === "처리 완료"
-      ? REPAIR_STEPS.length
-      : REPAIR_STEPS.indexOf(r.status)
+  const progressTurn = turn === "진행 상황 답하기" || turn === "바뀐 상황 확인"
+  const turnTab = moneyTurn ? "money" : progressTurn ? "progress" : undefined
+  const openTurn = turnTab
+    ? turn === "진행 상황 답하기" && p.onReplyProgress
+      ? p.onReplyProgress
+      : () => setTab(turnTab)
+    : undefined
   const row = "flex items-start gap-2.5 py-2 first:pt-0 last:pb-0"
   const rowLabel = "w-10 flex-none pt-0.5 text-xs font-bold text-sub"
 
-  const tabs: {
-    id: DetailTab
-    label: string
-    count?: number
-    dot?: boolean
-  }[] = [
-    { id: "record", label: "사진 · 내용" },
+  const tabs: { id: DetailTab; label: string; dot?: boolean }[] = [
+    { id: "record", label: "하자 기록" },
     ...(p.money || p.payments
-      ? [{ id: "money" as const, label: "수리비 · 지불", dot: moneyTurn }]
+      ? [{ id: "money" as const, label: "수리비", dot: moneyTurn }]
       : []),
-    ...(p.progress || p.causes
-      ? [
-          {
-            id: "progress" as const,
-            label: "진행 · 원인",
-            count: p.progressCount,
-          },
-        ]
-      : []),
-    { id: "timeline", label: "경과", count: events.length },
+    { id: "progress", label: "진행·이력", dot: progressTurn },
   ]
 
   return (
@@ -149,11 +132,6 @@ export function RepairDetail(p: RepairDetailProps) {
       <header className="relative flex flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            {turn && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <TurnBadge>내 차례 · {turn}</TurnBadge>
-              </div>
-            )}
             <h1 className="text-[26px] leading-[1.3] font-extrabold tracking-[-.5px] text-ink [overflow-wrap:anywhere] md:text-3xl">
               {r.title}
             </h1>
@@ -174,126 +152,82 @@ export function RepairDetail(p: RepairDetailProps) {
         </div>
       </header>
 
-      {/* 상단 요약: PC에서는 왼쪽 '지금 할 일' + 오른쪽 컴팩트 '상태 요약(하자·수리·수리비)' 2열로 배치해 세로 높이를 줄여요 */}
-      {(() => {
-        const statusSummary = (
-          <section
-            aria-label="상태 요약"
-            className="divide-y divide-line rounded-[16px] border border-line bg-white px-4 py-3 shadow-[0_1px_2px_#1f2a330a]"
-          >
-            {!(isAlone(room) && r.ack === "확인 대기") && (
-              <div className={row}>
-                <span className={rowLabel}>하자</span>
-                <div className="flex min-w-0 flex-1 flex-wrap gap-1">
-                  <StatusTag raw tone={ackTone[r.ack]}>
-                    {r.ack === "상대 미확인"
-                      ? `${ackText(r.ack)} · 72시간 경과`
-                      : ackText(r.ack)}
-                  </StatusTag>
-                  <SentLine
-                    kind="DEFECT_CONFIRM"
-                    target={{ kind: "REPAIR_CASE", id: r.id }}
-                    className="basis-full"
-                  />
-                  {r.supplements?.length ? (
-                    <div className="basis-full">
-                      <SupplementNotes notes={r.supplements} by={r.author} />
-                    </div>
-                  ) : null}
-                </div>
-                {r.ack === "확인됨" && <Stamp seed={r.id} size={30} />}
-              </div>
-            )}
+      <section className="grid rounded-[16px] border border-line bg-white lg:[&:has(>div:nth-child(2):not(:empty))]:grid-cols-2">
+        <div aria-label="현재 상태" className="divide-y divide-line px-4 py-3">
+          {!(isAlone(room) && r.ack === "확인 대기") && (
             <div className={row}>
-              <span className={rowLabel}>수리</span>
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <div className="flex flex-wrap items-center gap-1">
-                  <StatusTag raw tone={repairTone(r.status)}>
-                    {repairWord(r.status)}
-                  </StatusTag>
-                  {r.startFlag && (
-                    <StatusTag raw tone="progress">
-                      {r.startFlag}
-                    </StatusTag>
-                  )}
-                </div>
-                <ol
-                  className="m-0 flex list-none gap-1 p-0"
-                  aria-label={`수리 진행 단계 · ${STEP_WORD[r.status]}`}
-                >
-                  {REPAIR_STEPS.map((x, i) => (
-                    <li
-                      key={x}
-                      className="flex min-w-0 flex-1 flex-col gap-0.5"
-                    >
-                      <span
-                        className={cn(
-                          "h-1 rounded-full",
-                          i <= step ? "bg-brand" : "bg-chip",
-                        )}
-                        aria-hidden
-                      />
-                      <span
-                        className={cn(
-                          "truncate text-[11px]",
-                          i === step
-                            ? "font-bold text-brand"
-                            : i < step
-                              ? "text-ink"
-                              : "text-faint",
-                        )}
-                      >
-                        {STEP_WORD[x]}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
+              <span className={rowLabel}>하자</span>
+              <div className="flex min-w-0 flex-1 flex-wrap gap-1">
+                <StatusTag raw tone={ackTone[r.ack]}>
+                  {r.ack === "상대 미확인"
+                    ? `${ackText(r.ack)} · 72시간 경과`
+                    : ackText(r.ack)}
+                </StatusTag>
                 <SentLine
-                  kind="CLOSE_CONFIRM"
+                  kind="DEFECT_CONFIRM"
                   target={{ kind: "REPAIR_CASE", id: r.id }}
+                  className="basis-full"
                 />
+                {r.supplements?.length ? (
+                  <div className="basis-full">
+                    <SupplementNotes notes={r.supplements} by={r.author} />
+                  </div>
+                ) : null}
+              </div>
+              {r.ack === "확인됨" && <Stamp seed={r.id} size={30} />}
+            </div>
+          )}
+          <div className={row}>
+            <span className={rowLabel}>수리</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                <StatusTag raw tone={r.closeBy ? "wait" : repairTone(r.status)}>
+                  {!p.isGuest && (r.closeBy || r.status === "처리 완료")
+                    ? s.title
+                    : repairWord(r.status)}
+                </StatusTag>
+                {r.startFlag && (
+                  <StatusTag raw tone="progress">
+                    {r.startFlag}
+                  </StatusTag>
+                )}
+              </div>
+              {!p.isGuest && (r.closeUnconfirmed || r.soloClosed) && s.body && (
+                <p className="m-0 text-sm text-sub">{s.body}</p>
+              )}
+              <SentLine
+                kind="CLOSE_CONFIRM"
+                target={{ kind: "REPAIR_CASE", id: r.id }}
+              />
+            </div>
+          </div>
+          {!p.isGuest && (
+            <div className={row}>
+              <span className={rowLabel}>수리비</span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <StatusTag raw tone={moneyTone(r)}>
+                  {statusText(moneyLabel(r))}
+                </StatusTag>
               </div>
             </div>
-            {!p.isGuest && (
-              <div className={row}>
-                <span className={rowLabel}>수리비</span>
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  <StatusTag raw tone={moneyTone(r)}>
-                    {statusText(moneyLabel(r))}
-                  </StatusTag>
-                </div>
-              </div>
-            )}
-          </section>
-        )
-        if (p.isGuest) return statusSummary
-        return (
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_310px]">
-            <Card className="min-w-0 gap-3 rounded-[16px] border border-line bg-white py-4 shadow-[0_1px_2px_#1f2a330a] ring-0">
-              <CardContent className="space-y-3.5 px-4 md:px-5">
-                <div
-                  className="rounded-[12px] bg-soft px-3.5 py-3"
-                  role="status"
-                >
-                  <strong className="block text-[15px] text-ink">
-                    {s.title}
-                  </strong>
-                  <p className="mt-1 text-sm leading-[1.6] text-sub">
-                    {s.body}
-                  </p>
-                </div>
-                {p.corrections}
-                {p.actions && (
-                  <div className="max-sm:[&_.actions>[data-slot=button]:not([data-variant='link'])]:flex-1">
-                    {p.actions}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-            {statusSummary}
+          )}
+        </div>
+        {!p.isGuest && (
+          <div className="space-y-2 border-t border-line px-4 py-3 empty:hidden lg:border-t-0 lg:border-l">
+            {turn &&
+              (openTurn ? (
+                <Button size="sm" variant="outline" onClick={openTurn}>
+                  <TurnBadge>내 차례</TurnBadge> {turn}
+                  <ChevronRight aria-hidden />
+                </Button>
+              ) : (
+                <TurnBadge>{`내 차례 · ${turn}`}</TurnBadge>
+              ))}
+            {p.corrections}
+            {p.actions}
           </div>
-        )
-      })()}
+        )}
+      </section>
 
       {p.notices}
 
@@ -350,13 +284,6 @@ export function RepairDetail(p: RepairDetailProps) {
                     />
                   )}
                   {t.label}
-                  {t.count !== undefined && t.count > 0 && (
-                    <CountChip
-                      className={active ? "bg-white/20 text-white" : undefined}
-                    >
-                      {t.count}
-                    </CountChip>
-                  )}
                 </button>
               )
             })}
@@ -376,7 +303,9 @@ export function RepairDetail(p: RepairDetailProps) {
                           onClick={p.onAddPhotos}
                         >
                           <Camera />
-                          사진 추가
+                          {r.status === "처리 중"
+                            ? "수리 후 사진 추가"
+                            : "사진 추가"}
                         </Button>
                       )}
                       {p.photoSettings && (
@@ -418,14 +347,6 @@ export function RepairDetail(p: RepairDetailProps) {
               >
                 <Card className={card}>
                   <CardContent className="space-y-5 px-5 max-md:px-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-extrabold text-ink">
-                        수리비
-                      </h2>
-                      <small className="basis-full text-[13px] text-sub">
-                        수리 진행과 따로 정해요.
-                      </small>
-                    </div>
                     <NotReady
                       ready={READY.payments()}
                       note="지불 기록 남기기·확인은 아직 준비 중이에요."
@@ -444,28 +365,29 @@ export function RepairDetail(p: RepairDetailProps) {
                   </CardContent>
                 </Card>
               </div>
-              {p.extra}
             </div>
           )}
 
           {tab === "progress" && (
-            <div className="flex flex-col gap-4">
-              {p.progress}
-              {p.causes}
-            </div>
-          )}
-
-          {tab === "timeline" && (
-            <Card className={card}>
-              <CardContent className="px-5 max-md:px-4">
-                <div className="mb-3 flex items-center gap-2">
-                  <History size={18} className="text-brand" aria-hidden />
-                  <h2 className="text-lg font-extrabold text-ink">경과</h2>
-                  <CountChip>{events.length}</CountChip>
-                </div>
+            <div className="flex flex-col gap-3">
+              {(p.progress || p.causes) && (
+                <Card className={card}>
+                  <CardContent className="space-y-4 px-5 max-md:px-4">
+                    {p.progress}
+                    {p.progress && p.causes && <hr className="border-line" />}
+                    {p.causes}
+                  </CardContent>
+                </Card>
+              )}
+              <Fold
+                title="변경 이력"
+                count={events.length}
+                icon={<History size={16} />}
+                className="mt-0"
+              >
                 {p.timeline}
-              </CardContent>
-            </Card>
+              </Fold>
+            </div>
           )}
         </>
       )}

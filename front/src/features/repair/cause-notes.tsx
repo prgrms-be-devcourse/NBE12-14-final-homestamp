@@ -139,10 +139,7 @@ export function CauseNotes({
     )
   }
   return (
-    <Panel title="왜 생겼나 · 각 쪽의 원인 설명">
-      <p className="muted text-sm mb-3">
-        각자의 설명만 남겨요. HomeStamp는 원인을 판정하지 않아요.
-      </p>
+    <Panel title="원인 설명" bare>
       {active.map((c) => (
         <ClaimView key={c.id} c={c}>
           {/* 응답 버튼은 서버가 이 설명에 응답할 수 있다고 할 때만(canRespond, 08 0장 원칙 6) */}
@@ -165,7 +162,7 @@ export function CauseNotes({
           )}
         </ClaimView>
       ))}
-      {!active.length && <p className="muted">아직 남긴 원인 설명이 없어요.</p>}
+      {!active.length && <p className="muted">원인 설명 없음</p>}
       {past.length > 0 && (
         <Fold
           title="이전 설명"
