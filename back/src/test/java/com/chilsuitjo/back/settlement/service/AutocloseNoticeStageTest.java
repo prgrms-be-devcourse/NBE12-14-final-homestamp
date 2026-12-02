@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.settlement.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.settlement.service.AutocloseWorker.NoticeStage;
 import java.time.Duration;
@@ -39,5 +40,14 @@ class AutocloseNoticeStageTest {
     assertThat(NoticeStage.DAYS_30.onceKey(room)).isEqualTo("AUTOCLOSE_SOON:" + room + ":30");
     assertThat(NoticeStage.DAYS_7.onceKey(room)).isEqualTo("AUTOCLOSE_SOON:" + room + ":7");
     assertThat(NoticeStage.DAYS_30.onceKey(room).length()).isLessThanOrEqualTo(120);
+  }
+
+  @Test
+  void 알림_만료가_가장_긴_차례_창보다_짧으면_작업자를_켤_수_없다() {
+    assertThatThrownBy(() -> AutocloseScheduler.requireNoticeTtl(Duration.ofDays(22)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("23일");
+    AutocloseScheduler.requireNoticeTtl(Duration.ofDays(23));
+    AutocloseScheduler.requireNoticeTtl(Duration.ofDays(30));
   }
 }

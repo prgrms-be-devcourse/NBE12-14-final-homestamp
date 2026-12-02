@@ -22,7 +22,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -79,6 +78,13 @@ public class AutocloseWorker {
     }
   }
 
+  /**
+   * 한 번만 키가 막는 가장 긴 차례 창(30일 차례: 30일 전 ~ 7일 전 = 23일). 알림 만료({@code app.notification.ttl})가 이보다 짧으면
+   * 같은 예고가 창 안에서 다시 간다.
+   */
+  static final Duration LONGEST_NOTICE_WINDOW =
+      NoticeStage.DAYS_30.before.minus(NoticeStage.DAYS_7.before);
+
   /** 한 번 돈 결과. */
   public record RunResult(int closed, int noticed) {}
 
@@ -99,14 +105,7 @@ public class AutocloseWorker {
       CounterpartReader counterparts,
       InAppNotifier notifier,
       PlatformTransactionManager transactionManager,
-      Clock clock,
-      @Value("${app.notification.ttl:30d}") Duration noticeTtl) {
-    // 한 번만 키는 알림 줄이 남아 있는 동안만 막는다. 줄이 30일 차례 창(23일)보다 먼저 만료되면 같은 예고가 다시 간다
-    Duration longestWindow = NoticeStage.DAYS_30.before.minus(NoticeStage.DAYS_7.before);
-    if (noticeTtl == null || noticeTtl.compareTo(longestWindow) < 0) {
-      throw new IllegalArgumentException(
-          "app.notification.ttl은 자동 마감 예고 차례 창(" + longestWindow.toDays() + "일) 이상이어야 해요");
-    }
+      Clock clock) {
     this.rooms = rooms;
     this.settlements = settlements;
     this.pipeline = pipeline;

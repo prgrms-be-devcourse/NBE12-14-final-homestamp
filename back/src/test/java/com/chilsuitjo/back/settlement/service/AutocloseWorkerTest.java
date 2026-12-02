@@ -244,8 +244,7 @@ class AutocloseWorkerTest {
             counterparts,
             notifier,
             transactionManager,
-            Clock.systemUTC(),
-            Duration.ofDays(30));
+            Clock.systemUTC());
 
     // 쪽 크기 1: 실패한 호실 뒤로 커서가 넘어가 같은 실행에서 다시 잡지 않고, 다음 쪽(뒤 호실)은 그대로 처리한다
     once.runOnce(1);
@@ -256,23 +255,6 @@ class AutocloseWorkerTest {
     assertThat(roomStatus(first)).isEqualTo("SETTLED");
     assertThat(actions(first, "AUTOCLOSE")).isOne();
     assertThat(actions(second, "AUTOCLOSE")).isOne();
-  }
-
-  @Test
-  void 알림_만료가_예고_차례_창보다_짧으면_뜨지_않는다() {
-    assertThatThrownBy(() ->
-            new AutocloseWorker(
-                rooms,
-                settlements,
-                pipeline,
-                roomGates,
-                counterparts,
-                notifier,
-                transactionManager,
-                Clock.systemUTC(),
-                Duration.ofDays(22)))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("23일");
   }
 
   @Test
