@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -10,6 +11,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import com.jayway.jsonpath.JsonPath;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +67,8 @@ class RoomEndDetailApiTest {
         .andExpect(jsonPath("$.availableActions", not(hasItem("confirm"))))
         .andExpect(jsonPath("$.endRequest").isEmpty())
         .andExpect(jsonPath("$.endedAt").isEmpty())
-        .andExpect(jsonPath("$.endSoloReason").isEmpty());
+        .andExpect(jsonPath("$.endSoloReason").isEmpty())
+        .andExpect(jsonPath("$.autocloseDueAt").isEmpty());
     detail(mvc, room, landlord).andExpect(jsonPath("$.availableActions", hasItem("move-out")));
   }
 
@@ -150,6 +156,80 @@ class RoomEndDetailApiTest {
           .andExpect(jsonPath("$.availableActions", not(hasItem("move-out"))))
           .andExpect(jsonPath("$.availableActions", not(hasItem("confirm"))));
     }
+  }
+
+  @Test
+  void 거주_종료가_되면_저장된_자동_마감_시각을_양쪽에_그대로_준다() throws Exception {
+    // 작업자(AutocloseWorker)가 비교하는 room_record.autoclose_due_at과 같은 값이다(#537 A 7333005172)
+    UUID room = room(jdbc, "LIVING");
+    seat(jdbc, room, "TENANT", tenant, "CONNECTED");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    moveOut(mvc, room, landlord).andExpect(status().isOk());
+    detail(mvc, room, landlord).andExpect(jsonPath("$.autocloseDueAt").isEmpty());
+    mvc.perform(
+            post("/api/rooms/{id}/move-out/confirm", room)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", key()))
+        .andExpect(status().isOk());
+
+    Instant stored = autocloseDueAt(room);
+    Instant endedAt =
+        jdbc.queryForObject(
+                "SELECT ended_at FROM state.room_record WHERE id = ?", Timestamp.class, room)
+            .toInstant();
+    assertThat(stored).isEqualTo(endedAt.plus(Duration.ofDays(90)));
+    for (UUID viewer : new UUID[] {landlord, tenant}) {
+      String body = detail(mvc, room, viewer).andReturn().getResponse().getContentAsString();
+      assertThat(Instant.parse(JsonPath.read(body, "$.autocloseDueAt"))).isEqualTo(stored);
+    }
+  }
+
+  @Test
+  void 자동_마감_시각이_오늘이거나_지났어도_아직_거주_종료면_저장된_값을_그대로_준다() throws Exception {
+    // 작업자가 돌기 전에는 기한이 지나도 ENDED라 화면은 그 날짜를 보인다. 화면이 계산하지 않는다
+    UUID room = room(jdbc, "ENDED");
+    seat(jdbc, room, "TENANT", tenant, "CONNECTED");
+    seat(jdbc, room, "LANDLORD", landlord, "SHARING_STOPPED");
+    for (String due : new String[] {"2026-12-02T00:00:00Z", "2026-11-01T03:00:00Z"}) {
+      jdbc.update(
+          "UPDATE state.room_record SET autoclose_due_at = ? WHERE id = ?",
+          Timestamp.from(Instant.parse(due)),
+          room);
+      for (UUID viewer : new UUID[] {tenant, landlord}) {
+        detail(mvc, room, viewer)
+            .andExpect(jsonPath("$.status").value("ENDED"))
+            .andExpect(jsonPath("$.autocloseDueAt").value(due));
+      }
+    }
+  }
+
+  @Test
+  void 정산_완료면_자동_마감_시각_칸이_남아_있어도_주지_않는다() throws Exception {
+    UUID room = room(jdbc, "SETTLED");
+    seat(jdbc, room, "TENANT", tenant, "CONNECTED");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    jdbc.update(
+        "UPDATE state.room_record SET autoclose_due_at = ended_at + INTERVAL '90 days' WHERE id = ?",
+        room);
+    for (UUID viewer : new UUID[] {tenant, landlord}) {
+      detail(mvc, room, viewer)
+          .andExpect(jsonPath("$.status").value("SETTLED"))
+          .andExpect(jsonPath("$.endedAt").isNotEmpty())
+          .andExpect(jsonPath("$.autocloseDueAt").isEmpty());
+    }
+  }
+
+  @Test
+  void 당사자가_아니면_자동_마감_시각도_볼_수_없다() throws Exception {
+    UUID room = room(jdbc, "ENDED");
+    seat(jdbc, room, "TENANT", tenant, "CONNECTED");
+    seat(jdbc, room, "LANDLORD", landlord, "CONNECTED");
+    jdbc.update(
+        "UPDATE state.room_record SET autoclose_due_at = ended_at + INTERVAL '90 days' WHERE id = ?",
+        room);
+    mvc.perform(get("/api/rooms/{id}", room).with(loginAs(member(jdbc))))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.autocloseDueAt").doesNotExist());
   }
 
   @Test
@@ -310,6 +390,12 @@ class RoomEndDetailApiTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reason\":\"" + reason + "\"}"))
         .andExpect(status().isOk());
+  }
+
+  private Instant autocloseDueAt(UUID room) {
+    return jdbc.queryForObject(
+            "SELECT autoclose_due_at FROM state.room_record WHERE id = ?", Timestamp.class, room)
+        .toInstant();
   }
 
   // ---- 도우미(RoomEndDetailDisabledApiTest와 같이 씀) ----

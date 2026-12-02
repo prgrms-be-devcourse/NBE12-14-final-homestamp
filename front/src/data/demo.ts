@@ -580,6 +580,8 @@ export interface RoomServerState {
   endRequest?: RoomEndRequest | null
   endedAt?: string | null
   endSoloReason?: string | null
+  // 정산 자동 마감 예정 시각(06 4-3, #537). 거주 종료일 때만 서버가 줘요
+  autocloseDueAt?: string | null
 }
 // 받은 초대 한 줄의 서버 값(06 4-3 GET /api/invitations). 연결 전이라 호실 기록 ID·별칭·번호는 없어요
 export interface InvitationServerState {
