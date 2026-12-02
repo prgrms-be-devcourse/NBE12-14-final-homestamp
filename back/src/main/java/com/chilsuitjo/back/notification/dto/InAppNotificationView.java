@@ -19,6 +19,10 @@ import java.util.UUID;
  * @param createdAt 만든 시각
  * @param read 읽었으면 true(읽음은 응답이 아님)
  * @param count 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null
+ * @param autocloseDueAt 거주 종료 안내({@code RESIDENCE_ENDED})에만: 그 호실의 정산 자동 마감 예정 시각(지금 값, 호실 상세와 같은
+ *     규칙). 정산 완료 뒤·내가 당사자가 아닌 호실·다른 알림은 null(#821)
+ * @param closedRequestCount 거주 종료 안내에만: 내가 요청했다가 그 거주 종료로 닫힌 확인 요청 수(하자 확인·진행 상황 묻기·상황 변화 확인, 0
+ *     이상). 내가 당사자가 아닌 호실·다른 알림은 null(#821)
  */
 public record InAppNotificationView(
     UUID id,
@@ -29,11 +33,39 @@ public record InAppNotificationView(
     RequestTarget parent,
     Instant createdAt,
     boolean read,
-    Integer count) {
+    Integer count,
+    Instant autocloseDueAt,
+    Integer closedRequestCount) {
 
   /** 상위 기록만 바꾼 줄. */
   public InAppNotificationView withParent(RequestTarget parent) {
     return new InAppNotificationView(
-        id, kind, topic, roomRecordId, target, parent, createdAt, read, count);
+        id,
+        kind,
+        topic,
+        roomRecordId,
+        target,
+        parent,
+        createdAt,
+        read,
+        count,
+        autocloseDueAt,
+        closedRequestCount);
+  }
+
+  /** 거주 종료 안내의 마감 예정일과 닫힌 건수만 바꾼 줄. */
+  public InAppNotificationView withResidenceEnded(Instant autocloseDueAt, int closedRequestCount) {
+    return new InAppNotificationView(
+        id,
+        kind,
+        topic,
+        roomRecordId,
+        target,
+        parent,
+        createdAt,
+        read,
+        count,
+        autocloseDueAt,
+        closedRequestCount);
   }
 }

@@ -90,6 +90,8 @@ public class InAppNotificationService {
         null,
         n.getCreatedAt(),
         n.isRead(),
-        n.getGroupCount());
+        n.getGroupCount(),
+        null,
+        null);
   }
 }

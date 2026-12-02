@@ -100,9 +100,11 @@ class JpaRoomQueryServiceTest extends RoomReadersTestSupport {
     assertThat(byRoom(service.roomsOf(me)))
         .containsEntry(
             settled,
-            new MemberRoom(settled, PartySide.LANDLORD, RoomStatus.SETTLED, false, false, null))
+            new MemberRoom(
+                settled, PartySide.LANDLORD, RoomStatus.SETTLED, false, false, null, null))
         .containsEntry(
-            away, new MemberRoom(away, PartySide.TENANT, RoomStatus.LIVING, true, false, null));
+            away,
+            new MemberRoom(away, PartySide.TENANT, RoomStatus.LIVING, true, false, null, null));
   }
 
   @Test
@@ -150,7 +152,7 @@ class JpaRoomQueryServiceTest extends RoomReadersTestSupport {
 
     assertThat(service.roomsOf(me))
         .containsExactly(
-            new MemberRoom(room, PartySide.TENANT, RoomStatus.LIVING, false, false, null));
+            new MemberRoom(room, PartySide.TENANT, RoomStatus.LIVING, false, false, null, null));
   }
 
   @Test
@@ -180,7 +182,8 @@ class JpaRoomQueryServiceTest extends RoomReadersTestSupport {
     party(room, "LANDLORD", member(true), "CONNECTED", null);
     assertThat(service.roomsOf(me))
         .containsExactly(
-            new MemberRoom(room, PartySide.TENANT, RoomStatus.LIVING, false, true, stoppedAt));
+            new MemberRoom(
+                room, PartySide.TENANT, RoomStatus.LIVING, false, true, stoppedAt, null));
 
     // 다시 공유하면 연결됨으로 돌아가고 sharing_stopped_at을 비운다(05 party, 03 B). 다시 공유 API가 아직 없어 그 결과 행을 직접 만든다
     jdbc.update(
@@ -190,7 +193,7 @@ class JpaRoomQueryServiceTest extends RoomReadersTestSupport {
 
     assertThat(service.roomsOf(me))
         .containsExactly(
-            new MemberRoom(room, PartySide.TENANT, RoomStatus.LIVING, false, false, null));
+            new MemberRoom(room, PartySide.TENANT, RoomStatus.LIVING, false, false, null, null));
   }
 
   private static Map<UUID, MemberRoom> byRoom(List<MemberRoom> rooms) {
