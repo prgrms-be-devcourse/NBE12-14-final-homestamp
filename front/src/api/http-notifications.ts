@@ -69,7 +69,7 @@ const TOPIC_TITLE: Record<string, string> = {
   COUNTERPART_WITHDRAWN_REVEALED:
     "상대가 탈퇴했어요 · 공유를 그만뒀던 동안 남긴 기록도 이제 보여요",
   // 정산 자동 마감 30일·7일 전 예고(06 KEEP-2b, 03 A, #537). 공유를 그만둔 사람도 받아요. 알림에 마감 날짜가 담기지 않아 날짜 없이 써요.
-  // [다시 공유하기]는 공유 중단 입구를 켤 때(#314) 더해요
+  // [다시 공유하기]는 알림 목록이 지금 서버 판단(공유 내역 availableActions)으로 붙여요(pages/notifications-page)
   AUTOCLOSE_SOON: "정산이 곧 지금 상태 그대로 마감돼요",
 }
 
