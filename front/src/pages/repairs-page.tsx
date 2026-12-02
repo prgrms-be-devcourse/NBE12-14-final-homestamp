@@ -11,6 +11,7 @@ import {
   nextForMe,
   REPAIR_GROUP_TITLE,
   repairGroup,
+  type ServerMoneyView,
   type RepairGroup,
 } from "@/lib/repair-stage"
 import { plainText } from "@/lib/plain-words"
@@ -33,6 +34,7 @@ export function RepairsPage({
   role,
   repairs,
   moneyLeft,
+  money,
   openCount,
   filter,
   setFilter,
@@ -53,6 +55,8 @@ export function RepairsPage({
   // 공유를 그만둬 보이는 범위를 고정한 시각(ISO). 없으면 null·undefined
   asOf?: string | null
   moneyLeft: Repair[]
+  // 처리 완료 건의 단계 글을 고를 서버 판단(#778). 없으면 화면 계산
+  money?: ServerMoneyView
   openCount: number
   filter: string
   setFilter: (v: string) => void
@@ -162,6 +166,7 @@ export function RepairsPage({
               r={r}
               role={role}
               alone={alone}
+              serverMoney={money}
               thumb={
                 <PhotoGallery
                   title={r.title}
@@ -192,7 +197,9 @@ export function RepairsPage({
             grouped ? (
               <div className="flex flex-col gap-6">
                 {order.map((g) => {
-                  const list = items.filter((r) => repairGroup(r, role) === g)
+                  const list = items.filter(
+                    (r) => repairGroup(r, role, money) === g,
+                  )
                   return list.length ? (
                     <section key={g} className="flex flex-col gap-2">
                       <h3 className="px-1 text-sm font-bold text-sub">
