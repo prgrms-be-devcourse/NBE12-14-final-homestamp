@@ -136,7 +136,7 @@ SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = :'role';
 SELECT rolname, rolcanlogin, rolinherit, rolvaliduntil, rolconfig FROM pg_roles WHERE rolname = 'hs_h_jinni1';
 ```
 - 정상: `t | f | <만료> | {log_statement=all}` (`WAIT`였다면 접속 시험 전까지 첫 칸이 `f`)
-- 세 사람 모두 만든 뒤: `psql -X -v ON_ERROR_STOP=1 -v human_role=hs_human_read -f infra/db/check_human_access.sql` → 실패 없이 끝남
+- 세 사람 모두 만들고 LOGIN까지 켠 뒤(`WAIT` 계정이 NOLOGIN이면 이 검사가 실패한다): `psql -X -v ON_ERROR_STOP=1 -v human_role=hs_human_read -f infra/db/check_human_access.sql` → 실패 없이 끝남
 
 ## D: 연장·회수
 
