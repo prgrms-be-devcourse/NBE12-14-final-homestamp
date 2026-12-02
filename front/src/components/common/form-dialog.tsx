@@ -1,5 +1,4 @@
 import type { FormEvent, ReactNode } from "react"
-import { ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DialogDescription,
@@ -9,12 +8,12 @@ import {
 import { hasResidentId, RESIDENT_ID_MESSAGE } from "@/lib/service-rules"
 import type { FieldText } from "@/lib/record-commands"
 
-// 입력 창 하나의 틀: 제목 · 설명 · 칸 · 오류 한 줄 · [취소][보내기].
+// 입력 창 하나의 틀: 제목 · (선택 설명) · 칸 · 오류 한 줄 · [취소][보내기].
 // 모든 창이 같이 거치는 확인(주민등록번호 금지)은 여기서 하고, 나머지 확인과 보내기는 각 창이 해요.
 // 창 바깥(Dialog)은 App이 하나만 두고, 이 틀이 그 안을 채워요.
 export function FormDialog({
   title,
-  description = "사실을 기록하고, 상대의 응답을 기다려요. 원래 기록은 그대로 남습니다.",
+  description,
   error,
   onError,
   onSubmit,
@@ -54,7 +53,7 @@ export function FormDialog({
     <>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        {description && <DialogDescription>{description}</DialogDescription>}
       </DialogHeader>
       <form onSubmit={submit} className="modal-form">
         {children}
@@ -70,7 +69,6 @@ export function FormDialog({
             </Button>
             <Button type="submit" disabled={submitDisabled}>
               {submitLabel}
-              <ArrowRight />
             </Button>
           </div>
         )}

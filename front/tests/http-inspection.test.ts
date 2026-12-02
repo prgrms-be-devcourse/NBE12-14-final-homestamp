@@ -1,13 +1,16 @@
+import { fakeServer as mockServer } from "./support/fake-server"
 import { expect, test, vi } from "vitest"
 import type { PhotoUploadsApi } from "../src/api/photo-uploads"
 import { createHttpRecords } from "../src/api/http-records"
 import {
+  getInspection,
   inspectionFromDetail,
   inspectionPhotoIdsOf,
   moveInInspectionId,
   type InspectionDetailBody,
   type InspectionItemBody,
 } from "../src/api/http-inspection-view"
+import { thumbUrls } from "../src/api/http-photo-view"
 import { httpAvailableActions } from "../src/api/http-available-actions"
 import { isConnected } from "../src/api/connected"
 import { ApiError } from "../src/api/errors"
@@ -1054,4 +1057,87 @@ test("혼자 잠그기가 SOLO_NOT_ALLOWED로 거절되면 점검을 다시 받�
   expect(roomOf(records).moveIn?.server?.availableActions).not.toContain(
     "lock-alone",
   )
+})
+
+test("점검 사진은 실제 썸네일과 지운 흔적을 표시하고 서버가 허용한 사진만 관리한다", async () => {
+  const photo = {
+    id: "photo-live",
+    stage: "EVIDENCE",
+    uploadedBy: "LANDLORD" as const,
+    sortOrder: 1,
+    createdAt: "2026-11-20T01:00:00Z",
+    markedWrongAt: null,
+    hiddenOnLink: true,
+    erased: null,
+    availableActions: ["show-on-link", "mark-wrong", "erase"],
+  }
+  const server = mockServer((method, path) => {
+    if (method === "GET" && path === endpoints.inspection(INSPECTION))
+      return inspection({
+        items: [
+          item({
+            photos: [
+              {
+                ...photo,
+                id: "photo-raced",
+                sortOrder: 2,
+                markedWrongAt: photo.createdAt,
+              },
+              {
+                ...photo,
+                id: "photo-erased",
+                sortOrder: 3,
+                erased: {
+                  side: "LANDLORD",
+                  at: photo.createdAt,
+                  reason: "ERASE_PHOTO",
+                },
+              },
+              photo,
+            ],
+          }),
+        ],
+      })
+    if (method === "POST" && path === endpoints.photoViewUrls)
+      return {
+        items: [
+          { photoId: "photo-live", url: "https://photo.example.test/thumb" },
+          {
+            photoId: "photo-raced",
+            url: null,
+            erased: {
+              side: "LANDLORD",
+              at: photo.createdAt,
+              reason: "ERASE_PHOTO",
+            },
+          },
+        ],
+      }
+  })
+
+  const detail = await getInspection(server.request, INSPECTION)
+  const {
+    items: [record],
+  } = inspectionFromDetail(
+    detail,
+    await thumbUrls(server.request, inspectionPhotoIdsOf(detail)),
+  )
+  expect(server.calls[1].body).toEqual({
+    photoIds: ["photo-raced", "photo-live"],
+    variant: "THUMB",
+  })
+  expect(record.photos[0]).toEqual("https://photo.example.test/thumb")
+  expect(decodeURIComponent(record.photos[1])).toContain(
+    "개인정보 때문에 지운 사진",
+  )
+  expect(record.photos[2]).toEqual(record.photos[1])
+  expect(record.wrongPhotos).toBeUndefined()
+  expect(record.hiddenPhotos).toEqual(["0"])
+  expect(record.serverPhotos).toEqual({
+    "0": {
+      id: "photo-live",
+      mine: false,
+      availableActions: ["show-on-link", "mark-wrong", "erase"],
+    },
+  })
 })

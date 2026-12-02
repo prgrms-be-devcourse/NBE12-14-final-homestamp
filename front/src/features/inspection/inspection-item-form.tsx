@@ -188,13 +188,10 @@ export function InspectionItemForm({
       {kind === "in" ? (
         <>
           {partField}
-          <p className="muted">
-            퇴거 사진과 비교하도록 구역과 부위를 선택해 주세요.
-          </p>
           {isLateMoveInInspection(room) && (
             <Notice>
-              입주 후 등록 · 입주일({room.since})보다 늦게 남기는 기록이에요.
-              입주 당시 상태와 다를 수 있어요.
+              입주 후 등록 · 입주일({room.since}) 이후 기록이라 당시 상태와 다를
+              수 있어요.
             </Notice>
           )}
           {photoField}
@@ -234,10 +231,7 @@ export function InspectionItemForm({
               </p>
             </>
           ) : (
-            <p className="muted">
-              부위 사진으로 저장해요. 하자 기록이 아니라서 상대 확인 없이 등록
-              시각만 남아요.
-            </p>
+            <p className="muted">부위 사진으로 저장해요 · 상대 확인 없음</p>
           )}
         </>
       ) : (

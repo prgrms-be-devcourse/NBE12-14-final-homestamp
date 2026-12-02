@@ -10,7 +10,7 @@ import type { CauseClaim, Repair, Role } from "@/data/demo"
 import { readPhotos } from "@/lib/photos"
 import { sideName } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
-import { History } from "lucide-react"
+import { History, Pencil, Plus } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
 
@@ -139,20 +139,13 @@ export function CauseNotes({
     )
   }
   return (
-    <Panel title="왜 생겼나 · 각 쪽의 원인 설명">
-      <p className="muted text-sm mb-3">
-        각자의 설명만 남겨요. HomeStamp는 원인을 판정하지 않아요.
-      </p>
+    <Panel title="원인 설명" bare>
       {active.map((c) => (
         <ClaimView key={c.id} c={c}>
           {/* 응답 버튼은 서버가 이 설명에 응답할 수 있다고 할 때만(canRespond, 08 0장 원칙 6) */}
           {!readOnly && c.by !== role && c.canRespond !== false && (
             <div className="actions">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => respond(c, true)}
-              >
+              <Button size="sm" onClick={() => respond(c, true)}>
                 동의
               </Button>
               <Button
@@ -169,7 +162,7 @@ export function CauseNotes({
           )}
         </ClaimView>
       ))}
-      {!active.length && <p className="muted">아직 남긴 원인 설명이 없어요.</p>}
+      {!active.length && <p className="muted">원인 설명 없음</p>}
       {past.length > 0 && (
         <Fold
           title="이전 설명"
@@ -182,17 +175,20 @@ export function CauseNotes({
         </Fold>
       )}
       {!readOnly && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            setBasis(mine?.basis || "내 추측")
-            setPhotos([])
-            setError("")
-            setMode("write")
-          }}
-        >
-          {mine ? "내 설명 고치기" : "원인 설명 남기기"}
-        </Button>
+        <div className="actions mt-3">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setBasis(mine?.basis || "내 추측")
+              setPhotos([])
+              setError("")
+              setMode("write")
+            }}
+          >
+            {mine ? <Pencil /> : <Plus />}
+            {mine ? "원인 설명 고치기" : "원인 설명 남기기"}
+          </Button>
+        </div>
       )}
       {error && (
         <p role="alert" className="form-error">
@@ -201,7 +197,7 @@ export function CauseNotes({
       )}
       <ActionDialog
         open={mode === "write"}
-        title={mine ? "내 원인 설명 고치기" : "원인 설명 남기기"}
+        title={mine ? "원인 설명 고치기" : "원인 설명 남기기"}
         description={
           mine
             ? "고친 설명은 새 설명으로 남고, 상대에게 다시 확인받아요."

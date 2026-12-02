@@ -28,7 +28,7 @@ export function ConnectionPage({
   // 서버 호실은 상대 번호를 가린 모양으로만 줘요(06 4-3 counterpartMaskedPhone, 내가 만든 측일 때만)
   const masked = room.server?.counterpartMaskedPhone ?? undefined
   return (
-    <Panel title="호실의 두 사람">
+    <Panel title="상대 연결">
       <div className="connection-flow">
         <div className="person-card">
           <span className="avatar">나</span>
@@ -36,9 +36,8 @@ export function ConnectionPage({
           <Status>연결됨</Status>
           <p>인증한 휴대폰 · {maskPhone(sessionPhone)}</p>
         </div>
-        <div className="connection-line">
-          <Link2 size={26} />
-          <Status>{connectionText(room)}</Status>
+        <div className="connection-line" aria-hidden>
+          <Link2 size={24} />
         </div>
         <div className="person-card">
           <span className="avatar counterpart">상대</span>
@@ -49,18 +48,15 @@ export function ConnectionPage({
               ? "탈퇴한 계정 · 함께 남긴 기록은 그대로 남아요"
               : room.connection === "연결됨"
                 ? "휴대폰 인증 후 연결된 계정"
-                : "초대 후 가입·연결 확인이 필요해요"}
+                : "가입 · 연결 확인 전"}
           </p>
           {masked && room.server?.counterpartStatus === "NUMBER_ONLY" && (
-            <p className="muted">
-              저장한 번호 · {masked} · 초대하면 이 번호로 보내요
-            </p>
+            <p className="muted">저장한 번호 · {masked}</p>
           )}
         </div>
       </div>
-      <p className="muted my-5">
-        휴대폰 번호 인증으로 연결했다는 사실만 남아요. 집주인인지는 따로
-        확인하지 않아요.
+      <p className="muted my-4 text-sm">
+        휴대폰 번호 인증으로 연결했다는 사실만 남아요.
       </p>
       {!readOnly && (
         <>
@@ -71,14 +67,14 @@ export function ConnectionPage({
             <div className="actions">
               {roomHas("invite") && (
                 <Button onClick={() => open("invite")}>
-                  <Link2 />
+                  <Link2 size={15} aria-hidden />
                   상대 초대하기
                 </Button>
               )}
               {/* 초대됨·거절됨 자리의 번호 고쳐 다시 초대(06 4-3 counterpart-phone, #430). 서버가 행동을 줄 때만 보여요 */}
               {roomHas("counterpart-phone") && (
                 <Button onClick={() => open("reinvite")}>
-                  <Link2 />
+                  <Link2 size={15} aria-hidden />
                   {room.connection === "거절됨"
                     ? "번호 고쳐 다시 초대"
                     : "번호 고치기 · 다시 초대"}
@@ -86,16 +82,15 @@ export function ConnectionPage({
               )}
             </div>
           </NotReady>
-          <div className="actions">
+          <div className="mt-4 space-y-1.5 empty:hidden">
             {room.connection === "거절됨" && room.creator === role && (
               <p className="muted">
-                상대가 ‘제 집이 아니에요’로 거절했어요. 같은 번호로는 다시
-                초대할 수 없으니 번호를 고친 뒤 초대해 주세요.
+                상대가 거절한 번호예요. 번호를 고쳐 다시 초대해 주세요.
               </p>
             )}
             {(room.inviteLinks?.length ?? 0) > 0 && (
               <p className="muted">
-                보낸 초대 링크 · 링크로 봤어요{" "}
+                초대 링크 열람{" "}
                 {activeInviteLinks(room).reduce(
                   (n, l) => n + (l.views || 0),
                   0,
@@ -105,8 +100,7 @@ export function ConnectionPage({
             )}
             {room.connection === "초대됨" && (
               <p className="muted">
-                초대 번호 {masked ?? maskPhone(room.phone || "")} · 상대가 이
-                번호로 가입·인증한 계정에서 연결을 수락하면 연결돼요.
+                초대 번호 {masked ?? maskPhone(room.phone || "")}
               </p>
             )}
           </div>

@@ -17,7 +17,7 @@ import {
   inspectionIdInTimeline,
   inspectionPhotoIdsOf,
 } from "./http-inspection-view"
-import { thumbUrls } from "./http-photo-urls"
+import { thumbUrls } from "./http-photo-view"
 import {
   getRoomSettlement,
   isSettlementBody,
@@ -335,7 +335,7 @@ export function createHttpRecords(
     // 수리 건 목록·경과·입주 점검도 호실마다 상세와 함께 받아요(detailOf). 정산은 받지 않아요(퇴거·정산 화면에 들어갈 때 받아요, #509).
     // 받은 초대(GET /api/invitations, ROOM-5)도 함께 받아요. 초대만 실패하면 앞서 받은 초대를 두고 호실은 반영한 뒤 알려요
     const invited = fetchInvitations()
-    const [summaries, notices] = await Promise.all([
+    const [summaries, notices, unreadNoticeCount] = await Promise.all([
       listAllRooms(request),
       request<unknown>("GET", endpoints.notifications)
         .then(toNotices)
@@ -345,6 +345,10 @@ export function createHttpRecords(
             ? ([] as Notice[])
             : state.notices,
         ),
+      // 안 읽은 수는 서버 값을 써요(GET /api/me/notifications/unread-count). 받지 못하면 화면이 받은 목록에서 세요
+      request<{ count: number }>("GET", endpoints.unreadCount)
+        .then((b) => (typeof b?.count === "number" ? b.count : undefined))
+        .catch(() => undefined),
     ])
     const invitations = await invited
     const before = new Map(state.rooms.map((r) => [r.id, r]))
@@ -393,6 +397,7 @@ export function createHttpRecords(
       ...withInspections(rooms, freshInspections, freshPartPhotos),
       ...withSettlements(rooms),
       notices,
+      unreadNoticeCount,
       invitations: takeInvitations ? invitations.list : state.invitations,
     }
     emit()
@@ -553,16 +558,26 @@ export function createHttpRecords(
       try {
         for (const r of list) {
           // 연결 전 주소면 사진을 올리지 않고 http-client가 "연결 전"으로 안내해요(쓰이지 않을 업로드 표를 받지 않게)
-          const body =
-            r.photos && isConnected("POST", r.path)
-              ? {
-                  ...(r.body as Record<string, unknown>),
-                  uploadTickets: await photoUploads.upload(
-                    c.options.roomId,
-                    r.photos,
-                  ),
-                }
-              : r.body
+          let body = r.body
+          if (isConnected("POST", r.path)) {
+            if (r.redactedPhoto) {
+              const [redactedUpload] = await photoUploads.upload(
+                c.options.roomId,
+                [r.redactedPhoto],
+              )
+              if (!redactedUpload)
+                throw new Error("가린 사본을 올리지 못했어요.")
+              body = { redactedUpload }
+            } else if (r.photos) {
+              body = {
+                ...(r.body as Record<string, unknown>),
+                uploadTickets: await photoUploads.upload(
+                  c.options.roomId,
+                  r.photos,
+                ),
+              }
+            }
+          }
           made = await request<typeof made>("POST", r.path, {
             body,
           })

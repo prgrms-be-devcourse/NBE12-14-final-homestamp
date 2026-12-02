@@ -100,19 +100,26 @@ export function NotificationsPage({
   const readable = list.some((n) => !n.read && n.kind !== "RESPONSE")
   return (
     <Panel
-      title="내 알림"
+      title="알림 목록"
       action={
-        <Button
-          variant="outline"
-          disabled={busy || !readable}
-          onClick={readAll}
-        >
-          <CheckCheck />
-          모두 읽음
-        </Button>
+        list.length > 0 ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !readable}
+            onClick={readAll}
+          >
+            <CheckCheck size={15} aria-hidden />
+            모두 읽음
+          </Button>
+        ) : undefined
       }
     >
-      <p className="muted mb-5">읽음 처리는 응답이나 동의가 아닙니다.</p>
+      {list.length > 0 && (
+        <p className="muted mb-4 text-sm">
+          읽음 처리는 응답이나 동의가 아니에요.
+        </p>
+      )}
       {q.loading && !q.data ? (
         <LoadingState label="알림을 불러오는 중이에요" />
       ) : q.error ? (
@@ -120,19 +127,26 @@ export function NotificationsPage({
       ) : !list.length ? (
         <EmptyState
           title="새로운 알림이 없어요."
-          description="상대가 확인하거나 답해야 할 일이 생기면 여기에 모여요."
+          description="답해야 할 일이 생기면 여기에 모여요."
         />
       ) : (
         list.map((n) => (
           <div className={`notice-row ${n.read ? "read" : ""}`} key={n.id}>
             <Bell size={20} aria-hidden />
             <div>
-              <strong>{n.title}</strong>
+              <strong className="flex items-center gap-2">
+                {!n.read && (
+                  <span
+                    className="size-2 shrink-0 rounded-full bg-turn"
+                    aria-label="새 알림"
+                  />
+                )}
+                <span>{n.title}</span>
+              </strong>
               <small>
                 {n.roomId
                   ? rooms.find((r) => r.id === n.roomId)?.name
-                  : "내 계정"}{" "}
-                · {n.read ? "읽음" : "새 알림"}
+                  : "내 계정"}
               </small>
               {resume &&
                 n.topic === "AUTOCLOSE_SOON" &&
@@ -161,12 +175,13 @@ export function NotificationsPage({
                 )}
             </div>
             <Button
+              size="sm"
               variant="outline"
               aria-label={`${n.title} ${n.roomId ? "기록 보기" : "보기"}`}
               onClick={() => openNotice(n)}
             >
               {n.roomId ? "기록 보기" : "보기"}
-              <ChevronRight />
+              <ChevronRight size={15} aria-hidden />
             </Button>
           </div>
         ))

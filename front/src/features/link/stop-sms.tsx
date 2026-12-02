@@ -4,7 +4,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -74,6 +73,7 @@ export function StopSms({ token }: { token: string }) {
       <Button
         variant="link"
         size="sm"
+        className="muted"
         onClick={() => setState({ step: "confirm" })}
       >
         문자 그만 받기
@@ -92,7 +92,7 @@ export function StopSms({ token }: { token: string }) {
             <DialogTitle>문자를 그만 받을까요?</DialogTitle>
             <DialogDescription>{CONFIRM}</DialogDescription>
           </DialogHeader>
-          <DialogFooter>
+          <div className="modal-footer">
             <Button
               variant="outline"
               disabled={state.step === "sending"}
@@ -103,7 +103,7 @@ export function StopSms({ token }: { token: string }) {
             <Button disabled={state.step === "sending"} onClick={send}>
               {state.step === "sending" ? "처리하는 중이에요" : "그만 받기"}
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </section>

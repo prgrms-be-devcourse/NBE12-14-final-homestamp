@@ -5,21 +5,20 @@ import type {
   PartPhoto,
   Role,
 } from "@/data/demo"
-import type {
-  InspectionAction,
-  InspectionItemAction,
-  PhotoAction,
-} from "./actions"
+import type { InspectionAction, InspectionItemAction } from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
-import { seoulDate } from "./http-rooms"
-import { reaskedAtOf } from "@/lib/reask"
 import {
+  bySort,
+  photoActionsOf,
+  photoErased,
   photoSrc,
   type PhotoUrls,
   type ServerPhotoCard,
-} from "./http-repair-view"
+} from "./http-photo-view"
+import { seoulDate } from "./http-rooms"
+import { reaskedAtOf } from "@/lib/reask"
 
 // 점검 상세(GET /api/inspections/{id}, 06 4-7)의 서버 모양. 칸 이름은 백엔드 InspectionDetail과 같아요.
 // 입주(#357)·퇴거(#660) 점검을 같은 모양으로 받아요. 퇴거 점검의 나란히 보기(sideBySide, INSP-3b)는 부위 묶음과 표시만 꺼내요
@@ -145,14 +144,6 @@ export function moveInInspectionId(timeline: TimelineBody): string | null {
   return inspectionIdInTimeline(timeline, "MOVE_IN")
 }
 
-// 점검 항목 사진 행동(06 4-5). 개인정보 사진 지우기(erase, PHO-5)도 수리 건(#726)과 같이 꺼내요
-const PHOTO_ACTIONS: readonly PhotoAction[] = [
-  "hide-on-link",
-  "show-on-link",
-  "mark-wrong",
-  "unmark-wrong",
-  "erase",
-]
 // 항목 사진 카드 → 화면 사진(순번 키 "0"·"1"…)과 서버 값. 사진 행동은 서버 사진 ID로 보내고 버튼은 카드의 availableActions로만
 // 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시는 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 흔적만 그리고 행동이 없어 빼요(수리 건과 같음)
 function itemPhotosOf(
@@ -163,10 +154,10 @@ function itemPhotosOf(
   Inspection,
   "photos" | "serverPhotos" | "hiddenPhotos" | "wrongPhotos"
 > {
-  const sorted = [...cards].sort((a, b) => a.sortOrder - b.sortOrder)
+  const sorted = [...cards].sort(bySort)
   const live = sorted
     .map((c, n) => ({ c, n, key: String(n) }))
-    .filter((x) => !x.c.erased)
+    .filter((x) => !photoErased(x.c, urls))
   const hidden = live.filter((x) => x.c.hiddenOnLink).map((x) => x.key)
   const wrong = live.filter((x) => x.c.markedWrongAt).map((x) => x.n)
   return {
@@ -177,7 +168,8 @@ function itemPhotosOf(
         {
           id: c.id,
           mine: c.uploadedBy === mySide,
-          availableActions: only(PHOTO_ACTIONS, c.availableActions),
+          availableActions: photoActionsOf(c),
+          ...(c.redactedFromPhotoId ? { redacted: true } : {}),
         },
       ]),
     ),
@@ -189,7 +181,7 @@ function itemPhotosOf(
 export const inspectionPhotoIdsOf = (b: InspectionDetailBody) => [
   ...new Set(
     [...b.items, ...(b.partPhotos ?? [])].flatMap((i) =>
-      i.photos.filter((c) => !c.erased).map((c) => c.id),
+      (i.photos ?? []).filter((c) => !c.erased).map((c) => c.id),
     ),
   ),
 ]

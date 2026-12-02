@@ -159,7 +159,7 @@ test("남의 통지·없는 통지(NOT_FOUND)면 내용 없이 안내하고 홈�
   ).toBeTruthy()
   expect(screen.queryByRole("button", { name: "기록 보기" })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "홈으로" }))
-  await waitFor(() => expect(window.location.pathname).toBe("/"))
+  await waitFor(() => expect(window.location.pathname).toBe("/rooms"))
 })
 
 test("서버 오류면 다시 불러올 수 있다", async () => {

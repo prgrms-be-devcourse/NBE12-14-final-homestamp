@@ -45,6 +45,7 @@ export interface SettlementItemBody {
     terms: SettlementItemTermsBody
     proposedBySide: ServerSide
     proposedAt: string
+    disputeReason?: string | null
     availableActions: string[]
   } | null
   last: {
@@ -53,6 +54,7 @@ export interface SettlementItemBody {
     terms: SettlementItemTermsBody
     proposedBySide: ServerSide
     proposedAt: string
+    disputeReason?: string | null
   } | null
   availableActions: string[]
 }
@@ -239,6 +241,12 @@ export const settlementItemFromBody = (
     status: ITEM_STATUS[b.status] ?? "합의 대기",
     by: toRole(by),
     reason: terms.reason ?? "",
+    ...(proposing?.disputeReason
+      ? {
+          disputeReason: proposing.disputeReason,
+          disputeBy: toRole(proposing.proposedBySide),
+        }
+      : {}),
     ...(change
       ? {
           proposalReason: `바꾸자는 안 ${signedText(change.terms)} · ${change.terms.reason ?? ""}`,

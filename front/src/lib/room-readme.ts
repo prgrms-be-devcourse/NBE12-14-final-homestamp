@@ -6,6 +6,7 @@ import type {
 } from "@/api/downloads"
 import { actionLabel } from "@/api/http-timeline"
 import { erasedPhotoText } from "@/lib/photos"
+import { koreanRecordTime } from "@/lib/words"
 
 // 내려받기 ZIP의 읽어보기.html(DL-2, 시나리오 DL-2a). 기록.json과 같은 record로 만들고, 사진은 ZIP 안의
 // 상대 경로(사진/<photoId>.jpg)로 걸어 인터넷 없이 열려요. 외부 글꼴·스크립트·CDN은 쓰지 않아요(04 화면 줄).
@@ -71,19 +72,10 @@ const esc = (v: unknown) =>
 const fileHref = (file: string) =>
   file.split("/").map(encodeURIComponent).join("/")
 
-const KST = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-})
 const when = (iso: string | null | undefined) => {
   if (!iso) return ""
   const t = Date.parse(iso)
-  return Number.isNaN(t) ? iso : `${KST.format(t)} (한국 시각)`
+  return Number.isNaN(t) ? iso : `${koreanRecordTime(t, false)} (한국 시각)`
 }
 const side = (s: string | null | undefined) =>
   s ? (SIDE[s] ?? s) : "서버·운영"

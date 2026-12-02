@@ -211,6 +211,7 @@ export function WithdrawSection({
             <Button
               type="button"
               variant="outline"
+              className="flex-1"
               disabled={locked}
               onClick={() => {
                 setConfirming(false)

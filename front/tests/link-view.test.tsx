@@ -485,6 +485,6 @@ test("링크 화면에서 로그인을 마치면 주소의 토큰을 지우고 �
   fireEvent.click(screen.getByRole("button", { name: "로그인", exact: true }))
 
   await screen.findAllByText(/이 호실에서 세입자 쪽/)
-  expect(window.location.pathname).toBe("/")
+  expect(window.location.pathname).toBe("/rooms")
   expect(window.location.hash).toBe("")
 })

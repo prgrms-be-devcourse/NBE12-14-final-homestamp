@@ -1,8 +1,8 @@
 import type { RepairCasesApi } from "./repair-cases"
 import { notConnected } from "./connected"
 import { endpoints } from "./endpoints"
+import { thumbUrls } from "./http-photo-view"
 import type { HttpRequest } from "./http-client"
-import { thumbUrls } from "./http-photo-urls"
 import {
   causeBasisCode,
   photoIdsOf,
