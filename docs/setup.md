@@ -116,6 +116,7 @@ npm run dev                # http://localhost:5173, /api는 백엔드(8080)로 �
   ```
   cd back
   ./gradlew -q localAccessToken --args=0190b6c6-0000-7000-8000-000000000001   # 토큰 한 줄이 나온다(24시간)
+  # 여러 명이면 UUID를 띄어 쓰거나 --args=--file=<경로>(한 줄에 UUID 하나). 받은 순서대로 한 줄에 토큰 하나(부하 시험 준비, infra/load)
   curl -H "Authorization: Bearer <위 토큰>" http://localhost:8080/api/...
   ```
   - 토큰은 local·test 고정 키(`application.yml`)로 서명한다. 서버가 `local`(기본)이나 `test` 프로필로 떠 있어야 받고, `prod`로 띄운 서버는 받지 않는다(프로필 없이는 서버가 시작하지 않는다). 이 도구는 test 소스에 있어 운영 jar에 들어가지 않는다.

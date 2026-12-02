@@ -2,12 +2,15 @@ package com.chilsuitjo.back.global.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** 로컬 개발용 토큰(docs/setup.md 7장): local·test 키로만 맞고, 하루 뒤에는 만료된다. */
 class LocalAccessTokenTest {
@@ -44,5 +47,13 @@ class LocalAccessTokenTest {
     String token = LocalAccessToken.issue(memberId, NOW);
 
     assertThat(verifier("prod-like-access-token-signing-key-32b", NOW).verify(token)).isEmpty();
+  }
+
+  @Test
+  void 회원을_인자와_파일로_여러_명_받는다(@TempDir Path dir) throws Exception {
+    Path file = Files.writeString(dir.resolve("members.txt"), " b \n\nc\n");
+
+    assertThat(LocalAccessToken.memberIds(new String[] {"a", "--file=" + file, " "}))
+        .containsExactly("a", "b", "c");
   }
 }
