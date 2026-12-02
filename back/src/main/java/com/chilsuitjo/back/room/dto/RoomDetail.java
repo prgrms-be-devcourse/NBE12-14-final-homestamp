@@ -27,6 +27,9 @@ import java.util.UUID;
  * @param endedAt 거주 종료 시각. 거주 중이면 null. 공유를 그만둔 뒤에도 양쪽에 보인다(불변식 18의 예외, decisions 2026-11-17)
  * @param endSoloReason 집주인 측이 혼자 남긴 거주 종료면 그 이유({@code MOVE_OUT} payload {@code solo_reason}), 거주
  *     종료 요청이 미확인이 되어 서버가 적용했으면 {@code UNCONFIRMED}(#370 A-10), 아니면 null
+ * @param autocloseDueAt 정산 자동 마감 예정 시각(06 KEEP-2, {@code room_record.autoclose_due_at}, 거주 종료 때 한 번
+ *     정해짐). 거주 종료(정산 완료 전)일 때만 주고, 거주 중·정산 완료면 null. 기한이 지났는데 아직 마감되지 않았어도(작업자가 돌기 전) 저장된 값을 그대로
+ *     준다. 자동 마감 작업자가 비교하는 값과 같다. 공유를 그만둔 뒤에도 양쪽에 보인다(거주 종료와 같음, #537 A 7333005172)
  */
 public record RoomDetail(
     UUID id,
@@ -45,4 +48,5 @@ public record RoomDetail(
     String counterpartMaskedPhone,
     RoomEndView.EndRequest endRequest,
     Instant endedAt,
-    String endSoloReason) {}
+    String endSoloReason,
+    Instant autocloseDueAt) {}
