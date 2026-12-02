@@ -94,7 +94,6 @@ export const roomSide = (r: Role): "TENANT" | "LANDLORD" =>
 export const transferDirection = (d: "반환" | "추가 송금") =>
   d === "반환" ? ("REFUND" as const) : ("EXTRA" as const)
 // 목업에는 점검·정산의 서버 ID가 없어 호실 ID로 대신해요(목업은 주소로 보내지 않아요).
-// 아직 서버에 연결하지 않은 점검 행동(부위 사진)도 이 자리표를 써요.
 export const inspectionIdOf = (roomId: string, kind: "in" | "out") =>
   `${roomId}:${kind}`
 // 점검 주소에 쓸 ID. 서버에서 받은 점검이면 서버 점검 ID(06 4-7, #357), 목업이면 자리표예요.
