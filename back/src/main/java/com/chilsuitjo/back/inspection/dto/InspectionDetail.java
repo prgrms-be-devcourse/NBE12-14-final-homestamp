@@ -19,7 +19,7 @@ import java.util.UUID;
  * 더한 항목만 있다(#286). 화면은 {@code authorSide}로 "○○이 기준 기록을 쓰고 있어요"를 보여 준다. 적지 않은 부위는 항목이 없다(화면은 "기록
  * 없음", "이상 없음"이라 쓰지 않음, 03 H).
  *
- * <p>부위 사진·통지 상태는 그 기능을 만드는 PR에서 칸을 더한다(이미 있는 칸은 바꾸지 않는다).
+ * <p>통지 상태는 그 기능을 만드는 PR에서 칸을 더한다(이미 있는 칸은 바꾸지 않는다).
  *
  * @param mySide 보는 사람의 측
  * @param authorSide 기준 기록을 쓰는 측(먼저 시작한 측)
@@ -33,6 +33,8 @@ import java.util.UUID;
  *     inspection.draft.stale-after}, 06 INSP-1f). 화면의 "작성 중이에요 · 8일째"에 쓴다
  * @param availableActions 지금 이 사람이 누를 수 있는 행동. 이름은 API 끝 단어와 같다(06 4-0 "할 수 있는 행동")
  * @param sideBySide 퇴거 점검의 나란히 보기(06 INSP-3b). 입주 점검이면 null
+ * @param partPhotos 보이는 부위 사진(06 4-7 {@code part-photos}, 남긴 순서). 남길 때마다 한 묶음이다. 이 사람이 볼 수 있는 사진이
+ *     하나도 없는 묶음(작성 중 기준 측이 남긴 것 등)은 빠진다. 없으면 빈 목록
  */
 public record InspectionDetail(
     UUID id,
@@ -49,7 +51,26 @@ public record InspectionDetail(
     List<Item> items,
     Instant counterpartCanRequestAt,
     List<String> availableActions,
-    SideBySide sideBySide) {
+    SideBySide sideBySide,
+    List<PartPhotos> partPhotos) {
+
+  /**
+   * 부위 사진 한 묶음(03 H "부위 사진"). 하자 주장이 아니라 상태 표시·답이 없고 남긴 시각만 있다.
+   *
+   * @param roomPartId 부위
+   * @param partName 부위 이름(지금 이름)
+   * @param addedBy 남긴 측
+   * @param createdAt 남긴 시각
+   * @param description 메모. 없으면 null
+   * @param photos 이 묶음의 사진 중 보는 사람이 볼 수 있는 것(표시 순서). 지운 사진은 흔적({@code erased})으로 남는다
+   */
+  public record PartPhotos(
+      UUID roomPartId,
+      String partName,
+      PartySide addedBy,
+      Instant createdAt,
+      String description,
+      List<PhotoCard> photos) {}
 
   /**
    * 퇴거 점검 나란히 보기(06 INSP-3b, 08 9장 "퇴거 때 나란히 보기"). 같은 부위의 입주 점검 항목 · 수리 건 · 퇴거 점검 항목을 한 줄에 모은다.

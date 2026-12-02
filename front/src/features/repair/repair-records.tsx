@@ -299,8 +299,7 @@ export function WrongPhotos({
   return (
     <div className="mt-2">
       <small className="muted block">
-        잘못 올린 사진 표시 · {photos.length}장 (지우지 않고 흐리게 맨 뒤에
-        둬요)
+        잘못 올린 사진 표시 · {photos.length}장
       </small>
       <div className="flex flex-wrap gap-2 mt-1">
         {photos.map((src, n) =>

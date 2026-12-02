@@ -535,7 +535,8 @@ export function InspectionPage({
                     빠뜨린 하자 더하기
                   </Button>
                 )
-              : has("items") && (
+              : // 기록 창은 하자 항목(items)과 부위 사진(part-photos)을 함께 받아요. 서버가 둘 중 하나라도 주면 열어요
+                (has("items") || has("part-photos")) && (
                   <Button
                     variant="outline"
                     onClick={() => {

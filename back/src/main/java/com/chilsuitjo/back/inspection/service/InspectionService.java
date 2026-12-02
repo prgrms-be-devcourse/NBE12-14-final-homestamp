@@ -19,6 +19,7 @@ import com.chilsuitjo.back.global.common.dto.SupplementRequest;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.inspection.dto.AddInspectionItemRequest;
+import com.chilsuitjo.back.inspection.dto.AddPartPhotosRequest;
 import com.chilsuitjo.back.inspection.dto.ConfirmAllRequest;
 import com.chilsuitjo.back.inspection.dto.InspectionCreated;
 import com.chilsuitjo.back.inspection.dto.InspectionStatusChanged;
@@ -72,6 +73,9 @@ public class InspectionService {
 
   /** 한 번에 붙이는 사진(업로드 표 1~10개, 06 4-0 업로드). */
   static final int MAX_PHOTOS = 10;
+
+  /** 부위 사진 행동({@code ADD_PART_PHOTO}) payload의 메모 키. */
+  static final String PART_PHOTO_DESCRIPTION = "description";
 
   /**
    * 점검 시작(06 4-7, INSP-1a·2b). 당사자가 아니면 {@code NOT_FOUND}, 이미 같은 종류 점검이 있으면 {@code
@@ -146,6 +150,40 @@ public class InspectionService {
             itemRules,
             () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     return new InspectionCreated(result.action().target().id(), result.action().replayed());
+  }
+
+  /**
+   * 부위 사진 더하기(06 4-7 {@code part-photos}, 03 H "부위 사진"). 메모에 주민등록번호 형태가 있으면 {@code
+   * RESIDENT_ID_BLOCKED}(pipeline 전). 없는 점검·당사자가 아니면 {@code NOT_FOUND}, 숨긴 부위·꺼 둔 설비·가전이면 {@code
+   * VALIDATION_FAILED}, 정산 완료·공유 중단이면 호실 단위 거절(pipeline)이다. 점검 상태는 그대로이고, 사진 지문은 행동 payload {@code
+   * photos}로, 메모는 {@code description}으로 남는다. 같은 키로 다시 오면 처음 결과다(06 4-0).
+   *
+   * @return 같은 키로 다시 온 요청인지
+   */
+  public boolean addPartPhotos(
+      UUID inspectionId, UUID memberId, String idempotencyKey, AddPartPhotosRequest request) {
+    ResidentIdGuard.check(request.description());
+    UUID roomRecordId = roomOf(inspectionId);
+    Map<String, Object> payload =
+        request.description() == null
+            ? Map.of()
+            : Map.of(PART_PHOTO_DESCRIPTION, request.description());
+    PipelineResult<InspectionState> result =
+        pipeline.execute(
+            new ActionCommand(
+                roomRecordId,
+                Actor.member(memberId),
+                ActionType.ADD_PART_PHOTO,
+                idempotencyKey,
+                ActionTarget.inspection(inspectionId),
+                null,
+                null,
+                null,
+                payload),
+            inspectionStore.addingPartPhotos(request.roomPartId(), request.uploadTickets()),
+            inspectionRules,
+            () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
+    return result.action().replayed();
   }
 
   /**

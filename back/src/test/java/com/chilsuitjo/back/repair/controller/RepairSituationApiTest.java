@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.chilsuitjo.back.StatementCounter;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
@@ -15,6 +16,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
+import jakarta.persistence.EntityManagerFactory;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -45,6 +47,7 @@ class RepairSituationApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
+  @Autowired private EntityManagerFactory emf;
 
   private UUID room;
   private UUID tenant;
@@ -354,6 +357,37 @@ class RepairSituationApiTest {
         .andExpect(jsonPath("$.progressNotes[0].text").value("그만두기 전"))
         .andExpect(jsonPath("$.progressNotes[1].text").value("내가 남긴 것"));
     // 집주인은 공유를 그만둔 상대가 등록한 수리 건을 볼 수 없어(불변식 18) 상세가 없다
+  }
+
+  /**
+   * 진행 상황이 늘어도 상세의 조회 수는 그대로다(#836, 부하 검증 #829: 진행 상황마다 지금 답·응답 행동을 따로 읽어 한 건에 2개씩 늘었다). 답이 있는 진행
+   * 상황과 없는 진행 상황을 함께 둔다.
+   */
+  @Test
+  void 진행_상황이_늘어도_상세의_조회_수는_늘지_않는다() throws Exception {
+    UUID noteId = askedNote();
+    UUID caseId = caseOf(noteId);
+    respond(noteId, landlord, "{\"answer\":\"NEED_MORE\",\"reason\":\"사진이 더 필요해요\"}")
+        .andExpect(status().isOk());
+    long one = detailStatements(caseId, landlord);
+
+    for (int i = 0; i < 5; i++) {
+      note(caseId, i % 2 == 0 ? landlord : tenant, "{\"text\":\"진행 " + i + "\"}")
+          .andExpect(status().isCreated());
+    }
+    long six = detailStatements(caseId, landlord);
+
+    assertThat(six).isEqualTo(one);
+    detail(caseId, landlord)
+        .andExpect(jsonPath("$.progressNotes.length()").value(6))
+        .andExpect(jsonPath("$.progressNotes[0].response.answer").value("NEED_MORE"))
+        .andExpect(jsonPath("$.progressNotes[0].canRespond").value(true))
+        .andExpect(jsonPath("$.progressNotes[1].response").doesNotExist())
+        .andExpect(jsonPath("$.progressNotes[1].canRespond").value(false));
+  }
+
+  private long detailStatements(UUID caseId, UUID memberId) throws Exception {
+    return StatementCounter.count(emf, () -> detail(caseId, memberId));
   }
 
   private ResultActions detail(UUID caseId, UUID memberId) throws Exception {
