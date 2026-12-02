@@ -182,3 +182,114 @@ node infra/load/room-check.mjs "$W"
 - 타임라인·내려받기는 06 NFR-PERF-1의 대상(홈·호실·수리 건 상세)이 아니어서 기준선 판정은 하지 않았다
 
 **재지 않은 것**: 운영 서버(t3.small)·RDS 왕복, 상대가 있는 호실(초대 문자·연결), 사진 5장 등록(local은 가짜 사진), 몰림 중 읽기 지연, 행동 10,000개 이상 읽기
+
+## 로그인·재발급과 인증 한도 동시 검증 (#833)
+
+로그인(`POST /api/auth/login`)·재발급(`POST /api/auth/refresh`)을 단계적으로 높여 처리 한계와 병목을 찾고, 인증 횟수 한도가 실제 HTTP 동시 요청에서도 넘지 않는지 DB·가짜 솔라피 기록과 맞춘다. **사진·S3는 이 시험 범위 밖이다**(로그인·인증은 사진을 쓰지 않는다).
+
+| 파일 | 하는 일 |
+|---|---|
+| `auth-seed.mjs` | 가짜 솔라피로 기준 회원 한 명만 가입하고, 앱이 만든 그 비밀번호 해시(BCrypt)를 시험 DB에서 회원 `ACCOUNTS`명(기본 2,000)과 같은 계정 몰림용 1명에게 복사 → `auth-seed.json` |
+| `auth-load.js` | k6. `MODE`=`cost`(한 번의 비용)·`ramp`(동시 사용자 단계)·`rate`(초당 요청 단계)·`spike`(순간 몰림)·`soak`(지속)·`steady`(`ACCOUNT=many`·`hot` 비교)·`mix`(로그인 20%·재발급 60%·`GET /api/me` 20%)·`burst`(같은 쿠키 동시 재발급) |
+| `auth-limits.mjs` | 인증 한도 동시 검증. `default`: 다시 받기 간격·틀린 인증번호 횟수·비밀번호 확인 하루 한도·같은 쿠키 동시 재발급·전체 문자 한도. `nointerval`: 한 번호 하루 인증 문자 수 |
+
+로그인 제한은 nginx IP별 `limit_req`뿐이다(앱 안에는 없음, 04 3-2, `LoginService`). 한 IP에서 보내는 부하는 nginx를 통과하지 못하므로 **처리 한계는 앱에 직접** 잰다. 여러 사람이 각자 IP에서 동시에 로그인하는 경우가 앱에 그대로 닿는 부하다.
+
+### 결과 나누기
+
+| 분류 | 뜻 | 예 |
+|---|---|---|
+| `ok` | 기대한 성공 | 맞는 비밀번호 200, 재발급 200 |
+| `expected_reject` | 시나리오가 일부러 만든 거절, 규칙대로의 한도 거절 | 틀린 비밀번호 401 `LOGIN_FAILED`, 만료된 액세스 토큰 401 `LOGIN_REQUIRED`, 한도 넘은 429 `DAILY_LIMIT`·`RATE_LIMITED` |
+| `violation` | **인증 규칙·한도 위반**: 받아 주면 안 되는 것을 받아 줌 | 틀린 비밀번호가 200, 같은 쿠키 동시 재발급이 서로 다른 토큰, 한도보다 많은 성공·문자·DB 횟수 |
+| `unexpected` | **예상하지 못한 서버 오류** | 5xx, `TRY_AGAIN`(503), 시간 초과(`TIMEOUT`, k6 `TIMEOUT` 기본 10s), 연결 실패(`NETWORK`), 기대와 다른 4xx. 로컬은 nginx가 없어 429도 여기 든다 |
+
+k6는 `auth_outcome` 카운터(`outcome`·`code`·`name`·`step` 이름표)로 센다. 처리 한계를 넘었을 때 나온 `unexpected`도 결과로 적는다.
+
+### 실행 전 확인(실제 문자·운영 데이터에 닿지 않는지)
+
+- [ ] 시험 DB는 새 컨테이너 `hs-load-pg`이고 `docker port hs-load-pg 5432`가 `127.0.0.1:55434`만 보인다(스크립트도 아니면 멈춘다)
+- [ ] 앱 인자에 `prod` 프로필이 없고, 문자는 `--app.sms.mode=solapi --app.sms.solapi.base-url=http://127.0.0.1:18998`(가짜 솔라피) 또는 local 기본 `fake`다. 키는 아무 글자(`load-test-key`)
+- [ ] 셸에 운영 값이 없다: `env | grep -i -E 'solapi|spring_profiles|spring_datasource|aws_'`가 비어 있다
+- [ ] 가짜 솔라피가 `127.0.0.1:18998`에서 받고 `fake.jsonl`이 생긴다(시드가 인증번호를 여기서 못 읽으면 멈춘다)
+- [ ] k6 `BASE`·Node 스크립트 주소는 로컬만(스크립트가 막는다). Prometheus·Grafana는 `127.0.0.1`에만 열림
+- [ ] 다른 무거운 작업(전체 빌드 등)이 돌고 있지 않다: 같은 PC 자원을 나눠 쓰면 수치가 흔들린다
+
+### 띄우기
+
+위 "띄우기"·#814와 같은 DB·모니터링을 쓴다. Windows Git Bash는 `docker run` 앞에 `MSYS_NO_PATHCONV=1`, 볼륨 경로는 `$(cygpath -w ...)`.
+
+```sh
+W=$(mktemp -d)
+docker run -d --name hs-load-pg -e POSTGRES_USER=homestamp -e POSTGRES_PASSWORD=homestamp -e POSTGRES_DB=homestamp \
+  -p 127.0.0.1:55434:5432 postgres:18.6 -c shared_preload_libraries=pg_stat_statements
+docker exec hs-load-pg psql -U homestamp -d homestamp -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+python3 -I infra/load/fake_solapi.py 18998 "$W/fake.jsonl" &
+(cd back && ./gradlew bootJar -x test)
+DB="--spring.datasource.username=homestamp --spring.datasource.password=homestamp --spring.docker.compose.enabled=false"
+FAKE_SMS="--app.sms.mode=solapi --app.sms.solapi.base-url=http://127.0.0.1:18998 --app.sms.solapi.api-key=load-test-key \
+  --app.sms.solapi.api-secret=load-test-secret --app.sms.solapi.sender=0200000000 --app.sms.solapi.recipients=all"
+
+# ① 앱(호스트, CPU 제한 없음): 시드·한도 검증·부하 "host" 조건
+java -Xms768m -Xmx768m -jar back/build/libs/back-0.0.1-SNAPSHOT.jar --spring.profiles.active=local,monitoring $DB \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55434/homestamp $FAKE_SMS --server.port=18300 &
+docker compose -f infra/monitoring/local/compose.yaml up -d
+node infra/load/auth-seed.mjs 18300 "$W"                       # 기준 회원 가입(인증 문자 1통) + 2,001명 복사
+node infra/load/auth-limits.mjs 18300 "$W" default             # 한도 검증(그날 전체 문자 한도를 다 씀, 맨 끝 total)
+
+K6="docker run --rm -v $PWD/infra/load:/s:ro -v $W:/w -e K6_PROMETHEUS_RW_SERVER_URL=http://host.docker.internal:9090/api/v1/write \
+  -e K6_PROMETHEUS_RW_TREND_STATS=p(95),p(99),avg grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e run -o experimental-prometheus-rw"
+$K6 -e MODE=cost --summary-export /w/cost.json /s/auth-load.js
+$K6 -e MODE=ramp -e LABEL=host --summary-export /w/ramp-host.json /s/auth-load.js     # 회차마다 summary 파일 이름을 바꾼다
+
+# ② 한 번호 하루 인증 문자 수: 앱을 간격 0으로 다시 띄운다
+java -Xms768m -Xmx768m -jar back/build/libs/back-0.0.1-SNAPSHOT.jar --spring.profiles.active=local,monitoring $DB \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55434/homestamp $FAKE_SMS --server.port=18300 \
+  --verify.resend.interval=0s --sms.daily.total=100000 &
+node infra/load/auth-limits.mjs 18300 "$W" nointerval
+
+# ③ 앱(컨테이너, 운영 근사: t3.small 2 vCPU·컨테이너 메모리 800m, 04·06 NFR-PERF-4): 부하 "cpu2" 조건
+#    문자는 local 기본 fake(밖으로 나가지 않음). JVM 인자는 back/Dockerfile ENTRYPOINT와 같다
+docker run -d --name hs-load-app --cpus=2 --memory=800m -p 127.0.0.1:18300:18300 -p 127.0.0.1:9091:9091 \
+  -v "$PWD/back/build/libs:/app:ro" eclipse-temurin:25-jre-noble \
+  java -XX:MaxRAMPercentage=60 -Duser.timezone=UTC -XX:+ExitOnOutOfMemoryError -jar /app/back-0.0.1-SNAPSHOT.jar \
+  --spring.profiles.active=local,monitoring $DB --spring.datasource.url=jdbc:postgresql://host.docker.internal:55434/homestamp \
+  --server.port=18300 --management.server.address=0.0.0.0
+$K6 -e MODE=ramp -e LABEL=cpu2 -e STAGES=5,10,20,40,80,160 --summary-export /w/ramp-cpu2.json /s/auth-load.js
+```
+
+### 회차 (순서대로, 회차 사이 30초 쉼)
+
+| 회 | 명령(`-e`) | 보는 것 | 대략 시간 |
+|---|---|---|---|
+| 1 | `MODE=cost` | 맞는 비밀번호·틀린 비밀번호·없는 이메일 한 번의 비용(중앙값), 요청당 SQL 수 | 1분 |
+| 2 | `MODE=ramp`(10→25→50→100→200→400 VUs, 단계마다 1분) | 처리량이 멈추는 지점, p95가 꺾이는 지점, 한계에서 나오는 오류 | 7분 |
+| 3 | `MODE=rate`(20→40→…→200 요청/초) | 열린 모델에서 한계를 넘었을 때 시간 초과·오류율 | 8분 |
+| 4 | `MODE=spike SPIKE=<한계의 2배>` | 몰림 중 오류, 평소로 돌아간 뒤 회복 시간 | 2.5분 |
+| 5 | `MODE=steady RATE=<한계의 70%> ACCOUNT=many` ↔ `ACCOUNT=hot` | 같은 계정 몰림(회원 행 `FOR SHARE`)의 차이 | 2 × 1분 |
+| 6 | `MODE=mix RATE=<한계의 70%>` | 로그인·재발급·읽기 섞임. 로그인 몰림이 다른 요청을 막는지 | 2분 |
+| 7 | `MODE=burst` | 같은 묶음 재발급 동시(묶음 잠금) 지연, 유예 위반 0 | 1분 |
+| 8 | `MODE=soak RATE=<한계의 70%>` | 15분 동안 힙·GC·연결 풀, `refresh_token` 행 증가 | 15분 |
+| 9 | ③ 컨테이너로 2·4·6 다시(`LABEL=cpu2`) | 운영 근사 CPU에서의 한계 | 15분 |
+
+회차마다 `SELECT pg_stat_statements_reset()`로 SQL 통계를 비우고, 끝나면 아래를 남긴다.
+
+### 지표
+
+- 지연·처리량·오류: k6 요약(`--summary-export`)의 `http_req_duration{name,step}` p50·p95·p99, `http_reqs{name,step}`, `auth_outcome{outcome}`, `dropped_iterations`. 단계 값은 유지 구간만 센다(올리는 10초는 `step=ramp`)
+- Grafana "HomeStamp 로컬 앱": **로그인·인증(#833)** 줄(결과 분류, 예상 밖 오류·위반 코드, k6 p95·p99, 앱 히스토그램 p95, **커넥션 받기까지·쥔 시간**), 위쪽 CPU·JVM 힙·GC·Hikari·스레드, #814 줄의 DB 연결 상태·잠금
+- Prometheus: `max_over_time(hikaricp_connections_active[1m])`·`hikaricp_connections_pending`, `process_cpu_usage`, `jvm_memory_used_bytes{area="heap"}`, `rate(hikaricp_connections_usage_seconds_sum[1m]) / rate(hikaricp_connections_usage_seconds_count[1m])`
+- DB: `SELECT calls, round(mean_exec_time::numeric,2), query FROM pg_stat_statements ORDER BY calls DESC LIMIT 15`, `SELECT count(*) FROM state.refresh_token`, 컨테이너는 `docker stats hs-load-app --no-stream`
+- 어디서 기다리는지: 부하 중 `jcmd <pid> Thread.print`(컨테이너는 `docker exec hs-load-app jcmd 1 Thread.print`)에서 `HikariPool.getConnection` 대기 스레드 수와 `BCrypt` 계산 중 스레드 수
+
+### 미리 본 가설(측정으로 확인)
+
+- 비밀번호 확인(BCrypt, 기본 강도 10)이 `MemberLoginService.authenticate`의 읽기 전용 트랜잭션 안에서 돌아 그동안 커넥션을 쥔다. 그러면 CPU보다 커넥션 풀(10)이 먼저 막히고, 로그인이 몰리면 다른 API도 커넥션을 기다린다(#814의 "한 호실 몰림이 다른 호실을 막는다"와 같은 모양)
+- 로그인 한 번에 트랜잭션 3개(확인 읽기, 발급, 처리방침 알림 `REQUIRES_NEW`)라 커넥션을 세 번 받는다
+- 운영(2 vCPU)에서는 BCrypt CPU가 한계를 정한다. 호스트 결과를 운영 수치로 쓰지 않는다
+
+### 결과
+
+(측정 뒤 채움)
+
+**재지 않은 것**: 운영 서버(t3.small)·RDS 왕복(컨테이너 `--cpus=2`는 근사), nginx를 거친 로그인(IP별 제한 429는 운영 스모크에서 몇 번만), 사진·S3, 실제 솔라피
