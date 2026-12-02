@@ -240,7 +240,7 @@ password:
 
 # 로그인 동시 처리 제한(06 0-1 login.concurrency.*, #833 B). 비밀번호 확인(BCrypt)을 동시에 max개까지만 하고, 자리를 기다리는 요청은
 # queue개·wait까지. 넘으면 503 SERVER_BUSY + Retry-After. 기다리는 동안 DB 커넥션을 쥐지 않는다. 값은 2 vCPU 측정(max 1·2·4·8, 대기 0.5·1·2초)으로
-# 정함(infra/load/login-overload-2026-12-02.md). 운영 서버에서 다시 잰다
+# 정함(infra/load/login-overload-2026-12-02.md). RC 뒤 집중 기술 검증(#845 단계 5)에서 다시 잰다(운영에서 부하 시험은 하지 않는다)
 login:
   concurrency:
     max: 2
