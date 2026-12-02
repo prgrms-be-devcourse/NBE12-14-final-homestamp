@@ -170,6 +170,30 @@ class WithdrawalUnseenTest {
   }
 
   @Test
+  void 삭제1_대상_건에_측이_없는_서버_행동이_있어도_건_전체를_남긴다() {
+    // V37 ①의 actor_side IS DISTINCT FROM author와 같게 측 없는 서버·운영 행동도 남김 조건이다(#809 B 리뷰)
+    UUID draftCase = UUID.randomUUID();
+    List<ActionEntry> actions =
+        List.of(
+            entry(
+                ActionType.REGISTER,
+                PartySide.TENANT,
+                STOPPED.minusSeconds(60),
+                draftCase,
+                List.of()),
+            entry(
+                ActionType.MARK_UNCONFIRMED, null, STOPPED.minusSeconds(30), draftCase, List.of()),
+            entry(ActionType.NOTE_PROGRESS, PartySide.TENANT, after(1), draftCase, List.of()));
+
+    WithdrawalUnseen unseen =
+        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, Set.of(draftCase));
+
+    assertThat(unseen.keptCases()).containsExactly(draftCase);
+    assertThat(unseen.records()).isZero();
+    assertThat(unseen.partialItems()).isEmpty();
+  }
+
+  @Test
   void 삭제1_대상_건에_상대_측_행동이_있으면_건_전체를_남기고_세지_않는다() {
     UUID draftCase = UUID.randomUUID();
     List<ActionEntry> actions =
