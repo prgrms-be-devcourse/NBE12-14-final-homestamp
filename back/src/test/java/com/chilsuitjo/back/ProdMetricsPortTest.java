@@ -10,6 +10,9 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroup;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
@@ -50,6 +53,7 @@ class ProdMetricsPortTest {
     SsmTestParameterSource.reset();
   }
 
+  @Autowired private HealthEndpointGroups healthGroups;
   @LocalServerPort private int appPort;
   @LocalManagementPort private int managementPort;
 
@@ -110,6 +114,34 @@ class ProdMetricsPortTest {
     HttpResponse<String> res = get(appPort, "/healthz");
     assertThat(res.statusCode()).isEqualTo(200);
     assertThat(res.body()).contains("\"status\":\"UP\"");
+  }
+
+  @Test
+  void 앱_포트의_예전_헬스_주소는_없어서_배포가_그것으로_UP을_오인하지_않는다() throws Exception {
+    // deploy.sh는 /healthz와 /actuator/health를 모두 본다. 새 이미지에서 /healthz가 DOWN이면 다른 주소가 UP으로 대신 답하면 안
+    // 된다
+    assertThat(get(appPort, "/actuator/health").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void 배포_헬스_체크는_DB를_포함한_전체_상태다() {
+    // DB에 닿지 못하면 DOWN(503)이라 헬스 체크를 통과하지 못하고 전환하지 않는다(런북 배포-블루그린 "헬스 체크")
+    HealthEndpointGroup deploy = healthGroups.get("deploy");
+    assertThat(deploy).isNotNull();
+    assertThat(deploy.isMember("db")).isTrue();
+    assertThat(deploy.isMember("diskSpace")).isTrue();
+  }
+
+  @Test
+  void 헬스_응답에는_상태만_있고_구성_요소나_세부가_없다() throws Exception {
+    assertThat(get(appPort, "/healthz").body()).isEqualTo("{\"status\":\"UP\"}");
+    // 관리 포트의 전체 health는 그룹 이름(deploy·liveness·readiness)만 더한다. DB 주소·디스크 경로 같은 세부는 주지 않는다
+    assertThat(get(managementPort, "/actuator/health").body())
+        .contains("\"status\":\"UP\"")
+        .doesNotContain("components")
+        .doesNotContain("details")
+        .doesNotContain("jdbc")
+        .doesNotContain("database");
   }
 
   @Test

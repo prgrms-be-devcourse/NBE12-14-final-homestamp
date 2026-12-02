@@ -80,6 +80,7 @@ build hang VERSION=hang MIGRATE_SLEEP=60
 build oldimg VERSION=oldimg GRANTS_WEB=1
 build hz1 VERSION=hz1 HEALTH_PATH=/healthz
 build hz2 VERSION=hz2 HEALTH_PATH=/healthz
+build hzdown VERSION=hzdown HEALTH_PATH=/healthz HEALTH_CODE=503 HEALTH_STATUS=DOWN
 
 cat >"$W/edge.conf" <<'EOF'
 pid /tmp/edge.pid;
@@ -727,6 +728,10 @@ else
   expect "새 슬롯에 넘긴 지표 연결 인자(사설 주소:슬롯 포트:9091)" "$(grep -c -- "-p 10.250.77.1:$want:9091" "$W/calls.log")" 1
 fi
 mv "$W/deploy.env.bak" "$W/deploy.env"
+# 새 이미지의 /healthz가 DOWN(DB에 닿지 못함, 503)이면 /actuator/health(새 이미지에는 없음, 404)로 대신 통과하지 않는다
+before="$(active)"; vbefore="$(edge_version)"
+expect "/healthz DOWN 이미지 → 14, 전환하지 않음" "$(deploy "$IMG_hzdown") $(active)" "14 $before"
+expect "nginx 경유 응답은 이전 앱 그대로($vbefore)" "$(edge_version)" "$vbefore"
 expect "/healthz만 주는 이미지(지표 연결 없음) 배포 → 0" "$(deploy "$IMG_hz2")" 0
 expect "nginx 경유 응답=hz2" "$(edge_version)" hz2
 expect "/actuator/health 이미지로 다시 배포(되돌리기 대상 계약) → 0" "$(deploy "$IMG_v3")" 0
