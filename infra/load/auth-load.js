@@ -101,8 +101,11 @@ const names = MODE === 'mix' ? ['login', 'refresh', 'me'] : MODE === 'burst' ? [
 const stepNames = MODE === 'cost' ? ['cost-right', 'cost-wrong', 'cost-unknown'] : PHASES.length ? [...new Set(PHASES.map(p => p[2]).filter(s => s !== 'ramp'))] : ['all'];
 for (const n of names) {
   thresholds[`http_req_duration{name:${n}}`] = ['p(95)>=0'];
+  // 성공 응답(2xx)만의 시간. 빨리 끝나는 거절(503·401)이 섞여 p95가 좋아 보이지 않게 따로 본다
+  thresholds[`http_req_duration{name:${n},expected_response:true}`] = ['p(95)>=0'];
   for (const s of stepNames) {
     thresholds[`http_req_duration{name:${n},step:${s}}`] = ['p(95)>=0'];
+    thresholds[`http_req_duration{name:${n},step:${s},expected_response:true}`] = ['p(95)>=0'];
     thresholds[`http_reqs{name:${n},step:${s}}`] = ['count>=0'];
     thresholds[`auth_outcome{name:${n},step:${s},outcome:unexpected}`] = ['count>=0'];
     thresholds[`auth_outcome{name:${n},step:${s},outcome:overload_reject}`] = ['count>=0'];
