@@ -3,11 +3,13 @@ package com.chilsuitjo.back.photo.service;
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.room.service.RoomWithdrawalService;
 import com.chilsuitjo.back.room.service.WithdrawalPaymentEvidence;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
@@ -30,6 +32,7 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
 
   @Autowired private WithdrawalPaymentEvidence erasure;
   @Autowired private MockMvc mvc;
+  @Autowired private RoomWithdrawalService roomWithdrawal;
 
   @Test
   void 탈퇴한_측의_지불_증빙만_가리고_파일_삭제와_삭제_감사를_한_번_남긴다() throws Exception {
@@ -130,6 +133,76 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
     assertThat(fileDeletes(photo)).isEmpty();
     assertThat(deletionLogs(photo)).isEmpty();
     assertThat(auditWriteCount()).isEqualTo(auditWriteCountBefore);
+  }
+
+  @Test
+  void 공동_기록에서_탈퇴하면_증빙_파일을_지우고_내려받기에서_지운_사진으로_빠진다() throws Exception {
+    connectedOnce();
+    UUID withdrawerPhoto =
+        evidenceOf(recordPayment(tenant, PartySide.TENANT, 82_000, 1)).getFirst();
+    UUID remainingPhoto =
+        evidenceOf(recordPayment(landlord, PartySide.LANDLORD, 93_000, 1)).getFirst();
+
+    leave(tenant);
+
+    assertThat(visibility(withdrawerPhoto)).containsEntry("erase_reason", "WITHDRAWAL");
+    assertThat(instant(visibility(withdrawerPhoto).get("erased_at"))).isEqualTo(WITHDRAWN_AT);
+    assertThat(fileDeletes(withdrawerPhoto)).hasSize(1);
+    assertPhotoFileAudit(withdrawerPhoto, WITHDRAWN_AT);
+    assertThat(visibility(remainingPhoto)).containsEntry("erase_reason", null);
+    assertThat(fileDeletes(remainingPhoto)).isEmpty();
+
+    String download =
+        mvc.perform(get("/api/rooms/{id}/download", room).with(loginAs(landlord)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String erased = "$.record.photos[?(@.photoId == '" + withdrawerPhoto + "')]";
+    assertThat(JsonPath.<List<Object>>read(download, erased + ".file"))
+        .containsExactly((Object) null);
+    assertThat(JsonPath.<List<String>>read(download, erased + ".erased.reason"))
+        .containsExactly("WITHDRAWAL");
+    assertThat(JsonPath.<List<String>>read(download, erased + ".erased.side"))
+        .containsExactly("TENANT");
+    assertThat(JsonPath.<List<String>>read(download, erased + ".erased.at"))
+        .containsExactly(WITHDRAWN_AT.toString());
+    assertThat(JsonPath.<List<String>>read(download, "$.photoBatches[*][*]"))
+        .contains(remainingPhoto.toString())
+        .doesNotContain(withdrawerPhoto.toString());
+  }
+
+  @Test
+  void 혼자_쓴_호실에서_탈퇴하면_증빙은_그대로_두고_삭제_작업이_호실째_지운다() throws Exception {
+    UUID photo = evidenceOf(recordPayment(tenant, PartySide.TENANT, 82_000, 1)).getFirst();
+
+    leave(tenant);
+
+    assertThat(visibility(photo)).containsEntry("erase_reason", null);
+    assertThat(fileDeletes(photo)).isEmpty();
+    assertThat(deletionLogs(photo)).isEmpty();
+    assertThat(
+            jdbc.queryForList(
+                "SELECT target_kind FROM state.withdrawal_purge_target WHERE room_record_id = ?",
+                String.class,
+                room))
+        .containsExactly("ROOM_RECORD");
+  }
+
+  /** 상대 측 회원이 연결된 적 있는 호실로 만든다: 탈퇴하면 공동 기록(WithdrawalFate.SHARED)이다. */
+  private void connectedOnce() {
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(NOW),
+        room);
+  }
+
+  /** 탈퇴의 호실 쪽 일만 한 트랜잭션에서 한다(회원 가림은 member 몫이라 여기서는 보지 않음). */
+  private void leave(UUID memberId) {
+    transaction.executeWithoutResult(status -> {
+      List<UUID> locked = roomWithdrawal.lockRoomsOf(memberId);
+      assertThat(roomWithdrawal.leave(memberId, locked, WITHDRAWN_AT)).isTrue();
+    });
   }
 
   private UUID recordPayment(UUID memberId, PartySide side, int amount, int photoCount)
