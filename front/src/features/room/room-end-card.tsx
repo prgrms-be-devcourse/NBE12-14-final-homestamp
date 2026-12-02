@@ -5,6 +5,7 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { Panel } from "@/components/common/blocks"
 import type { Role } from "@/data/demo"
 import {
+  autocloseText,
   dayCount,
   endSoloText,
   monthDay,
@@ -62,7 +63,10 @@ export function RoomEndCard({
       case "ended": {
         const solo = endSoloText(view.soloReason)
         // 정산 안내는 [정산 열기]가 생길 때 함께 둬요(공유를 그만둔 동안에는 정산을 끝낼 수 없어서, 03 B)
-        return `${view.endedAt ? `${monthDay(view.endedAt)} ` : ""}거주 종료${solo ? ` · ${solo}` : ""}`
+        const due = view.autocloseDueAt
+          ? ` · ${autocloseText(view.autocloseDueAt, now)}`
+          : ""
+        return `${view.endedAt ? `${monthDay(view.endedAt)} ` : ""}거주 종료${solo ? ` · ${solo}` : ""}${due}`
       }
       default:
         return undefined

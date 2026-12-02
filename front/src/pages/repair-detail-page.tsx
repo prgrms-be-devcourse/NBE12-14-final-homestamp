@@ -42,6 +42,7 @@ import {
 } from "@/features/repair/use-repair-case"
 import {
   beforePhotos,
+  hasErasablePhoto,
   splitWrong,
   visibleAfter,
   visibleBefore,
@@ -193,9 +194,6 @@ export function RepairDetailPage({
         !/부담|금액|지불|비용|정산|원/.test(e.text.replace(r.title, ""))),
   )
   const canAct = !isGuest && !readOnly
-  const canErasePhoto = Object.values(r.serverPhotos ?? {}).some(
-    (photo) => photo.mine && photo.availableActions.includes("erase"),
-  )
   const serverAfterPhotos =
     r.serverPhotos && r.afterPhotos
       ? splitWrong(
@@ -554,7 +552,7 @@ export function RepairDetailPage({
           ) : undefined
         }
         photoSettings={
-          !isGuest && (canAct || canErasePhoto) ? (
+          !isGuest && (canAct || hasErasablePhoto(r)) ? (
             <PhotoVisibility
               r={r}
               role={role}

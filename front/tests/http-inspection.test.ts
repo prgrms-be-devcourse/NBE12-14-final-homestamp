@@ -1095,7 +1095,7 @@ test("점검 사진은 실제 썸네일과 지운 흔적을 표시하고 서버�
     "0": {
       id: "photo-live",
       mine: false,
-      availableActions: ["show-on-link", "mark-wrong"],
+      availableActions: ["show-on-link", "mark-wrong", "erase"],
     },
   })
 })

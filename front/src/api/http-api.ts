@@ -12,6 +12,7 @@ import { listAllRooms, roomFromSummary } from "./http-rooms"
 import { toNotices } from "./http-notifications"
 import type { NoticeOpened } from "./member-sms-link"
 import { createHttpSentRequests } from "./sent-requests"
+import { createHttpSharing } from "./sharing"
 
 // 백엔드 연결용 구현. 응답 본문 형식이 아직 정의되지 않은 곳은 연결 때 아래 변환 함수에서 화면 모델로 맞춥니다.
 const toRegions = (body: unknown) => body as Region[]
@@ -28,6 +29,7 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
     photoUploads,
     answers: createHttpAnswers(request),
     sentRequests: createHttpSentRequests(request),
+    sharing: createHttpSharing(request),
     async listRooms(s) {
       return (await listAllRooms(request)).map((b) =>
         roomFromSummary(b, s.accountId),

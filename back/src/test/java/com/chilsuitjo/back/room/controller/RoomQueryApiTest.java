@@ -391,12 +391,13 @@ class RoomQueryApiTest {
         ended,
         joined);
 
-    // 부위 바꾸기(parts)와 퇴거 점검 시작은 거주 종료 뒤에도 된다(ActionType.blockedAfterEnded에 없음, 06 4-3)
+    // 부위 바꾸기(parts)·퇴거 점검 시작·공유 그만두기는 거주 종료 뒤에도 된다(ActionType.blockedAfterEnded에 없음, 06 4-3)
     detail(ended, tenant)
         .andExpect(jsonPath("$.status").value("ENDED"))
-        .andExpect(jsonPath("$.availableActions.length()").value(2))
+        .andExpect(jsonPath("$.availableActions.length()").value(3))
         .andExpect(jsonPath("$.availableActions[0]").value("parts"))
-        .andExpect(jsonPath("$.availableActions[1]").value("move-out-inspections"));
+        .andExpect(jsonPath("$.availableActions[1]").value("move-out-inspections"))
+        .andExpect(jsonPath("$.availableActions[2]").value("stop-sharing"));
     register(ended, tenant).andExpect(jsonPath("$.code").value("ROOM_ENDED"));
 
     detail(settled, landlord)

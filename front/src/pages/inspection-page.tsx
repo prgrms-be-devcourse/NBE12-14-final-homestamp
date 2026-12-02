@@ -20,7 +20,7 @@ import {
 } from "@/components/common/states"
 import { Notice } from "@/components/common/notice"
 import { ActionDialog } from "@/components/common/action-dialog"
-import { moveOutEndsNow } from "@/lib/room-end"
+import { autocloseDueOf, autocloseText, moveOutEndsNow } from "@/lib/room-end"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import { RepairListItem, StatusTag } from "@/components/common/home-dashboard"
@@ -350,6 +350,8 @@ export function InspectionPage({
             : moveIn === "확인 요청"
               ? 2
               : 0
+        // 정산 자동 마감 예정일(서버 값, 거주 종료일 때만)
+        const autocloseDue = out ? autocloseDueOf(room) : undefined
         const steps = out
           ? ["퇴거 점검", "거주 종료", "정산 항목 · 보증금 확인", "정산 완료"]
           : ["부위별 기록 작성", "상대 확인 요청", "확인 · 이견 정리", "끝남"]
@@ -396,6 +398,11 @@ export function InspectionPage({
                   <StatusTag>{`입주 후 등록(${session.lateOn})`}</StatusTag>
                 )}
               </div>
+              {out && autocloseDue && (
+                <p className="m-0 text-[13px] leading-[1.6] text-sub">
+                  {autocloseText(autocloseDue)}
+                </p>
+              )}
               {!out && session?.lateOn && (
                 <p className="m-0 text-[13px] leading-[1.6] text-sub">
                   입주 후에 등록된 기록이에요. 입주 당시 상태와 다를 수 있어요.

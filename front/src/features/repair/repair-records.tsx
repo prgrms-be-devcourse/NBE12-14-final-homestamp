@@ -418,8 +418,8 @@ export function PhotoVisibility({
     (!server || Boolean(server[key]?.availableActions.includes(action)))
   const items: { key: string; src: string; label: string }[] = []
   r.photos.forEach((src, i) => {
-    if (mine(`b:${i}`))
-      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` })
+    const key = `b:${i}`
+    if (mine(key)) items.push({ key, src, label: `수리 전 ${i + 1}` })
   })
   if (server) {
     r.afterPhotos?.forEach((src, i) => {

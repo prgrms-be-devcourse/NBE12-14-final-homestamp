@@ -19,7 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
  * 사진 보이는 범위의 기준 시각({@code RoomAccess.counterpartCutoff}, #593). 상대가 탈퇴했으면 탈퇴자 자신의 지금 공유 중단 시각이고,
  * 아니면 두 측 중 이른 공유 중단 시각이다(decisions 2026-11-30 (라), 03 6-4). 보는 사람은 세입자, 탈퇴하는 상대는 집주인이다.
  *
- * <p>탈퇴는 #432 임시 막음 때문에 공유를 그만둔 적 있는 호실에서 API로 만들 수 없어 자리 행을 직접 바꾼다. 탈퇴는 {@code
+ * <p>탈퇴 API를 거치지 않고 자리 행을 직접 바꿔 보이는 범위 판단만 본다(실제 탈퇴 경로는 {@code SharingStopFlowTest}). 탈퇴는 {@code
  * sharing_stopped_at}을 지우지 않는다(decisions 2026-11-26).
  */
 class CounterpartCutoffTest extends PhotoAttachTestSupport {

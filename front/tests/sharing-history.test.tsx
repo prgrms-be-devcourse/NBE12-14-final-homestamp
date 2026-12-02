@@ -14,7 +14,7 @@ import {
   sharingStatusLine,
 } from "../src/features/member/sharing-text"
 
-// 설정 공유 내역(06 4-2 GET /api/me/sharing, S-18, CONS-2·3, #747). 읽기 전용이에요
+// 설정 공유 내역(06 4-2 GET /api/me/sharing, S-18, CONS-2·3, #747)과 공유 그만두기·다시 공유 버튼(#314)
 
 const room = (over: Partial<SharingRoom> = {}): SharingRoom => ({
   roomId: "r1",
@@ -145,7 +145,7 @@ describe("공유 내역 문구", () => {
 })
 
 describe("공유 내역 칸", () => {
-  it("호실마다 상태와 이력을 보여 주고 버튼은 없다", async () => {
+  it("호실마다 상태와 이력을 보여 주고, 행동을 넘기지 않으면 버튼은 없다", async () => {
     render(<SharingSection load={async () => [room()]} />)
 
     const list = await screen.findByRole("list", { name: "호실별 공유 내역" })
@@ -154,8 +154,46 @@ describe("공유 내역 칸", () => {
     expect(
       within(list).getByText(/공유에 동의했어요 · 동의 문구 v1/),
     ).toBeTruthy()
-    // [공유 그만두기]·[다시 공유하기]는 #314에서 더해요
+    // 행동(actions)을 넘기지 않으면(목업 등) 서버가 버튼을 줘도 그리지 않아요
     expect(screen.queryByRole("button")).toBeNull()
+  })
+
+  it("서버가 준 availableActions대로 버튼을 그리고, 그만두면 목록을 다시 받는다(#314)", async () => {
+    const load = vi
+      .fn<() => Promise<SharingRoom[]>>()
+      .mockResolvedValueOnce([
+        room({ availableActions: ["stop-sharing"] }),
+        room({ roomId: "r2", alias: "401호", availableActions: [] }),
+      ])
+      .mockResolvedValueOnce([
+        room({
+          myStatus: "SHARING_STOPPED",
+          availableActions: ["resume-sharing"],
+        }),
+      ])
+    const stop = vi.fn(async () => true)
+    render(
+      <SharingSection
+        load={load}
+        actions={{ stop, resume: vi.fn(async () => true) }}
+      />,
+    )
+
+    const stopButtons = await screen.findAllByRole("button", {
+      name: "공유 그만두기",
+    })
+    expect(stopButtons).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: "다시 공유하기" })).toBeNull()
+
+    fireEvent.click(stopButtons[0])
+    const submits = screen.getAllByRole("button", { name: "공유 그만두기" })
+    fireEvent.click(submits.at(-1)!)
+
+    expect(
+      await screen.findByRole("button", { name: "다시 공유하기" }),
+    ).toBeTruthy()
+    expect(stop).toHaveBeenCalledWith("r1")
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it("동의한 호실이 없으면 안내 한 줄이다", async () => {

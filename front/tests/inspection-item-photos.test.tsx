@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, test, vi } from "vitest"
 import { ApiProvider } from "../src/api"
 import { endpoints } from "../src/api/endpoints"
@@ -97,14 +97,19 @@ describe("점검 상세의 항목 사진을 화면 값으로 옮겨요", () => {
     expect(i.serverPhotos?.["0"]?.id).toBe("p-a")
   })
 
-  test("숨김·잘못 올림 표시는 서버 값 그대로, 행동은 화면이 아는 것만(지우기는 이번 범위 밖)", () => {
+  test("숨김·잘못 올림 표시는 서버 값 그대로, 행동은 화면이 아는 것만(지우기 포함)", () => {
     const { items } = inspectionFromDetail(
       detail([
         card({
           id: "p-a",
           hiddenOnLink: true,
           markedWrongAt: "2026-11-21T00:00:00Z",
-          availableActions: ["show-on-link", "unmark-wrong", "erase"],
+          availableActions: [
+            "show-on-link",
+            "unmark-wrong",
+            "erase",
+            "redact-later",
+          ],
         }),
         card({ id: "p-b", sortOrder: 1, uploadedBy: "TENANT" }),
       ]),
@@ -115,7 +120,7 @@ describe("점검 상세의 항목 사진을 화면 값으로 옮겨요", () => {
     expect(i.serverPhotos?.["0"]).toEqual({
       id: "p-a",
       mine: true,
-      availableActions: ["show-on-link", "unmark-wrong"],
+      availableActions: ["show-on-link", "unmark-wrong", "erase"],
     })
     expect(i.serverPhotos?.["1"]?.mine).toBe(false)
   })
@@ -204,8 +209,14 @@ describe("점검 상세의 항목 사진을 화면 값으로 옮겨요", () => {
 })
 
 describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고 서버 사진 ID로 보내요", () => {
-  const show = (photos: ServerPhotoCard[]) => {
-    const { items } = inspectionFromDetail(detail(photos), new Map())
+  const show = (
+    photos: ServerPhotoCard[],
+    o: { readOnly?: boolean; body?: Partial<InspectionDetailBody> } = {},
+  ) => {
+    const { items } = inspectionFromDetail(
+      { ...detail(photos), ...o.body },
+      new Map(),
+    )
     const [i] = items
     const db = createDemo()
     db.inspections.push(i)
@@ -216,7 +227,7 @@ describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고
           i={i}
           db={db}
           role="임대인"
-          readOnly={false}
+          readOnly={o.readOnly ?? false}
           onAct={onAct}
           actions={[]}
           correctionActionsOf={() => []}
@@ -285,6 +296,88 @@ describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고
       post(endpoints.photoAction("p-a", "hide-on-link")),
       post(endpoints.photoAction("p-b", "show-on-link")),
     ])
+  })
+
+  test("[지우기]는 서버가 erase를 준 사진만 골라, 확인 뒤 한 장씩 서버 사진 ID로 보내요", () => {
+    const onAct = show([
+      card({ id: "p-a", availableActions: ["mark-wrong", "erase"] }),
+      card({ id: "p-b", sortOrder: 1, availableActions: ["mark-wrong"] }),
+      card({ id: "p-c", sortOrder: 2, availableActions: ["erase"] }),
+    ])
+    fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "사진 2 선택" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "사진 3 선택" }))
+    fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
+    // 되돌릴 수 없다고 한 번 더 묻고(08 5-4), erase를 받지 못한 사진 2는 빠져요
+    expect(screen.getByText("사진 1, 사진 3")).toBeTruthy()
+    expect(onAct).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "2장 지우기" }))
+    expect(onAct.mock.calls[0][0]).toEqual([
+      post(endpoints.photoAction("p-a", "erase")),
+      post(endpoints.photoAction("p-c", "erase")),
+    ])
+  })
+
+  test("서버가 erase를 준 사진이 없으면 [지우기]를 그리지 않아요", () => {
+    show([card({ id: "p-a", availableActions: ["mark-wrong"] })])
+    expect(screen.queryByRole("button", { name: /지우기/ })).toBeNull()
+  })
+
+  test("잠긴 점검도 사진 관리는 그대로이고, 서버가 준 erase로 지워요(PHO-5c)", () => {
+    const onAct = show([card({ id: "p-a", availableActions: ["erase"] })], {
+      body: {
+        status: "LOCKED",
+        lockedAt: "2026-11-27T00:00:00Z",
+        lockReason: "ALL_RESOLVED",
+      },
+    })
+    fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
+    fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "지우기",
+      }),
+    )
+    expect(onAct.mock.calls[0][0]).toEqual([
+      post(endpoints.photoAction("p-a", "erase")),
+    ])
+  })
+
+  // 정산 완료·합류 전 기록(readOnly)에서도 개인정보 사진 지우기는 돼요(06 PHO-5c, #779)
+  test("읽기 전용 기록은 erase를 받은 내 사진만 나오고 [지우기]만 그려요", () => {
+    const onAct = show(
+      [
+        card({
+          id: "p-a",
+          hiddenOnLink: true,
+          availableActions: ["show-on-link", "mark-wrong", "erase"],
+        }),
+        card({ id: "p-b", sortOrder: 1, availableActions: ["mark-wrong"] }),
+      ],
+      { readOnly: true },
+    )
+    expect(screen.queryByRole("button", { name: "다시 공개" })).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "잘못 올린 사진 표시" }),
+    ).toBeNull()
+    expect(screen.queryByRole("checkbox", { name: "사진 2 선택" })).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
+    fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "지우기",
+      }),
+    )
+    expect(onAct.mock.calls[0][0]).toEqual([
+      post(endpoints.photoAction("p-a", "erase")),
+    ])
+  })
+
+  test("읽기 전용 기록에서 erase를 받은 사진이 없으면 사진 관리를 열지 않아요", () => {
+    show([card({ id: "p-a", availableActions: ["mark-wrong"] })], {
+      readOnly: true,
+    })
+    expect(screen.queryByText("사진 관리")).toBeNull()
   })
 
   test("상대가 올린 사진·지운 사진은 사진 관리에 나오지 않아요", () => {

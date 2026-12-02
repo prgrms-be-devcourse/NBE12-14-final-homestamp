@@ -27,6 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class JpaInAppNotifier implements InAppNotifier {
 
+  /** {@code group_key} 칸 길이(V1 varchar(120)). */
+  private static final int ONCE_KEY_MAX = 120;
+
   private final InAppNotificationRepository notifications;
   private final ActiveRecipients recipients;
   private final Clock clock;
@@ -86,6 +89,34 @@ public class JpaInAppNotifier implements InAppNotifier {
             now,
             now.plus(ttl)));
     return true;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean notifyOnce(InfoCommand command, String onceKey) {
+    if (command.topic().dailyDigest()) {
+      throw new IllegalArgumentException("하루 묶음 주제는 한 번만 키를 쓰지 않아요: " + command.topic());
+    }
+    if (command.target() != null) {
+      throw new IllegalArgumentException("한 번만 남기는 알림에는 대상 기록을 두지 않아요: " + command.topic());
+    }
+    if (onceKey == null || onceKey.isBlank() || onceKey.length() > ONCE_KEY_MAX) {
+      throw new IllegalArgumentException("onceKey는 1~" + ONCE_KEY_MAX + "자여야 해요");
+    }
+    if (!recipients.holdActive(command.recipientMemberId())) {
+      return false;
+    }
+    Instant now = clock.instant();
+    return notifications.insertOnce(
+            Uuids.v7(),
+            command.roomRecordId(),
+            command.recipientMemberId(),
+            command.topic().kind().name(),
+            command.topic().name(),
+            onceKey,
+            now,
+            now.plus(ttl))
+        == 1;
   }
 
   /** {@code <주제>:<호실>:<app.zone 날짜>}. 예: {@code PHOTO_ERASED:<호실 ID>:2026-11-30}. */

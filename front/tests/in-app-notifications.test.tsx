@@ -104,6 +104,15 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("비밀번호가 바뀌었어요")
   })
+  test("정산 자동 마감 예고는 호실 서비스 안내 문구이고 이동할 기록은 없다(#537)", () => {
+    const [n] = toNotices([
+      body({ kind: "SERVICE", topic: "AUTOCLOSE_SOON", target: null }),
+    ])
+    expect(n.roomId).toBe("room-1")
+    expect(n.kind).toBe("SERVICE")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toBe("정산이 곧 지금 상태 그대로 마감돼요")
+  })
   test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
     const list = toNotices([
       body({ id: "a", kind: "INFO", topic: "SOMETHING_NEW", target: null }),
@@ -128,6 +137,24 @@ describe("서버 알림 → 화면 알림", () => {
       "상대가 개인정보 때문에 사진 3장을 지웠어요",
       "상대가 개인정보 때문에 사진을 지웠어요",
       "상대가 개인정보 때문에 사진을 지웠어요",
+    ])
+  })
+  test('공유 그만두기·다시 공유·탈퇴 "이제 보여요" 알림은 건수·이름 없이 보인다(#314)', () => {
+    const info = (topic: string, createdAt = "2026-11-29T16:00:00Z") =>
+      body({ kind: "INFO", topic, target: null, createdAt })
+    expect(
+      toNotices([
+        info("SHARING_STOPPED"),
+        info("COUNTERPART_SHARING_STOPPED"),
+        info("COUNTERPART_SHARING_RESUMED"),
+        info("COUNTERPART_WITHDRAWN_REVEALED"),
+      ]).map((n) => n.title),
+    ).toEqual([
+      // 16:00Z는 한국 날짜로 다음 날이에요
+      "이 호실 기록 공유를 그만뒀어요 · 11월 30일까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · 다른 의견은 권리 요청 창구로 보내 주세요(10일 안에 답해요)",
+      "상대가 이 호실 기록 공유를 그만뒀어요 · 지금까지 함께 본 기록은 그대로 볼 수 있고, 지금부터 남기는 기록은 다시 공유되면 보여요",
+      "상대가 이 호실 기록을 다시 공유했어요 · 그만둔 동안의 기록도 보여요",
+      "상대가 탈퇴했어요 · 공유를 그만뒀던 동안 남긴 기록도 이제 보여요",
     ])
   })
   test("배열이 아니면 빈 목록", () => {

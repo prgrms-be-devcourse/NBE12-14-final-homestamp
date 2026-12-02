@@ -60,6 +60,12 @@ export const CONNECTED_APIS: readonly {
     method: "POST",
     path: /^\/api\/rooms\/[^/]+\/move-out(\/(confirm|reject))?$/,
   },
+  // 공유 그만두기·다시 공유 미리보기·다시 공유하기(06 4-3, CONS-3, #314). 버튼은 서버 availableActions가 있을 때만 보여요
+  {
+    method: "POST",
+    path: /^\/api\/rooms\/[^/]+\/(stop-sharing|resume-sharing)$/,
+  },
+  { method: "GET", path: /^\/api\/rooms\/[^/]+\/resume-sharing\/preview$/ },
   // 부위 목록·부위 더하기(06 4-3, ROOM-3, #356)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/parts$/ },
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/parts$/ },
@@ -73,7 +79,7 @@ export const CONNECTED_APIS: readonly {
   // 호실 기록 내려받기 목록과 사진 주소 받기(06 4장·4-5, DL-1·S-19, #321)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
-  // 수리 건·점검 항목 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543·#733)와 개인정보 사진 지우기(PHO-5·7, 가린 사본 포함).
+  // 수리 건·점검 항목 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543·#733)와 개인정보 사진 지우기(PHO-5, 가린 사본 포함).
   // 버튼은 사진 카드의 availableActions로만 그려요.
   {
     method: "POST",

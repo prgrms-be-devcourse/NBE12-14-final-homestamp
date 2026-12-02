@@ -3,6 +3,7 @@ package com.chilsuitjo.back;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -260,7 +261,7 @@ class WithdrawCloseOutTest {
     // 알림 쪽이 실패를 숨기지 않고 던진다(#601 "저장이 실패하면 탈퇴도 되돌아간다")
     doThrow(new IllegalStateException("알림 저장 실패"))
         .when(AopTestUtils.<CounterpartWithdrawalNotices>getTargetObject(withdrawalNotices))
-        .counterpartWithdrew(any(), any());
+        .counterpartWithdrew(any(), any(), anyBoolean());
 
     assertThatThrownBy(() -> withdrawals.withdraw(me, new WithdrawRequest(PASSWORD)))
         .isInstanceOf(IllegalStateException.class)
