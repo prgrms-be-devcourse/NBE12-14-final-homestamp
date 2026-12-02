@@ -8,6 +8,7 @@ import type { InAppNotificationBody } from "../src/api/http-notifications"
 import type { ResumeSharingPreview } from "../src/api/sharing"
 import type { Room } from "../src/data/demo"
 import { resumableRooms } from "../src/lib/resumable-rooms"
+import { RESUME_FAILED } from "../src/features/room/sharing-card"
 import { NotificationsPage } from "../src/pages/notifications-page"
 import { fakeServer } from "./support/fake-server"
 
@@ -150,6 +151,43 @@ describe("자동 마감 예고의 [다시 공유하기]", () => {
     setup([notice("n3", "room-a", "SHARING_STOPPED")], load)
     await screen.findByText(/공유를 그만뒀어요/)
     expect(load).not.toHaveBeenCalled()
+  })
+
+  test("저장과 다시 받기가 모두 실패하면 창이 실패 안내를 그대로 보이고 성공이라 하지 않아요", async () => {
+    const load = vi
+      .fn<() => Promise<SharingRoom[]>>()
+      .mockResolvedValueOnce([sharing({ roomId: "room-a" })])
+      .mockRejectedValue(new Error("down"))
+    const resume = vi.fn(async () => false)
+    setup([notice("n1", "room-a", "AUTOCLOSE_SOON")], load, resume)
+    fireEvent.click(
+      await screen.findByRole("button", { name: "다시 공유하기" }),
+    )
+    fireEvent.click(
+      await screen.findByRole("button", { name: "동의하고 다시 공유하기" }),
+    )
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText(RESUME_FAILED)).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "동의하고 다시 공유하기" }),
+    ).toBeTruthy()
+    expect(screen.queryByText("다시 공유했어요.")).toBeNull()
+  })
+
+  test("알림 목록을 다시 받아도 자동 마감 예고 호실이 같으면 공유 내역을 다시 받지 않아요", async () => {
+    const load = vi.fn(async () => [sharing({ roomId: "room-a" })])
+    setup(
+      [
+        notice("n1", "room-a", "AUTOCLOSE_SOON"),
+        notice("n2", "room-b", "AUTOCLOSE_SOON"),
+      ],
+      load,
+    )
+    await waitFor(() => expect(resumeButtons()).toHaveLength(1))
+    fireEvent.click(screen.getAllByRole("button", { name: /기록 보기/ })[0])
+    await new Promise((r) => setTimeout(r, 0))
+    // 여러 호실도 GET /api/me/sharing 한 번이에요
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   test("같은 창으로 다시 공유하고, 뒤에 지금 판단을 다시 받아 버튼이 사라져요", async () => {

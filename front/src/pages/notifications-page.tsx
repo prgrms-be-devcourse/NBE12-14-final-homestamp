@@ -45,7 +45,7 @@ export function NotificationsPage({
     [accountId, version],
   )
   const [busy, setBusy] = useState(false)
-  // 다시 공유할 수 있는 호실(자동 마감 예고가 있을 때만 받아요). 받는 중·실패면 버튼을 그리지 않아요
+  // 다시 공유할 수 있는 호실(자동 마감 예고가 있을 때만, 모든 호실을 공유 내역 한 번으로 받아요). 처음 받는 중·실패면 버튼을 그리지 않아요
   const [resumable, setResumable] = useState<Set<string>>(new Set())
   const [resumeTick, setResumeTick] = useState(0)
   const autocloseRooms = (q.data || [])
@@ -58,7 +58,9 @@ export function NotificationsPage({
     let alive = true
     loadSharing().then(
       (rooms) => alive && setResumable(resumableRooms(rooms)),
-      () => alive && setResumable(new Set()),
+      // 받지 못하면 앞 판단을 그대로 둬요. 처음이면 비어 있어 버튼이 없고, 저장 뒤 다시 받기라면 열린 창(실패 안내)이 닫히지 않아요.
+      // 이미 다시 공유한 뒤 다시 누르면 서버가 거절해 상태가 두 번 바뀌지 않아요(CONS-3c)
+      () => {},
     )
     return () => {
       alive = false
