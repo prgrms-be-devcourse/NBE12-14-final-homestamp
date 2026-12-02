@@ -1,0 +1,32 @@
+# 모니터링 EC2 수집 설정(04 11장). up.sh가 ${WEB_IP}·${PERF_IP}를 채워 /data/conf/prometheus.yml로 만든다
+# 환경은 env 이름표로 나눈다(prod·perf). Grafana 대시보드(homestamp-aws)는 env를 고르면 그 환경만 더한다
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # 운영 앱 EC2의 관리 포트(blue 9091, green 9092). 꺼진 쪽은 up=0이 정상(04 11장)
+  # 지금 앱 prod 프로필에는 관리 포트가 없어 둘 다 up=0이다(앱·deploy.sh 연결은 별도 PR, README "운영 수집 빈틈")
+  - job_name: homestamp-app
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["${WEB_IP}:9091", "${WEB_IP}:9092"]
+        labels:
+          env: prod
+      # 성능 시험 EC2(과정 허락·apply 뒤). PERF_IP가 비면 up.sh가 이 묶음을 지운다
+      - targets: ["${PERF_IP}:9091"]
+        labels:
+          env: perf
+
+  # 이 모니터링 서버 자신(t3.micro에서 버티는지 본다: CPU·메모리·디스크)
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          env: monitoring
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          env: monitoring
