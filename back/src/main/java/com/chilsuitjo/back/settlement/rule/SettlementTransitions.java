@@ -194,17 +194,17 @@ public class SettlementTransitions implements Transitions<SettlementState> {
    * <p>이미 정산 완료인 호실은 {@code SettlementStateStore}가 잠근 뒤 행동 없이 건너뛴다(#537, #499와 같은 방식). 수동 정산과 겹치면
    * 호실 잠금 안에서 먼저 된 쪽이 이긴다. 여기 {@code SETTLED}는 재계산 등 그 밖의 길에서 두 번 마감되지 않게 막는 마지막 방어다.
    *
-   * <p>열린 적 없는 정산({@code NONE})의 마감은 저장 방식을 정산 주인과 정하는 중이라(#537) 아직 {@code INVALID_STATE}다. 측이
-   * 있는(회원) {@code AUTOCLOSE}도 {@code INVALID_STATE}다.
+   * <p>열린 적 없는 정산({@code NONE})도 마감한다: 저장할 때 정산을 만들어 바로 완료한다(#537 C 답 (가)). 그래서 결과는 늘 열린 채 완료된
+   * 정산이다. 측이 있는(회원) {@code AUTOCLOSE}는 {@code INVALID_STATE}다.
    */
   private static SettlementState autoclose(SettlementState now, ActionEntry action) {
-    if (action.actorSide() != null || !now.opened()) {
+    if (action.actorSide() != null) {
       throw new BusinessException(ErrorCode.INVALID_STATE);
     }
     if (now.settled()) {
       throw new BusinessException(ErrorCode.SETTLED);
     }
-    return now.asSettled();
+    return (now.opened() ? now : SettlementState.OPENED).asSettled();
   }
 
   private static void throwIf(ErrorCode code) {

@@ -88,11 +88,11 @@ public class SettlementStateStore {
 
   /**
    * 자동 마감(KEEP-2a, 서버 행동 {@code AUTOCLOSE})의 저장 방법. 정산 완료 경로({@link #settle})를 그대로 쓴다: 시각은 서버 행동의
-   * {@code requestContext.at()}이고, 열린 응답 요청(정산 끝내기 포함)은 {@code SETTLED}로 닫힌다(06 SET-5f, #537). 이미
-   * 정산 완료면 {@link AutocloseSkipped}다.
+   * {@code requestContext.at()}이고, 열린 응답 요청(정산 끝내기 포함)은 {@code SETTLED}로 닫힌다(06 SET-5f, #537). 정산을
+   * 연 적 없는 호실이면 정산을 만들어 바로 완료한다({@link Autoclosing}). 이미 정산 완료면 {@link AutocloseSkipped}다.
    */
   public StateStore<SettlementState> autoclosing() {
-    return new Finishing(Step.AUTOCLOSE);
+    return new Autoclosing();
   }
 
   /**
@@ -214,8 +214,7 @@ public class SettlementStateStore {
     PROPOSE,
     CONFIRM,
     NOT_YET,
-    ALONE,
-    AUTOCLOSE
+    ALONE
   }
 
   private final class Finishing implements StateStore<SettlementState> {
@@ -229,9 +228,6 @@ public class SettlementStateStore {
     /**
      * 지금 상태. 같은 키로 다시 온 요청은 pipeline이 측을 채우지 않아(재생 결과만 돌려줌) 호실 전체의 사실(정산 완료, 열린 끝내기 요청)만 읽는다. 이때 규칙
      * 검사는 다시 하지 않는다.
-     *
-     * <p>자동 마감은 호실을 잠근 뒤 이미 정산 완료면 {@link AutocloseSkipped}로 건너뛴다(#537, #499 {@code
-     * MARK_UNCONFIRMED}와 같은 방식). 같은 키로 다시 돈 작업자도 정산 완료를 보고 건너뛴다.
      */
     @Override
     public SettlementState load(ActionCommand command) {
@@ -239,9 +235,6 @@ public class SettlementStateStore {
       PartySide side = command.actor().side();
       if (side == null) {
         RoomPhase phase = parties.read(row.getRoomRecordId(), PartySide.TENANT).phase();
-        if (step == Step.AUTOCLOSE && phase == RoomPhase.SETTLED) {
-          throw new AutocloseSkipped("이미 정산 완료");
-        }
         PartySide requestedBy =
             openRequest(target(row.getId())).map(RequestView::requestedBySide).orElse(null);
         return new SettlementState(true, requestedBy, phase == RoomPhase.SETTLED, null);
@@ -251,8 +244,7 @@ public class SettlementStateStore {
 
     /**
      * 제안이면 상대에게 끝내기 요청({@code SETTLE_FINISH}, 요청한 측 = 제안한 측)을 연다. 확인·[아직 안 끝났어요]면 그 요청을 답함으로 닫고,
-     * 확인·혼자 끝내기·자동 마감이면 정산 완료다({@link #settle}). 혼자 끝내기는 혼자 진행 이유를 payload {@code solo_reason}에
-     * 남긴다.
+     * 확인·혼자 끝내기면 정산 완료다({@link #settle}). 혼자 끝내기는 혼자 진행 이유를 payload {@code solo_reason}에 남긴다.
      */
     @Override
     public SavedState save(ActionCommand command, SettlementState next) {
@@ -274,9 +266,49 @@ public class SettlementStateStore {
           settle(row.getRoomRecordId());
           return SavedState.unchanged().withPayload(SOLO_REASON, reason.name());
         }
-        case AUTOCLOSE -> settle(row.getRoomRecordId());
       }
       return SavedState.unchanged();
+    }
+  }
+
+  /**
+   * 자동 마감(KEEP-2a, #537). 대상은 호실의 정산 하나라 호실로 찾는다: 열린 정산이 있으면 그 정산을, 연 적이 없으면 여기서 만들어 바로 완료한다(C 답
+   * 7317829693 (가)). 그래서 행동은 {@code AUTOCLOSE} 하나뿐이고({@code OPEN_SETTLEMENT}는 남기지 않음) 대상은 늘 그 정산이다.
+   * 마감 뒤에도 정산 조회({@code GET /api/rooms/{id}/settlement})가 된다.
+   */
+  private final class Autoclosing implements StateStore<SettlementState> {
+
+    /**
+     * 호실을 잠근 뒤 읽는다. 이미 정산 완료면 {@link AutocloseSkipped}로 건너뛴다(#537, #499 {@code MARK_UNCONFIRMED}와
+     * 같은 방식). 같은 키로 다시 돈 작업자도 정산 완료를 보고 건너뛴다. 서버 행동이라 측에서 본 사실({@code Facts})은 읽지 않는다.
+     */
+    @Override
+    public SettlementState load(ActionCommand command) {
+      UUID roomRecordId = command.roomRecordId();
+      if (parties.read(roomRecordId, PartySide.TENANT).phase() == RoomPhase.SETTLED) {
+        throw new AutocloseSkipped("이미 정산 완료");
+      }
+      return settlements
+          .findByRoomRecordId(roomRecordId)
+          .map(row ->
+              new SettlementState(
+                  true,
+                  openRequest(target(row.getId())).map(RequestView::requestedBySide).orElse(null),
+                  false,
+                  null))
+          .orElse(SettlementState.NONE);
+    }
+
+    /** 정산이 없으면 만들고(처음 상태는 정산 열기와 같음) 정산 완료로 바꾼다({@link #settle}). 대상은 그 정산이다. */
+    @Override
+    public SavedState save(ActionCommand command, SettlementState next) {
+      UUID roomRecordId = command.roomRecordId();
+      Settlement row =
+          settlements
+              .findByRoomRecordId(roomRecordId)
+              .orElseGet(() -> settlements.save(new Settlement(roomRecordId, requestContext.at())));
+      settle(roomRecordId);
+      return SavedState.created(ActionTarget.settlement(row.getId()));
     }
   }
 

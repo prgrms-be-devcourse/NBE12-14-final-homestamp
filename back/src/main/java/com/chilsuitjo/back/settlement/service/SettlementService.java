@@ -484,16 +484,11 @@ public class SettlementService {
    * 건너뛴다(작업자는 "이미 끝남"으로 받음, #499와 같은 방식). 정산 완료 경로는 끝내기 확인과 같다(삭제 기한 저장, 남은 응답 요청은 {@code SETTLED}로
    * 닫힘, 확인 대기·이견 항목은 그대로).
    *
-   * <p>정산은 호실마다 하나이고 바뀌지 않아 잠그기 전에 찾는다. 정산을 연 적 없는 호실은 비어 있다: 그 호실의 저장 방식은 정산 주인과 정하는 중이다(#537).
+   * <p>호실은 {@code ActionBatch}가 정한다. 정산을 연 적 없는 호실도 이 단계 하나로 마감한다: 잠근 뒤 정산을 만들어 바로 완료하고, 행동은 {@code
+   * AUTOCLOSE} 하나만 남는다({@code OPEN_SETTLEMENT} 없음, 대상은 그 정산, #537 C 답 (가)). 그래서 정산 유무와 관계없이 늘 같은
+   * 단계다.
    */
-  public Optional<ActionStep<SettlementState>> autocloseStep(UUID roomRecordId) {
-    return settlements
-        .findByRoomRecordId(roomRecordId)
-        .map(row ->
-            ActionStep.of(
-                ActionType.AUTOCLOSE,
-                done -> ActionTarget.settlement(row.getId()),
-                store.autoclosing(),
-                rules));
+  public ActionStep<SettlementState> autocloseStep() {
+    return ActionStep.creating(ActionType.AUTOCLOSE, store.autoclosing(), rules);
   }
 }

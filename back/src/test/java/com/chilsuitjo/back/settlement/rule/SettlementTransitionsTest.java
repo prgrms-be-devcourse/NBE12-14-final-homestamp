@@ -212,9 +212,15 @@ class SettlementTransitionsTest {
   }
 
   @Test
-  void 열지_않은_정산과_회원이_남긴_자동_마감은_INVALID_STATE() {
+  void KEEP_2a_열지_않은_정산도_자동_마감하면_열린_채_완료된다() {
+    assertThat(rules.apply(SettlementState.NONE, entry(ActionType.AUTOCLOSE, null)))
+        .isEqualTo(new SettlementState(true, null, true, null));
+  }
+
+  @Test
+  void 회원이_남긴_자동_마감은_INVALID_STATE() {
     assertCode(
-        () -> rules.apply(SettlementState.NONE, entry(ActionType.AUTOCLOSE, null)),
+        () -> rules.apply(SettlementState.NONE, entry(ActionType.AUTOCLOSE, T)),
         ErrorCode.INVALID_STATE);
     assertCode(
         () -> rules.apply(SettlementState.OPENED, entry(ActionType.AUTOCLOSE, T)),

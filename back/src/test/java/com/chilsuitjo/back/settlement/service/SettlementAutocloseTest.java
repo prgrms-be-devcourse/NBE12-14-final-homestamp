@@ -3,6 +3,7 @@ package com.chilsuitjo.back.settlement.service;
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -58,6 +59,7 @@ class SettlementAutocloseTest {
   private UUID tenant;
   private UUID landlord;
   private UUID settlement;
+  private UUID otherTenant;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -67,8 +69,8 @@ class SettlementAutocloseTest {
     room = room();
     tenant = member();
     landlord = member();
-    seat(PartySide.TENANT, tenant);
-    seat(PartySide.LANDLORD, landlord);
+    seat(room, PartySide.TENANT, tenant);
+    seat(room, PartySide.LANDLORD, landlord);
     settlement =
         created(
             mvc.perform(
@@ -160,30 +162,87 @@ class SettlementAutocloseTest {
 
     // 같은 키로 다시 돌아도, 다른 키로 돌아도 이미 정산 완료라 건너뛴다
     assertThatThrownBy(this::autoclose).isInstanceOf(AutocloseSkipped.class);
-    assertThatThrownBy(() ->
-            pipeline.executeAll(
-                ActionBatch.of(room, Actor.server(), "autoclose-again:" + room)
-                    .step(service.autocloseStep(room).orElseThrow())))
+    assertThatThrownBy(() -> autoclose(room, "autoclose-again:" + room))
         .isInstanceOf(AutocloseSkipped.class);
     assertThat(actions("AUTOCLOSE")).isOne();
     assertThat(roomStatus()).isEqualTo("SETTLED");
   }
 
   @Test
-  void 정산을_연_적_없는_호실은_아직_단계가_없다() {
-    UUID other = room();
+  void KEEP_2a_정산을_연_적_없는_호실은_정산을_만들어_바로_완료하고_행동은_AUTOCLOSE_하나다() throws Exception {
+    UUID other = endedRoomWithoutSettlement();
 
-    assertThat(service.autocloseStep(other)).isEmpty();
-    assertThat(service.autocloseStep(room)).isPresent();
+    autoclose(other);
+
+    Map<String, Object> row =
+        jdbc.queryForMap("SELECT * FROM state.settlement WHERE room_record_id = ?", other);
+    UUID created = (UUID) row.get("id");
+    assertThat(row).containsEntry("deposit_status", "NOT_ENTERED").containsEntry("snapshot_no", 1);
+    assertThat(roomStatus(other)).isEqualTo("SETTLED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT delete_due_at FROM state.room_record WHERE id = ?", Timestamp.class, other))
+        .isNotNull();
+    // 정산 열기는 남기지 않는다(#537 C 답 (가)). 자동 마감의 대상이 만든 정산이다
+    assertThat(actions(other, "OPEN_SETTLEMENT")).isZero();
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT actor_side, actor_key, settlement_id FROM record.action"
+                    + " WHERE room_record_id = ? AND type = 'AUTOCLOSE'",
+                other))
+        .containsEntry("actor_side", null)
+        .containsEntry("actor_key", "server")
+        .containsEntry("settlement_id", created);
+    // 마감 뒤에도 정산 조회가 된다(NOT_FOUND가 아님)
+    mvc.perform(get("/api/rooms/{id}/settlement", other).with(loginAs(otherTenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(created.toString()))
+        .andExpect(jsonPath("$.depositStatus").value("NOT_ENTERED"));
+  }
+
+  @Test
+  void 정산을_연_적_없는_호실도_두_번_돌면_두_번째는_건너뛰고_정산은_하나다() {
+    UUID other = endedRoomWithoutSettlement();
+
+    autoclose(other);
+
+    assertThatThrownBy(() -> autoclose(other)).isInstanceOf(AutocloseSkipped.class);
+    assertThatThrownBy(() -> autoclose(other, "autoclose-again:" + other))
+        .isInstanceOf(AutocloseSkipped.class);
+    assertThat(actions(other, "AUTOCLOSE")).isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.settlement WHERE room_record_id = ?",
+                Long.class,
+                other))
+        .isOne();
   }
 
   // ---- 도우미 ----
 
+  /** 정산을 열지 않고 거주 종료된 호실(두 측 연결). */
+  private UUID endedRoomWithoutSettlement() {
+    UUID other = room();
+    otherTenant = member();
+    seat(other, PartySide.TENANT, otherTenant);
+    seat(other, PartySide.LANDLORD, member());
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        other);
+    return other;
+  }
+
   /** 예약 작업(D)이 부르는 모양: 서버 주체, 호실마다 키 하나. */
   private void autoclose() {
-    pipeline.executeAll(
-        ActionBatch.of(room, Actor.server(), "autoclose:" + room)
-            .step(service.autocloseStep(room).orElseThrow()));
+    autoclose(room);
+  }
+
+  private void autoclose(UUID roomId) {
+    autoclose(roomId, "autoclose:" + roomId);
+  }
+
+  private void autoclose(UUID roomId, String key) {
+    pipeline.executeAll(ActionBatch.of(roomId, Actor.server(), key).step(service.autocloseStep()));
   }
 
   private ResultActions addItem(UUID member, String key, long amount) throws Exception {
@@ -232,15 +291,23 @@ class SettlementAutocloseTest {
   }
 
   private String roomStatus() {
+    return roomStatus(room);
+  }
+
+  private String roomStatus(UUID roomId) {
     return jdbc.queryForObject(
-        "SELECT status FROM state.room_record WHERE id = ?", String.class, room);
+        "SELECT status FROM state.room_record WHERE id = ?", String.class, roomId);
   }
 
   private long actions(String type) {
+    return actions(room, type);
+  }
+
+  private long actions(UUID roomId, String type) {
     return jdbc.queryForObject(
         "SELECT count(*) FROM record.action WHERE room_record_id = ? AND type = ?",
         Long.class,
-        room,
+        roomId,
         type);
   }
 
@@ -272,7 +339,7 @@ class SettlementAutocloseTest {
     return id;
   }
 
-  private void seat(PartySide side, UUID memberId) {
+  private void seat(UUID roomId, PartySide side, UUID memberId) {
     jdbc.update(
         """
         INSERT INTO state.party
@@ -280,7 +347,7 @@ class SettlementAutocloseTest {
         VALUES (?, ?, ?, ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
         UUID.randomUUID(),
-        room,
+        roomId,
         side.name(),
         memberId);
   }
