@@ -24,6 +24,12 @@ export const withSubject = (word: string) => {
   const final = code >= 0 && code <= 11171 && code % 28 !== 0
   return `${word}${final ? "이" : "가"}`
 }
+// 받침에 맞는 목적격 조사: "집주인을", "세입자를"
+export const withObject = (word: string) => {
+  const code = word.charCodeAt(word.length - 1) - 0xac00
+  const final = code >= 0 && code <= 11171 && code % 28 !== 0
+  return `${word}${final ? "을" : "를"}`
+}
 // 하자·점검 항목 응답 상태의 화면 말(08-화면-기본-틀 1장·9장)
 export const ackText = (ack: string) =>
   (
