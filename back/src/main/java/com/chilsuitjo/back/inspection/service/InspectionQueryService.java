@@ -4,8 +4,10 @@ import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.dto.ActionTarget;
 import com.chilsuitjo.back.action.dto.Actor;
 import com.chilsuitjo.back.action.dto.RoomGate;
+import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.dto.SupplementView;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.ActionVisibility;
 import com.chilsuitjo.back.action.rule.RoomGateReader;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.SupplementReader;
@@ -19,6 +21,7 @@ import com.chilsuitjo.back.inspection.entity.InspectionItem;
 import com.chilsuitjo.back.inspection.entity.InspectionItemVersion;
 import com.chilsuitjo.back.inspection.repository.InspectionItemRepository;
 import com.chilsuitjo.back.inspection.repository.InspectionItemStateStore;
+import com.chilsuitjo.back.inspection.repository.InspectionPhotos;
 import com.chilsuitjo.back.inspection.repository.InspectionRepository;
 import com.chilsuitjo.back.inspection.repository.InspectionSight;
 import com.chilsuitjo.back.inspection.repository.InspectionStateStore;
@@ -46,10 +49,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -132,7 +137,71 @@ public class InspectionQueryService {
         shownItems,
         rules.counterpartCanRequestAt(now),
         actions(row, gate, seen),
-        sideBySide);
+        sideBySide,
+        partPhotos(row, memberId));
+  }
+
+  /**
+   * 이 점검의 부위 사진 묶음(06 4-7 {@code partPhotos}). 부위 사진 행동({@code ADD_PART_PHOTO})마다 한 묶음이고, 사진은 그 행동
+   * payload {@code photos}에 적힌 것 중 이 사람에게 보이는 카드({@code PhotoService.cards}가 보이는 범위를 정함)다. 보이는 사진이
+   * 없는 묶음은 빼서, 작성 중 기준 측이 남긴 메모도 사진과 함께 확인 요청 전에는 상대에게 보이지 않는다.
+   */
+  private List<InspectionDetail.PartPhotos> partPhotos(Inspection row, UUID memberId) {
+    List<ActionEntry> added =
+        actionReader.findByTarget(ActionTarget.inspection(row.getId())).stream()
+            .filter(entry -> entry.type() == ActionType.ADD_PART_PHOTO)
+            .sorted(ActionVisibility.ORDER)
+            .toList();
+    if (added.isEmpty()) {
+      return List.of();
+    }
+    UUID roomRecordId = row.getRoomRecordId();
+    List<UUID> partIds = added.stream().map(InspectionQueryService::partOf).distinct().toList();
+    Map<PhotoTarget, List<PhotoCard>> cards =
+        photos.cards(
+            access.require(roomRecordId, memberId),
+            partIds.stream()
+                .<PhotoTarget>map(part -> new PhotoTarget.InspectionPart(row.getId(), part))
+                .toList());
+    Map<UUID, RoomPartSummary> parts = rooms.findParts(roomRecordId, partIds);
+    List<InspectionDetail.PartPhotos> result = new ArrayList<>();
+    for (ActionEntry entry : added) {
+      UUID part = partOf(entry);
+      Set<UUID> ids = photoIdsOf(entry);
+      List<PhotoCard> shown =
+          cards.getOrDefault(new PhotoTarget.InspectionPart(row.getId(), part), List.of()).stream()
+              .filter(card -> ids.contains(card.id()))
+              .toList();
+      if (shown.isEmpty()) {
+        continue;
+      }
+      Object description = entry.payload().get(InspectionService.PART_PHOTO_DESCRIPTION);
+      result.add(
+          new InspectionDetail.PartPhotos(
+              part,
+              parts.get(part).name(),
+              entry.actorSide(),
+              entry.createdAt(),
+              description == null ? null : description.toString(),
+              shown));
+    }
+    return List.copyOf(result);
+  }
+
+  private static UUID partOf(ActionEntry entry) {
+    return UUID.fromString(entry.payload().get(InspectionPhotos.ROOM_PART_ID).toString());
+  }
+
+  private static Set<UUID> photoIdsOf(ActionEntry entry) {
+    Set<UUID> ids = new HashSet<>();
+    if (entry.payload().get(SavedState.PHOTOS) instanceof List<?> list) {
+      for (Object photo : list) {
+        if (photo instanceof Map<?, ?> map && map.get("photoId") != null) {
+          ids.add(UUID.fromString(map.get("photoId").toString()));
+        }
+      }
+    }
+    return ids;
   }
 
   /**
@@ -142,7 +211,7 @@ public class InspectionQueryService {
    * 있다(화면은 "입주 점검에 기록 없음", 03 H).
    *
    * <p>표시는 기록이 있다는 사실만 본다: 입주 항목이 있으면 "입주 기존 하자", 없고 수리 건이 있으면 "거주 중 하자", 퇴거 항목만 있으면 표시하지 않는다(03 원칙
-   * 3 판정하지 않음). 부위 사진은 그 기능({@code /part-photos})을 만들 때 더한다.
+   * 3 판정하지 않음). 부위 사진은 각 점검 상세의 {@code partPhotos}에 있어 화면이 부위로 맞춘다.
    */
   private InspectionDetail.SideBySide sideBySide(
       UUID roomRecordId, UUID memberId, RoomGate gate, List<InspectionDetail.Item> moveOutItems) {
