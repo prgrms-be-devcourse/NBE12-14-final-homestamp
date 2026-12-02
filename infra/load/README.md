@@ -100,3 +100,85 @@ docker run --rm -v "$PWD/infra/load:/s:ro" -v "$W:/w" -e READ_RPS=50 -e WRITE_RP
 - 어디서 기다리는지: 부하 중 `jcmd <pid> Thread.print`에서 `HikariPool.getConnection` 스레드 수, DB `pg_stat_activity`의 `state`·`wait_event`
 
 **재지 않은 것**: 운영 서버(t3.small)·RDS 왕복, 사진, 두 앱 겹침 중 부하, 컨테이너 메모리 한도(NFR-PERF-4)
+
+## 한 호실 몰림·등록 뒤 읽기 2026-12-02 (#814)
+
+action·repair 쪽 두 가지를 쟀다. ① 여러 사람이 **한 호실**에 동시에 쓰면(pipeline 1단계가 호실 행을 `FOR UPDATE`로 잠금) 얼마나 줄 서고 기록이 맞는가 ② 행동이 쌓인 호실의 타임라인·내려받기가 얼마나 무거워지는가. 문자를 보내지 않으므로 가짜 솔라피가 필요 없다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `room-seed.mjs` | 회원 2명(DB에 직접 넣고 `./gradlew localAccessToken`으로 토큰, 약관 동의는 API), 혼자 쓰는 호실 묶음 `RUSH_SETS`개(몰림 호실 1 + 나눔 호실 40, 호실마다 처리 중 수리 건 1), 행동 `READ_SIZES`개짜리 읽기 호실 → `room-seed.json` |
+| `room-rush.js` | `MODE=hot`(모두 한 호실) · `spread`(호실 40개에 나눔) · `samekey`(같은 `Idempotency-Key`로 두 번 동시에). 하자 등록과 진행 기록을 번갈아 쓴다. `SET`으로 묶음을 고른다 |
+| `room-check.mjs` | 몰림 뒤 호실마다 `room_seq` 빈틈, 행동 시각 역순(#804), 같은 회원·키 중복 행동을 센다 |
+| `room-read-cost.mjs` | 부하 없이 20번 순서대로: 중앙값·p95, 응답 크기, 요청당 SQL 수(`pg_stat_statements`) |
+| `room-read.js` | 한 읽기 호실(`SIZE`)의 타임라인·내려받기를 `VUS`명이 번갈아 읽는다 |
+
+```sh
+W=$(mktemp -d)
+docker run -d --name hs-load-pg -e POSTGRES_USER=homestamp -e POSTGRES_PASSWORD=homestamp -e POSTGRES_DB=homestamp \
+  -p 127.0.0.1:55434:5432 postgres:18.6 -c shared_preload_libraries=pg_stat_statements
+(cd back && ./gradlew bootJar -x test)
+java -Xms768m -Xmx768m -jar back/build/libs/back-0.0.1-SNAPSHOT.jar --spring.profiles.active=local,monitoring --spring.docker.compose.enabled=false \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55434/homestamp --spring.datasource.username=homestamp --spring.datasource.password=homestamp \
+  --server.port=18300 &
+docker compose -f infra/monitoring/local/compose.yaml up -d      # 원격 쓰기 받기·postgres-exporter 포함
+RUSH_SETS=9 node infra/load/room-seed.mjs 18300 "$W"              # 약 3분(읽기 호실 행동 3,600개를 하나씩 쌓음)
+node infra/load/room-read-cost.mjs 18300 "$W"
+K6="docker run --rm -v $PWD/infra/load:/s:ro -v $W:/w -e K6_PROMETHEUS_RW_SERVER_URL=http://host.docker.internal:9090/api/v1/write \
+  -e K6_PROMETHEUS_RW_TREND_STATS=p(95),p(99),avg grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e run -o experimental-prometheus-rw"
+$K6 -e MODE=hot -e VUS=20 -e SET=0 /s/room-rush.js           # 회차마다 SET을 바꾼다(아래 "조건")
+$K6 -e SIZE=2000 -e VUS=10 /s/room-read.js
+node infra/load/room-check.mjs "$W"
+```
+
+- Windows Git Bash에서는 `docker run` 앞에 `MSYS_NO_PATHCONV=1`을 붙이고 볼륨 경로는 `$(cygpath -w ...)`로 넘긴다
+- Grafana "HomeStamp 로컬 앱"의 **k6 부하 시험**·**호실 잠금·DB** 줄에서 회차별(`mode`·`vus` 이름표) 지연, `TRY_AGAIN`, 호실 잠금 대기, DB 잠금 대기 연결을 본다
+
+**조건**: 이 브랜치(dev `9d05019b` + 호실 잠금 대기 지표), Windows 11 데스크톱 한 대(논리 코어 24)에 앱(JDK 25, `-Xmx768m`, Hikari 기본 10, Tomcat 기본)·PostgreSQL 18.6(Docker)·k6 v2.4.0(Docker)를 함께 띄움. 각 회차 1분, **회차마다 새 호실 묶음**(같은 호실에 이어 쓰면 쌓인 기록 때문에 요청 하나가 느려져 동시성 효과와 섞였다. 첫 시도에서 나눔 VUS 5가 94 → 새 호실 176 요청/초). 지표는 k6 요약 + Prometheus(`hikaricp_connections_*`, `homestamp_action_room_lock_wait_seconds`, `pg_stat_activity_count{wait_event_type="Lock"}`)
+
+### 쓰기: 한 호실 몰림 vs 나눠 쓰기
+
+| VUS | 나눔 요청/초 | 나눔 p95 | 몰림 요청/초 | 몰림 p95 | 몰림 p99 | 호실 잠금 대기 p95 | DB 잠금 대기 연결 최대 | 연결 사용·대기 최대(몰림) |
+|---|---|---|---|---|---|---|---|---|
+| 5 | 176 | 37ms | 49 | 133ms | 149ms | 109ms | 4 | 5 · 0 |
+| 10 | 318 | 41ms | 50 | 251ms | 298ms | 221ms | 9 | 10 · 0 |
+| 20 | 340 | 85ms | 50 | 586ms | 697ms | 223ms | 9 | 10 · 11 |
+| 40 | 361 | 178ms | 50 | **1,257ms** | 1,537ms | 200ms | 9 | 10 · 30 |
+
+- 실패 0%, `TRY_AGAIN` 0건(모든 회차). 앱 CPU 최대 8%(나눔)·1%(몰림)
+- **한 호실은 초당 약 50건에서 막힌다**: 쓰기 하나가 호실 잠금을 약 20ms 쥐고, 같은 호실 쓰기는 한 줄로 선다. 그래서 VUS가 늘면 처리량은 그대로이고 지연만 VUS에 비례해 는다. 한 호실에 40명이 동시에 쓰면 p95가 NFR-PERF-2(1s, 06 NFR 표)를 넘는다
+- 잠금을 기다리는 연결은 9개에서 멈추고(풀 10개 − 잠금을 쥔 1개), 나머지는 **풀에서** 연결을 기다린다. 그래서 잠금 대기 p95는 200ms 근처에 머물고 `lock_timeout`(3초)에 닿지 않아 `TRY_AGAIN`이 나오지 않는다
+- **발견: 한 호실 몰림이 다른 호실 쓰기를 막는다.** 몰림 VUS 40을 걸어 둔 채 다른 묶음에 나눔 VUS 5를 함께 돌리면, 나눔 쪽이 176 → **8.3 요청/초**, p95 37ms → **951ms**(p99 1,262ms)가 됐다. 잠금을 기다리는 요청이 연결 10개를 다 쥐고 있어, 잠금과 상관없는 호실 요청도 연결부터 못 받는다. 고칠 방향(호실별 동시 대기 수 제한, 연결을 잡기 전에 줄 세우기, 잠금 대기 상한 줄이기 등)은 action 주인 판단으로 따로 이슈를 연다
+- 같은 호실에 행동이 쌓이면 요청 하나가 조금씩 느려진다(진행 기록 한 번, 부하 없이 중앙값: 행동 100개 34ms → 2,000개 47ms, 약 10,000개 67~75ms). 원인은 아직 보지 않았다
+
+### 같은 키 두 번 동시에, 기록 검사
+
+- `samekey` VUS 10, 1분: 1,459쌍(2,918 요청) 모두 201, 재생 응답(`Idempotent-Replayed`) 1,459건, 몰림 호실 행동은 시드 3 + **1,459개**로 쌍마다 정확히 하나
+- `room-check.mjs`: 위 회차를 모두 돈 호실 492개(행동 최대 3,034개)에서 `room_seq` 빈틈 0, 행동 시각 역순 0, 같은 키 중복 0
+
+### 읽기: 행동 수에 따른 타임라인·내려받기
+
+**한 번의 비용**(`room-read-cost.mjs`, 부하 없음, 20번. 부하 p95가 아니다)
+
+| 행동 | 타임라인 중앙값·p95 | 내려받기 중앙값·p95 | 응답 크기 | SQL/요청(타임라인·내려받기) |
+|---|---|---|---|---|
+| 100 | 15 · 16ms | 15 · 24ms | 23KB | 7 · 9 |
+| 500 | 15 · 19ms | 15 · 22ms | 116KB | 7 · 9 |
+| 1,000 | 15 · 20ms | 15 · 18ms | 231KB | 7 · 9.2 |
+| 2,000 | 31 · 35ms | 31 · 33ms | 463KB | 7 · 9 |
+
+- SQL 수는 행동 수와 상관없이 그대로다(N+1 없음). 응답이 행동 하나에 약 0.23KB씩 커지고, 시간은 응답 크기를 따라 는다
+
+**동시 읽기**(`room-read.js`, 타임라인·내려받기 번갈아, 1분)
+
+| 행동 | VUS | 요청/초 | p50 | p95 | p99 | 연결 사용 최대 |
+|---|---|---|---|---|---|---|
+| 100 | 10 | 881 | 11ms | 15ms | 17ms | 7 |
+| 100 | 40 | 904 | 35ms | 42ms | 56ms | 10(대기 23) |
+| 2,000 | 10 | 91 | 103ms | 173ms | 216ms | 2 |
+| 2,000 | 40 | 93 | 366ms | 1,088ms | 1,530ms | 6 |
+
+- 행동 2,000개에서 k6 처리량이 초당 약 90(약 42MB/s)에서 멈췄는데 연결은 거의 비어 있었다. 같은 PC에서 **Node로 직접**(Docker 밖) 20초 읽으면 VUS 10은 211 요청/초·p95 59ms, VUS 40은 223 요청/초·p95 200ms였다. 큰 응답에서는 **k6 컨테이너 → 호스트 네트워크(Docker Desktop)가 먼저 막히므로** 위 2,000개 줄의 k6 값은 앱 한계가 아니다. 앱 한계는 초당 220 이상이다
+- 타임라인·내려받기는 06 NFR-PERF-1의 대상(홈·호실·수리 건 상세)이 아니어서 기준선 판정은 하지 않았다
+
+**재지 않은 것**: 운영 서버(t3.small)·RDS 왕복, 상대가 있는 호실(초대 문자·연결), 사진 5장 등록(local은 가짜 사진), 몰림 중 읽기 지연, 행동 10,000개 이상 읽기
