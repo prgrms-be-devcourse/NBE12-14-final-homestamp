@@ -24,12 +24,14 @@ import java.util.UUID;
 public record RepairCaseList(Instant asOf, PartySide mySide, List<Item> items, String nextCursor) {
 
   /**
-   * 수리 건 한 줄. {@code availableActions}·사진·진행 상황·원인 설명은 상세에서 준다(06 4-6).
+   * 수리 건 한 줄. {@code availableActions}·사진 카드·진행 상황·원인 설명은 상세에서 주고, 목록에는 대표 사진 ID만 있다(06 4-6).
    *
    * @param lastActionAt 보는 사람이 볼 수 있는 이 건의 마지막 당사자 행동 시각(화면의 "N일째"·홈의 오래 멈춘 건, 03 G "멈춘 기간", 6-6
    *     9번). 이 건의 행동은 수리 건·그 건의 진행 상황·원인 설명·고친 내용이 대상인 행동이다. 등록도 행동이라 비지 않는다
    * @param waiting 이 건(과 그 건의 진행 상황)에 열린 응답 요청(06 4-6, {@code WaitQuery}, #339). 두 측의 요청이 모두 들어 있고,
    *     금액 확인은 뺀다. 공유를 그만둔 뒤({@code asOf})에는 빈 목록이다. 없으면 빈 목록
+   * @param coverPhotoId 목록 썸네일로 쓸 대표 사진(06 4-6). 상세 {@code photos}와 같은 사진 중 지우지 않은 첫 장(표시 순서). 보이는
+   *     사진이 없거나 모두 지웠으면 null. 화면은 이 ID로 {@code POST /api/photos/view-urls}에서 썸네일 주소를 받는다
    */
   public record Item(
       UUID id,
@@ -42,7 +44,26 @@ public record RepairCaseList(Instant asOf, PartySide mySide, List<Item> items, S
       ClosedBy closedBy,
       Defect defect,
       Money money,
-      List<Waiting> waiting) {}
+      List<Waiting> waiting,
+      UUID coverPhotoId) {
+
+    /** 대표 사진만 바꾼 줄. */
+    public Item withCoverPhotoId(UUID photoId) {
+      return new Item(
+          id,
+          registeredBy,
+          createdAt,
+          content,
+          status,
+          lastActionAt,
+          closeRequestedBy,
+          closedBy,
+          defect,
+          money,
+          waiting,
+          photoId);
+    }
+  }
 
   /**
    * 보이는 판의 요약.
