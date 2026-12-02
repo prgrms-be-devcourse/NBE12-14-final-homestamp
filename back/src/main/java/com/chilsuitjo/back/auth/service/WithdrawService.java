@@ -23,8 +23,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 트랜잭션</b>에서 바꾼다. 어느 하나가 실패하면 모두 되돌아간다(KEEP-4f "확인 기록 삭제나 감사 보존이 실패하면 롤백").
  *
  * <p>순서(#424): 확인 횟수 세기(따로 커밋, #269) → 비밀번호 확인(잠금 없음) → 트랜잭션[호실 잠금(ID 순) → 회원 행 잠금·가림·확인 기록 삭제 → 본인
- * 서비스 안 알림 삭제 → 자리 다시 읽기·탈퇴함·호실마다 요청 닫기·링크 무효·문자 취소·상대 탈퇴 알림 → 리프레시 토큰 폐기]. 잠금 순서는 호실 → 탈퇴자 회원
- * 행(쓰기) → 남은 회원 행(공유 잠금, 상대 탈퇴 알림, #601) → 토큰 묶음이고, 연결(호실 → 회원 행 공유 잠금)과 같은 방향이다.
+ * 서비스 안 알림 삭제 → 자리 다시 읽기·탈퇴함·호실마다 요청 닫기·링크 무효·문자 취소·지불 증빙 파일 지우기·상대 탈퇴 알림 → 리프레시 토큰 행 삭제(#775)]. 잠금
+ * 순서는 호실 → 탈퇴자 회원 행(쓰기) → 남은 회원 행(공유 잠금, 상대 탈퇴 알림, #601) → 토큰 묶음이고, 연결(호실 → 회원 행 공유 잠금)과 같은 방향이다.
  *
  * <p><b>다시 시도</b>: 호실을 잠근 뒤 회원 행을 잡기 전에 같은 회원의 연결이 커밋되면 잠그지 않은 호실에 자리가 생긴다. 그 호실을 지금 잠그면 순서가 깨지므로
  * 트랜잭션을 되돌리고 처음부터 다시 한다({@link RoomWithdrawalService#leave}). 회원 행을 잡은 뒤 시작하는 연결은 그 잠금에서 기다렸다가
@@ -39,7 +39,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 탈퇴한 회원을 보고 저장하지 않는다.
  *
  * <p>자리를 바꾼 뒤 room이 호실마다 같은 탈퇴 시각으로 ① 열린 확인 요청 닫기 ② 탈퇴자가 발급한 초대·정산 초대 링크 무효 ③ 그 링크의 보내지 않은 문자 취소를
- * 차례로 하고(#435) ④ 남은 자리가 연결된 회원이면 상대 탈퇴 알림({@code COUNTERPART_WITHDRAWN})을 남긴다(KEEP-4b, #601, {@link
+ * 차례로 하고(#435) ④ 공동 기록이면 탈퇴자가 올린 지불 증빙 사진의 파일을 지우고(KEEP-4b, #775 5번. 그래서 탈퇴 시각은 호실을 잠근 뒤 정한다) ⑤ 남은
+ * 자리가 연결된 회원이면 상대 탈퇴 알림({@code COUNTERPART_WITHDRAWN})을 남긴다(KEEP-4b, #601, {@link
  * RoomWithdrawalService#leave}). 하나라도 실패하면 탈퇴 전체가 되돌아간다.
  *
  * <p><b>아직 하지 않는 것</b>: 혼자 진행 탈퇴 열기(D 별도 PR), 초안·공유 중단 기간 기록과 혼자 쓴 호실 삭제(KEEP-4a·4b·4g~j), 중단 기간
@@ -81,15 +82,16 @@ public class WithdrawService {
 
   private boolean once(LoginCheck checked, TransactionStatus status) {
     UUID memberId = checked.memberId();
-    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
     List<UUID> locked = rooms.lockRoomsOf(memberId);
+    // 잠금을 기다리는 동안 먼저 커밋된 사진보다 탈퇴 시각이 앞서지 않게 한다(KEEP-4b).
+    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
     members.withdraw(checked, at);
     notifications.deleteAllOf(memberId);
     if (!rooms.leave(memberId, locked, at)) {
       status.setRollbackOnly();
       return false;
     }
-    tokens.revokeAll(memberId);
+    tokens.deleteAllOf(memberId);
     return true;
   }
 }

@@ -1,8 +1,8 @@
 import type { RepairCasesApi } from "./repair-cases"
 import { notConnected } from "./connected"
 import { endpoints } from "./endpoints"
-import { ApiError } from "./errors"
 import type { HttpRequest } from "./http-client"
+import { thumbUrls } from "./http-photo-urls"
 import {
   causeBasisCode,
   photoIdsOf,
@@ -18,32 +18,6 @@ import type { RoomPart } from "@/lib/room-parts"
 // 수리 건 API의 HTTP 구현(06 4-6). 상태를 바꾸는 요청은 http-client가 Idempotency-Key를 붙여요.
 // 응답은 http-repair-view가 서버 모양(RepairCaseDetail)을 화면 모델로 바꿔요.
 // 사진을 고른 행동은 먼저 사진을 올려 업로드 표를 받고(photo-uploads, PHO-1) 그 표를 본문에 넣어요(#366).
-
-// 한 번에 받는 사진 주소(06 0-1 photo.url.batch.max)
-const PHOTO_URL_BATCH = 50
-// 사진 썸네일 주소를 받아요(06 4-5 view-urls, 조회라 멱등 키 없음). 받지 못해도 상세는 보여요(사진만 "불러오지 못함")
-async function thumbUrls(
-  request: HttpRequest,
-  ids: readonly string[],
-): Promise<Map<string, string>> {
-  const urls = new Map<string, string>()
-  for (let i = 0; i < ids.length; i += PHOTO_URL_BATCH) {
-    const photoIds = ids.slice(i, i + PHOTO_URL_BATCH)
-    try {
-      const { items } = await request<{
-        items: { photoId: string; url: string | null }[]
-      }>("POST", endpoints.photoViewUrls, {
-        body: { photoIds, variant: "THUMB" },
-        idempotent: false,
-      })
-      for (const it of items) if (it.url) urls.set(it.photoId, it.url)
-    } catch (e) {
-      // 로그인이 풀린 것(재발급까지 실패한 401)은 상세 오류로 알려요. 그 밖의 실패는 그 사진만 "불러오지 못함"으로 두고 다음 묶음을 받아요(#371 리뷰)
-      if (e instanceof ApiError && e.status === 401) throw e
-    }
-  }
-  return urls
-}
 
 // 호실의 수리 건 목록(GET /api/rooms/{id}/repair-cases, 06 4-6)을 끝까지 받아 화면 모델로 바꿔요. 새것부터예요.
 // asOf는 이 목록의 기준 시각(공유를 그만둔 뒤 보이는 범위를 고정한 시각, 없으면 null)이에요. 첫 쪽 값을 써요.

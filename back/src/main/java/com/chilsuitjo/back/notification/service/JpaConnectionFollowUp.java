@@ -3,9 +3,9 @@ package com.chilsuitjo.back.notification.service;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
-import com.chilsuitjo.back.notification.dto.AwaitingConfirm;
 import com.chilsuitjo.back.notification.dto.CorrectionAwaitingConfirm;
 import com.chilsuitjo.back.notification.dto.InfoCommand;
+import com.chilsuitjo.back.notification.dto.InspectionAwaitingReshare;
 import com.chilsuitjo.back.notification.dto.MoneyAwaiting;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
@@ -28,12 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * {@link ConnectionFollowUp}의 운영 구현. 두 자리는 {@link CounterpartReader}로 한 번 읽고 파티 id로 어느 쪽인지 고른다.
  *
- * <p>돈 확인 요청(#471, 06 LINK-1e 둘째 줄, 03 1-4 "연결 전 상대" ②): 연결 전에 초대한 쪽이 남긴 지불·수리비 부담 안은 요청 없이 기록만 있다.
- * 연결하면 {@link MoneyAwaitingConfirm} 구현(payment·proposal)이 준 것 가운데 {@link WaitService#canAsk}가 허락하는
- * 것만 같은 트랜잭션에서 연다. 받는 사람은 방금 연결한 회원이고 첫 통지는 다른 요청 문자처럼 모으기({@code notice.collect}) 뒤에 나가서, 그사이 확인
- * 목록을 보면 {@code requests/shown}이 열람으로 적는다. 연결한 측이 그 기록을 보게 됐으니 공개 시각({@code markShown})도 이때 채운다. 다만
- * 초대한 쪽이 공유를 그만둔 동안이면 그 뒤 기록은 아직 보이지 않으므로 채우지 않는다(요청도 {@code canAsk}가 막음). 초대한 쪽이 탈퇴했으면 열지 않는다(03
- * L).
+ * <p>돈 확인 요청(#471, 06 LINK-1e 둘째 줄, 03 1-4 "연결 전 상대" ②): 연결 전에 초대한 쪽이 남긴 지불·돈 안건의 안·정산 송금은 요청 없이
+ * 기록만 있다. 연결하면 {@link MoneyAwaitingConfirm} 구현(payment·proposal·settlement)이 준 것 가운데 {@link
+ * WaitService#canAsk}가 허락하는 것만 같은 트랜잭션에서 연다. 받는 사람은 방금 연결한 회원이고 첫 통지는 다른 요청 문자처럼 모으기({@code
+ * notice.collect}) 뒤에 나가서, 그사이 확인 목록을 보면 {@code requests/shown}이 열람으로 적는다. 연결한 측이 그 기록을 보게 됐으니 공개
+ * 시각({@code markShown})도 이때 채운다. 다만 초대한 쪽이 공유를 그만둔 동안이면 그 뒤 기록은 아직 보이지 않으므로 채우지 않는다(요청도 {@code
+ * canAsk}가 막음). 초대한 쪽이 탈퇴했으면 열지 않는다(03 L).
  */
 @Service
 @RequiredArgsConstructor
@@ -47,7 +47,7 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
   private final ActionRequestContext requestContext;
   private final RepairsAwaitingReshare repairs;
   private final CorrectionsAwaitingConfirm corrections;
-  private final InspectionsAwaitingConfirm inspections;
+  private final InspectionsAwaitingReshare inspections;
   private final ResponseRequestRepository requests;
 
   @Override
@@ -123,28 +123,34 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
         opened++;
       }
     }
-    for (AwaitingConfirm inspection : inspections.of(roomRecordId)) {
+    for (InspectionAwaitingReshare inspection : inspections.ofResharing(roomRecordId)) {
       if (openInspectionIfUnasked(parties, roomRecordId, inspection)) {
         opened++;
       }
     }
-    opened += openPaymentRequestsOnResharing(roomRecordId, parties);
+    opened += openMoneyRequestsOnResharing(roomRecordId, parties);
     return opened;
   }
 
   /**
-   * 점검은 그 방향에 점검 확인 요청이 한 번도 없었을 때만 연다(03 1-4 "그 판에 요청이 없었으면 만든다"). 상대가 공유를 그만둔 동안 남은 사람이 [확인 요청]을
-   * 보내면 점검만 확인 요청 상태가 되고 요청은 열리지 않는다({@code InspectionStateStore} 첫 요청). 포트가 사실 시각을 주지 않으므로, 요청이
-   * 있었던 점검(공유 중단으로 닫힌 것 포함)은 되살리지 않고 요청한 쪽의 [확인 요청] 다시로 남긴다(03 6-6 8번).
+   * 점검은 방향(점검 × 요청한 측)마다 하나인 점검 확인 요청을, 그 방향에 요청이 한 번도 없었거나 마지막 요청이 사실 시각({@code factAt}) 전에 닫혔을 때만
+   * 연다(03 1-4 "그 판에 요청이 없었으면 만든다", #737). 상대가 공유를 그만둔 동안 남은 사람이 더하거나 보충한 항목, 그동안 보낸 [확인 요청]이 여기 든다.
+   * 마지막 요청이 열려 있거나 그 뒤에 닫혔으면(공유 중단으로 닫힌 것 포함) 되살리지 않고 요청한 쪽의 [확인 요청] 다시로 남긴다(03 6-6 8번, #314 Q6).
+   * 새로 열면 같은 방향의 옛 확인 기다림 항목도 새 요청의 기한을 따르고, 닫힌 옛 요청의 통지·전달·열람 근거는 쓰지 않는다(decisions 2026-12-01
+   * #737).
    */
   private boolean openInspectionIfUnasked(
-      RoomParties parties, UUID roomRecordId, AwaitingConfirm inspection) {
+      RoomParties parties, UUID roomRecordId, InspectionAwaitingReshare inspection) {
     RequestKind kind = RequestKind.INSPECTION_CONFIRM;
-    if (!parties.canOpen(kind)
-        || requests
+    if (!parties.canOpen(kind)) {
+      return false;
+    }
+    boolean asked =
+        requests
             .findLatestInspectionConfirm(inspection.inspectionId(), inspection.baseSide())
-            .isPresent()
-        || !waits.canAsk(roomRecordId, kind, inspection.baseSide())) {
+            .map(r -> r.getClosedAt() == null || !r.getClosedAt().isBefore(inspection.factAt()))
+            .orElse(false);
+    if (asked || !waits.canAsk(roomRecordId, kind, inspection.baseSide())) {
       return false;
     }
     RequestTarget target = RequestTarget.of(TargetKind.INSPECTION, inspection.inspectionId());
@@ -154,21 +160,20 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
   }
 
   /**
-   * 다시 공유 때 지불의 금액 확인 요청을 받는 측 둘 다로 연다(#471 A 7297501920 1번). 지불은 그 판에 요청이 한 번도 없었던 것만 포트가 주므로 시각을
-   * 넘기지 않는다. 제안({@code PROPOSAL})은 판정 기준을 C 답(#471 D 7298952277 마지막 줄)으로 정한 뒤 연다. 그래서 지금은 포트가 준 것
-   * 가운데 금액 확인만 쓴다.
+   * 다시 공유 때 돈 확인 요청(지불의 금액 확인·제안·송금의 수령 확인)을 받는 측 둘 다로 연다(#471 A 7297501920 1번). 포트가 그 기록의 요청 이력으로
+   * 아직 묻지 않은 것만 주므로 공유 중단 시각을 넘기지 않는다(지불·송금은 요청이 한 번도 없었던 것, 제안은 기다리는 안을 만든 뒤 연 요청이 없는 것, #727 C
+   * 리뷰).
    *
    * <p>공개 시각({@code markShown})은 그 측의 보이는 범위가 실제로 열렸을 때만 채운다: 그 측과 상대 모두 공유 중단 제한이 없을 때다(#692 포트
    * 계약, A 7297501920 3번). 둘 다 그만뒀다가 한쪽만 다시 공유했으면 채우지 않고 나머지가 다시 공유할 때 채운다.
    */
-  private int openPaymentRequestsOnResharing(UUID roomRecordId, RoomParties parties) {
+  private int openMoneyRequestsOnResharing(UUID roomRecordId, RoomParties parties) {
     int opened = 0;
     Instant at = requestContext.at();
     for (PartySide recipient : PartySide.values()) {
       for (MoneyAwaitingConfirm port : money) {
-        for (MoneyAwaiting item : port.of(roomRecordId, recipient, null)) {
-          if (item.kind() != RequestKind.AMOUNT_CONFIRM
-              || item.requestedBySide() == recipient
+        for (MoneyAwaiting item : port.of(roomRecordId, recipient)) {
+          if (item.requestedBySide() == recipient
               || !parties.canOpen(item.kind())
               || !waits.canAsk(roomRecordId, item.kind(), item.requestedBySide())) {
             continue;
@@ -226,7 +231,7 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
       return;
     }
     for (MoneyAwaitingConfirm port : money) {
-      for (MoneyAwaiting item : port.of(roomRecordId, connectedSide, null)) {
+      for (MoneyAwaiting item : port.of(roomRecordId, connectedSide)) {
         if (item.requestedBySide() == connectedSide
             || !waits.canAsk(roomRecordId, item.kind(), item.requestedBySide())) {
           continue;

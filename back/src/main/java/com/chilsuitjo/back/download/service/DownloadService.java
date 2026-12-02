@@ -8,6 +8,7 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.download.dto.RoomDownload;
 import com.chilsuitjo.back.download.dto.RoomDownload.ActionPhoto;
+import com.chilsuitjo.back.download.dto.RoomDownload.EraseReason;
 import com.chilsuitjo.back.download.dto.RoomDownload.Erased;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordAction;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordFile;
@@ -16,6 +17,8 @@ import com.chilsuitjo.back.download.dto.RoomDownload.Target;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.photo.dto.ErasedPhoto;
+import com.chilsuitjo.back.photo.service.WithdrawalErasedPhotos;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.service.RoomAccessService;
 import java.time.Clock;
@@ -30,10 +33,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 내려받기 목록(06 DL-1). 행동 기록만으로 만든다: 사진 지문값은 행동 payload의 {@code photos}(05 2-3 "사진 지문은 행동 payload에"),
- * 지운 사진은 {@code ERASE_PHOTO} 행동에서 읽는다({@link ActionPhotos}). 그래서 사진 창구를 부르지 않는다. 보이는 범위는
- * 경과(REP-11)와 같은 {@link ActionVisibility}다. 원본 5분 주소는 화면이 묶음마다 {@code POST
- * /api/photos/view-urls}({@code variant: ORIGINAL})로 받는다(#246). 보충 행동의 {@code reason}만 보충 기록에서 덧붙인
- * 설명을 읽어 채운다({@link SupplementReader}, 06 4-3, #728).
+ * 지운 사진은 {@code ERASE_PHOTO} 행동에서 읽는다({@link ActionPhotos}). 탈퇴로 지운 지불 증빙만은 행동이 없어 사진 창구({@link
+ * WithdrawalErasedPhotos})에서 읽는다(06 KEEP-4b, #775 5번). 보이는 범위는 경과(REP-11)와 같은 {@link
+ * ActionVisibility}다. 원본 5분 주소는 화면이 묶음마다 {@code POST /api/photos/view-urls}({@code variant:
+ * ORIGINAL})로 받는다(#246). 보충 행동의 {@code reason}만 보충 기록에서 덧붙인 설명을 읽어 채운다({@link SupplementReader}, 06
+ * 4-3, #728).
  */
 @Service
 @RequiredArgsConstructor
@@ -52,6 +56,7 @@ public class DownloadService {
   private final ActionReader actions;
   private final SupplementReader supplements;
   private final PendingCorrections pendingCorrections;
+  private final WithdrawalErasedPhotos withdrawalErased;
   private final Clock clock;
 
   /**
@@ -73,13 +78,15 @@ public class DownloadService {
 
     // 지운 사진은 기준 시각 뒤에 지웠어도 양쪽에 고정 표시다(03 3-1 "지운 사진", 불변식 16). 그래서 걸러지기 전 전체에서 찾는다
     Map<UUID, ActionPhotos.Erased> erased = ActionPhotos.erased(all);
+    // 탈퇴로 지운 지불 증빙은 ERASE_PHOTO가 없어 공개 상태에서 읽는다. 이미 지운 사진은 탈퇴가 건드리지 않아 두 곳이 겹치지 않는다
+    Map<UUID, ErasedPhoto> withdrawn = withdrawalErased.of(roomRecordId);
     SupplementReader.Descriptions descriptions = supplements.descriptions(roomRecordId);
     List<RecordAction> recordActions = new ArrayList<>();
     Map<UUID, RecordPhoto> photos = new LinkedHashMap<>();
     for (ActionEntry entry : visible) {
       List<ActionPhoto> attached = new ArrayList<>();
       for (PhotoDigest ref : ActionPhotos.attached(entry)) {
-        Erased trace = trace(erased.get(ref.photoId()));
+        Erased trace = trace(erased.get(ref.photoId()), withdrawn.get(ref.photoId()));
         String file = trace == null ? PHOTO_DIR + ref.photoId() + PHOTO_EXT : null;
         attached.add(new ActionPhoto(ref.photoId(), ref.originalSha256(), file));
         photos.putIfAbsent(
@@ -128,8 +135,15 @@ public class DownloadService {
     return List.copyOf(result);
   }
 
-  private static Erased trace(ActionPhotos.Erased erased) {
-    return erased == null ? null : new Erased(erased.side(), erased.at());
+  private static Erased trace(ActionPhotos.Erased erased, ErasedPhoto withdrawn) {
+    if (erased == null) {
+      return withdrawn == null
+          ? null
+          : new Erased(withdrawn.side(), withdrawn.at(), EraseReason.WITHDRAWAL);
+    }
+    // 사유는 ERASE_PHOTO 행동 주체로 정한다: 운영이면 다른 사람의 요청, 아니면 올린 측의 개인정보(회원 화면과 같음, #691)
+    EraseReason reason = erased.byOperator() ? EraseReason.THIRD_PARTY : EraseReason.PRIVACY;
+    return new Erased(erased.side(), erased.at(), reason);
   }
 
   private static Target target(ActionEntry entry) {

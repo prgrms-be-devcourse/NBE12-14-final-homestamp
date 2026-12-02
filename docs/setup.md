@@ -100,7 +100,7 @@ npm run dev                # http://localhost:5173, /api는 백엔드(8080)로 �
 ### 지금 알아 둘 것
 
 - **프로필은 기본 `local`이다.** 다른 프로필로 띄우려면 환경 변수 `SPRING_PROFILES_ACTIVE`를 주거나(`SPRING_PROFILES_ACTIVE=test ./gradlew bootRun`) `--args='--spring.profiles.active=test'`를 붙인다. **프로필 없이 띄운 앱은 시작하지 않는다**(local·test·prod 중 하나가 있어야 하고, prod는 local·test와 함께 켤 수 없다).
-- **문자는 로컬에서 보내지 않는다.** local·test는 가짜 발송기(`app.sms.mode=fake`)라 실제 문자가 가지 않는다. 운영(prod)은 솔라피 연동 전까지 `disabled`다(`docs/rules/04` 4-2). 받는 번호는 로컬 DB에 저장된 값을 그대로 읽는다(번호를 지어내지 않음).
+- **문자는 로컬에서 보내지 않는다.** local·test는 가짜 발송기(`app.sms.mode=fake`)라 실제 문자가 가지 않는다. 운영(prod)은 첫 v0.2 배포 판이 `disabled`이고, 팀 내부 사용 판은 `solapi` + 범위 `team-only`(허용 목록의 팀원 번호로만 보냄)다(`docs/rules/04` 4-2). 받는 번호는 로컬 DB에 저장된 값을 그대로 읽는다(번호를 지어내지 않음).
 - **API 문서(Swagger UI)는 로컬에서만 켜진다.** `bootRun`이 local 프로필로 떠서 http://localhost:8080/swagger-ui/index.html 에 열린다(운영에서는 꺼짐, `docs/rules/04` API 문서). 문서 주소는 local·test 프로필에서만 로그인 없이 열리고, `prod`가 켜지면 열리지 않는다.
 - **화면에서 가입할 때 인증번호는 백엔드 로그에 나온다.** 로컬은 문자를 실제로 보내지 않는다. 프론트를 `npm run dev`로 띄워 가입하면, `bootRun` 터미널에 `[로컬 전용] 인증번호 123456 (받는 번호 010-****-5678)` 한 줄이 찍힌다. local 프로필로 띄웠을 때만 찍히고(`app.sms.log-code`, #248), test나 prod 프로필이 함께 켜져 있으면 설정을 켜도 찍히지 않는다. 받는 번호는 가린 형태로만 나온다. 프론트는 5173 포트여야 한다(아래 재발급의 `Origin` 검사. 5173이 이미 쓰이면 Vite가 5174로 띄우니 먼저 끈다).
 - **로그인 API로 토큰을 받는다.** 가입한 회원의 이메일·비밀번호로 `POST /api/auth/login`을 부르면 본문에 액세스 토큰, `Set-Cookie`에 리프레시 쿠키(`refresh_token`, `Path=/api/auth/refresh`, 14일)가 온다. 액세스 토큰은 15분이다. 이메일·비밀번호가 맞지 않으면 어느 쪽이 틀렸든 `401 LOGIN_FAILED`다.
@@ -138,6 +138,7 @@ npm run dev                # http://localhost:5173, /api는 백엔드(8080)로 �
   ```
   - Actuator는 관리 포트 `127.0.0.1:9091`에만 열리고 `health`·`prometheus`만 노출한다. 이 프로필에서는 `/actuator/health`도 9091로 옮겨 가 앱 포트(8080)에는 Actuator가 없다(평소 `local`은 지금처럼 8080). `prod`가 함께 켜지면 이 설정과 `/actuator/prometheus` 공개는 쓰지 않는다.
   - 대시보드는 `infra/monitoring/local/grafana/dashboards/`의 JSON이다. 화면에서 고친 것은 저장되지 않으니, 바꾸려면 JSON을 내보내 그 폴더에 커밋한다.
+  - 같은 compose에 `postgres-exporter`가 있어 로컬 DB(`127.0.0.1:55434`, 바꾸려면 `PG_EXPORTER_DSN`)의 잠금·연결 상태를 모은다. Prometheus는 원격 쓰기를 받아 k6 결과(`-o experimental-prometheus-rw`)도 같은 대시보드에 그린다. 실행법은 `infra/load/README.md`
 - **테이블은 Flyway가 만든다.** 앱이 뜰 때 `back/src/main/resources/db/migration`의 V 파일을 차례로 적용한다(`state`·`record`·`log` 스키마). 브랜치를 바꿔 V 파일이 달라지면 로컬 DB와 어긋날 수 있으니, 그때는 `cd back && docker compose down -v`로 지우고 다시 띄운다(되돌릴 수 없음).
 
 ## 문제가 생기면

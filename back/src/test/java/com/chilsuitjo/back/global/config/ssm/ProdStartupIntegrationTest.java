@@ -154,9 +154,12 @@ class ProdStartupIntegrationTest {
     SpringApplication application = new SpringApplication(BackApplication.class);
     application.setAdditionalProfiles("prod");
     application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
-    String[] args = new String[extra.length + 1];
+    // yml prod는 solapi(팀 내부 판)다. 이 시험은 SSM·TLS·DB 기동 경로를 보므로 솔라피 값 없이 뜨는 문자 끈 판(disabled) 값으로 둔다
+    String[] args = new String[extra.length + 3];
     args[0] = "--server.port=0";
-    System.arraycopy(extra, 0, args, 1, extra.length);
+    args[1] = "--app.sms.mode=disabled";
+    args[2] = "--app.delivery.poller.enabled=false";
+    System.arraycopy(extra, 0, args, 3, extra.length);
     return application.run(args);
   }
 
@@ -171,7 +174,7 @@ class ProdStartupIntegrationTest {
             + "/"
             + POSTGRES.getDatabaseName()
             + "?sslmode=verify-full&sslrootcert="
-            + root;
+            + SsmTestParameterSource.posixPath(root);
     parameters.replaceAll(parameter ->
         switch (parameter.name().substring(prefix.length())) {
           case "spring.datasource.url" -> new SsmConfigParameter(parameter.name(), url, "String");

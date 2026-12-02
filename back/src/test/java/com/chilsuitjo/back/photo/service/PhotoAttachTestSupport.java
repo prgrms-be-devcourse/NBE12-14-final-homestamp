@@ -22,6 +22,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -63,6 +64,7 @@ abstract class PhotoAttachTestSupport {
   @Autowired protected PhotoUploadTicketSigner signer;
   @Autowired protected JdbcTemplate jdbc;
   @Autowired protected TransactionTemplate transaction;
+  @Autowired protected MovableClock photoClock;
 
   protected UUID room;
   protected UUID tenant;
@@ -74,6 +76,7 @@ abstract class PhotoAttachTestSupport {
   @BeforeEach
   void createsRoomWithRepairCase() {
     store.reset();
+    photoClock.reset();
     jdbc.update(
         "INSERT INTO state.region (code, sido, dong) VALUES ('9999999999', '테스트', '테스트동')"
             + " ON CONFLICT DO NOTHING");
@@ -403,13 +406,44 @@ abstract class PhotoAttachTestSupport {
     return id;
   }
 
+  /**
+   * {@link #NOW}에 멈춘 시계. 같은 호실의 뒤 행동은 앞 행동 + 1µs를 받으므로(#799), 행동 시각으로 예약한 일을 작업자가 바로 집게 할 때만 {@link
+   * #advance}로 옮긴다. 테스트마다 {@link #NOW}로 돌린다.
+   */
+  static final class MovableClock extends Clock {
+    private volatile Instant now = NOW;
+
+    void advance(Duration duration) {
+      now = now.plus(duration);
+    }
+
+    void reset() {
+      now = NOW;
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.UTC;
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public Instant instant() {
+      return now;
+    }
+  }
+
   @TestConfiguration(proxyBeanMethods = false)
   static class TestBeans {
 
     @Bean
     @Primary
-    Clock photoAttachClock() {
-      return Clock.fixed(NOW, ZoneOffset.UTC);
+    MovableClock photoAttachClock() {
+      return new MovableClock();
     }
 
     @Bean

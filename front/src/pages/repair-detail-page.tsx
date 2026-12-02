@@ -42,6 +42,7 @@ import {
 } from "@/features/repair/use-repair-case"
 import {
   beforePhotos,
+  hasErasablePhoto,
   visibleAfter,
   visibleBefore,
 } from "@/features/repair/record-photos"
@@ -91,7 +92,6 @@ export interface RepairDetailPageProps {
   onOpenModal: (m: "after" | "repair") => void
   onRecur: (r: Repair) => void
   onOpenRepair: (id: string) => void
-  onCopyShareLink: (kind: "repair" | "inspection", id: string) => void
   // 호실 행동(초대)은 아직 호실의 availableActions로 옮기기 전이라 App이 정해서 넘겨요.
   onInvite?: () => void
   canAddRepair: boolean
@@ -121,7 +121,6 @@ export function RepairDetailPage({
   onOpenModal,
   onRecur,
   onOpenRepair,
-  onCopyShareLink,
   onInvite,
   canAddRepair,
   partPhotos,
@@ -502,14 +501,6 @@ export function RepairDetailPage({
                             ? "혼자 남긴 기록(상대 확인 없음)"
                             : ackText(i.ack)}
                       </Status>
-                      {i.author === role && i.publication !== "draft" && (
-                        <Button
-                          variant="link"
-                          onClick={() => onCopyShareLink("inspection", i.id)}
-                        >
-                          공유 링크 복사
-                        </Button>
-                      )}
                       {i.late && (
                         <small className="mt-2 block muted">
                           입주 후 등록 · 입주 당시 상태와 다를 수 있어요.
@@ -539,6 +530,9 @@ export function RepairDetailPage({
         photoSettings={
           canAct ? (
             <PhotoVisibility r={r} role={role} onAction={onAction} />
+          ) : // 정산 완료·합류 전 기록도 개인정보 사진 지우기는 돼요(06 PHO-5c, #779). 서버가 erase를 준 내 사진이 있을 때만 열어요
+          !isGuest && hasErasablePhoto(r) ? (
+            <PhotoVisibility r={r} role={role} onAction={onAction} eraseOnly />
           ) : undefined
         }
         onEdit={
@@ -553,11 +547,6 @@ export function RepairDetailPage({
         }
         onNewRepair={canAddRepair ? () => onOpenModal("repair") : undefined}
         onShare={onInvite}
-        onCopyLink={
-          !isGuest && room.status === "거주 중"
-            ? () => onCopyShareLink("repair", r.id)
-            : undefined
-        }
       />
       {/* 수리를 시작하면 다음 할 일을 이어서 물어요(설문처럼 한 장면씩, 테스트 피드백 12) */}
       <Dialog open={askNote} onOpenChange={(o) => !o && setAskNote(false)}>

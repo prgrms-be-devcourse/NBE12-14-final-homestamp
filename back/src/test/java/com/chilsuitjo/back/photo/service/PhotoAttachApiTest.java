@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import org.springframework.test.web.servlet.ResultActions;
 class PhotoAttachApiTest extends PhotoAttachTestSupport {
 
   @Autowired private MockMvc mvc;
+  @Autowired private MeterRegistry meters;
 
   @Test
   void 하자를_등록하면_사진_카드와_행동_기록에_같은_지문이_남는다() throws Exception {
@@ -70,6 +72,24 @@ class PhotoAttachApiTest extends PhotoAttachTestSupport {
     assertThat(again).isEqualTo(first);
     assertThat(store.calls()).hasSize(callsAfterFirst);
     assertThat(photoCount()).isOne();
+  }
+
+  @Test
+  void 하자_등록_수는_새로_등록될_때만_세고_같은_키로_다시_오거나_거절되면_세지_않는다() throws Exception {
+    double before = registered();
+    Upload upload = upload();
+
+    created(register("count-once", List.of(upload)));
+    created(register("count-once", List.of(upload)));
+    register("count-gps", List.of(upload(TestJpegs.withGps(), TestJpegs.redrawn())))
+        .andExpect(status().isUnprocessableContent());
+
+    assertThat(registered()).isEqualTo(before + 1);
+  }
+
+  private double registered() {
+    var counter = meters.find("homestamp.repair.registered").counter();
+    return counter == null ? 0 : counter.count();
   }
 
   @Test

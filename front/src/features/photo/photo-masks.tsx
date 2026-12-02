@@ -23,16 +23,15 @@ export interface ManagedPhoto {
 
 // 사진 관리: 체크박스로 여러 장을 골라 [잘못 올린 사진 표시 / 표시 떼기]·[지우기]를 한 번에 해요.
 // onErase는 개인정보 사진 지우기(PHO-5)로 서버가 지우기를 준 사진만 지우고, 지우기 전에 되돌릴 수 없다고 한 번 더 물어요(08 5-4).
-// onMask는 예전 [개인정보로 가리기]예요. 점검 사진은 HTTP에서 아직 사진을 받지 않아 그대로 남아 있어요. 가린 사진은 고를 수 없어요.
+// 명세에 없는 [개인정보로 가리기]는 그리지 않아요(#726·#733). 예전에 가린 사진(masked)은 고를 수 없어요.
 export function PhotoManageList({
   items,
   onWrong,
-  onMask,
   onErase,
 }: {
   items: ManagedPhoto[]
-  onWrong: (keys: string[], mark: boolean) => string | void
-  onMask?: (keys: string[]) => string | void
+  // 없으면 [잘못 올린 사진 표시]를 그리지 않아요(정산 완료·합류 전 기록은 지우기만, PHO-5c)
+  onWrong?: (keys: string[], mark: boolean) => string | void
   onErase?: (keys: string[]) => string | void
 }) {
   const [picked, setPicked] = useState<string[]>([])
@@ -73,47 +72,37 @@ export function PhotoManageList({
           {sel.length ? `${sel.length}장 선택` : "사진을 골라 주세요"}
         </span>
         <div className="actions">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!wrongable.length}
-            onClick={() =>
-              done(
-                onWrong(
-                  wrongable
-                    .filter((it) => Boolean(it.wrong) !== mark)
-                    .map((it) => it.key),
-                  mark,
-                ),
-              )
-            }
-          >
-            {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
-          </Button>
-          {onErase
-            ? // 서버가 지우기를 준 사진이 하나도 없으면 버튼을 그리지 않아요
-              items.some((it) => it.canErase) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!erasable.length}
-                  onClick={() => setConfirm(true)}
-                >
-                  <Trash2 />
-                  지우기
-                </Button>
-              )
-            : onMask && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!sel.length}
-                  onClick={() => setConfirm(true)}
-                >
-                  <EyeOff />
-                  개인정보로 가리기
-                </Button>
-              )}
+          {onWrong && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!wrongable.length}
+              onClick={() =>
+                done(
+                  onWrong(
+                    wrongable
+                      .filter((it) => Boolean(it.wrong) !== mark)
+                      .map((it) => it.key),
+                    mark,
+                  ),
+                )
+              }
+            >
+              {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
+            </Button>
+          )}
+          {/* 서버가 지우기를 준 사진이 하나도 없으면 버튼을 그리지 않아요 */}
+          {onErase && items.some((it) => it.canErase) && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!erasable.length}
+              onClick={() => setConfirm(true)}
+            >
+              <Trash2 />
+              지우기
+            </Button>
+          )}
         </div>
       </div>
       {/* 갤러리처럼 사진을 바둑판으로: 사진을 눌러 고르고, 아래에 '사진 1' 같은 이름과 표시를 붙여요 */}
@@ -168,7 +157,7 @@ export function PhotoManageList({
           {error}
         </p>
       )}
-      {onErase ? (
+      {onErase && (
         <ActionDialog
           open={confirm}
           title={
@@ -191,25 +180,6 @@ export function PhotoManageList({
             있을 수 있어요.
           </p>
         </ActionDialog>
-      ) : (
-        onMask && (
-          <ActionDialog
-            open={confirm}
-            title={`사진 ${sel.length}장을 개인정보 이유로 가릴까요?`}
-            description="사진을 흐리게 가려요. 가린 표시와 시각이 남아요."
-            submitLabel={`${sel.length}장 가리기`}
-            onClose={() => setConfirm(false)}
-            onSubmit={() => done(onMask(sel.map((it) => it.key)))}
-          >
-            <p className="muted text-sm">
-              {sel.map((it) => it.label).join(", ")}
-            </p>
-            <p className="fix-notice">
-              가린 사진은 다시 보이게 할 수 없어요. 상대는 가린 데에 이견을 남길
-              수 있어요.
-            </p>
-          </ActionDialog>
-        )
       )}
     </div>
   )

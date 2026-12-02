@@ -3,6 +3,7 @@ package com.chilsuitjo.back.respond;
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.PaymentReader;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.persistence.EntityManagerFactory;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -18,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.hibernate.SessionFactory;
@@ -101,9 +104,13 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].openedAt").exists())
         .andExpect(jsonPath("$.stale", hasSize(0)))
         .andExpect(jsonPath("$.rooms.items[0].id").value(room.toString()))
-        // 2단계 칸은 내보내지 않는다(null도 빈 배열도 아님)
-        .andExpect(jsonPath("$.moneyLeft").doesNotExist());
+        // 처리 완료·종료 확인 대기 수리 건이 없으면 돈이 남은 건은 빈 배열이다
+        .andExpect(jsonPath("$.moneyLeft", hasSize(0)));
     home(tenant).andExpect(jsonPath("$.toAnswer", hasSize(0)));
+    // 알림도 대상이 수리 건이면 상위 기록이 없다(지금처럼 대상 상세로, #801)
+    notifications(landlord)
+        .andExpect(jsonPath("$[0].target.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$[0].parent").value(nullValue()));
   }
 
   @Test
@@ -138,6 +145,14 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(note))
         .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
         .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
+    // 같은 요청의 응답 필요 알림도 같은 상위 수리 건을 준다(알림에서 눌러도 같은 상세로, #801)
+    notifications(landlord)
+        .andExpect(jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')]", hasSize(1)))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')].target.id").value(note))
+        .andExpect(
+            jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')].parent.kind").value("REPAIR_CASE"))
+        .andExpect(
+            jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')].parent.id").value(caseId.toString()));
   }
 
   @Test
@@ -173,6 +188,12 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(payment))
         .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
         .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
+    // 금액 확인 알림도 같은 상위 수리 건을 준다(#801)
+    notifications(landlord)
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')]", hasSize(1)))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')].target.id").value(payment))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')].parent.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')].parent.id").value(caseId.toString()));
     // 다른 호실 ID로는 그 지불의 수리 건을 찾지 않는다(호실 안의 지불만)
     assertThat(payments.repairCaseOf(UUID.randomUUID(), UUID.fromString(payment))).isEmpty();
     assertThat(payments.repairCaseOf(room, UUID.fromString(payment))).contains(caseId);
@@ -223,6 +244,47 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].kind").value("END_REQUEST"))
         .andExpect(jsonPath("$.toAnswer[0].target.kind").value("ROOM_RECORD"))
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(room.toString()));
+  }
+
+  @Test
+  void 공유_중단_제한이_살아_있는_동안은_알림의_상위_기록을_비우고_다시_공유하면_준다() throws Exception {
+    UUID caseId = register();
+    mvc.perform(
+            post("/api/repair-cases/{id}/respond", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "ack-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"answer\":\"ACK\",\"seenVersionNo\":1}"))
+        .andExpect(status().isOk());
+    mvc.perform(
+            post("/api/repair-cases/{id}/payments", caseId)
+                .with(loginAs(tenant))
+                .header("Idempotency-Key", "pay-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"payer\":{\"kind\":\"TENANT\"},\"payee\":{\"kind\":\"VENDOR\"},"
+                        + "\"amount\":82000,\"paidOn\":\"2026-11-27\"}"))
+        .andExpect(status().isCreated());
+    String payments = "$[?(@.target.kind == 'PAYMENT')]";
+    notifications(landlord).andExpect(jsonPath(payments + ".parent.id").value(caseId.toString()));
+
+    // 세입자가 공유를 그만두면(누가 그만뒀든 제한) 알림 줄은 남고 상위 기록만 비워 지금처럼 경과로 간다(#801)
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(clock.instant()),
+        room);
+    notifications(landlord)
+        .andExpect(jsonPath(payments, hasSize(1)))
+        .andExpect(
+            jsonPath(payments + ".parent").value(org.hamcrest.Matchers.contains(nullValue())));
+
+    // 다시 공유하면 제한이 풀려 다시 상위 수리 건을 준다
+    jdbc.update(
+        "UPDATE state.party SET status = 'CONNECTED', sharing_stopped_at = NULL"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        room);
+    notifications(landlord).andExpect(jsonPath(payments + ".parent.id").value(caseId.toString()));
   }
 
   @Test
@@ -293,9 +355,109 @@ class HomeApiTest {
 
   // ---- 돕는 것 ----
 
+  @Test
+  void 처리_완료된_수리_건의_수리비가_미정이면_양쪽_홈의_돈이_남은_건에_금액_없이_나온다() throws Exception {
+    UUID caseId = register();
+    repairStatus(caseId, "DONE");
+
+    for (UUID who : List.of(tenant, landlord)) {
+      home(who)
+          .andExpect(jsonPath("$.moneyLeft", hasSize(1)))
+          .andExpect(jsonPath("$.moneyLeft[0].roomRecordId").value(room.toString()))
+          .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(caseId.toString()))
+          .andExpect(jsonPath("$.moneyLeft[0].reason").value("UNDECIDED"))
+          .andExpect(jsonPath("$.moneyLeft[0].transfer").value(nullValue()));
+    }
+  }
+
+  @Test
+  void 종료_확인_대기인_건도_담고_시작_전_건은_담지_않는다() throws Exception {
+    UUID closing = register();
+    repairStatus(closing, "CLOSE_WAIT");
+    register();
+
+    home(landlord)
+        .andExpect(jsonPath("$.moneyLeft", hasSize(1)))
+        .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(closing.toString()));
+  }
+
+  @Test
+  void 거주_종료_호실은_담고_정산_완료_호실은_빼며_호실은_rooms와_같은_순이다() throws Exception {
+    UUID first = register();
+    repairStatus(first, "DONE");
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    clock.advance(Duration.ofMinutes(5));
+    UUID newer = room("LIVING", tenant, landlord);
+    UUID newerCase = register(newer);
+    repairStatus(newerCase, "DONE");
+    UUID settled = room("LIVING", tenant, landlord);
+    repairStatus(register(settled), "DONE");
+    jdbc.update(
+        "UPDATE state.room_record SET status = 'SETTLED', ended_at = CURRENT_TIMESTAMP,"
+            + " settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+        settled);
+
+    // 호실 순서는 rooms와 같다(호실 ID 역순). 시험의 호실 ID는 무작위라 rooms가 준 순서로 견준다
+    String body = home(landlord).andReturn().getResponse().getContentAsString();
+    List<String> roomOrder = JsonPath.read(body, "$.rooms.items[*].id");
+    List<String> moneyRooms = JsonPath.read(body, "$.moneyLeft[*].roomRecordId");
+    List<String> moneyCases = JsonPath.read(body, "$.moneyLeft[*].repairCaseId");
+    assertThat(moneyRooms)
+        .containsExactlyElementsOf(
+            roomOrder.stream().filter(id -> !id.equals(settled.toString())).toList());
+    assertThat(moneyCases)
+        .containsExactlyElementsOf(
+            moneyRooms.stream()
+                .map(id -> id.equals(room.toString()) ? first.toString() : newerCase.toString())
+                .toList());
+  }
+
+  @Test
+  void 공유를_그만둔_사람은_그_시각의_종료_확인_대기로_담고_그_뒤_상태_행이_돌아가도_빠지지_않는다() throws Exception {
+    // 공유 중단은 그만둔 사람만 막는다(RoomSeats.sharingStoppedFor). 남은 상대가 행동하면 상태 행은 그 뒤에도 바뀐다.
+    // 그래서 asOf 호실은 상태 행으로 미리 거르지 않는다(HomeService). 이 우회를 지우면 이 시험이 실패한다
+    UUID caseId = register();
+    act(caseId, tenant, "start").andExpect(status().isOk());
+    act(caseId, tenant, "request-close").andExpect(status().isOk());
+    clock.advance(Duration.ofMinutes(1));
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'TENANT'",
+        Timestamp.from(clock.instant()),
+        room);
+    clock.advance(Duration.ofMinutes(1));
+    mvc.perform(
+            post("/api/repair-cases/{id}/not-yet", caseId)
+                .with(loginAs(landlord))
+                .header("Idempotency-Key", "not-yet-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"아직 새요\"}"))
+        .andExpect(status().isOk());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM state.repair_case WHERE id = ?", String.class, caseId))
+        .isEqualTo("IN_PROGRESS");
+
+    home(tenant)
+        .andExpect(jsonPath("$.moneyLeft", hasSize(1)))
+        .andExpect(jsonPath("$.moneyLeft[0].repairCaseId").value(caseId.toString()))
+        .andExpect(jsonPath("$.moneyLeft[0].reason").value("UNDECIDED"));
+    // 남은 상대는 제한이 없어 지금 상태 행(처리 중)으로 본다
+    home(landlord).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
+  }
+
+  @Test
+  void 당사자가_아닌_호실의_돈이_남은_건은_보이지_않는다() throws Exception {
+    repairStatus(register(), "DONE");
+
+    home(member()).andExpect(jsonPath("$.moneyLeft", hasSize(0)));
+  }
+
   /**
    * #679: 호실이 늘어도 요청·오래 멈춘 건 후보는 한 번씩 읽는다. 후보 상태 수리 건이 없는 호실은 repair를 부르지 않는다. 후보가 있는 호실은 지금도 호실마다
-   * {@code stale}을 부르고(수리 쪽 묶어 읽기는 다음 일), Hibernate 경유 문장만 센다.
+   * {@code stale}·{@code moneyLeft}를 부르고(수리 쪽 묶어 읽기는 다음 일), Hibernate 경유 문장만 센다.
    */
   @Test
   void 호실이_늘어도_오래_멈춘_건_후보가_없으면_홈의_조회_수는_늘지_않는다() throws Exception {
@@ -314,7 +476,9 @@ class HomeApiTest {
       }
       home(owner);
       statistics.clear();
-      home(owner).andExpect(jsonPath("$.toAnswer", hasSize(sizes[s])));
+      home(owner)
+          .andExpect(jsonPath("$.toAnswer", hasSize(sizes[s])))
+          .andExpect(jsonPath("$.moneyLeft", hasSize(0)));
       perRequest[s] = statistics.getPrepareStatementCount();
     }
     assertThat(perRequest[1]).isEqualTo(perRequest[0]);
@@ -356,6 +520,11 @@ class HomeApiTest {
     home(landlord).andExpect(jsonPath("$.toAnswer", hasSize(1)));
   }
 
+  private ResultActions notifications(UUID member) throws Exception {
+    return mvc.perform(get("/api/me/notifications").with(loginAs(member)))
+        .andExpect(status().isOk());
+  }
+
   private ResultActions home(UUID member) throws Exception {
     return mvc.perform(get("/api/me/home").with(loginAs(member))).andExpect(status().isOk());
   }
@@ -392,6 +561,16 @@ class HomeApiTest {
             .header("Idempotency-Key", action + "-" + UUID.randomUUID())
             .contentType(MediaType.APPLICATION_JSON)
             .content("{}"));
+  }
+
+  private void repairStatus(UUID caseId, String status) {
+    // 처리 완료는 누가 닫았는지(closed_by)가 함께 있어야 한다(V1 CHECK)
+    jdbc.update(
+        "UPDATE state.repair_case SET status = ?,"
+            + " closed_by = CASE WHEN ? = 'DONE' THEN 'BOTH' END WHERE id = ?",
+        status,
+        status,
+        caseId);
   }
 
   private UUID room(String status, UUID tenantMember, UUID landlordMember) {

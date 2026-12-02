@@ -2,6 +2,7 @@ package com.chilsuitjo.back.room.repository;
 
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,4 +39,22 @@ public interface RoomRecordRepository extends JpaRepository<RoomRecord, UUID> {
           + " order by r.id desc")
   List<RoomRecord> findMineBefore(
       @Param("member") UUID memberId, @Param("cursor") UUID cursor, Limit limit);
+
+  /**
+   * 자동 마감 작업자(KEEP-2, #537)가 볼 후보: 거주 종료(정산 완료 전)이고 자동 마감 기한이 {@code until} 이하인 호실. 잠그지 않는다(작업자가
+   * 호실마다 잠근 뒤 다시 본다). 기한·ID 순서이고 {@code (afterDue, afterId)} 뒤부터 읽는다. 인덱스는 V1 {@code
+   * ix_room_record_autoclose}.
+   */
+  @Query(
+      """
+      SELECT r FROM RoomRecord r
+      WHERE r.status = com.chilsuitjo.back.room.rule.RoomStatus.ENDED AND r.autocloseDueAt <= :until
+        AND (r.autocloseDueAt > :afterDue OR (r.autocloseDueAt = :afterDue AND r.id > :afterId))
+      ORDER BY r.autocloseDueAt, r.id
+      """)
+  List<RoomRecord> findAutocloseDue(
+      @Param("until") Instant until,
+      @Param("afterDue") Instant afterDue,
+      @Param("afterId") UUID afterId,
+      Limit limit);
 }

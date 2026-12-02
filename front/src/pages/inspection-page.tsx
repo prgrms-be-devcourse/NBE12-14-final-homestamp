@@ -16,7 +16,7 @@ import { Panel } from "@/components/common/blocks"
 import { EmptyState } from "@/components/common/states"
 import { Notice } from "@/components/common/notice"
 import { ActionDialog } from "@/components/common/action-dialog"
-import { moveOutEndsNow } from "@/lib/room-end"
+import { autocloseDueOf, autocloseText, moveOutEndsNow } from "@/lib/room-end"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import { RepairListItem, StatusTag } from "@/components/common/home-dashboard"
@@ -71,7 +71,10 @@ import { reaskWaitDays } from "@/lib/reask"
 import { hasAction, type InspectionAction } from "@/api/actions"
 import { useApi } from "@/api/hooks"
 import { RespondButtons } from "@/components/common/respond-buttons"
-import { SupplementRequest } from "@/components/common/supplement-request"
+import {
+  ReaskWait,
+  SupplementRequest,
+} from "@/components/common/supplement-request"
 import {
   isMobilePhone,
   MOBILE_PHONE_MESSAGE,
@@ -111,7 +114,6 @@ export interface InspectionPageProps {
   open: (m: "repair" | "inspection" | "settlement") => void
   setKind: (k: "in" | "out") => void
   detail: (id: string) => void
-  copyShareLink: (kind: "inspection", id: string) => void
   requestMoveInCheck: () => void
   inspectionAct: (
     request: RecordRequest,
@@ -150,7 +152,6 @@ export function InspectionPage({
   open,
   setKind,
   detail,
-  copyShareLink,
   requestMoveInCheck,
   inspectionAct,
   itemMasks,
@@ -277,7 +278,7 @@ export function InspectionPage({
             }
           />
         )}
-        {hasAction(itemActions(i), "supplement") && (
+        {hasAction(itemActions(i), "supplement") ? (
           <SupplementRequest
             waitDays={reaskWaitDays(i.reaskedAt)}
             onSupplement={(data) =>
@@ -295,6 +296,11 @@ export function InspectionPage({
               )
             }
           />
+        ) : (
+          // 내 항목이 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
+          i.author === role &&
+          (i.ack === "보충 요청" || i.ack === "이견") &&
+          !readOnly && <ReaskWait reaskedAt={i.reaskedAt} />
         )}
         <InspectionItemCorrections
           i={i}
@@ -314,11 +320,6 @@ export function InspectionPage({
                 <SupplementNotes notes={i.supplements} by={i.author} />
               </>
             ) : undefined
-          }
-          onShare={
-            i.author === role && i.publication !== "draft"
-              ? () => copyShareLink("inspection", i.id)
-              : undefined
           }
         />
       </div>
@@ -342,6 +343,8 @@ export function InspectionPage({
             : moveIn === "확인 요청"
               ? 2
               : 0
+        // 정산 자동 마감 예정일(서버 값, 거주 종료일 때만)
+        const autocloseDue = out ? autocloseDueOf(room) : undefined
         const steps = out
           ? ["퇴거 점검", "거주 종료", "정산 항목 · 보증금 확인", "정산 완료"]
           : ["부위별 기록 작성", "상대 확인 요청", "확인 · 이견 정리", "끝남"]
@@ -388,6 +391,11 @@ export function InspectionPage({
                   <StatusTag>{`입주 후 등록(${session.lateOn})`}</StatusTag>
                 )}
               </div>
+              {out && autocloseDue && (
+                <p className="m-0 text-[13px] leading-[1.6] text-sub">
+                  {autocloseText(autocloseDue)}
+                </p>
+              )}
               {!out && session?.lateOn && (
                 <p className="m-0 text-[13px] leading-[1.6] text-sub">
                   입주 후에 등록된 기록이에요. 입주 당시 상태와 다를 수 있어요.

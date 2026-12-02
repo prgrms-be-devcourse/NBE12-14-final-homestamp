@@ -13,6 +13,8 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.download.dto.RoomDownload;
+import com.chilsuitjo.back.download.dto.RoomDownload.EraseReason;
+import com.chilsuitjo.back.download.dto.RoomDownload.Erased;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordPhoto;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
@@ -20,6 +22,8 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RoomPhase;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.photo.dto.ErasedPhoto;
+import com.chilsuitjo.back.photo.service.WithdrawalErasedPhotos;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.RoomStatus;
@@ -45,6 +49,7 @@ class DownloadServiceTest {
   private final RoomAccessService access = mock(RoomAccessService.class);
   private final CounterpartReader parties = mock(CounterpartReader.class);
   private final ActionReader actions = mock(ActionReader.class);
+  private final WithdrawalErasedPhotos withdrawalErased = mock(WithdrawalErasedPhotos.class);
   private final DownloadService service =
       new DownloadService(
           access,
@@ -52,6 +57,7 @@ class DownloadServiceTest {
           actions,
           new SupplementReader(mock(SupplementRepository.class)),
           new PendingCorrections(mock(CorrectionReader.class)),
+          withdrawalErased,
           Clock.fixed(T0, ZoneOffset.UTC));
   private final List<ActionEntry> log = new ArrayList<>();
 
@@ -108,10 +114,12 @@ class DownloadServiceTest {
     assertThat(photos.get(0).file()).isEqualTo("사진/" + kept + ".jpg");
     assertThat(photos.get(0).erased()).isNull();
     assertThat(photos.get(1).file()).isNull();
-    assertThat(photos.get(1).erased().side()).isEqualTo(PartySide.TENANT);
-    assertThat(photos.get(1).erased().at()).isEqualTo(T0.plusSeconds(1));
-    // 다른 사람의 요청으로 운영이 지웠으면 측을 보이지 않는다(불변식 16)
-    assertThat(photos.get(2).erased().side()).isNull();
+    // 올린 측이 지웠으면 개인정보 사유와 그 측(회원 화면 ErasedPhoto와 같음, #691)
+    assertThat(photos.get(1).erased())
+        .isEqualTo(new Erased(PartySide.TENANT, T0.plusSeconds(1), EraseReason.PRIVACY));
+    // 다른 사람의 요청으로 운영이 지웠으면 그 사유를 담고 측을 보이지 않는다(불변식 16, PHO-7)
+    assertThat(photos.get(2).erased())
+        .isEqualTo(new Erased(null, T0.plusSeconds(2), EraseReason.THIRD_PARTY));
     assertThat(result.record().actions().getFirst().photos().get(1).file()).isNull();
   }
 
@@ -144,6 +152,35 @@ class DownloadServiceTest {
     assertThat(trace.file()).isNull();
     assertThat(trace.erased().at()).isEqualTo(T0.plusSeconds(20));
     assertThat(trace.erased().side()).isNull();
+    assertThat(trace.erased().reason()).isEqualTo(EraseReason.THIRD_PARTY);
+  }
+
+  @Test
+  void 탈퇴로_지운_지불_증빙은_행동이_없어도_지운_사진으로_남고_묶음에서_빠진다() {
+    UUID kept = UUID.randomUUID();
+    UUID evidence = UUID.randomUUID();
+    log.add(withPhotos(1, T0, List.of(kept, evidence)));
+    // 탈퇴는 ERASE_PHOTO를 남기지 않고 공개 상태만 바꾼다(KEEP-4b, #789)
+    when(withdrawalErased.of(room))
+        .thenReturn(
+            Map.of(
+                evidence,
+                new ErasedPhoto(
+                    PartySide.LANDLORD,
+                    T0.plusSeconds(30),
+                    com.chilsuitjo.back.photo.rule.EraseReason.WITHDRAWAL)));
+
+    RoomDownload result = service.download(room, member);
+
+    assertThat(result.photoBatches()).containsExactly(List.of(kept));
+    assertThat(result.photoCount()).isEqualTo(1);
+    RecordPhoto trace = result.record().photos().get(1);
+    assertThat(trace.photoId()).isEqualTo(evidence);
+    assertThat(trace.file()).isNull();
+    assertThat(trace.sha256()).isEqualTo(SHA);
+    assertThat(trace.erased())
+        .isEqualTo(new Erased(PartySide.LANDLORD, T0.plusSeconds(30), EraseReason.WITHDRAWAL));
+    assertThat(result.record().actions().getFirst().photos().get(1).file()).isNull();
   }
 
   @Test
