@@ -24,6 +24,13 @@ import {
 } from "@/lib/workflows"
 import { sideText } from "@/lib/words"
 import type { Act } from "@/lib/record-commands"
+import {
+  SHARED_ITEMS,
+  SHARE_PERIOD,
+  SHARE_PURPOSE,
+  SHARE_STOP_NOTE,
+  SHARE_STOP_ROW,
+} from "@/lib/share-consent"
 
 // "같은 집의 내 기록" 칸에서 고르지 않음을 뜻하는 값(호실 ID와 겹치지 않아요)
 const NO_SAME_HOUSE = "none"
@@ -169,12 +176,14 @@ export function ConnectForm({
                 "함께 볼 사람",
                 `${sharedRoom?.creator === "임대인" ? "집주인" : "세입자"} (초대한 분)`,
               ],
-              ["함께 보는 것", "이 호실의 사진·설명·행동 기록 (이름은 가려서)"],
-              ["목적", "집 상태와 수리 기록을 함께 확인하려고"],
-              ["기간", "정산 완료 뒤 1년까지"],
+              ["함께 보는 것", SHARED_ITEMS],
+              ["목적", SHARE_PURPOSE],
+              ["기간", SHARE_PERIOD],
               ["동의하지 않으면", "연결되지 않고, 받은 기록만 볼 수 있어요"],
+              ["그만둘 수 있어요", SHARE_STOP_ROW],
             ]}
           />
+          <p className="muted">{SHARE_STOP_NOTE}</p>
           {/* 연결하면 초대한 쪽에 서비스 안 알림이 가요(03 L "연결 확인", 06 LINK-1g, #532). [연결하지 않기]는 알리지 않아요 */}
           <p className="muted">
             {`연결하면 ${

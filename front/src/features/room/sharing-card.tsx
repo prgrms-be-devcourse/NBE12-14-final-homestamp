@@ -12,6 +12,12 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { Panel } from "@/components/common/blocks"
 import { ConsentList } from "@/components/common/consent-list"
 import { Button } from "@/components/ui/button"
+import {
+  SHARED_ITEMS,
+  SHARE_PERIOD,
+  SHARE_PURPOSE,
+  SHARE_STOP_ROW,
+} from "@/lib/share-consent"
 
 export const RESUME_FAILED =
   "다시 공유하지 못했어요. 잠시 뒤 다시 시도해 주세요."
@@ -223,11 +229,12 @@ function ResumeDialog({
               ["함께 볼 사람", counterpartName],
               [
                 "함께 보는 것",
-                "이 호실의 사진·설명·행동 기록 (그만둔 동안 남긴 기록 포함, 이름은 가려서)",
+                `${SHARED_ITEMS}. 그만둔 동안 남긴 기록도 보여요`,
               ],
-              ["목적", "집 상태와 수리 기록을 함께 확인하려고"],
-              ["기간", "정산 완료 뒤 1년까지"],
+              ["목적", SHARE_PURPOSE],
+              ["기간", SHARE_PERIOD],
               ["동의하지 않으면", "공유를 그만둔 상태 그대로예요"],
+              ["그만둘 수 있어요", SHARE_STOP_ROW],
             ]}
           />
         </>
