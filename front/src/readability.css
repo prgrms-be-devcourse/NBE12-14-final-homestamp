@@ -105,8 +105,8 @@
   max-width: 210px;
 }
 .mobile-room-select [data-slot="select-trigger"] {
-  height: 36px;
-  min-height: 36px;
+  height: 40px;
+  min-height: 40px;
   font-size: 14px;
   font-weight: 700;
   border-radius: 6px;
@@ -204,7 +204,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #d9680f;
+  background: var(--color-turn-badge);
   color: #fff;
   font-size: 10px;
   font-weight: 750;
@@ -417,7 +417,7 @@
   line-height: 1.4;
 }
 .guest-banner p,
-.guest-cta p,
+.guest-cta p:not([role="alert"]),
 .guest-foot {
   font-size: 16px;
   line-height: 1.75;

@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -36,24 +38,62 @@ import {
   LoadingState,
   NotFoundState,
 } from "@/components/common/states"
-import { NotificationsPage } from "@/pages/notifications-page"
 import { noticeDestination } from "@/lib/notice-destination"
-import { RepairDetailPage } from "@/pages/repair-detail-page"
-import { InspectionPage } from "@/pages/inspection-page"
 import { SentRequestsProvider } from "@/components/common/sent-line"
-import { ConnectionPage } from "@/pages/connection-page"
-import { TimelinePage } from "@/pages/timeline-page"
 import { HomePage } from "@/pages/home-page"
 import { CounterpartNotice } from "@/components/common/counterpart-notice"
 import { RoomsPage } from "@/pages/rooms-page"
 import { RepairsPage } from "@/pages/repairs-page"
-import { SharePage, type SharedKind } from "@/pages/share-page"
-import { LinkViewPage } from "@/features/link/link-view-page"
+import type { SharedKind } from "@/pages/share-page"
 import { isLinkViewPath } from "@/api/link-view"
-import {
-  MemberSmsLinkPage,
-  type MemberLinkIntent,
-} from "@/features/link/member-sms-link-page"
+import type { MemberLinkIntent } from "@/features/link/member-sms-link-page"
+
+const NotificationsPage = lazy(() =>
+  import("@/pages/notifications-page").then((m) => ({
+    default: m.NotificationsPage,
+  })),
+)
+const RepairDetailPage = lazy(() =>
+  import("@/pages/repair-detail-page").then((m) => ({
+    default: m.RepairDetailPage,
+  })),
+)
+const InspectionPage = lazy(() =>
+  import("@/pages/inspection-page").then((m) => ({
+    default: m.InspectionPage,
+  })),
+)
+const ConnectionPage = lazy(() =>
+  import("@/pages/connection-page").then((m) => ({
+    default: m.ConnectionPage,
+  })),
+)
+const TimelinePage = lazy(() =>
+  import("@/pages/timeline-page").then((m) => ({
+    default: m.TimelinePage,
+  })),
+)
+const SharePage = lazy(() =>
+  import("@/pages/share-page").then((m) => ({
+    default: m.SharePage,
+  })),
+)
+const LinkViewPage = lazy(() =>
+  import("@/features/link/link-view-page").then((m) => ({
+    default: m.LinkViewPage,
+  })),
+)
+const MemberSmsLinkPage = lazy(() =>
+  import("@/features/link/member-sms-link-page").then((m) => ({
+    default: m.MemberSmsLinkPage,
+  })),
+)
+const RoomDownload = lazy(() =>
+  import("@/features/download/room-download").then((m) => ({
+    default: m.RoomDownload,
+  })),
+)
+import { AccountPanel } from "@/features/member/account-panel"
 import {
   clearShown,
   dropShown,
@@ -97,7 +137,6 @@ import { createAuth, type Account, type AuthApi } from "@/api/auth"
 import { AuthScreen } from "@/features/auth/auth-screen"
 import { TermsReconfirmDialog } from "@/features/member/terms-reconfirm-dialog"
 import { ReceivedInvitations } from "@/features/room/received-invitations"
-import { RoomDownload } from "@/features/download/room-download"
 import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
 import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
@@ -118,7 +157,6 @@ import {
   RepairCreateForm,
   type RepairPrefill,
 } from "@/features/repair/repair-create-form"
-import { AccountPanel } from "@/features/member/account-panel"
 import { syncRepairSettlements, isAlone } from "@/lib/repair-rules"
 import {
   inspectionStatus,
@@ -268,21 +306,25 @@ export default function App() {
   // 복원이 끝나기 전에는 회원인지 몰라 가입·로그인 대신 확인 중이나 다시 불러오기를 보여요(누르면 복원 화면에 갇히지 않게)
   if (linkOpen && !authOpen)
     return (
-      <LinkViewPage
-        member={Boolean(account)}
-        session={
-          restoring ? { error: restoreError, onRetry: retryRestore } : undefined
-        }
-        onSignup={() => {
-          setAuthMode("signup")
-          setAuthOpen(true)
-        }}
-        onLogin={() => {
-          setAuthMode("login")
-          setAuthOpen(true)
-        }}
-        onContinue={leaveLink}
-      />
+      <Suspense fallback={<LoadingState label="링크를 여는 중이에요" />}>
+        <LinkViewPage
+          member={Boolean(account)}
+          session={
+            restoring
+              ? { error: restoreError, onRetry: retryRestore }
+              : undefined
+          }
+          onSignup={() => {
+            setAuthMode("signup")
+            setAuthOpen(true)
+          }}
+          onLogin={() => {
+            setAuthMode("login")
+            setAuthOpen(true)
+          }}
+          onContinue={leaveLink}
+        />
+      </Suspense>
     )
   if (restoring)
     return (
@@ -320,20 +362,22 @@ export default function App() {
         />
       )
     return (
-      <MemberSmsLinkPage
-        noticeId={memberNoticeId}
-        account={account}
-        api={api}
-        intent={memberIntent}
-        onLogin={(intent) => {
-          setMemberIntent(intent)
-          setAuthOpen(true)
-        }}
-        onUpdateAccount={async (patch) => {
-          setAccount(await auth.updateAccount(patch))
-        }}
-        onLeave={leaveMemberLink}
-      />
+      <Suspense fallback={<LoadingState label="링크를 여는 중이에요" />}>
+        <MemberSmsLinkPage
+          noticeId={memberNoticeId}
+          account={account}
+          api={api}
+          intent={memberIntent}
+          onLogin={(intent) => {
+            setMemberIntent(intent)
+            setAuthOpen(true)
+          }}
+          onUpdateAccount={async (patch) => {
+            setAccount(await auth.updateAccount(patch))
+          }}
+          onLeave={leaveMemberLink}
+        />
+      </Suspense>
     )
   }
   if (!account && (!linkOpen || authOpen))
@@ -966,6 +1010,7 @@ function HomeStampApp({
     if (
       /거주 종료$|정산 (혼자 )?끝내기 · (양측 확인|답이 오지 않음)/.test(text)
     ) {
+      if (modal === "room-end") setModal(null)
       setPending({
         text,
         confirm: () =>
@@ -1179,6 +1224,7 @@ function HomeStampApp({
     <RoomEndCard
       view={endView}
       bare
+      inlineDialog={modal === "room-end"}
       role={role}
       canMoveOut={roomHas("move-out")}
       canConfirm={roomHas("move-out-confirm")}
@@ -1269,6 +1315,7 @@ function HomeStampApp({
             <DialogTitle>기록 공유</DialogTitle>
           </DialogHeader>
           <SharingButtons
+            inlineDialog
             canStop={roomHas("stop-sharing")}
             canResume={roomHas("resume-sharing")}
             counterpartName={role === "임차인" ? "집주인" : "세입자"}
@@ -1359,7 +1406,10 @@ function HomeStampApp({
           invitationCount={receivedInvitations.length}
           onCancel={closeModal}
           onLogout={onLogout}
-          onOpenTerms={() => setTermsOpen(true)}
+          onOpenTerms={() => {
+            setModal(null)
+            setTermsOpen(true)
+          }}
           onUpdate={async (patch) => {
             try {
               onAccountChange(await auth.updateAccount(patch))
@@ -1588,18 +1638,20 @@ function HomeStampApp({
   return (
     <>
       {guest ? (
-        <SharePage
-          account={account}
-          sharedKind={sharedKind}
-          sharedRoom={sharedRoom}
-          onHome={() => {
-            setGuest(false)
-            replaceUrl(null, "", "/rooms")
-            navigate((r) => ({ ...r, page: "rooms", roomId: "" }))
-          }}
-          onConnect={() => open("connect")}
-          onRequireAuth={onRequireAuth}
-        />
+        <Suspense fallback={<LoadingState label="화면을 불러오는 중이에요" />}>
+          <SharePage
+            account={account}
+            sharedKind={sharedKind}
+            sharedRoom={sharedRoom}
+            onHome={() => {
+              setGuest(false)
+              replaceUrl(null, "", "/rooms")
+              navigate((r) => ({ ...r, page: "rooms", roomId: "" }))
+            }}
+            onConnect={() => open("connect")}
+            onRequireAuth={onRequireAuth}
+          />
+        </Suspense>
       ) : (
         <div className="app-shell">
           <aside className="sidebar">{sideMenu}</aside>
@@ -1724,245 +1776,250 @@ function HomeStampApp({
                       읽기만 할 수 있어요.
                     </Notice>
                   )}
-                  {page === "home" && (
-                    <HomePage
-                      showFirstSteps={showFirstSteps}
-                      onStartInspection={
-                        roomHas("inspections")
-                          ? () => go("inspection")
-                          : undefined
-                      }
-                      role={role}
-                      room={room}
-                      rooms={accessibleRooms}
-                      repairs={repairs}
-                      events={events}
-                      notices={notices}
-                      answerSlot={
-                        accountId && (
-                          <HomeConfirmCard
-                            key={room.id}
-                            accountId={accountId}
-                            roomId={room.id}
-                            hideWhenEmpty
-                            embedded
-                            onStale={setStaleRepairs}
-                            suspended={
-                              termsOpen || Boolean(modal || connectedRoomId)
-                            }
-                            readOnly={readOnly}
-                            responseNotices={notices.filter(
-                              (n) => n.kind === "RESPONSE",
-                            )}
-                            onOpenNotice={openNotice}
-                            onOpenRecord={openAnswerRecord}
-                          />
-                        )
-                      }
-                      roomActionSlot={
-                        <>
-                          {showRoomEnd && modal !== "room-end" && roomEndCard}
-                          {roomHas("resume-sharing") && (
-                            <HomeActionRow
-                              label="기록 다시 공유"
-                              opensDialog
-                              onClick={() => open("room-sharing")}
-                            />
-                          )}
-                        </>
-                      }
-                      staleRepairs={staleRepairs}
-                      moneyLeft={moneyLeft}
-                      serverMoney={repairMoney}
-                      readOnly={readOnly}
-                      nextStep={nextStep}
-                      nextAction={nextAction}
-                      sideFor={(r) => sideOf(r, accountId)}
-                      onOpenRepair={detail}
-                      onOpenRoom={openRoom}
-                      onGo={(p) => {
-                        if (p === "inspection") setKind("in")
-                        go(p)
-                      }}
-                      onNewRepair={() => open("repair")}
-                      onNewRoom={() => open("room")}
-                      partsSlot={
-                        hasRoomAccess && (
-                          <RoomPartsCard
-                            key={room.id}
-                            roomId={room.id}
-                            canEdit={roomHas("parts")}
-                            lockedReason={partsLockedReason(room)}
-                          />
-                        )
-                      }
-                      moneyLineOf={moneyLineOf}
-                      moneyNotice={(line) => (
-                        <NotReady ready={READY.payments()}>
-                          <HomeMoneyNotice
-                            line={line}
-                            // 공유를 그만둔 본인은 그 시각까지 보기만 해요(서버 목록 asOf). 기록하러 가는 버튼을 숨겨요
-                            readOnly={
-                              readOnly || Boolean(db.repairListAsOf?.[room.id])
-                            }
-                            onRecord={(from, to, amount) => {
-                              setMoneyPrefill({
-                                repairId: line.repairCaseId,
-                                from,
-                                to,
-                                amount,
-                              })
-                              detail(line.repairCaseId)
-                            }}
-                          />
-                        </NotReady>
-                      )}
-                    />
-                  )}
-                  {page === "rooms" && (
-                    <div className="space-y-4">
-                      {(accountId || receivedInvitations.length > 0) && (
-                        <div className="flex flex-col gap-2.5 empty:hidden">
-                          {accountId && (
+                  <Suspense
+                    fallback={<LoadingState label="화면을 불러오는 중이에요" />}
+                  >
+                    {page === "home" && (
+                      <HomePage
+                        showFirstSteps={showFirstSteps}
+                        onStartInspection={
+                          roomHas("inspections")
+                            ? () => go("inspection")
+                            : undefined
+                        }
+                        role={role}
+                        room={room}
+                        rooms={accessibleRooms}
+                        repairs={repairs}
+                        events={events}
+                        notices={notices}
+                        answerSlot={
+                          accountId && (
                             <HomeConfirmCard
+                              key={room.id}
                               accountId={accountId}
+                              roomId={room.id}
                               hideWhenEmpty
-                              compact
+                              embedded
                               onStale={setStaleRepairs}
                               suspended={
                                 termsOpen || Boolean(modal || connectedRoomId)
                               }
+                              readOnly={readOnly}
                               responseNotices={notices.filter(
                                 (n) => n.kind === "RESPONSE",
                               )}
                               onOpenNotice={openNotice}
                               onOpenRecord={openAnswerRecord}
                             />
-                          )}
-                          <ReceivedInvitations
-                            compact
-                            className=""
-                            rooms={receivedInvitations}
-                            accountPhone={sessionPhone}
-                            onOpen={openReceivedInvite}
-                          />
-                        </div>
-                      )}
-                      <RoomsPage
-                        db={db}
-                        roomId={roomId}
-                        accountId={accountId}
-                        accessibleRooms={accessibleRooms}
-                        nextStep={nextStep}
-                        onOpenRoom={openRoom}
-                      />
-                    </div>
-                  )}
-                  {(page === "repairs" || page === "money") && (
-                    <RepairsPage
-                      role={role}
-                      alone={isAlone(room)}
-                      repairs={repairs}
-                      moneyLeft={moneyLeft}
-                      money={repairMoney}
-                      openCount={openCount}
-                      filter={filter}
-                      setFilter={setFilter}
-                      search={search}
-                      setSearch={setSearch}
-                      tabCount={tabCount}
-                      detail={detail}
-                      events={events}
-                      asOf={db.repairListAsOf?.[room.id]}
-                    />
-                  )}
-                  {page === "detail" && repair && detailView(repair)}
-                  {(page === "inspection" || page === "checkout") && (
-                    // 내가 보낸 점검 확인 요청의 통지 상태(06 4-9, #736). 점검을 다시 받을 때(행동 뒤) 같이 다시 읽어요.
-                    // 링크로 보는 사람은 이 화면이 아니라 SharePage를 봐요
-                    <SentRequestsProvider
-                      roomId={room.id}
-                      enabled={!guest && Boolean(accountId)}
-                      refreshKey={session}
-                    >
-                      <InspectionPage
-                        page={page}
-                        room={room}
-                        roomId={roomId}
-                        role={role}
-                        db={db}
+                          )
+                        }
+                        roomActionSlot={
+                          <>
+                            {showRoomEnd && modal !== "room-end" && roomEndCard}
+                            {roomHas("resume-sharing") && (
+                              <HomeActionRow
+                                label="기록 다시 공유"
+                                opensDialog
+                                onClick={() => open("room-sharing")}
+                              />
+                            )}
+                          </>
+                        }
+                        staleRepairs={staleRepairs}
+                        moneyLeft={moneyLeft}
+                        serverMoney={repairMoney}
                         readOnly={readOnly}
-                        session={session}
-                        moveIn={moveIn}
-                        sessKind={sessKind}
-                        moveInMine={moveInMine}
-                        inspectionLocked={inspectionLocked}
-                        needMoveInDate={needMoveInDate}
-                        partPhotos={partPhotos}
-                        visibleInspections={visibleInspections}
-                        inspectionItems={inspectionItems}
+                        nextStep={nextStep}
+                        nextAction={nextAction}
+                        sideFor={(r) => sideOf(r, accountId)}
+                        onOpenRepair={detail}
+                        onOpenRoom={openRoom}
+                        onGo={(p) => {
+                          if (p === "inspection") setKind("in")
+                          go(p)
+                        }}
+                        onNewRepair={() => open("repair")}
+                        onNewRoom={() => open("room")}
+                        partsSlot={
+                          hasRoomAccess && (
+                            <RoomPartsCard
+                              key={room.id}
+                              roomId={room.id}
+                              canEdit={roomHas("parts")}
+                              lockedReason={partsLockedReason(room)}
+                            />
+                          )
+                        }
+                        moneyLineOf={moneyLineOf}
+                        moneyNotice={(line) => (
+                          <NotReady ready={READY.payments()}>
+                            <HomeMoneyNotice
+                              line={line}
+                              // 공유를 그만둔 본인은 그 시각까지 보기만 해요(서버 목록 asOf). 기록하러 가는 버튼을 숨겨요
+                              readOnly={
+                                readOnly ||
+                                Boolean(db.repairListAsOf?.[room.id])
+                              }
+                              onRecord={(from, to, amount) => {
+                                setMoneyPrefill({
+                                  repairId: line.repairCaseId,
+                                  from,
+                                  to,
+                                  amount,
+                                })
+                                detail(line.repairCaseId)
+                              }}
+                            />
+                          </NotReady>
+                        )}
+                      />
+                    )}
+                    {page === "rooms" && (
+                      <div className="space-y-4">
+                        {(accountId || receivedInvitations.length > 0) && (
+                          <div className="flex flex-col gap-2.5 empty:hidden">
+                            {accountId && (
+                              <HomeConfirmCard
+                                accountId={accountId}
+                                hideWhenEmpty
+                                compact
+                                onStale={setStaleRepairs}
+                                suspended={
+                                  termsOpen || Boolean(modal || connectedRoomId)
+                                }
+                                responseNotices={notices.filter(
+                                  (n) => n.kind === "RESPONSE",
+                                )}
+                                onOpenNotice={openNotice}
+                                onOpenRecord={openAnswerRecord}
+                              />
+                            )}
+                            <ReceivedInvitations
+                              compact
+                              className=""
+                              rooms={receivedInvitations}
+                              accountPhone={sessionPhone}
+                              onOpen={openReceivedInvite}
+                            />
+                          </div>
+                        )}
+                        <RoomsPage
+                          db={db}
+                          roomId={roomId}
+                          accountId={accountId}
+                          accessibleRooms={accessibleRooms}
+                          nextStep={nextStep}
+                          onOpenRoom={openRoom}
+                        />
+                      </div>
+                    )}
+                    {(page === "repairs" || page === "money") && (
+                      <RepairsPage
+                        role={role}
+                        alone={isAlone(room)}
                         repairs={repairs}
-                        settlements={settlements}
-                        commit={commit}
-                        toast={toast}
-                        open={open}
-                        setKind={setKind}
+                        moneyLeft={moneyLeft}
+                        money={repairMoney}
+                        openCount={openCount}
+                        filter={filter}
+                        setFilter={setFilter}
+                        search={search}
+                        setSearch={setSearch}
+                        tabCount={tabCount}
                         detail={detail}
-                        requestMoveInCheck={requestMoveInCheck}
-                        inspectionAct={inspectionAct}
-                        itemMasks={itemMasks}
-                        photoContent={photoContent}
-                        onRepairFrom={repairFromInspection}
-                        settlementLoadFailed={settlementLoadFailed === roomId}
-                        onRetrySettlement={() => {
-                          setSettlementLoadFailed(undefined)
-                          setSettlementLoadTick((tick) => tick + 1)
+                        events={events}
+                        asOf={db.repairListAsOf?.[room.id]}
+                      />
+                    )}
+                    {page === "detail" && repair && detailView(repair)}
+                    {(page === "inspection" || page === "checkout") && (
+                      // 내가 보낸 점검 확인 요청의 통지 상태(06 4-9, #736). 점검을 다시 받을 때(행동 뒤) 같이 다시 읽어요.
+                      // 링크로 보는 사람은 이 화면이 아니라 SharePage를 봐요
+                      <SentRequestsProvider
+                        roomId={room.id}
+                        enabled={!guest && Boolean(accountId)}
+                        refreshKey={session}
+                      >
+                        <InspectionPage
+                          page={page}
+                          room={room}
+                          roomId={roomId}
+                          role={role}
+                          db={db}
+                          readOnly={readOnly}
+                          session={session}
+                          moveIn={moveIn}
+                          sessKind={sessKind}
+                          moveInMine={moveInMine}
+                          inspectionLocked={inspectionLocked}
+                          needMoveInDate={needMoveInDate}
+                          partPhotos={partPhotos}
+                          visibleInspections={visibleInspections}
+                          inspectionItems={inspectionItems}
+                          repairs={repairs}
+                          settlements={settlements}
+                          commit={commit}
+                          toast={toast}
+                          open={open}
+                          setKind={setKind}
+                          detail={detail}
+                          requestMoveInCheck={requestMoveInCheck}
+                          inspectionAct={inspectionAct}
+                          itemMasks={itemMasks}
+                          photoContent={photoContent}
+                          onRepairFrom={repairFromInspection}
+                          settlementLoadFailed={settlementLoadFailed === roomId}
+                          onRetrySettlement={() => {
+                            setSettlementLoadFailed(undefined)
+                            setSettlementLoadTick((tick) => tick + 1)
+                          }}
+                        />
+                      </SentRequestsProvider>
+                    )}
+                    {page === "connection" && (
+                      <ConnectionPage
+                        room={room}
+                        role={role}
+                        readOnly={readOnly}
+                        sessionPhone={sessionPhone}
+                        roomHas={roomHas}
+                        open={open}
+                      />
+                    )}
+                    {page === "timeline" && (
+                      <TimelinePage
+                        events={events}
+                        asOf={db.timelineAsOf?.[room.id]}
+                      />
+                    )}
+                    {page === "notifications" && (
+                      <NotificationsPage
+                        accountId={accountId ?? ""}
+                        rooms={db.rooms}
+                        version={db.notices}
+                        visible={canSeeNotice}
+                        // 읽음을 보낸 뒤 배지·홈도 서버 값으로 맞춰요(HTTP는 다시 받아야 바뀜, 목업은 이미 바뀜)
+                        onRead={() =>
+                          api.records
+                            .load({ accountId: accountId ?? "" })
+                            .catch(() => {})
+                        }
+                        onOpen={openNotice}
+                        resume={{
+                          // 같은 함수를 넘겨 다시 그려져도 알림이 바뀔 때만 다시 받아요
+                          load: auth.sharingHistory,
+                          actions: {
+                            loadPreview: api.sharing
+                              ? (id) => api.sharing!.preview(id)
+                              : undefined,
+                            stop: stopSharing,
+                            resume: resumeSharing,
+                          },
                         }}
                       />
-                    </SentRequestsProvider>
-                  )}
-                  {page === "connection" && (
-                    <ConnectionPage
-                      room={room}
-                      role={role}
-                      readOnly={readOnly}
-                      sessionPhone={sessionPhone}
-                      roomHas={roomHas}
-                      open={open}
-                    />
-                  )}
-                  {page === "timeline" && (
-                    <TimelinePage
-                      events={events}
-                      asOf={db.timelineAsOf?.[room.id]}
-                    />
-                  )}
-                  {page === "notifications" && (
-                    <NotificationsPage
-                      accountId={accountId ?? ""}
-                      rooms={db.rooms}
-                      version={db.notices}
-                      visible={canSeeNotice}
-                      // 읽음을 보낸 뒤 배지·홈도 서버 값으로 맞춰요(HTTP는 다시 받아야 바뀜, 목업은 이미 바뀜)
-                      onRead={() =>
-                        api.records
-                          .load({ accountId: accountId ?? "" })
-                          .catch(() => {})
-                      }
-                      onOpen={openNotice}
-                      resume={{
-                        // 같은 함수를 넘겨 다시 그려져도 알림이 바뀔 때만 다시 받아요
-                        load: auth.sharingHistory,
-                        actions: {
-                          loadPreview: api.sharing
-                            ? (id) => api.sharing!.preview(id)
-                            : undefined,
-                          stop: stopSharing,
-                          resume: resumeSharing,
-                        },
-                      }}
-                    />
-                  )}
+                    )}
+                  </Suspense>
                 </>
               ) : !routeRoom ? (
                 <Welcome
@@ -2057,7 +2114,11 @@ function HomeStampApp({
         <DialogContent
           className={`app-dialog sm:max-w-lg ${modal === "parts" ? "max-h-[85dvh] overflow-y-auto" : ""}`}
         >
-          {forms}
+          <Suspense
+            fallback={<LoadingState label="화면을 불러오는 중이에요" />}
+          >
+            {forms}
+          </Suspense>
         </DialogContent>
       </Dialog>
       <Dialog

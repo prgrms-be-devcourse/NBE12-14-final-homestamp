@@ -121,6 +121,7 @@ export function SharingSection({
                 </ol>
                 {actions && (
                   <SharingButtons
+                    inlineDialog
                     canStop={has(room, "stop-sharing")}
                     canResume={has(room, "resume-sharing")}
                     counterpartName={

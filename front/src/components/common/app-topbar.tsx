@@ -59,9 +59,10 @@ export function AppTopbar({
         <div className="top-actions">
           {invitations > 0 && (
             <Button
+              type="button"
               variant="outline"
               size="sm"
-              className="h-9 rounded-full border-brand-line bg-brand-soft px-3 text-xs font-bold text-brand-ink hover:bg-[#eef1f5]"
+              className="min-h-9 rounded-full border-brand-line bg-brand-soft px-3 py-1.5 text-xs font-bold text-brand-ink hover:bg-hover"
               onClick={onInvitations}
             >
               초대 {invitations}건

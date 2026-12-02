@@ -344,7 +344,7 @@ export function RepairPayments({
                     </span>
                     <ArrowRight
                       size={16}
-                      className="flex-none text-[#8e9bb0]"
+                      className="flex-none text-faint"
                       aria-label="에게"
                     />
                     <span className={flowName}>

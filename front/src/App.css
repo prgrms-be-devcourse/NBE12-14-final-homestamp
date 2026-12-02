@@ -182,7 +182,7 @@ button:disabled {
   border: 2px solid white;
   border-radius: 50%;
   color: #fff;
-  background: var(--color-turn);
+  background: var(--color-turn-badge);
 }
 main {
   max-width: 960px;
@@ -847,7 +847,7 @@ main {
   border-radius: 16px;
   text-align: center;
 }
-.guest-cta p,
+.guest-cta p:not([role="alert"]),
 .guest-foot {
   color: var(--color-sub);
 }
@@ -1076,7 +1076,10 @@ main {
     font-size: 14px;
     padding-bottom: 20px;
   }
-  [data-slot="button"]:not(.process-step):not(.repair-row),
+  :is(#root, [data-slot="dialog-content"])
+    [data-slot="button"]:not(.process-step):not(.repair-row):not(
+      [data-size="icon-xs"]
+    ),
   [data-slot="select-trigger"],
   [data-slot="tabs-trigger"]:not([data-chip]) {
     min-height: 44px;

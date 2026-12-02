@@ -943,7 +943,7 @@ export function RoomFinancials({
             const repairsHere = status === "확인 대기" ? undecidedRepairs : []
             return (
               <div
-                className="min-w-0 rounded-[14px] border border-[#e3e7eb] bg-[#f5f6f8] p-3"
+                className="min-w-0 rounded-[14px] border border-line bg-hover p-3"
                 key={status}
               >
                 <h3 className="mb-2 flex items-center justify-between gap-2">
@@ -1248,7 +1248,7 @@ export function RoomFinancials({
         <div className="flex flex-col gap-2">
           {transfers.map((t) => (
             <div
-              className="flex flex-wrap items-center gap-3 rounded-[12px] bg-[#f5f6f8] p-4"
+              className="flex flex-wrap items-center gap-3 rounded-[12px] bg-hover p-4"
               key={t.id}
             >
               <div className="min-w-0 flex-1">

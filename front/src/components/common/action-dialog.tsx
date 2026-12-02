@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useRef, useState, type FormEvent, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,6 +15,8 @@ interface Props {
   description?: string
   submitLabel?: string
   submitVariant?: "default" | "destructive"
+  // 이미 열린 Dialog 안에서 쓸 때: 중첩 Dialog·중첩 form 없이 인라인 확인 패널로 그려요
+  inline?: boolean
   onClose: () => void
   // 오류 문구를 돌려주면 창에 보여요. API를 부르는 행동은 Promise를 돌려줘도 돼요.
   onSubmit: (form: FormData) => string | void | Promise<string | void>
@@ -26,16 +28,17 @@ export function ActionDialog({
   description,
   submitLabel = "기록 남기기",
   submitVariant = "default",
+  inline = false,
   onClose,
   onSubmit,
   children,
 }: Props) {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
+  const inlineRef = useRef<HTMLDivElement>(null)
+
+  async function runForm(form: FormData) {
     if (busy) return
-    const form = new FormData(e.currentTarget)
     if (
       Array.from(form.values()).some(
         (v) => typeof v === "string" && hasResidentId(v),
@@ -57,6 +60,76 @@ export function ActionDialog({
       onClose()
     }
   }
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    await runForm(new FormData(e.currentTarget))
+  }
+
+  async function submitInline() {
+    const form = new FormData()
+    const fields = inlineRef.current?.querySelectorAll<
+      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+    >("input[name], textarea[name], select[name]")
+    fields?.forEach((el) => {
+      if (el.disabled) return
+      if (
+        el instanceof HTMLInputElement &&
+        (el.type === "checkbox" || el.type === "radio")
+      ) {
+        if (el.checked) form.append(el.name, el.value)
+        return
+      }
+      form.append(el.name, el.value)
+    })
+    await runForm(form)
+  }
+
+  if (inline) {
+    if (!open) return null
+    return (
+      <div
+        ref={inlineRef}
+        role="region"
+        aria-label={title}
+        className="mt-3 space-y-3 rounded-[14px] border border-line bg-soft/70 p-4"
+      >
+        <div className="space-y-1">
+          <h3 className="m-0 text-base font-bold text-ink">{title}</h3>
+          {description && <p className="m-0 text-sm text-sub">{description}</p>}
+        </div>
+        <div className="modal-form">
+          {children}
+          {error && (
+            <p role="alert" className="form-error">
+              {error}
+            </p>
+          )}
+          <div className="modal-footer">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setError("")
+                onClose()
+              }}
+            >
+              취소
+            </Button>
+            <Button
+              type="button"
+              variant={submitVariant}
+              disabled={busy}
+              onClick={submitInline}
+            >
+              {submitLabel}
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <Dialog
       open={open}

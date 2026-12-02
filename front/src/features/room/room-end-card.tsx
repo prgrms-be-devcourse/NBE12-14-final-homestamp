@@ -30,6 +30,7 @@ export function RoomEndCard({
   onConfirm,
   onReject,
   bare = false,
+  inlineDialog = false,
 }: {
   view: RoomEndView
   role: Role
@@ -42,6 +43,7 @@ export function RoomEndCard({
   // 저장 결과(성공 true, 실패 false)를 돌려주면 성공일 때만 창을 닫아요
   onReject: (reason: string) => void | Promise<boolean>
   bare?: boolean
+  inlineDialog?: boolean
 }) {
   const [rejecting, setRejecting] = useState(false)
   const hasButton = canMoveOut || canConfirm || canReject
@@ -118,6 +120,7 @@ export function RoomEndCard({
       {/* [아직 살고 있어요]는 사유와 함께 답해요(06 S-06, move-out/reject REASON_REQUIRED) */}
       <ActionDialog
         open={rejecting}
+        inline={inlineDialog}
         title="아직 살고 있어요"
         description="집주인의 거주 종료 요청에 답해요. 사유가 함께 남아요."
         submitLabel="보내기"

@@ -389,6 +389,8 @@ export function RepairGridCard({
                 src={coverSrc}
                 alt=""
                 aria-hidden
+                loading="lazy"
+                decoding="async"
                 className="size-full object-cover"
                 onError={showUnavailable}
               />
@@ -402,6 +404,8 @@ export function RepairGridCard({
               src={coverSrc}
               alt=""
               aria-hidden
+              loading="lazy"
+              decoding="async"
               className="size-full object-cover"
               onError={showUnavailable}
             />

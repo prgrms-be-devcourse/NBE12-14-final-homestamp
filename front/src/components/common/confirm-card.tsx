@@ -226,7 +226,7 @@ export function HomeConfirmCard({
             className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[14px] bg-white px-4 py-3 shadow-[inset_0_0_0_1.5px_var(--color-turn)]"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full bg-turn px-1.5 text-sm font-extrabold text-white tabular-nums">
+              <span className="inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full bg-turn-badge px-1.5 text-sm font-extrabold text-white tabular-nums">
                 {visibleCards.length}
               </span>
               <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -690,7 +690,7 @@ export function ConfirmCard({
             <span
               className={
                 "inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1.5 text-sm font-extrabold tabular-nums " +
-                (cards.length ? "bg-turn text-white" : "bg-tag text-sub")
+                (cards.length ? "bg-turn-badge text-white" : "bg-tag text-sub")
               }
             >
               {cards.length}
@@ -803,7 +803,7 @@ function Shell({
           <span
             className={
               "inline-grid h-[34px] min-w-[34px] place-items-center rounded-full px-2 text-[17px] font-extrabold tabular-nums " +
-              (count ? "bg-turn text-white" : "bg-tag text-sub")
+              (count ? "bg-turn-badge text-white" : "bg-tag text-sub")
             }
           >
             {count}

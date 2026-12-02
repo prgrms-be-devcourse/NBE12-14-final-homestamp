@@ -29,6 +29,9 @@ export function MoreMenu({
   const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
+    menuRef.current
+      ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+      ?.focus()
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
@@ -36,6 +39,10 @@ export function MoreMenu({
       if (e.key === "Escape") {
         setOpen(false)
         triggerRef.current?.focus()
+        return
+      }
+      if (e.key === "Tab") {
+        setOpen(false)
         return
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return
@@ -99,7 +106,7 @@ export function MoreMenu({
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <MoreHorizontal />
+          <MoreHorizontal aria-hidden />
         </Button>
       )}
       {open && (

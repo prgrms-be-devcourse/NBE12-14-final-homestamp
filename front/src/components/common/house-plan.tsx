@@ -162,7 +162,7 @@ function Spot({
           fill="var(--color-turn)"
           opacity="0.22"
         />
-        <circle cx={cx} cy={cy} r="13" fill="var(--color-turn)" />
+        <circle cx={cx} cy={cy} r="13" fill="var(--color-turn-badge)" />
         <text
           x={cx}
           y={cy + 4}

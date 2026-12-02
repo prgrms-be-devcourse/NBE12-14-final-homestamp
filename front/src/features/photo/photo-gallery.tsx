@@ -46,6 +46,8 @@ function Shown({
         className={className}
         src={src}
         alt={alt}
+        loading="lazy"
+        decoding="async"
         onError={showUnavailable}
       />
     )
@@ -56,6 +58,8 @@ function Shown({
         src={src}
         alt=""
         aria-hidden
+        loading="lazy"
+        decoding="async"
         onError={showUnavailable}
       />
       <span className="photo-masked-label">

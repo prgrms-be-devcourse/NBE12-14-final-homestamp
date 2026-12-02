@@ -132,6 +132,8 @@ export function Art({
       className={`record-photo ${large ? "large" : ""}`}
       src={src}
       alt="사용자가 첨부한 상태 기록"
+      loading="lazy"
+      decoding="async"
     />
   ) : (
     <div
@@ -269,7 +271,7 @@ export function Timeline({
                 <span
                   className={
                     compact
-                      ? "absolute top-[7px] -left-[5px] size-[9px] rounded-full border-2 border-[#cbd2d8] bg-white"
+                      ? "absolute top-[7px] -left-[5px] size-[9px] rounded-full border-2 border-line-strong bg-white"
                       : "event-dot"
                   }
                   aria-hidden
