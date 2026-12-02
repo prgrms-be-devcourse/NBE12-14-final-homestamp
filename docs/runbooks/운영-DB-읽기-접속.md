@@ -33,6 +33,7 @@
    ```
    python3 -I infra/db/scram_verifier.py ~/hs_h_<내 아이디>.scram
    ```
+   - Windows에서 `python3`가 없거나 스토어 안내만 뜨면: `py -3 -I infra\db\scram_verifier.py %USERPROFILE%\hs_h_<내 아이디>.scram`
    - 비밀번호 관리자로 만든 무작위 16자 이상 ASCII를 두 번 붙여 넣는다(화면에 안 나옴)
    - 정상: `검증값을 ...에 썼어요(권한 0600)`. 파일 안의 한 줄만 D와 정한 1:1 경로로 보낸다. D가 받았다고 하면 내 PC의 파일을 지운다
 4. D에게서 받을 것: 내 DB 계정 이름(`hs_h_cheeerry0` / `hs_h_yoo_sihun` / `hs_h_jinni1`), 만료 시각, RDS 주소(`<db_endpoint_address>`, 1:1로 받음)
@@ -72,6 +73,8 @@
 3. hosts의 `# homestamp-db-read` 줄 삭제
    - Mac: `sudo sed -i '' '/# homestamp-db-read$/d' /etc/hosts`
    - 확인: `grep -c homestamp-db-read /etc/hosts` → `0`
+   - Windows: 관리자 메모장으로 `C:\Windows\System32\drivers\etc\hosts`를 열어 `# homestamp-db-read`로 끝나는 줄을 지우고 저장
+   - 확인: `findstr homestamp-db-read C:\Windows\System32\drivers\etc\hosts` → 아무것도 안 나옴
 4. 운영 대장에 이름·목적·시작·종료 시각
 
 ## D: 발급 (한 사람씩, 마스터 세션)
