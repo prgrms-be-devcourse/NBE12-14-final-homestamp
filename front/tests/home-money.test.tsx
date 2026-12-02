@@ -144,6 +144,25 @@ describe("useRoomMoneyLeft", () => {
     await waitFor(() => expect(ids(result.current)).toEqual([]))
   })
 
+  it("서버에 아직 없는 판(connected false)과 계정·호실이 없을 때도 unavailable이에요", async () => {
+    const api = {
+      answers: {
+        list: vi.fn(async () => ({ cards: [], connected: false })),
+      },
+    } as unknown as HomeStampApi
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ApiContext.Provider value={api}>{children}</ApiContext.Provider>
+    )
+    const { result } = renderHook(() => useRoomMoneyLeft("me", "room-1", "0"), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.status).toBe("unavailable"))
+    const none = renderHook(() => useRoomMoneyLeft("me", undefined, "0"), {
+      wrapper,
+    })
+    expect(none.result.current.status).toBe("unavailable")
+  })
+
   it("moneyLeft를 주지 않는 판(목업)은 unavailable이에요", async () => {
     const { wrapper } = setup(async () => ({}))
     const { result } = renderHook(() => useRoomMoneyLeft("me", "room-1", "0"), {
@@ -169,6 +188,8 @@ describe("useRoomMoneyLeft", () => {
     rerender({ refresh: "1" })
     await waitFor(() => expect(answersList).toHaveBeenCalledTimes(2))
     expect(ids(result.current)).toEqual(["a"])
+    // 다시 읽는 동안은 앞 결과라 stale(목록에 없다고 끝남으로 보지 않게, #778)
+    expect(result.current.status === "ready" && result.current.stale).toBe(true)
     release({ moneyLeft: [] })
     await waitFor(() => expect(ids(result.current)).toEqual([]))
   })
@@ -189,5 +210,6 @@ describe("useRoomMoneyLeft", () => {
     await waitFor(() => expect(answersList).toHaveBeenCalledTimes(2))
     await new Promise((r) => setTimeout(r, 0))
     expect(ids(result.current)).toEqual(["a"])
+    expect(result.current.status === "ready" && result.current.stale).toBe(true)
   })
 })

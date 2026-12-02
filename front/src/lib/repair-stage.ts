@@ -1,3 +1,4 @@
+import type { RoomMoneyLeft } from "@/api/home-money"
 import type { Repair, Role } from "@/data/demo"
 import { moneyLabel } from "@/lib/activity"
 import { hasUnsettledMoney } from "@/lib/service-rules"
@@ -18,7 +19,8 @@ export const moneySettled = (r: Repair) =>
 // 넘기지 않으면(목업·서버에 없는 판·합류 전 기록) 지금처럼 화면 계산(hasUnsettledMoney)을 써요
 export type ServerMoneyView =
   // 서버가 이 호실을 판단해 줬어요. 처리 완료 건이 목록에 없으면 남은 돈이 없어요(#778 C 7332781665)
-  | { status: "ready"; repairIds: ReadonlySet<string> }
+  // stale이면 다시 읽는 중·다시 읽다 실패라 목록에 없는 건을 끝남으로 보지 않아요
+  | { status: "ready"; repairIds: ReadonlySet<string>; stale?: boolean }
   // 읽는 중·읽기 실패: "끝남"이라고 단정하지 않고 "고침"까지만
   | { status: "pending" }
   // 정산 완료 호실: 서버 판단 범위 밖이고 돈은 정산으로 끝났어요
@@ -34,7 +36,24 @@ function doneStage(r: Repair, money?: ServerMoneyView): RepairStage {
   if (!money) return hasUnsettledMoney(r) ? MONEY_LEFT : DONE
   if (money.status === "settled") return DONE
   if (money.status === "pending") return { text: "고침", tone: "progress" }
-  return money.repairIds.has(r.id) ? MONEY_LEFT : DONE
+  if (money.repairIds.has(r.id)) return MONEY_LEFT
+  return money.stale ? { text: "고침", tone: "progress" } : DONE
+}
+
+// 호실의 moneyLeft 읽기 상태로 목록 카드에 넘길 값을 정해요(#778, C 7332781665). 정산 완료 호실은 끝남,
+// 합류 전 기록과 moneyLeft가 없는 판(목업·서버에 없음·읽지 않음)은 화면 계산(undefined), 읽는 중·처음 실패는 pending이에요
+export function serverMoneyView(
+  state: RoomMoneyLeft,
+  room: { settled: boolean; preJoin: boolean },
+): ServerMoneyView | undefined {
+  if (room.settled) return { status: "settled" }
+  if (room.preJoin || state.status === "unavailable") return undefined
+  if (state.status !== "ready") return { status: "pending" }
+  return {
+    status: "ready",
+    repairIds: new Set(state.lines.map((m) => m.repairCaseId)),
+    stale: state.stale,
+  }
 }
 
 // alone: 상대가 아직 없으면 "확인 기다리는 중" 대신 "고치기 전"(기다릴 상대가 없어요)

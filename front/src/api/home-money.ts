@@ -9,10 +9,12 @@ export type RoomMoneyLeft =
   | { status: "failed" }
   // 서버에 아직 없는 판(NOT_CONNECTED)이거나 moneyLeft를 주지 않는 구현(목업). 화면 계산을 그대로 써요
   | { status: "unavailable" }
-  | { status: "ready"; lines: HomeMoneyLine[] }
+  // stale: 지금 보이는 줄이 이번 읽기 결과가 아님(다시 읽는 중이거나 다시 읽다 실패해 앞 결과를 둠). 줄은 그대로 그리되,
+  // 목록에 없다는 것을 "끝남"의 근거로 쓰지 않아요(방금 처리 완료가 된 건이 앞 결과에는 없음)
+  | { status: "ready"; lines: HomeMoneyLine[]; stale?: boolean }
 
 // refresh가 바뀌면 다시 읽고, 그동안은 같은 호실의 앞 결과를 그대로 둬요(카드가 깜빡이지 않게).
-// 다시 읽다 실패해도 같은 호실의 앞 결과를 둬요(A 리뷰). 처음 읽기가 실패하면 failed예요. roomId가 없으면 읽지 않아요(빈 목록)
+// 다시 읽다 실패해도 같은 호실의 앞 결과를 둬요(A 리뷰, stale). 처음 읽기가 실패하면 failed예요. 계정·호실이 없으면 읽지 않아요(unavailable)
 export function useRoomMoneyLeft(
   accountId: string | undefined,
   roomId: string | undefined,
@@ -51,7 +53,7 @@ export function useRoomMoneyLeft(
             scope,
             value:
               prev?.scope === scope && prev.value.status === "ready"
-                ? prev.value
+                ? { ...prev.value, stale: true }
                 : { status: "failed" },
           }))
       },
@@ -60,8 +62,12 @@ export function useRoomMoneyLeft(
       alive = false
     }
   }, [api, accountId, roomId, key, scope])
-  if (!accountId || !roomId) return { status: "ready", lines: [] }
-  return loaded?.scope === scope ? loaded.value : { status: "loading" }
+  if (!accountId || !roomId) return { status: "unavailable" }
+  if (loaded?.scope !== scope) return { status: "loading" }
+  // 다시 읽는 중(refresh가 바뀜)이면 앞 결과를 stale로 둬요
+  return loaded.key !== key && loaded.value.status === "ready"
+    ? { ...loaded.value, stale: true }
+    : loaded.value
 }
 
 // 홈 돈 카드·돈 탭이 쓰는 줄. 받은 때만 그리고, 읽는 중·실패·없는 판이면 카드를 띄우지 않아요(내가 답할 것과 같음)

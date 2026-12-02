@@ -130,7 +130,7 @@ import {
   inviteeSide,
 } from "@/lib/workflows"
 import { moneyLabel } from "@/lib/activity"
-import { nextForMe, type ServerMoneyView } from "@/lib/repair-stage"
+import { nextForMe, serverMoneyView } from "@/lib/repair-stage"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
@@ -698,14 +698,10 @@ function HomeStampApp({
   const readOnly = room.status === "정산 완료" || isPreJoin(room)
   // 수리 목록 카드의 처리 완료 건 "정리 남음"/"끝남"(#778, C 7332781665). 서버가 판단하는 호실은 moneyLeft에 있는지로 고르고,
   // 읽는 중·실패면 "고침"까지만. 정산 완료 호실은 끝남, 합류 전 기록·서버에 없는 판은 지금처럼 화면 계산이에요
-  const repairMoney: ServerMoneyView | undefined =
-    room.status === "정산 완료"
-      ? { status: "settled" }
-      : isPreJoin(room) || moneyState.status === "unavailable"
-        ? undefined
-        : moneyState.status === "ready"
-          ? { status: "ready", repairIds: new Set(moneyLineOf.keys()) }
-          : { status: "pending" }
+  const repairMoney = serverMoneyView(moneyState, {
+    settled: room.status === "정산 완료",
+    preJoin: isPreJoin(room),
+  })
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
   const joinedName = db.rooms.find((x) => x.id === room.preJoinOf)?.name
   // 호실 단위 버튼(초대·하자 등록·거주 종료)은 서버가 준 availableActions로만 그려요(GET /api/rooms/{id}).

@@ -2,7 +2,12 @@ import { describe, expect, test } from "vitest"
 import { type Repair } from "../src/data/demo"
 import { createDemo } from "./support/demo"
 import { moneyLabel } from "../src/lib/activity"
-import { nextForMe, repairGroup, repairStage } from "../src/lib/repair-stage"
+import {
+  nextForMe,
+  repairGroup,
+  repairStage,
+  serverMoneyView,
+} from "../src/lib/repair-stage"
 
 // 서버 목록에서 온 것처럼 제안·정정·지불 없이 상태만 있는 수리 건(세입자가 등록)
 const repair = (patch: Partial<Repair> = {}): Repair => ({
@@ -136,5 +141,65 @@ describe("서버 moneyLeft로 고르는 처리 완료 단계", () => {
         status: "pending",
       }).text,
     ).toBe("고치는 중")
+  })
+  test("다시 읽는 중·다시 읽다 실패(stale)면 목록에 없는 건은 고침까지만, 있는 건은 정리 남음", () => {
+    const stale = {
+      status: "ready" as const,
+      repairIds: new Set(["other"]),
+      stale: true,
+    }
+    expect(repairStage(agreedGap, false, stale).text).toBe("고침")
+    expect(repairGroup(agreedGap, "임대인", stale)).not.toBe("done")
+    expect(
+      repairStage(agreedGap, false, {
+        ...stale,
+        repairIds: new Set(["r-stage"]),
+      }).text,
+    ).toBe("고침 · 수리비 정리 남음")
+  })
+  test("끝난 수리 묶음은 서버가 판단한 값을 따라요", () => {
+    const ready = { status: "ready" as const, repairIds: new Set<string>() }
+    expect(repairGroup(agreedGap, "임대인", ready)).toBe("done")
+    expect(
+      repairGroup(agreedGap, "임대인", {
+        ...ready,
+        repairIds: new Set(["r-stage"]),
+      }),
+    ).not.toBe("done")
+    expect(repairGroup(agreedGap, "임대인", { status: "settled" })).toBe("done")
+  })
+})
+
+describe("serverMoneyView: 호실 읽기 상태 → 목록 카드 값", () => {
+  const room = { settled: false, preJoin: false }
+  const line = {
+    roomId: "room-1",
+    repairCaseId: "r-1",
+    reason: "UNDECIDED" as const,
+    transfer: null,
+  }
+  test("정산 완료 호실은 읽기 상태와 상관없이 settled", () => {
+    expect(
+      serverMoneyView({ status: "loading" }, { ...room, settled: true }),
+    ).toEqual({ status: "settled" })
+  })
+  test("합류 전 기록·moneyLeft 없는 판은 화면 계산(undefined)", () => {
+    expect(
+      serverMoneyView(
+        { status: "ready", lines: [] },
+        { ...room, preJoin: true },
+      ),
+    ).toBeUndefined()
+    expect(serverMoneyView({ status: "unavailable" }, room)).toBeUndefined()
+  })
+  test("읽는 중·처음 실패는 pending, 받으면 그 수리 건 ID들", () => {
+    expect(serverMoneyView({ status: "loading" }, room)).toEqual({
+      status: "pending",
+    })
+    expect(serverMoneyView({ status: "failed" }, room)).toEqual({
+      status: "pending",
+    })
+    const view = serverMoneyView({ status: "ready", lines: [line] }, room)
+    expect(view?.status === "ready" && [...view.repairIds]).toEqual(["r-1"])
   })
 })
