@@ -30,7 +30,8 @@ export function PhotoManageList({
   onErase,
 }: {
   items: ManagedPhoto[]
-  onWrong: (keys: string[], mark: boolean) => string | void
+  // 없으면 [잘못 올린 사진 표시]를 그리지 않아요(정산 완료·합류 전 기록은 지우기만, PHO-5c)
+  onWrong?: (keys: string[], mark: boolean) => string | void
   onErase?: (keys: string[]) => string | void
 }) {
   const [picked, setPicked] = useState<string[]>([])
@@ -71,23 +72,25 @@ export function PhotoManageList({
           {sel.length ? `${sel.length}장 선택` : "사진을 골라 주세요"}
         </span>
         <div className="actions">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!wrongable.length}
-            onClick={() =>
-              done(
-                onWrong(
-                  wrongable
-                    .filter((it) => Boolean(it.wrong) !== mark)
-                    .map((it) => it.key),
-                  mark,
-                ),
-              )
-            }
-          >
-            {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
-          </Button>
+          {onWrong && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!wrongable.length}
+              onClick={() =>
+                done(
+                  onWrong(
+                    wrongable
+                      .filter((it) => Boolean(it.wrong) !== mark)
+                      .map((it) => it.key),
+                    mark,
+                  ),
+                )
+              }
+            >
+              {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
+            </Button>
+          )}
           {/* 서버가 지우기를 준 사진이 하나도 없으면 버튼을 그리지 않아요 */}
           {onErase && items.some((it) => it.canErase) && (
             <Button

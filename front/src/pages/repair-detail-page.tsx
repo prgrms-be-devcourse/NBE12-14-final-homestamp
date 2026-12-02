@@ -42,6 +42,7 @@ import {
 } from "@/features/repair/use-repair-case"
 import {
   beforePhotos,
+  hasErasablePhoto,
   visibleAfter,
   visibleBefore,
 } from "@/features/repair/record-photos"
@@ -529,6 +530,9 @@ export function RepairDetailPage({
         photoSettings={
           canAct ? (
             <PhotoVisibility r={r} role={role} onAction={onAction} />
+          ) : // 정산 완료·합류 전 기록도 개인정보 사진 지우기는 돼요(06 PHO-5c, #779). 서버가 erase를 준 내 사진이 있을 때만 열어요
+          !isGuest && hasErasablePhoto(r) ? (
+            <PhotoVisibility r={r} role={role} onAction={onAction} eraseOnly />
           ) : undefined
         }
         onEdit={

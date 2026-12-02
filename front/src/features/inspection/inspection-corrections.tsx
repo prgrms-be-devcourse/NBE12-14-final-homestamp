@@ -164,12 +164,14 @@ export function InspectionItemCorrections({
             ),
         )
   // 사진 관리: 서버가 준 사진 중 내가 올린 것만(06 4-5 PHO-3·9, #733). 버튼은 사진 카드의 availableActions로만 그리고,
-  // 행동은 서버 사진 ID로 보내요. 지운 사진·명세에 없는 [개인정보로 가리기]는 없어요(#726과 같은 정리)
+  // 행동은 서버 사진 ID로 보내요. [지우기]는 서버가 erase를 준 사진만이고, 지운 사진·명세에 없는 [개인정보로 가리기]는 없어요(#726과 같은 정리)
+  // 정산 완료·합류 전 기록(readOnly)에서는 지우기만 남겨요(PHO-5c, #779). 다른 사진 행동은 지금처럼 그리지 않아요
+  const canPhoto = (key: string, ...names: PhotoAction[]) =>
+    names.some((a) => i.serverPhotos?.[key]?.availableActions.includes(a))
   const managed = i.photos
     .map((src, n) => ({ key: String(n), src, label: `사진 ${n + 1}` }))
     .filter(({ key }) => i.serverPhotos?.[key]?.mine)
-  const canPhoto = (key: string, ...names: PhotoAction[]) =>
-    names.some((a) => i.serverPhotos?.[key]?.availableActions.includes(a))
+    .filter(({ key }) => !readOnly || canPhoto(key, "erase"))
   // managed는 서버 사진만 남겨서 키마다 서버 사진 ID가 있어요
   const photoId = (key: string) => i.serverPhotos![key].id
   const canEdit = hasAction(actions, "corrections")
@@ -362,7 +364,7 @@ export function InspectionItemCorrections({
           )
         }
       />
-      {!readOnly && !guest && managed.length > 0 && (
+      {!guest && managed.length > 0 && (
         <Fold title="사진 관리" icon={<ImageIcon size={16} />}>
           <PhotoManageList
             items={managed.map(({ key, src, label }) => {
@@ -373,47 +375,64 @@ export function InspectionItemCorrections({
                 src,
                 label,
                 wrong: Boolean(i.wrongPhotos?.includes(Number(key))),
-                canWrong: canPhoto(key, "mark-wrong", "unmark-wrong"),
+                canWrong:
+                  !readOnly && canPhoto(key, "mark-wrong", "unmark-wrong"),
+                canErase: canPhoto(key, "erase"),
                 masked: Boolean(maskOf(i, key)),
                 note: hidden ? "링크에서 숨김" : undefined,
-                extra: canPhoto(key, linkAction) ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      run(
-                        post(endpoints.photoAction(photoId(key), linkAction)),
-                        `${i.title} · 사진 ${hidden ? "링크 공개" : "링크에서 숨김"} · ${label}`,
-                        (d) => {
-                          const x = d.inspections.find((v) => v.id === i.id)!
-                          x.hiddenPhotos = hidden
-                            ? (x.hiddenPhotos ?? []).filter((k) => k !== key)
-                            : [...(x.hiddenPhotos ?? []), key]
-                        },
-                      )
-                    }
-                  >
-                    {hidden ? "다시 공개" : "링크에서 숨김"}
-                  </Button>
-                ) : undefined,
+                extra:
+                  !readOnly && canPhoto(key, linkAction) ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        run(
+                          post(endpoints.photoAction(photoId(key), linkAction)),
+                          `${i.title} · 사진 ${hidden ? "링크 공개" : "링크에서 숨김"} · ${label}`,
+                          (d) => {
+                            const x = d.inspections.find((v) => v.id === i.id)!
+                            x.hiddenPhotos = hidden
+                              ? (x.hiddenPhotos ?? []).filter((k) => k !== key)
+                              : [...(x.hiddenPhotos ?? []), key]
+                          },
+                        )
+                      }
+                    >
+                      {hidden ? "다시 공개" : "링크에서 숨김"}
+                    </Button>
+                  ) : undefined,
               }
             })}
             // 잘못 올린 사진 표시·떼기(06 4-5 PHO-9). 서버 사진 ID로 한 장씩 보내고, 다시 받은 상세의 markedWrongAt으로 그려요
-            onWrong={(keys, mark) =>
+            onWrong={
+              readOnly
+                ? undefined
+                : (keys, mark) =>
+                    run(
+                      keys.map((k) =>
+                        post(
+                          endpoints.photoAction(
+                            photoId(k),
+                            mark ? "mark-wrong" : "unmark-wrong",
+                          ),
+                        ),
+                      ),
+                      `${i.title} · ${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
+                      (d) =>
+                        keys.forEach((k) =>
+                          toggleItemWrongPhoto(d, role, i.id, Number(k)),
+                        ),
+                    )
+            }
+            // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
+            // 지운 뒤에는 상세를 다시 받아 서버의 흔적(측·시각)으로 그려요(수리 건 #726과 같음)
+            onErase={(keys) =>
               run(
                 keys.map((k) =>
-                  post(
-                    endpoints.photoAction(
-                      photoId(k),
-                      mark ? "mark-wrong" : "unmark-wrong",
-                    ),
-                  ),
+                  post(endpoints.photoAction(photoId(k), "erase")),
                 ),
-                `${i.title} · ${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
-                (d) =>
-                  keys.forEach((k) =>
-                    toggleItemWrongPhoto(d, role, i.id, Number(k)),
-                  ),
+                `${i.title} · 개인정보 사진 지우기 · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
+                () => {},
               )
             }
           />
