@@ -2,6 +2,8 @@ package com.chilsuitjo.back.notification.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.notification.repository.S3AuditObjectHeads;
 import com.chilsuitjo.back.notification.rule.DeletionAuditEntry;
@@ -18,8 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -44,6 +49,24 @@ class AuditWriteConfirmCommandTest {
   private final ByteArrayOutputStream err = new ByteArrayOutputStream();
   private final List<UUID> writes = new ArrayList<>();
   private final List<String> headKeys = new ArrayList<>();
+
+  private static Level rootLevel;
+
+  // 명령은 같은 JVM에서 자기 컨텍스트를 띄우며 루트 로그 수준을 OFF로 바꾼다(운영에서는 명령 하나 = JVM 하나라 상관없음). 시험 JVM에 그대로
+  // 남으면 뒤에 도는 로그 확인 시험(CapturedOutput)이 아무것도 못 받으므로, 이 클래스가 끝나면 원래 수준으로 되돌린다
+  @BeforeAll
+  static void keepRootLevel() {
+    rootLevel = root().getLevel();
+  }
+
+  @AfterAll
+  static void restoreRootLevel() {
+    root().setLevel(rootLevel);
+  }
+
+  private static Logger root() {
+    return (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+  }
 
   @AfterEach
   void cleanUp() {
