@@ -247,7 +247,8 @@ class AutocloseWorkerTest {
             Clock.systemUTC(),
             Duration.ofDays(30));
 
-    once.runOnce(100);
+    // 쪽 크기 1: 실패한 호실 뒤로 커서가 넘어가 같은 실행에서 다시 잡지 않고, 다음 쪽(뒤 호실)은 그대로 처리한다
+    once.runOnce(1);
     // 기한이 이른 호실이 먼저라 그 호실이 실패한다. 다른 시험의 기한 지난 호실이 앞에 있으면 그 호실이 실패를 받을 수 있어, 첫 실행 뒤에는 뒤 호실만 본다
     assertThat(roomStatus(second)).isEqualTo("SETTLED");
 
