@@ -9,7 +9,7 @@ import { timeLeft } from "@/lib/room-end"
 // "발송 성공"·"다시 보냈어요"라는 말은 쓰지 않아요(받았다는 오해). 문자를 껐는지 수신 거부인지도 말하지 않아요.
 export const LINE_TEXT: Record<NoticeLine, string> = {
   SOON: "곧 보낼게요",
-  LATER: "내일 아침에 보낼게요",
+  LATER: "아침에 보낼게요",
   SENT: "보냈어요 · 받았는지 확인 중",
   DELIVERED: "받았어요",
   VIEWED: "열어 봤어요",
