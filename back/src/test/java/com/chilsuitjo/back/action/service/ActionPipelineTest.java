@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -489,6 +490,11 @@ class ActionPipelineTest {
           public List<ActionEntry> findRequest(String actorKey, String idempotencyKey) {
             events.add("find");
             return racing.findRequest(actorKey, idempotencyKey);
+          }
+
+          @Override
+          public Optional<Instant> lastAt(UUID roomRecordId) {
+            return racing.lastAt(roomRecordId);
           }
         };
     ActionPipeline racingPipeline =
@@ -1396,6 +1402,94 @@ class ActionPipelineTest {
     assertThat(ids(other)).containsExactlyElementsOf(ids(first));
   }
 
+  // ---- 한 호실 행동 시각은 앞 행동보다 늦다(#799, #314) ----
+
+  @Test
+  void 같은_벽시계_시각에_이어진_행동은_앞_행동보다_1마이크로초_늦고_save도_그_시각을_읽는다() {
+    List<Instant> seenAt = new ArrayList<>();
+    store.afterSave = () -> seenAt.add(requestContext.at());
+    ActionTarget target = pipeline.create(register("t1"), store, rules).action().target();
+
+    pipeline.execute(respond(landlordId, "t2", target, Answer.ACK), store, rules);
+
+    Instant first = clock.instant();
+    Instant second = first.plus(1, ChronoUnit.MICROS);
+    assertThat(writer.findByRoom(room))
+        .extracting(ActionEntry::createdAt)
+        .containsExactly(first, second);
+    assertThat(seenAt).containsExactly(first, second);
+  }
+
+  @Test
+  void 시계가_뒤로_가도_시각_순서가_room_seq_순서와_같고_벽시계가_앞서면_벽시계를_쓴다() {
+    MovableClock moving = new MovableClock(Instant.parse("2026-11-17T00:00:10Z"));
+    ActionPipeline movingPipeline =
+        new ActionPipeline(gates, writer, followUps, requestContext, transactionManager, moving);
+    ActionTarget target = movingPipeline.create(register("b1"), store, rules).action().target();
+
+    // 다른 앱의 시계가 5초 늦다(블루/그린 두 앱, NTP 보정)
+    moving.set(Instant.parse("2026-11-17T00:00:05Z"));
+    movingPipeline.execute(respond(landlordId, "b2", target, Answer.ACK), store, rules);
+    moving.set(Instant.parse("2026-11-17T00:00:20Z"));
+    movingPipeline.execute(command(tenantId, ActionType.START_REPAIR, "b3", target), store, rules);
+
+    List<ActionEntry> entries = writer.findByRoom(room);
+    assertThat(entries).extracting(ActionEntry::roomSeq).containsExactly(1L, 2L, 3L);
+    assertThat(entries)
+        .extracting(ActionEntry::createdAt)
+        .containsExactly(
+            Instant.parse("2026-11-17T00:00:10Z"),
+            Instant.parse("2026-11-17T00:00:10.000001Z"),
+            Instant.parse("2026-11-17T00:00:20Z"));
+  }
+
+  @Test
+  void 다른_호실의_행동은_서로의_시각을_올리지_않는다() {
+    UUID other = UUID.randomUUID();
+    gates.member(other, tenantId, PartySide.TENANT);
+    pipeline.create(register("o1"), store, rules);
+    pipeline.create(register("o2"), store, rules);
+
+    pipeline.executeAll(
+        ActionBatch.of(other, Actor.member(tenantId), "o3")
+            .creating(ActionType.REGISTER, store, rules));
+
+    assertThat(writer.findByRoom(room))
+        .extracting(ActionEntry::createdAt)
+        .containsExactly(clock.instant(), clock.instant().plus(1, ChronoUnit.MICROS));
+    assertThat(writer.findByRoom(other))
+        .extracting(ActionEntry::createdAt)
+        .containsExactly(clock.instant());
+  }
+
+  /** 시험에서 옮길 수 있는 시계. */
+  private static final class MovableClock extends Clock {
+    private Instant now;
+
+    MovableClock(Instant now) {
+      this.now = now;
+    }
+
+    void set(Instant instant) {
+      now = instant;
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.UTC;
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public Instant instant() {
+      return now;
+    }
+  }
+
   private ActionBatch skippedThenStart(ActionTarget target) {
     return ActionBatch.of(room, Actor.member(tenantId), "k1")
         .step(
@@ -1535,6 +1629,11 @@ class ActionPipelineTest {
         return List.of();
       }
       return delegate.findRequest(actorKey, idempotencyKey);
+    }
+
+    @Override
+    public Optional<Instant> lastAt(UUID roomRecordId) {
+      return delegate.lastAt(roomRecordId);
     }
   }
 }

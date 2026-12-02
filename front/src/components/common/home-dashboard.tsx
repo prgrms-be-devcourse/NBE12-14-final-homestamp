@@ -11,7 +11,12 @@ import type { Page } from "@/lib/router"
 import { theirWaits } from "@/lib/turn"
 import { isAlone } from "@/lib/repair-rules"
 import { hasUnsettledMoney } from "@/lib/service-rules"
-import { moneySettled, nextForMe, repairStage } from "@/lib/repair-stage"
+import {
+  moneySettled,
+  nextForMe,
+  repairStage,
+  type ServerMoneyView,
+} from "@/lib/repair-stage"
 import { beforePhotos } from "@/features/repair/record-photos"
 import { beforeMasks } from "@/lib/photo-privacy"
 import { showUnavailable } from "@/lib/photos"
@@ -109,6 +114,7 @@ export function RepairListItem({
   action,
   alone,
   ago,
+  serverMoney,
 }: {
   r: Repair
   onOpen: () => void
@@ -123,11 +129,13 @@ export function RepairListItem({
   alone?: boolean
   // 마지막 기록이 언제였나(예: "오늘", "3일 전"). 카드 오른쪽 위에 작게
   ago?: string
+  // 처리 완료 건의 "정리 남음"/"끝남"을 서버 moneyLeft로 고를 때(수리 목록, #778). 없으면 화면 계산
+  serverMoney?: ServerMoneyView
 }) {
   const turn = role ? nextForMe(r, role) : undefined
   // 상대의 답을 기다리는 요청(서버 목록 waiting, 06 4-6). 목업은 없음
   const waits = role ? theirWaits(r, role) : []
-  const stage = repairStage(r, alone)
+  const stage = repairStage(r, alone, serverMoney)
   const done = r.status === "처리 완료"
   const lead: { tone: StatusTone; text: string } = turn
     ? { tone: "turn", text: `내 차례 · ${statusText(turn)}` }
@@ -259,6 +267,7 @@ export function RepairGridCard({
   stale,
   alone,
   ago,
+  serverMoney,
 }: {
   r: Repair
   onOpen: () => void
@@ -267,10 +276,12 @@ export function RepairGridCard({
   stale?: string
   alone?: boolean
   ago?: string
+  // 처리 완료 건의 수리비 정리 남음/끝남을 서버 moneyLeft로 고를 때(#778). 없으면 화면 계산
+  serverMoney?: ServerMoneyView
 }) {
   const turn = role ? nextForMe(r, role) : undefined
   const waits = role ? theirWaits(r, role) : []
-  const stage = repairStage(r, alone)
+  const stage = repairStage(r, alone, serverMoney)
   const done = r.status === "처리 완료"
   const repairTag: { tone: StatusTone; text: string } = stale
     ? { tone: "stale", text: stale }
@@ -278,15 +289,30 @@ export function RepairGridCard({
       ? { tone: "done", text: "수리 끝" }
       : stage
   const money = moneyLabel(r)
-  const moneyUnsettledAfterAgree =
-    done && money === "합의됨" && hasUnsettledMoney(r)
-  const moneyTag: { tone: StatusTone; text: string } = moneyUnsettledAfterAgree
-    ? { tone: "wait", text: "합의 · 정산 남음" }
-    : money === "합의됨" || money === "비용 없음"
-      ? { tone: "done", text: statusText(money) }
-      : money === "이견"
-        ? { tone: "progress", text: statusText(money) }
-        : { tone: "wait", text: statusText(money) }
+  const moneyUnsettled =
+    done &&
+    (serverMoney
+      ? serverMoney.status === "ready" && serverMoney.repairIds.has(r.id)
+      : hasUnsettledMoney(r))
+  const moneyPending =
+    done &&
+    Boolean(
+      serverMoney &&
+      (serverMoney.status === "pending" ||
+        (serverMoney.status === "ready" &&
+          !serverMoney.repairIds.has(r.id) &&
+          serverMoney.stale)),
+    )
+  const moneyTag: { tone: StatusTone; text: string } =
+    moneyUnsettled && money === "합의됨"
+      ? { tone: "wait", text: "합의 · 정산 남음" }
+      : moneyPending && money === "합의됨"
+        ? { tone: "progress", text: "수리비 확인 중" }
+        : money === "합의됨" || money === "비용 없음"
+          ? { tone: "done", text: statusText(money) }
+          : money === "이견"
+            ? { tone: "progress", text: statusText(money) }
+            : { tone: "wait", text: statusText(money) }
   const payCount = r.payments?.length ?? 0
   const label = [
     turn && `내 차례 · ${statusText(turn)}`,
@@ -694,8 +720,14 @@ export function HomeDashboard(p: HomeDashboardProps) {
   )
 }
 
-// "새로 답할 일이 없어요"·읽기 전용·상대 초대 안내는 그리지 않아요(연결 상태·초대는 맨 위 고정 슬롯 한 자리에서 안내해요)
-const QUIET = ["새로 답할 일이 없어요", "읽기 전용", "상대를 초대해"]
+// "새로 답할 일이 없어요"·읽기 전용·상대 초대 안내·답할 일 로딩/실패는 그리지 않아요(각각 상단 고정 슬롯·확인 카드에서 보여요)
+const QUIET = [
+  "새로 답할 일이 없어요",
+  "읽기 전용",
+  "상대를 초대해",
+  "불러오는 중",
+  "불러오지 못했어요",
+]
 function NextStepCard({ p }: { p: HomeDashboardProps }) {
   if (!p.rooms.length) return null
   const text = p.nextStep(p.room)

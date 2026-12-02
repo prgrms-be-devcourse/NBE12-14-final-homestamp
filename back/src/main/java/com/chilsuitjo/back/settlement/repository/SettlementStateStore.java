@@ -87,6 +87,15 @@ public class SettlementStateStore {
   }
 
   /**
+   * 자동 마감(KEEP-2a, 서버 행동 {@code AUTOCLOSE})의 저장 방법. 정산 완료 경로({@link #settle})를 그대로 쓴다: 시각은 서버 행동의
+   * {@code requestContext.at()}이고, 열린 응답 요청(정산 끝내기 포함)은 {@code SETTLED}로 닫힌다(06 SET-5f, #537). 정산을
+   * 연 적 없는 호실이면 정산을 만들어 바로 완료한다({@link Autoclosing}). 이미 정산 완료면 {@link AutocloseSkipped}다.
+   */
+  public StateStore<SettlementState> autoclosing() {
+    return new Autoclosing();
+  }
+
+  /**
    * 이 정산의 지금 상태를 이 측에서 본 값({@link Finishing#load}와 같은 값). 상세 조회가 {@code availableActions}를 계산할 때도
    * 쓴다(06 4-0 "서버의 같은 함수").
    */
@@ -259,6 +268,64 @@ public class SettlementStateStore {
         }
       }
       return SavedState.unchanged();
+    }
+  }
+
+  /**
+   * 자동 마감(KEEP-2a, #537). 대상은 호실의 정산 하나라 호실로 찾는다: 열린 정산이 있으면 그 정산을, 연 적이 없으면 여기서 만들어 바로 완료한다(C 답
+   * 7317829693 (가)). 그래서 행동은 {@code AUTOCLOSE} 하나뿐이고({@code OPEN_SETTLEMENT}는 남기지 않음) 대상은 늘 그 정산이다.
+   * 마감 뒤에도 정산 조회({@code GET /api/rooms/{id}/settlement})가 된다.
+   */
+  private final class Autoclosing implements StateStore<SettlementState> {
+
+    /**
+     * 호실을 잠근 뒤 읽는다. 이미 정산 완료면 {@link AutocloseSkipped}로 건너뛴다(#537, #499 {@code MARK_UNCONFIRMED}와
+     * 같은 방식). 같은 키로 다시 돈 작업자도 정산 완료를 보고 건너뛴다. 서버 행동이라 측에서 본 사실({@code Facts})은 읽지 않는다.
+     */
+    @Override
+    public SettlementState load(ActionCommand command) {
+      UUID roomRecordId = command.roomRecordId();
+      if (parties.read(roomRecordId, PartySide.TENANT).phase() == RoomPhase.SETTLED) {
+        throw new AutocloseSkipped("이미 정산 완료");
+      }
+      return settlements
+          .findByRoomRecordId(roomRecordId)
+          .map(row ->
+              new SettlementState(
+                  true,
+                  openRequest(target(row.getId())).map(RequestView::requestedBySide).orElse(null),
+                  false,
+                  null))
+          .orElse(SettlementState.NONE);
+    }
+
+    /** 정산이 없으면 만들고(처음 상태는 정산 열기와 같음) 정산 완료로 바꾼다({@link #settle}). 대상은 그 정산이다. */
+    @Override
+    public SavedState save(ActionCommand command, SettlementState next) {
+      UUID roomRecordId = command.roomRecordId();
+      Settlement row =
+          settlements
+              .findByRoomRecordId(roomRecordId)
+              .orElseGet(() -> settlements.save(new Settlement(roomRecordId, requestContext.at())));
+      settle(roomRecordId);
+      return SavedState.created(ActionTarget.settlement(row.getId()));
+    }
+  }
+
+  /**
+   * 자동 마감을 지금 할 수 없어 건너뜀(#537). 호실을 잠근 뒤 알아서 행동도 정산도 바꾸지 않는다. 예약 작업은 이것을 "이미 끝남"으로 받는다({@code
+   * UnconfirmedSkipped}와 같은 모양, #499).
+   */
+  public static final class AutocloseSkipped extends RuntimeException {
+    private final String reason;
+
+    AutocloseSkipped(String reason) {
+      super(reason, null, false, false);
+      this.reason = reason;
+    }
+
+    public String reason() {
+      return reason;
     }
   }
 }

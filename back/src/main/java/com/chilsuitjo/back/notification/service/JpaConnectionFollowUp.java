@@ -28,12 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * {@link ConnectionFollowUp}의 운영 구현. 두 자리는 {@link CounterpartReader}로 한 번 읽고 파티 id로 어느 쪽인지 고른다.
  *
- * <p>돈 확인 요청(#471, 06 LINK-1e 둘째 줄, 03 1-4 "연결 전 상대" ②): 연결 전에 초대한 쪽이 남긴 지불·돈 안건의 안은 요청 없이 기록만 있다.
- * 연결하면 {@link MoneyAwaitingConfirm} 구현(payment·proposal)이 준 것 가운데 {@link WaitService#canAsk}가 허락하는
- * 것만 같은 트랜잭션에서 연다. 받는 사람은 방금 연결한 회원이고 첫 통지는 다른 요청 문자처럼 모으기({@code notice.collect}) 뒤에 나가서, 그사이 확인
- * 목록을 보면 {@code requests/shown}이 열람으로 적는다. 연결한 측이 그 기록을 보게 됐으니 공개 시각({@code markShown})도 이때 채운다. 다만
- * 초대한 쪽이 공유를 그만둔 동안이면 그 뒤 기록은 아직 보이지 않으므로 채우지 않는다(요청도 {@code canAsk}가 막음). 초대한 쪽이 탈퇴했으면 열지 않는다(03
- * L).
+ * <p>돈 확인 요청(#471, 06 LINK-1e 둘째 줄, 03 1-4 "연결 전 상대" ②): 연결 전에 초대한 쪽이 남긴 지불·돈 안건의 안·정산 송금은 요청 없이
+ * 기록만 있다. 연결하면 {@link MoneyAwaitingConfirm} 구현(payment·proposal·settlement)이 준 것 가운데 {@link
+ * WaitService#canAsk}가 허락하는 것만 같은 트랜잭션에서 연다. 받는 사람은 방금 연결한 회원이고 첫 통지는 다른 요청 문자처럼 모으기({@code
+ * notice.collect}) 뒤에 나가서, 그사이 확인 목록을 보면 {@code requests/shown}이 열람으로 적는다. 연결한 측이 그 기록을 보게 됐으니 공개
+ * 시각({@code markShown})도 이때 채운다. 다만 초대한 쪽이 공유를 그만둔 동안이면 그 뒤 기록은 아직 보이지 않으므로 채우지 않는다(요청도 {@code
+ * canAsk}가 막음). 초대한 쪽이 탈퇴했으면 열지 않는다(03 L).
  */
 @Service
 @RequiredArgsConstructor
@@ -160,8 +160,9 @@ public class JpaConnectionFollowUp implements ConnectionFollowUp {
   }
 
   /**
-   * 다시 공유 때 돈 확인 요청(지불의 금액 확인·제안)을 받는 측 둘 다로 연다(#471 A 7297501920 1번). 포트가 그 기록의 요청 이력으로 아직 묻지 않은
-   * 것만 주므로 공유 중단 시각을 넘기지 않는다(지불은 요청이 한 번도 없었던 것, 제안은 기다리는 안을 만든 뒤 연 요청이 없는 것, #727 C 리뷰).
+   * 다시 공유 때 돈 확인 요청(지불의 금액 확인·제안·송금의 수령 확인)을 받는 측 둘 다로 연다(#471 A 7297501920 1번). 포트가 그 기록의 요청 이력으로
+   * 아직 묻지 않은 것만 주므로 공유 중단 시각을 넘기지 않는다(지불·송금은 요청이 한 번도 없었던 것, 제안은 기다리는 안을 만든 뒤 연 요청이 없는 것, #727 C
+   * 리뷰).
    *
    * <p>공개 시각({@code markShown})은 그 측의 보이는 범위가 실제로 열렸을 때만 채운다: 그 측과 상대 모두 공유 중단 제한이 없을 때다(#692 포트
    * 계약, A 7297501920 3번). 둘 다 그만뒀다가 한쪽만 다시 공유했으면 채우지 않고 나머지가 다시 공유할 때 채운다.

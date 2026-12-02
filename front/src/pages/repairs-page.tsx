@@ -9,6 +9,7 @@ import {
   nextForMe,
   REPAIR_GROUP_TITLE,
   repairGroup,
+  type ServerMoneyView,
   type RepairGroup,
 } from "@/lib/repair-stage"
 import { monthDay } from "@/lib/words"
@@ -31,6 +32,7 @@ export function RepairsPage({
   role,
   repairs,
   moneyLeft,
+  money,
   filter,
   setFilter,
   search,
@@ -49,6 +51,8 @@ export function RepairsPage({
   // 공유를 그만둬 보이는 범위를 고정한 시각(ISO). 없으면 null·undefined
   asOf?: string | null
   moneyLeft: Repair[]
+  // 처리 완료 건의 단계 글을 고를 서버 판단(#778). 없으면 화면 계산
+  money?: ServerMoneyView
   openCount?: number
   filter: string
   setFilter: (v: string) => void
@@ -132,6 +136,7 @@ export function RepairsPage({
               r={r}
               role={role}
               alone={alone}
+              serverMoney={money}
               onOpen={() => detail(r.id)}
               // 마지막 당사자 행동이 언제였나(03 G "멈춘 기간", 06 4-6 lastActionAt). 시작 전·처리 중에서만.
               // "N일째"는 무엇의 N일째인지 알기 어려워 "오늘 / N일 전"으로 써요(테스트 피드백 17)
@@ -151,7 +156,9 @@ export function RepairsPage({
             grouped ? (
               <div className="flex flex-col gap-6">
                 {order.map((g) => {
-                  const list = items.filter((r) => repairGroup(r, role) === g)
+                  const list = items.filter(
+                    (r) => repairGroup(r, role, money) === g,
+                  )
                   return list.length ? (
                     <section key={g} className="flex flex-col gap-3">
                       <h3 className="px-0.5 text-sm font-bold text-ink">

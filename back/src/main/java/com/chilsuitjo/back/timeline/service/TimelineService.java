@@ -76,7 +76,15 @@ public class TimelineService {
   }
 
   private static RoomTimeline.Erased trace(ActionPhotos.Erased erased) {
-    return erased == null ? null : new RoomTimeline.Erased(erased.side(), erased.at());
+    if (erased == null) {
+      return null;
+    }
+    // 사유는 ERASE_PHOTO 행동 주체로 정한다: 운영이면 다른 사람의 요청, 아니면 올린 측의 개인정보(내려받기와 같음, #691)
+    RoomTimeline.EraseReason reason =
+        erased.byOperator()
+            ? RoomTimeline.EraseReason.THIRD_PARTY
+            : RoomTimeline.EraseReason.PRIVACY;
+    return new RoomTimeline.Erased(erased.side(), erased.at(), reason);
   }
 
   private static RoomTimeline.Target target(ActionEntry entry) {
