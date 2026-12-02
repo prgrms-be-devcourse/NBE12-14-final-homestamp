@@ -10,6 +10,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -97,6 +98,31 @@ class WithdrawalUnseenTest {
 
     assertThat(unseen.records()).isZero();
     assertThat(unseen.draftCaseActions()).isEmpty();
+    assertThat(unseen.keptCases()).containsExactly(newCase);
+  }
+
+  @Test
+  void 삭제1_대상_건은_그만두기_전에_붙여_지운_사진도_남김_조건이다() {
+    // ①은 건 전체를 시각과 상관없이 보므로 규칙도 중단 전 행동의 지운 사진까지 본다
+    UUID draftCase = UUID.randomUUID();
+    UUID erased = UUID.randomUUID();
+    List<ActionEntry> actions =
+        List.of(
+            entry(
+                ActionType.REGISTER,
+                PartySide.TENANT,
+                STOPPED.minusSeconds(60),
+                draftCase,
+                List.of(erased)),
+            erase(erased, PartySide.TENANT, STOPPED.minusSeconds(30)),
+            entry(ActionType.NOTE_PROGRESS, PartySide.TENANT, after(1), draftCase, List.of()));
+
+    WithdrawalUnseen unseen =
+        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, Set.of(draftCase));
+
+    assertThat(unseen.keptCases()).containsExactly(draftCase);
+    assertThat(unseen.records()).isZero();
+    assertThat(unseen.partialItems()).isEmpty();
   }
 
   @Test
@@ -134,7 +160,7 @@ class WithdrawalUnseenTest {
             entry(ActionType.ADD_PHOTO, PartySide.TENANT, after(2), draftCase, List.of(photo())));
 
     WithdrawalUnseen unseen =
-        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, java.util.Set.of(draftCase));
+        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, Set.of(draftCase));
 
     assertThat(unseen.partialItems()).isEmpty();
     assertThat(unseen.draftCaseActions()).hasSize(2);
@@ -163,7 +189,7 @@ class WithdrawalUnseenTest {
             entry(ActionType.NOTE_PROGRESS, PartySide.TENANT, after(1), draftCase, List.of()));
 
     WithdrawalUnseen unseen =
-        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, java.util.Set.of(draftCase));
+        WithdrawalUnseen.of(actions, PartySide.TENANT, STOPPED, Set.of(draftCase));
 
     assertThat(unseen.records()).isZero();
     assertThat(unseen.keptCases()).containsExactly(draftCase);
