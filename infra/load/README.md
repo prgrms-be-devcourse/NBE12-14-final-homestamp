@@ -32,6 +32,29 @@ docker run --rm -v "$PWD/infra/load:/s:ro" -v "$W:/w" -e READ_RPS=50 -e WRITE_RP
 - 밤 보류·하루 문자 한도는 **시험에서만** 넓힌다. 기본값(전체 40, 인증 몫 10)이면 가입 인증 30통 뒤 업무 문자가 다음 날로 밀려 아웃박스를 잴 수 없다
 - `recipients=all`은 가짜 솔라피 주소일 때만 쓴다(prod는 `SmsModeGuard`가 `team-only` 허용 목록을 요구)
 
+## 가짜 솔라피 결과 모드 (통합 QA)
+
+기본(`normal`)은 위 시험과 같다: 보내기 접수 `2000`, 결과 조회 `4000`(전달됨), `customFields`(`batchLeadId`)를 그대로 돌려준다. 통합 QA에서 받는 사람마다 다른 결과가 필요하면 같은 `127.0.0.1` 서버의 제어 주소로 정한다. 문자는 **접수할 때의 모드를 그 문자에 고정**한다(나중에 바꿔도 이미 접수한 문자의 결과는 그대로).
+
+| 모드 | 결과 조회 | 앱이 보는 뜻(`SolapiSmsGateway`) |
+|---|---|---|
+| `normal` | `4000` | 전달됨 |
+| `delay` | 접수 뒤 `delaySeconds`(기본 5초) 동안 `2000`, 그 뒤 `4000` | `2000`은 발송대기 = 결과 없음(계속 기다림) → 전달됨 |
+| `fail-recipient` | `3010` | 받는 사람 탓 최종 실패(3000 아닌 3xxx, `OPERATIONAL_RESULT_CODES` 밖) |
+| `fail-operational` | `3059` | 운영 원인 최종 실패(`OPERATIONAL_RESULT_CODES` 안, 운영 로그를 남김, #588) |
+
+```sh
+F=http://127.0.0.1:18998
+curl -s -X POST $F/__fake/config -H 'Content-Type: application/json' \
+  -d '{"default":"normal","numbers":{"01090000001":"fail-recipient","01090000002":"delay"},"delaySeconds":30}'  # 준 칸만 바꿈(numbers는 표 전체를 바꿈). 모르는 모드는 400
+curl -s $F/__fake/stats        # accepted(전체)·acceptedByNumber(번호별 접수)·lookupCalls(조회 호출)·lookupIds(물은 ID 수)·config
+curl -s -X POST $F/__fake/reset  # 접수한 문자·횟수·설정을 처음으로
+python3 -I infra/load/test_fake_solapi.py   # 이 가짜의 시험(표준 라이브러리, 빈 포트)
+```
+
+- 번호는 만든 값만 쓴다. 실제 키·번호·운영 DB 주소를 넣지 않는다
+- 403·429·5xx·시간 초과·응답 유실은 여기서 만들지 않는다(RC 이후 집중 시험. 판정은 back의 `MockSolapi` 단위 시험이 본다)
+
 ## 시나리오 (`core.js`)
 
 | 이름 | 내용 | 기준(06) |
