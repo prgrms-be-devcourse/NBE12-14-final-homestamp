@@ -49,6 +49,7 @@ import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.RepairStatus;
 import com.chilsuitjo.back.repair.rule.RepairTransitions;
+import com.chilsuitjo.back.repair.rule.SituationState;
 import com.chilsuitjo.back.repair.rule.SituationTransitions;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.service.RoomAccessService;
@@ -461,19 +462,23 @@ public class RepairQueryService {
     Map<PhotoTarget, List<PhotoCard>> cards = photos.cards(viewer, targets);
     boolean canAnswer =
         gate.side() != null && gate.rejection(ActionType.RESPOND_SITUATION).isEmpty();
+    // 진행 상황마다 읽지 않고 응답 행동·지금 답을 한 번씩 읽는다(#836)
+    Map<UUID, ActionEntry> lastResponses =
+        situationStore.lastResponses(
+            row.getRoomRecordId(), visible.stream().map(ProgressNote::getId).toList(), visibility);
+    Map<UUID, SituationState> states = situationStore.states(visible);
     List<RepairCaseDetail.ProgressNote> result = new ArrayList<>();
     for (ProgressNote note : visible) {
+      ActionEntry last = lastResponses.get(note.getId());
       RepairCaseDetail.ProgressResponse response =
-          situationStore
-              .lastResponse(note.getId(), visibility)
-              .map(entry ->
-                  new RepairCaseDetail.ProgressResponse(
-                      AckState.valueOf(entry.payloadAs(AnswerPayload.class).answer().name()),
-                      entry.reason(),
-                      entry.createdAt()))
-              .orElse(null);
+          last == null
+              ? null
+              : new RepairCaseDetail.ProgressResponse(
+                  AckState.valueOf(last.payloadAs(AnswerPayload.class).answer().name()),
+                  last.reason(),
+                  last.createdAt());
       boolean canRespond =
-          canAnswer && situationRules.canRespond(situationStore.state(note), gate.side());
+          canAnswer && situationRules.canRespond(states.get(note.getId()), gate.side());
       result.add(
           new RepairCaseDetail.ProgressNote(
               note.getId(),

@@ -24,6 +24,10 @@ import com.chilsuitjo.back.repair.entity.RepairCase;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.SituationState;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -86,6 +90,30 @@ public class SituationStateStore {
     return Optional.ofNullable(last);
   }
 
+  /**
+   * 여러 진행 상황의 마지막 응답 행동을 한 번에 읽는다. 기준은 {@link #lastResponse}와 같고, 응답이 없는 진행 상황은 결과에 없다. 수리 건 상세가 진행
+   * 상황마다 읽지 않게 둔다(진행 상황 하나에 조회 하나씩 늘었다, #836).
+   */
+  public Map<UUID, ActionEntry> lastResponses(
+      UUID roomRecordId, Collection<UUID> progressNoteIds, RepairSight visibleTo) {
+    if (progressNoteIds.isEmpty()) {
+      return Map.of();
+    }
+    List<ActionTarget> targets =
+        progressNoteIds.stream().map(id -> ActionTarget.of(TargetKind.PROGRESS_NOTE, id)).toList();
+    Map<UUID, ActionEntry> last = new HashMap<>();
+    // room_seq 순이라 뒤의 응답이 앞의 것을 덮어 마지막 응답이 남는다
+    for (ActionEntry entry : actions.findByTargets(roomRecordId, targets)) {
+      if (entry.type() == ActionType.RESPOND_SITUATION
+          && entry.target() != null
+          && entry.target().kind() == TargetKind.PROGRESS_NOTE
+          && visibleTo.sees(entry.actorSide(), entry.createdAt())) {
+        last.put(entry.target().id(), entry);
+      }
+    }
+    return last;
+  }
+
   /** 이 진행 상황의 지금 응답 상태(실제 기록 기준). 답이 없으면 {@code PENDING}. */
   public SituationState state(ProgressNote note) {
     AckState answer =
@@ -93,6 +121,28 @@ public class SituationStateStore {
             .findByProgressNoteId(note.getId())
             .map(row -> AckState.valueOf(row.getAnswer().name()))
             .orElse(AckState.PENDING);
+    return stateOf(note, answer);
+  }
+
+  /** 여러 진행 상황의 지금 응답 상태를 한 번에 읽는다({@link #state}와 같은 기준, #836). 진행 상황 ID로 찾는다. */
+  public Map<UUID, SituationState> states(Collection<ProgressNote> progressNotes) {
+    if (progressNotes.isEmpty()) {
+      return Map.of();
+    }
+    Map<UUID, AckState> answers = new HashMap<>();
+    for (ProgressNoteResponse row :
+        responses.findByProgressNoteIdIn(
+            progressNotes.stream().map(ProgressNote::getId).toList())) {
+      answers.put(row.getProgressNoteId(), AckState.valueOf(row.getAnswer().name()));
+    }
+    Map<UUID, SituationState> states = new HashMap<>();
+    for (ProgressNote note : progressNotes) {
+      states.put(note.getId(), stateOf(note, answers.getOrDefault(note.getId(), AckState.PENDING)));
+    }
+    return states;
+  }
+
+  private static SituationState stateOf(ProgressNote note, AckState answer) {
     return new SituationState(true, note.getSide(), note.isAsksCheck(), answer);
   }
 
