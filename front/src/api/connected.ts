@@ -47,10 +47,14 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/rooms$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+$/ },
   // 받은 초대·연결·거절(06 4-3, ROOM-5, #429). 같은 집 기록 합류(ROOM-6)는 아직 보내지 않아요.
-  // 상대 초대(POST /api/rooms/{id}/invite, ROOM-4)는 요청 모양만 맞추고 아직 넣지 않아요: #370 "활성화 조건"(거절 때 초대 링크 무효,
-  // 링크 공개 조회 준비)이 남았고 서버도 호실 availableActions에 invite를 주지 않아요. 켤 때 이 줄 아래에 더해요
   { method: "GET", path: /^\/api\/invitations$/ },
   { method: "POST", path: /^\/api\/invitations\/[^/]+\/(connect|reject)$/ },
+  // 상대 초대·번호 고쳐 다시 초대(06 4-3, ROOM-4·LINK-4, #430). #370 "상대 초대 API" 활성화 조건 뒤에 켜요.
+  // 버튼은 서버 availableActions의 invite·counterpart-phone이 있을 때만 보여요
+  {
+    method: "POST",
+    path: /^\/api\/rooms\/[^/]+\/(invite|counterpart-phone)$/,
+  },
   // 거주 종료·거주 종료 요청과 답(06 4-3, ROOM-9, #445). 버튼은 서버 availableActions가 있을 때만 보여요
   {
     method: "POST",
@@ -69,9 +73,8 @@ export const CONNECTED_APIS: readonly {
   // 호실 기록 내려받기 목록과 사진 주소 받기(06 4장·4-5, DL-1·S-19, #321)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
-  // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
+  // 수리 건·점검 항목 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543·#733)와 개인정보 사진 지우기(PHO-5·7, 가린 사본 포함).
   // 버튼은 사진 카드의 availableActions로만 그려요.
-  // 점검 사진도 사진 카드의 availableActions로 같은 주소에 보내요
   {
     method: "POST",
     path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong|erase)$/,
@@ -110,7 +113,7 @@ export const CONNECTED_APIS: readonly {
     path: /^\/api\/proposals\/[^/]+\/(agree|dispute|withdraw)$/,
   },
   // 정산 끝내기 제안·확인·아직 안 끝났어요·혼자 끝내기(06 4-8, SET-5, #442). 버튼은 서버가 availableActions에 줄 때만 보여요.
-  // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기는 주소(POST /api/corrections)는 열렸지만 정산 화면에 아직 버튼이 없어요
+  // 송금 기록·송금 응답(06 4-8, SET-4). 송금 금액·날짜 고치기는 POST /api/corrections로 보내요(정산 화면 송금 카드의 [고치기], #731)
   { method: "POST", path: /^\/api\/settlements\/[^/]+\/transfers$/ },
   { method: "POST", path: /^\/api\/settlement-transfers\/[^/]+\/respond$/ },
   {
@@ -141,6 +144,8 @@ export const CONNECTED_APIS: readonly {
   // 탈퇴·탈퇴 전 안내(06 4-1, KEEP-4c·4e, #432·#461·#464)
   { method: "POST", path: /^\/api\/me\/withdraw$/ },
   { method: "GET", path: /^\/api\/me\/withdraw-preview$/ },
+  // 설정 공유 내역(06 4-2 `GET /api/me/sharing`, CONS-2·3, #747). 읽기 전용, 버튼은 #314에서 더해요
+  { method: "GET", path: /^\/api\/me\/sharing$/ },
   // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
   { method: "GET", path: /^\/api\/me\/notifications$/ },
   { method: "GET", path: /^\/api\/me\/notifications\/unread-count$/ },

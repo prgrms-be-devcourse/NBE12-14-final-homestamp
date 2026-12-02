@@ -10,7 +10,13 @@ import {
   type SettlementServerState,
 } from "@/data/demo"
 import { listAllRepairs, type RepairList } from "./http-repair-cases"
-import { getInspection, inspectionIdInTimeline } from "./http-inspection-view"
+import {
+  getInspection,
+  inspectionFromDetail,
+  inspectionIdInTimeline,
+  inspectionPhotoIdsOf,
+} from "./http-inspection-view"
+import { thumbUrls } from "./http-photo-view"
 import {
   getRoomSettlement,
   isSettlementBody,
@@ -149,7 +155,12 @@ export function createHttpRecords(
   ) => {
     const id = inspectionIdInTimeline(timeline, kind)
     if (!id) return { session: undefined, items: [] as Inspection[] }
-    return getInspection(request, id)
+    const b = await getInspection(request, id)
+    // 항목 사진 썸네일은 view-urls로 따로 받아요(수리 건 상세와 같음, #733). 401 말고는 사진만 "불러오지 못함"이에요
+    return inspectionFromDetail(
+      b,
+      await thumbUrls(request, inspectionPhotoIdsOf(b)),
+    )
   }
   // 두 점검을 함께 받아요. 하나라도 실패하면 undefined(앞서 받은 두 점검을 둠)
   const inspectionsOf = async (timeline: RoomTimelineBody | undefined) => {

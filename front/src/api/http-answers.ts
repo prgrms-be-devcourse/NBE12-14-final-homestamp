@@ -1,9 +1,12 @@
+import type { Role } from "@/data/demo"
 import {
   sendAnswers,
   type AnswerCard,
   type AnswerKind,
   type AnswersApi,
+  type HomeMoneyLine,
   type HomeStaleRepair,
+  type MoneyLeftReason,
 } from "./answers"
 import { endpoints } from "./endpoints"
 import { ApiError } from "./errors"
@@ -17,6 +20,7 @@ import type { HttpRequest } from "./http-client"
 
 // GET /api/me/home의 toAnswer 한 줄(백엔드 HomeAnswer)
 export interface HomeToAnswerBody {
+  // 응답 요청 ID(06 4-2, D가 더함). 이 칸 전의 서버는 보내지 않아요
   requestId?: string
   roomRecordId: string
   kind: AnswerKind
@@ -31,9 +35,21 @@ interface HomeRoomBody {
   id: string
   alias: string | null
 }
+// GET /api/me/home의 moneyLeft 한 줄(백엔드 HomeMoney, #769)
+export interface HomeMoneyBody {
+  roomRecordId: string
+  repairCaseId: string
+  reason: MoneyLeftReason
+  transfer: {
+    fromSide: "TENANT" | "LANDLORD"
+    toSide: "TENANT" | "LANDLORD"
+    amount: number
+  } | null
+}
 interface HomeBody {
   toAnswer?: HomeToAnswerBody[]
   stale?: HomeStaleRepair[]
+  moneyLeft?: HomeMoneyBody[]
   rooms?: { items?: HomeRoomBody[] }
 }
 
@@ -56,7 +72,7 @@ export const cardFromHome = (
   b: HomeToAnswerBody,
   roomNames: ReadonlyMap<string, string>,
 ): AnswerCard => ({
-  // 서버가 준 ID만 실제 열람을 적을 때 사용해요. 이전 서버의 카드에는 화면 키를 만들어 줘요.
+  // 줄에 응답 요청 ID가 없으면(그 칸 전의 서버) 종류·대상·열린 시각으로 카드를 구분해요(기다림과 미확인이 같은 대상에 함께 있어도 겹치지 않게)
   requestId:
     b.requestId ?? `${b.kind}:${b.target.kind}:${b.target.id}:${b.openedAt}`,
   serverRequestId: b.requestId,
@@ -83,6 +99,24 @@ export const cardFromHome = (
   openInRecord: true,
 })
 
+const sideRole = (side: "TENANT" | "LANDLORD"): Role =>
+  side === "TENANT" ? "임차인" : "임대인"
+
+// 금액은 서버가 준 AMOUNT_GAP의 transfer만 옮겨요. 다른 이유에 금액을 만들지 않아요
+export const moneyFromHome = (b: HomeMoneyBody): HomeMoneyLine => ({
+  roomId: b.roomRecordId,
+  repairCaseId: b.repairCaseId,
+  reason: b.reason,
+  transfer:
+    b.reason === "AMOUNT_GAP" && b.transfer
+      ? {
+          from: sideRole(b.transfer.fromSide),
+          to: sideRole(b.transfer.toSide),
+          amount: b.transfer.amount,
+        }
+      : null,
+})
+
 export function createHttpAnswers(request: HttpRequest): AnswersApi {
   return {
     async list() {
@@ -97,6 +131,7 @@ export function createHttpAnswers(request: HttpRequest): AnswersApi {
           cards: (body.toAnswer ?? []).map((b) => cardFromHome(b, roomNames)),
           connected: true,
           ...(body.stale ? { stale: body.stale } : {}),
+          moneyLeft: (body.moneyLeft ?? []).map(moneyFromHome),
         }
       } catch (e) {
         if (e instanceof ApiError && e.code === "NOT_CONNECTED")

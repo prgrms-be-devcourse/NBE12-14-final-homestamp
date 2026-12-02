@@ -26,13 +26,14 @@ npm run dev                    # http://localhost:5173, /api는 백엔드(8080)�
 
 바뀐 약관을 확인하기 전이라 상태를 바꾸는 요청이 403(`TERMS_UPDATE_REQUIRED`)이면 `session`이 알리고 화면이 내 정보를 다시 받아 약관 확인 창(`src/features/member/terms-reconfirm-dialog.tsx`)을 엽니다(CONS-4a). 거절된 요청은 그 화면이 오류로 안내하고, 확인한 뒤에도 다시 보내지 않습니다(사람이 다시 누름). 로그인·새로고침 복원 직후 `GET /api/me`의 `pendingAcknowledgements`가 비어 있지 않을 때도 확인 창을 먼저 띄우고, [나중에]로 닫으면 보기만 할 수 있습니다. 내 계정 창에서 [다시 확인]으로 다시 엽니다. 확인 전에도 문자 끄기와 비밀번호 바꾸기는 됩니다(이름 바꾸기·문자 켜기는 403으로 확인 창이 열림). 문구는 가입 화면의 약관 요약·처리 안내를 그대로 쓰고(`src/features/member/terms-text.ts`), 옛 판·바뀐 점은 제공된 문구가 없어 보여 주지 않습니다.
 
+내 계정 창의 공유 내역 칸(`src/features/member/sharing-section.tsx`, 06 S-18 "공유 내역"·CONS-2·3, #747)은 `GET /api/me/sharing`을 `nextCursor`가 없을 때까지 받아 호실마다 지금 공유 상태와 내가 남긴 동의(문구 판)·그만두기·다시 공유 이력을 보여 줍니다. 상대가 공유를 그만둔 것은 상태 한 줄로만 보입니다. 읽기 전용이라 [공유 그만두기]·[다시 공유하기] 버튼과 결과 알림은 공유 중단 입구를 켤 때(#314) 더합니다.
+
 내 계정 창 아래의 탈퇴 칸(`src/features/member/withdraw-section.tsx`, 06 S-18·KEEP-4c·4e)은 `GET /api/me/withdraw-preview`(#461, `sharedRooms`·`counterparts`·`soloRooms`·`deletedOnBothWithdrawn`·`openRepairs`)로 영향받는 호실·상대 수·진행 중인 수리 건을 보여 주고, 0인 줄은 숨깁니다. [내려받기]는 내 호실 목록(`/rooms`)으로 보내 호실마다 내려받게 합니다(S-19). [탈퇴하기]는 비밀번호를 다시 넣고 한 번 더 확인한 뒤 `POST /api/me/withdraw`(#432)로 보내고, `PASSWORD_MISMATCH`는 칸 오류로 알립니다. 성공하면 서버가 모든 기기 토큰을 폐기해서 로그아웃처럼 답 초안을 지우고 로그인 전 화면에 "탈퇴했어요."를 보입니다. 안내를 불러오는 중이거나 못 불러왔으면 [탈퇴하기]를 막아 둡니다(#464).
 
 ### 아직 서버에 연결하지 않은 기능
 
 `src/api/connected.ts` 주석과 `notInSpec`(`grep -rn notInSpec src`)이 기준입니다. 이 기능들은 화면에서 "아직 서버에 연결되지 않은 기능이에요"·"준비 중"으로 보입니다.
 
-- 상대 초대(`POST /api/rooms/{id}/invite`, ROOM-4): 요청 모양만 맞춤(#370 활성화 조건 뒤에 연결)
 - 같은 집 기록 합류(ROOM-6)
 - 지불 보충, 사진 지우기(PHO-5), 점검 사진·부위 사진
 - 공유 그만두기·다시 공유

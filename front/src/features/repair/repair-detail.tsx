@@ -5,7 +5,6 @@ import {
   ChevronRight,
   EyeOff,
   History,
-  Link2,
   Pencil,
   Plus,
   Share2,
@@ -95,7 +94,6 @@ export interface RepairDetailProps {
   onAddPhotos?: () => void
   onNewRepair?: () => void
   onShare?: () => void
-  onCopyLink?: () => void
 }
 
 const isMoneyTurn = (turn?: string) =>
@@ -217,12 +215,6 @@ export function RepairDetail(p: RepairDetailProps) {
                 <Button variant="outline" size="sm" onClick={p.onShare}>
                   <Share2 />
                   상대 초대하기
-                </Button>
-              )}
-              {p.onCopyLink && (
-                <Button variant="outline" size="sm" onClick={p.onCopyLink}>
-                  <Link2 />
-                  공유 링크 복사
                 </Button>
               )}
               {p.onNewRepair && (

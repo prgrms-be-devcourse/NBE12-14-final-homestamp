@@ -10,7 +10,10 @@ import {
   RespondButtons,
   type RespondAnswer,
 } from "@/components/common/respond-buttons"
-import { SupplementRequest } from "@/components/common/supplement-request"
+import {
+  ReaskWait,
+  SupplementRequest,
+} from "@/components/common/supplement-request"
 // 화면은 표시용 값만 계산해요. 상태를 바꾸는 판단은 수리 건 API(목업·서버)가 해요.
 import {
   reaskWaitDays,
@@ -320,13 +323,19 @@ export function RepairActions({
           note="하자가 있다는 확인이에요. 수리비는 따로 정해요."
         />
       )}
-      {has("supplement") && (
+      {has("supplement") ? (
         <SupplementRequest
           waitDays={reaskWaitDays(r.reaskedAt)}
           onSupplement={(data) =>
             exec((api, s) => api.supplement(s, r.id, data))
           }
         />
+      ) : (
+        // 내가 등록한 하자가 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
+        r.author === role &&
+        (r.ack === "보충 요청" || r.ack === "이견") && (
+          <ReaskWait reaskedAt={r.reaskedAt} />
+        )
       )}
       {acts.length > 0 && (
         <div className="actions">

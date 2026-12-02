@@ -46,8 +46,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 않는다(탈퇴는 돌아오지 않는다). 혼자 잠그기 행동이 없는 {@code SOLO} 점검은 생길 수 없어(잠금과 행동을 한 트랜잭션에 남김) {@link
  * IllegalStateException}이다.
  *
- * <p>초대 {@code save} 안(호실 행 잠금 뒤)에서만 불린다. 그래서 트랜잭션은 부르는 쪽 것에 참여하고, 없으면 거절한다. 읽지 못하면 예외를 그대로 올린다(빈
- * 목록으로 바꾸지 않음).
+ * <p>초대 {@code save} 안(호실 행 잠금 뒤)에서만 불린다. 다시 공유 때는 이 포트가 아니라 {@code InspectionsAwaitingReshare}를
+ * 쓴다(그 전제가 맞지 않아서, #737). 그래서 트랜잭션은 부르는 쪽 것에 참여하고, 없으면 거절한다. 읽지 못하면 예외를 그대로 올린다(빈 목록으로 바꾸지 않음).
  */
 @Service
 @RequiredArgsConstructor

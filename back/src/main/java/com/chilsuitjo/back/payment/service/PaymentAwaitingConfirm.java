@@ -23,8 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>주는 지불: 지금 판을 받는 측의 상대가 기록했고, 응답이 아직 없고({@code PENDING}), 금액 확인 요청이 한 번도 없었던 것. 연결 전·공유 중단 중에
  * 남긴 지불은 요청 없이 기록만 남아 이 조건에 든다({@code PaymentStateStore.openAmountConfirm}). 요청이 있었던 지불(공유 중단으로 닫힌
- * 것 포함)은 주지 않는다: 닫힌 요청을 되살리지 않는다(06 CONS-3j). 다시 공유의 {@code stoppedAt}은 지불에는 쓰지 않는다(요청이 없었는지로 이미
- * 갈림).
+ * 것 포함)은 주지 않는다: 닫힌 요청을 되살리지 않는다(06 CONS-3j).
  */
 @Service
 @RequiredArgsConstructor
@@ -35,7 +34,7 @@ public class PaymentAwaitingConfirm implements MoneyAwaitingConfirm {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public List<MoneyAwaiting> of(UUID roomRecordId, PartySide recipientSide, Instant stoppedAt) {
+  public List<MoneyAwaiting> of(UUID roomRecordId, PartySide recipientSide) {
     Objects.requireNonNull(roomRecordId, "roomRecordId");
     PartySide requester = counterpartOf(Objects.requireNonNull(recipientSide, "recipientSide"));
     return payments.findPendingIdsRecordedBy(roomRecordId, requester).stream()

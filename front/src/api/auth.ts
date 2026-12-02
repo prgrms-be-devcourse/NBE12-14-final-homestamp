@@ -144,6 +144,31 @@ export interface WithdrawPreview {
   deletedOnBothWithdrawn: number
   openRepairs: number
 }
+// 설정 공유 내역(06 4-2 GET /api/me/sharing, S-18, CONS-2·3, #747). 내가 공유 동의를 남긴 호실마다
+// 내가 남긴 동의·그만두기·다시 공유 이력이에요. 상대가 공유를 그만둔 것은 counterpartStatus로만 와요.
+// [공유 그만두기]·[다시 공유하기] 버튼과 결과 알림은 공유 중단 입구를 켤 때(#314) 더해요
+export type SharingEventType =
+  "SHARE_CONSENT" | "STOP_SHARING" | "RESUME_SHARING"
+export interface SharingEvent {
+  type: SharingEventType
+  at: string
+  // 공유 동의 문구 판. SHARE_CONSENT에만 있어요
+  consentVersion: string | null
+}
+export interface SharingRoom {
+  roomId: string
+  alias: string
+  region: { code: string; sido: string; sigungu: string | null; dong: string }
+  roomStatus: "LIVING" | "ENDED" | "SETTLED"
+  mySide: "TENANT" | "LANDLORD"
+  myStatus: string
+  counterpartStatus: string
+  // 합류 전 기록(쓴 사람만 읽어요)
+  joinedAway: boolean
+  // 내가 지금 공유를 그만둔 시각
+  sharingStoppedAt: string | null
+  history: SharingEvent[]
+}
 export interface SignupInput {
   email: string
   password: string
@@ -191,12 +216,16 @@ export interface AuthApi {
   // 탈퇴 전 안내(06 4-1 GET /api/me/withdraw-preview, KEEP-4e). 읽기만 하고 행동을 남기지 않아요.
   // 화면은 이 안내를 불러온 뒤에만 [탈퇴하기]를 열어요
   withdrawPreview(): Promise<WithdrawPreview>
+  // 설정 공유 내역(06 4-2 GET /api/me/sharing, #747). 읽기만 하고, 커서가 끝날 때까지 모두 받아 새 호실부터 줘요
+  sharingHistory(): Promise<SharingRoom[]>
 }
 
 // 06 0-1 password.rule: 8자 이상, 영문·숫자 포함, UTF-8 72바이트 이하(해시가 받는 최대 길이, 한글은 한 글자에 3바이트)
 export const PASSWORD_RULE =
   "8자 이상, 영문과 숫자를 함께 써 주세요. 72바이트(한글은 한 글자에 3바이트)까지 쓸 수 있어요."
 export const PASSWORD_MAX_BYTES = 72
+// 공유 내역 한 쪽의 최대 크기(06 4-2, size 1~100)
+export const SHARING_PAGE_SIZE = 100
 // 이름 규칙(06 4-1 POST /api/me displayName: 비어 있지 않고 50자 이하, 05 member.display_name)
 export const NAME_MAX = 50
 export const NAME_RULE = `이름은 1~${NAME_MAX}자로 넣어 주세요.`
@@ -328,6 +357,26 @@ export function createHttpAuth({
     // 탈퇴 전 안내(06 4-1): 200 + 호실 수·진행 중인 수리 건 수. 읽기라 Idempotency-Key가 없어요
     withdrawPreview: () =>
       request<WithdrawPreview>("GET", endpoints.withdrawPreview),
+    // 공유 내역(06 4-2): 한 쪽 최대 크기로 nextCursor가 없을 때까지 받아요. 읽기라 Idempotency-Key가 없어요
+    async sharingHistory() {
+      const items: SharingRoom[] = []
+      const seen = new Set<string>()
+      let cursor: string | null = null
+      do {
+        const page: { items: SharingRoom[]; nextCursor: string | null } =
+          await request(
+            "GET",
+            endpoints.sharingPage(SHARING_PAGE_SIZE, cursor ?? undefined),
+          )
+        items.push(...page.items)
+        cursor = page.nextCursor
+        // 같은 커서가 다시 오면(서버 오류) 끝없이 받지 않고 멈춰요
+        if (cursor && seen.has(cursor))
+          throw new Error("공유 내역을 끝까지 받지 못했어요.")
+        if (cursor) seen.add(cursor)
+      } while (cursor)
+      return items
+    },
     // 인증 문자(06 4-1): 서버는 201 + 인증 ID(id)만 줘요. 만료 시각은 받은 때부터 verify.code.ttl(5분)로 계산해요.
     // 가입·인증 문자는 행동 기록을 남기지 않아 Idempotency-Key를 보내지 않아요(06 4-0).
     async requestPhoneCode(phone, purpose = "SIGNUP") {

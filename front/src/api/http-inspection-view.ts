@@ -1,18 +1,21 @@
 import type { Ack, Inspection, InspectionSession, Role } from "@/data/demo"
-import type { InspectionAction, InspectionItemAction } from "./actions"
+import type {
+  InspectionAction,
+  InspectionItemAction,
+  PhotoAction,
+} from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import {
   bySort,
-  photoActionsOf,
   photoErased,
   photoSrc,
-  thumbUrls,
   type PhotoUrls,
   type ServerPhotoCard,
 } from "./http-photo-view"
 import { seoulDate } from "./http-rooms"
+import { reaskedAtOf } from "@/lib/reask"
 
 // 점검 상세(GET /api/inspections/{id}, 06 4-7)의 서버 모양. 칸 이름은 백엔드 InspectionDetail과 같아요.
 // 입주(#357)·퇴거(#660) 점검을 같은 모양으로 받아요. 퇴거 점검의 나란히 보기(sideBySide, INSP-3b)는 부위 묶음과 표시만 꺼내요
@@ -34,6 +37,7 @@ export interface InspectionItemBody {
     partName: string
     description: string
   }
+  // 항목 사진 카드(06 4-5 PhotoCard, sortOrder 순). 지운 사진은 흔적(erased)으로 와요
   photos: ServerPhotoCard[]
   nextRerequestAt: string | null
   // 이 항목에 남은 보충(남긴 순서, 06 4-7, #728). 설명은 사진만 보충했으면 null
@@ -106,11 +110,6 @@ const ITEM_ACTIONS: readonly InspectionItemAction[] = ["respond", "supplement"]
 const only = <A extends string>(list: readonly A[], names: readonly string[]) =>
   names.filter((n): n is A => (list as readonly string[]).includes(n))
 
-// 다시 확인 요청 간격(lib/reask.ts의 REASK_DAYS와 같은 7일). 서버는 다음 가능 시각을 주고, 화면은 마지막 보충 시각으로 세요
-const REASK_MS = 7 * 86_400_000
-const reaskedAtOf = (next: string | null) =>
-  next ? new Date(Date.parse(next) - REASK_MS).toISOString() : undefined
-
 // 이 호실의 입주·퇴거 점검 ID. 점검을 ID로 찾는 API가 없어, 경과의 점검 시작 줄(START_INSPECTION, kind)에서 찾아요.
 // 경과는 보는 사람에게 보이는 범위라, 공유를 그만둔 뒤 상대가 시작한 점검은 나오지 않아요(점검 상세도 404).
 export function inspectionIdInTimeline(
@@ -130,7 +129,55 @@ export function moveInInspectionId(timeline: TimelineBody): string | null {
   return inspectionIdInTimeline(timeline, "MOVE_IN")
 }
 
-// 서버 점검 → 화면 모델(호실의 점검 머리 + 항목들)
+// 점검 항목 사진 행동(06 4-5). 지우기(erase)는 점검 화면에 아직 버튼이 없어 꺼내지 않아요(#733 범위 밖)
+const PHOTO_ACTIONS: readonly PhotoAction[] = [
+  "hide-on-link",
+  "show-on-link",
+  "mark-wrong",
+  "unmark-wrong",
+]
+// 항목 사진 카드 → 화면 사진(순번 키 "0"·"1"…)과 서버 값. 사진 행동은 서버 사진 ID로 보내고 버튼은 카드의 availableActions로만
+// 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시는 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 흔적만 그리고 행동이 없어 빼요(수리 건과 같음)
+function itemPhotosOf(
+  cards: readonly ServerPhotoCard[],
+  mySide: ServerSide,
+  urls: PhotoUrls,
+): Pick<
+  Inspection,
+  "photos" | "serverPhotos" | "hiddenPhotos" | "wrongPhotos"
+> {
+  const sorted = [...cards].sort(bySort)
+  const live = sorted
+    .map((c, n) => ({ c, n, key: String(n) }))
+    .filter((x) => !photoErased(x.c, urls))
+  const hidden = live.filter((x) => x.c.hiddenOnLink).map((x) => x.key)
+  const wrong = live.filter((x) => x.c.markedWrongAt).map((x) => x.n)
+  return {
+    photos: sorted.map((c) => photoSrc(c, urls)),
+    serverPhotos: Object.fromEntries(
+      live.map(({ c, key }) => [
+        key,
+        {
+          id: c.id,
+          mine: c.uploadedBy === mySide,
+          availableActions: only(PHOTO_ACTIONS, c.availableActions),
+        },
+      ]),
+    ),
+    ...(hidden.length ? { hiddenPhotos: hidden } : {}),
+    ...(wrong.length ? { wrongPhotos: wrong } : {}),
+  }
+}
+// 점검 상세에서 주소를 받을 사진 ID(지운 사진은 주소를 받지 않아요). view-urls는 같은 ID를 거절해 한 번씩만 보내요
+export const inspectionPhotoIdsOf = (b: InspectionDetailBody) => [
+  ...new Set(
+    b.items.flatMap((i) =>
+      (i.photos ?? []).filter((c) => !c.erased).map((c) => c.id),
+    ),
+  ),
+]
+
+// 서버 점검 → 화면 모델(호실의 점검 머리 + 항목들). urls: 사진 썸네일 주소(view-urls로 받아 넘겨요, 없으면 "불러오지 못함")
 export function inspectionFromDetail(
   b: InspectionDetailBody,
   urls: PhotoUrls = new Map(),
@@ -169,71 +216,39 @@ export function inspectionFromDetail(
         : {}),
     },
   }
-  const items = b.items.map((i): Inspection => {
-    const cards = [...(i.photos ?? [])].sort(bySort)
-    const photos = cards.map((card) => photoSrc(card, urls))
-    return {
-      id: i.id,
-      roomId: b.roomRecordId,
-      kind,
-      // 서버 항목에는 제목이 없어요(부위 + 설명, 03 H). 제목 자리에 부위 이름을 써요
-      title: i.version.partName,
-      zone: i.version.partName,
-      description: i.version.description,
-      photos,
-      wrongPhotos: cards.flatMap((card, index) =>
-        card.markedWrongAt && !photoErased(card, urls) ? [index] : [],
-      ),
-      ack: ACK[i.status],
-      author: toRole(i.addedBy),
-      art: "",
-      late: b.late,
-      afterEnd: i.addedAfterEnd,
-      // 작성 중에 가려지는 것은 기준 측 항목뿐이에요. 상대가 작성 중에 더한 항목은 더할 때 기준 측에게 보이고 바로 답해요(06 4-7, #286)
-      publication:
-        b.status === "DRAFT" && i.addedBy === b.authorSide
-          ? "draft"
-          : "requested",
-      version: i.version.no,
-      reaskedAt: reaskedAtOf(i.nextRerequestAt),
-      supplements: supplementsOf(i.supplements),
-      // 부위 ID(06 4-7 version.roomPartId). 부위 고치기 창이 지금 부위로 써요(#356)
-      roomPartId: i.version.roomPartId,
-      server: {
-        availableActions: only(ITEM_ACTIONS, i.availableActions),
-        addedAfterLock: i.addedAfterLock,
-        photos: cards.flatMap((card, index) => {
-          if (photoErased(card, urls)) return []
-          const actions = photoActionsOf(card)
-          return actions.length
-            ? [
-                {
-                  id: card.id,
-                  index,
-                  hiddenOnLink: card.hiddenOnLink,
-                  availableActions: actions,
-                },
-              ]
-            : []
-        }),
-      },
-    }
-  })
+  const items = b.items.map((i): Inspection => ({
+    id: i.id,
+    roomId: b.roomRecordId,
+    kind,
+    // 서버 항목에는 제목이 없어요(부위 + 설명, 03 H). 제목 자리에 부위 이름을 써요
+    title: i.version.partName,
+    zone: i.version.partName,
+    description: i.version.description,
+    // 사진 주소는 사진 창구(POST /api/photos/view-urls)로 따로 받아요(#733)
+    ...itemPhotosOf(i.photos ?? [], b.mySide, urls),
+    ack: ACK[i.status],
+    author: toRole(i.addedBy),
+    art: "",
+    late: b.late,
+    afterEnd: i.addedAfterEnd,
+    // 작성 중에 가려지는 것은 기준 측 항목뿐이에요. 상대가 작성 중에 더한 항목은 더할 때 기준 측에게 보이고 바로 답해요(06 4-7, #286)
+    publication:
+      b.status === "DRAFT" && i.addedBy === b.authorSide
+        ? "draft"
+        : "requested",
+    version: i.version.no,
+    reaskedAt: reaskedAtOf(i.nextRerequestAt),
+    supplements: supplementsOf(i.supplements),
+    // 부위 ID(06 4-7 version.roomPartId). 부위 고치기 창이 지금 부위로 써요(#356)
+    roomPartId: i.version.roomPartId,
+    server: {
+      availableActions: only(ITEM_ACTIONS, i.availableActions),
+      addedAfterLock: i.addedAfterLock,
+    },
+  }))
   return { session, items }
 }
 
 // 점검 상세(GET /api/inspections/{id})
-export async function getInspection(request: HttpRequest, id: string) {
-  const body = await request<InspectionDetailBody>(
-    "GET",
-    endpoints.inspection(id),
-  )
-  const ids = new Set(
-    body.items.flatMap((item) =>
-      (item.photos ?? [])
-        .filter((photo) => !photo.erased)
-        .map((photo) => photo.id),
-    ),
-  )
-  return inspectionFromDetail(body, await thumbUrls(request, [...ids]))
-}
+export const getInspection = (request: HttpRequest, id: string) =>
+  request<InspectionDetailBody>("GET", endpoints.inspection(id))

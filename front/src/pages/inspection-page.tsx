@@ -22,7 +22,6 @@ import { Notice } from "@/components/common/notice"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { moveOutEndsNow } from "@/lib/room-end"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
-import { InspectionPhotoActions } from "@/features/inspection/inspection-photo-actions"
 import { RecordDescription } from "@/components/common/record-description"
 import { RepairListItem, StatusTag } from "@/components/common/home-dashboard"
 import { RoomFinancials } from "@/features/settlement/room-financials"
@@ -33,6 +32,7 @@ import {
   MissingDefectDialog,
 } from "@/features/inspection/inspection-corrections"
 import { InspectionDisputes } from "@/features/inspection/inspection-disputes"
+import { InspectionSentLine } from "@/features/inspection/inspection-sent-line"
 import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ComparisonRow } from "@/features/inspection/comparison-row"
 import { WrongPhotos } from "@/features/repair/repair-records"
@@ -74,7 +74,10 @@ import { reaskWaitDays } from "@/lib/reask"
 import { hasAction, type InspectionAction } from "@/api/actions"
 import { useApi } from "@/api/hooks"
 import { RespondButtons } from "@/components/common/respond-buttons"
-import { SupplementRequest } from "@/components/common/supplement-request"
+import {
+  ReaskWait,
+  SupplementRequest,
+} from "@/components/common/supplement-request"
 
 type Commit = (
   request: RecordRequest,
@@ -108,7 +111,6 @@ export interface InspectionPageProps {
   open: (m: "repair" | "inspection" | "settlement") => void
   setKind: (k: "in" | "out") => void
   detail: (id: string) => void
-  copyShareLink: (kind: "inspection", id: string) => void
   requestMoveInCheck: () => void
   inspectionAct: (
     request: RecordRequest,
@@ -148,7 +150,6 @@ export function InspectionPage({
   open,
   setKind,
   detail,
-  copyShareLink,
   requestMoveInCheck,
   inspectionAct,
   itemMasks,
@@ -278,7 +279,7 @@ export function InspectionPage({
             }}
           />
         )}
-        {hasAction(itemActions(i), "supplement") && (
+        {hasAction(itemActions(i), "supplement") ? (
           <SupplementRequest
             waitDays={reaskWaitDays(i.reaskedAt)}
             onSupplement={async (data) => {
@@ -296,12 +297,12 @@ export function InspectionPage({
                 return "보충을 보내지 못했어요. 다시 시도해 주세요."
             }}
           />
+        ) : (
+          // 내 항목이 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
+          i.author === role &&
+          (i.ack === "보충 요청" || i.ack === "이견") &&
+          !readOnly && <ReaskWait reaskedAt={i.reaskedAt} />
         )}
-        <InspectionPhotoActions
-          item={i}
-          readOnly={readOnly}
-          onAct={inspectionAct}
-        />
         <InspectionItemCorrections
           i={i}
           db={db}
@@ -320,11 +321,6 @@ export function InspectionPage({
                 <SupplementNotes notes={i.supplements} by={i.author} />
               </>
             ) : undefined
-          }
-          onShare={
-            !i.server && i.author === role && i.publication !== "draft"
-              ? () => copyShareLink("inspection", i.id)
-              : undefined
           }
         />
       </div>
@@ -552,6 +548,8 @@ export function InspectionPage({
         {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 안내만 */}
         {
           <div className="mb-4 flex flex-wrap items-center gap-2 empty:hidden [&>small]:basis-full [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
+            {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
+            <InspectionSentLine session={session} className="basis-full" />
             {has("request-confirm") && (
               <Button onClick={requestMoveInCheck}>점검 확인 요청</Button>
             )}

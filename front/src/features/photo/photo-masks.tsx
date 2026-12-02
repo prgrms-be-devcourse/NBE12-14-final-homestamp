@@ -25,11 +25,10 @@ export interface ManagedPhoto {
 
 // 사진 관리: 체크박스로 여러 장을 골라 [잘못 올린 사진 표시 / 표시 떼기]·[지우기]를 한 번에 해요.
 // onErase는 개인정보 사진 지우기(PHO-5)로 서버가 지우기를 준 사진만 지우고, 지우기 전에 되돌릴 수 없다고 한 번 더 물어요(08 5-4).
-// 이전 기록의 가린 사진은 고를 수 없어요.
+// 명세에 없는 [개인정보로 가리기]는 그리지 않아요(#726·#733). 예전에 가린 사진(masked)은 고를 수 없어요.
 export function PhotoManageList({
   items,
   onWrong,
-  onMask,
   onErase,
   allowRedaction = false,
 }: {
@@ -38,7 +37,6 @@ export function PhotoManageList({
     keys: string[],
     mark: boolean,
   ) => string | void | Promise<string | void>
-  onMask?: (keys: string[]) => string | void
   onErase?: (
     keys: string[],
     redacted?: string,
@@ -87,7 +85,7 @@ export function PhotoManageList({
           {sel.length ? `${sel.length}장 선택` : "사진을 골라 주세요"}
         </span>
         <div className="actions">
-          {onWrong && items.some((it) => it.canWrong) && (
+          {onWrong && (
             <Button
               size="sm"
               variant="outline"
@@ -121,17 +119,6 @@ export function PhotoManageList({
             >
               <Trash2 />
               사진 지우기
-            </Button>
-          )}
-          {!onErase && onMask && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!sel.length}
-              onClick={() => setConfirm(true)}
-            >
-              <EyeOff />
-              개인정보로 가리기
             </Button>
           )}
         </div>
@@ -193,7 +180,7 @@ export function PhotoManageList({
           {error}
         </p>
       )}
-      {onErase ? (
+      {onErase && (
         <ActionDialog
           open={confirm}
           title={
@@ -251,25 +238,6 @@ export function PhotoManageList({
             있을 수 있어요.
           </p>
         </ActionDialog>
-      ) : (
-        onMask && (
-          <ActionDialog
-            open={confirm}
-            title={`사진 ${sel.length}장을 개인정보 이유로 가릴까요?`}
-            description="사진을 흐리게 가려요. 가린 표시와 시각이 남아요."
-            submitLabel={`${sel.length}장 가리기`}
-            onClose={() => setConfirm(false)}
-            onSubmit={() => done(onMask(sel.map((it) => it.key)))}
-          >
-            <p className="muted text-sm">
-              {sel.map((it) => it.label).join(", ")}
-            </p>
-            <p className="fix-notice">
-              가린 사진은 다시 보이게 할 수 없어요. 상대는 가린 데에 이견을 남길
-              수 있어요.
-            </p>
-          </ActionDialog>
-        )
       )}
     </div>
   )

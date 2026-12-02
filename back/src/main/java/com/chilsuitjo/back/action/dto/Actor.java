@@ -44,7 +44,12 @@ public record Actor(UUID memberId, PartySide side, String key) {
 
   /** 서버·운영 행동은 호실 단위 거절을 건너뛴다(09 3-1 순서 3). */
   public boolean isSystem() {
-    return "server".equals(key) || key.startsWith("ops:");
+    return "server".equals(key) || isOperator();
+  }
+
+  /** 운영 명령({@link #ops}). */
+  public boolean isOperator() {
+    return key.startsWith("ops:");
   }
 
   public Actor withSide(PartySide newSide) {

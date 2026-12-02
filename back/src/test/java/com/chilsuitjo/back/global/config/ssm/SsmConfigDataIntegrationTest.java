@@ -178,8 +178,8 @@ class SsmConfigDataIntegrationTest {
       // SSM의 true는 적용되지 않고 yml prod 기본값(Flyway 끔, #173)이 남는다
       assertEquals("false", environment.getProperty("spring.flyway.enabled"));
       assertNull(environment.getProperty("spring.main.web-application-type"));
-      // yml prod 기본값(#216)이 남고 SSM의 fake는 적용되지 않는다
-      assertEquals("disabled", environment.getProperty("app.sms.mode"));
+      // yml prod 값(#216, 팀 내부 판은 solapi)이 남고 SSM의 fake는 적용되지 않는다
+      assertEquals("solapi", environment.getProperty("app.sms.mode"));
       // local 문서의 고정 화면 주소가 섞이지 않고 SSM 값 그대로
       assertEquals("https://homestamp.example", environment.getProperty("app.origin"));
       assertEquals(12, ssmPropertyNames(context).length);

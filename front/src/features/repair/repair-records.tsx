@@ -522,27 +522,35 @@ export function PhotoVisibility({
                   ),
               }
             })}
-            onWrong={async (keys, mark) => {
-              const update = (x: Repair) =>
-                keys.forEach((k) =>
-                  toggleWrongPhoto(x, role, Number(k.slice(2))),
-                )
-              const e = server ? undefined : tryOn(r, update)
-              if (e) return e
-              const ok = await onAction(
-                keys.map((k) =>
-                  post(
-                    endpoints.photoAction(
-                      photoIdIn(r, k),
-                      mark ? "mark-wrong" : "unmark-wrong",
-                    ),
-                  ),
-                ),
-                `${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${labelOf(keys)}`,
-                server ? () => {} : update,
+            onWrong={
+              readOnly ||
+              !visibleItems.some(
+                (it) =>
+                  can(it.key, "mark-wrong") || can(it.key, "unmark-wrong"),
               )
-              if (ok === false) return "사진 표시를 바꾸지 못했어요."
-            }}
+                ? undefined
+                : async (keys, mark) => {
+                    const update = (x: Repair) =>
+                      keys.forEach((k) =>
+                        toggleWrongPhoto(x, role, Number(k.slice(2))),
+                      )
+                    const e = server ? undefined : tryOn(r, update)
+                    if (e) return e
+                    const ok = await onAction(
+                      keys.map((k) =>
+                        post(
+                          endpoints.photoAction(
+                            photoIdIn(r, k),
+                            mark ? "mark-wrong" : "unmark-wrong",
+                          ),
+                        ),
+                      ),
+                      `${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${labelOf(keys)}`,
+                      server ? () => {} : update,
+                    )
+                    if (ok === false) return "사진 표시를 바꾸지 못했어요."
+                  }
+            }
             allowRedaction={Boolean(server)}
             onErase={async (keys, redacted) => {
               const ok = await onAction(

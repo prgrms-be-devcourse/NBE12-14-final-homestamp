@@ -5,10 +5,12 @@ import { createHttpRecords } from "../src/api/http-records"
 import {
   getInspection,
   inspectionFromDetail,
+  inspectionPhotoIdsOf,
   moveInInspectionId,
   type InspectionDetailBody,
   type InspectionItemBody,
 } from "../src/api/http-inspection-view"
+import { thumbUrls } from "../src/api/http-photo-view"
 import { httpAvailableActions } from "../src/api/http-available-actions"
 import { isConnected } from "../src/api/connected"
 import { ApiError } from "../src/api/errors"
@@ -1071,9 +1073,13 @@ test("점검 사진은 실제 썸네일과 지운 흔적을 표시하고 서버�
       }
   })
 
+  const detail = await getInspection(server.request, INSPECTION)
   const {
     items: [record],
-  } = await getInspection(server.request, INSPECTION)
+  } = inspectionFromDetail(
+    detail,
+    await thumbUrls(server.request, inspectionPhotoIdsOf(detail)),
+  )
   expect(server.calls[1].body).toEqual({
     photoIds: ["photo-raced", "photo-live"],
     variant: "THUMB",
@@ -1083,13 +1089,13 @@ test("점검 사진은 실제 썸네일과 지운 흔적을 표시하고 서버�
     "개인정보 때문에 지운 사진",
   )
   expect(record.photos[2]).toEqual(record.photos[1])
-  expect(record.wrongPhotos).toEqual([])
-  expect(record.server?.photos).toEqual([
-    {
+  expect(record.wrongPhotos).toBeUndefined()
+  expect(record.hiddenPhotos).toEqual(["0"])
+  expect(record.serverPhotos).toEqual({
+    "0": {
       id: "photo-live",
-      index: 0,
-      hiddenOnLink: true,
-      availableActions: ["show-on-link", "mark-wrong", "erase"],
+      mine: false,
+      availableActions: ["show-on-link", "mark-wrong"],
     },
-  ])
+  })
 })
