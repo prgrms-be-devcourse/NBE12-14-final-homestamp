@@ -58,10 +58,10 @@ public class JpaInAppNotifier implements InAppNotifier {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public void notify(InfoCommand command) {
+  public boolean notify(InfoCommand command) {
     // 탈퇴했거나 탈퇴 중인 회원에게는 만들지 않는다. 받는 회원 행을 붙잡아 탈퇴의 알림 삭제와 순서를 정한다(ActiveRecipients, #424)
     if (!recipients.holdActive(command.recipientMemberId())) {
-      return;
+      return false;
     }
     Instant now = clock.instant();
     if (command.topic().dailyDigest()) {
@@ -74,7 +74,7 @@ public class JpaInAppNotifier implements InAppNotifier {
           digestKey(command, now),
           now,
           now.plus(ttl));
-      return;
+      return true;
     }
     notifications.saveAndFlush(
         InAppNotification.ofTopic(
@@ -85,6 +85,7 @@ public class JpaInAppNotifier implements InAppNotifier {
             command.target() == null ? null : command.target().id(),
             now,
             now.plus(ttl)));
+    return true;
   }
 
   /** {@code <주제>:<호실>:<app.zone 날짜>}. 예: {@code PHOTO_ERASED:<호실 ID>:2026-11-30}. */
