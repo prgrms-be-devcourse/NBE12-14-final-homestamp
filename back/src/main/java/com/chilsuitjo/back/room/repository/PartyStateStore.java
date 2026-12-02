@@ -438,7 +438,7 @@ public class PartyStateStore {
    *   <li>같은 트랜잭션이라 다시 공유와 요청 열기가 함께 되돌아가고, 같은 키의 재시도는 pipeline이 처음 결과를 돌려준다(CONS-3m)
    * </ul>
    *
-   * <p>그 호출이 들어오기 전에는 이 저장을 부르는 HTTP 입구를 열지 않는다.
+   * <p>다시 공유한 상대에게는 같은 트랜잭션에서 하루 묶음 알림을 남긴다({@code SharingNotices.sharingResumed}).
    */
   private final class Resuming implements StateStore<PartyState> {
 

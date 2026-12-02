@@ -9,7 +9,8 @@ import java.util.UUID;
 
 /**
  * 설정 공유 내역의 한 호실(06 4-2 {@code GET /api/me/sharing}, S-18 "공유 내역", CONS-2·3). 읽기만 한다. 공유 그만두기·다시
- * 공유하기 버튼은 {@code availableActions}다. 그만둔 결과 알림은 아직 없다(#314 후속, D 계약).
+ * 공유하기 버튼은 {@code availableActions}다. 그만둔 결과는 알림함의 결과 알림({@code SHARING_STOPPED}, 건수 없이 기간만)이 보여 주고
+ * 여기에는 담지 않는다(#314 7308035785).
  *
  * @param roomId 호실 기록 ID
  * @param roomStatus 호실 상태
