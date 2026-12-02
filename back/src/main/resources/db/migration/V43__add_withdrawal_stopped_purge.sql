@@ -4,7 +4,8 @@
 --   NOTE_PROGRESS  그 진행 상황 행(같은 수리 건·시각·측, ProgressNoteRepository.findIdByAction)과 payload photos의 사진
 --   ADD_PHOTO      payload photos의 사진
 --   CONFIRM_LIVING 행동만(대상 없음, 03 6-4 "나만 보는 기록 전부"). B 7330965917 동의, 상태 행에 남는 값이 없음. 탈퇴 저장이 WithdrawalUnseen.livingConfirmations()로 목록에 넣는다
--- 그만둔 뒤 새로 만든 수리 건은 ①(purge_withdrawal_draft)이 통째로 지운다. 그 건(공개 시각이 빈 수리 건)에 남긴 행동이 오면 지우지 않고 KEPT_REFERENCED로 돌려준다(①이 건째로 맡음, 삭제 기록은 ①이 남김).
+-- ① 대상 목록(withdrawal_purge_target의 REPAIR_CASE)에 든 수리 건은 ①(purge_withdrawal_draft)이 건째로 맡는다. 그 건에 남긴 행동이 오면
+-- 지우지 않고 KEPT_REFERENCED로 돌려준다(삭제 기록은 ①이 남김). 공개 시각이 비었다는 것만으로는 맡기지 않는다(C 6143801504).
 --
 -- 부르는 쪽: 삭제 작업 역할만(앱에는 EXECUTE 없음, db/grants/grants.sql). 목록(state.withdrawal_purge_target)의 ACTION 줄을 삭제 작업이 넘긴다.
 --
@@ -29,7 +30,6 @@ DECLARE
     act record;
     stopped_at timestamptz;
     seat_status text;
-    case_shown timestamptz;
     note uuid;
     photos uuid[] := '{}';
     kept_targets record;
@@ -62,13 +62,14 @@ BEGIN
         RETURN 'KEPT_SHOWN';
     END IF;
 
-    IF act.repair_case_id IS NOT NULL THEN
-        SELECT first_shown_at INTO case_shown FROM state.repair_case WHERE id = act.repair_case_id;
-        IF case_shown IS NULL THEN
-            -- 보인 적 없는 수리 건은 ①이 건째로 맡는다(지우면 이 행동도 함께, 남기면 이 행동도 남음). 감사는 ①이 건 단위로 남긴다.
-            -- 거절하지 않는다: 그만두기 전부터 공개 시각이 빈 건이면 ②가 매번 실패로 남기 때문이다(#314 규칙은 REGISTER 시각으로 고름).
-            RETURN 'KEPT_REFERENCED';
-        END IF;
+    -- 그 수리 건이 실제로 ① 대상 목록(REPAIR_CASE)에 들어 있을 때만 ①에 맡긴다(C 6143801504). ①이 건째로 지우면 이 행동도 함께 지워지고,
+    -- 남기면 이 행동도 남는다. 감사는 ①이 건 단위로 남긴다. 공개 시각(first_shown_at)이 비었다는 것만으로는 맡기지 않는다: 연결 전에 상대가
+    -- 만든 건은 연결 뒤 보여도 비어 있을 수 있고(#716 전), 그 건은 ① 대상이 아니라 ②가 지우지 않으면 아무도 지우지 않는다.
+    IF act.repair_case_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM state.withdrawal_purge_target
+        WHERE room_record_id = p_room_id AND target_kind = 'REPAIR_CASE' AND target_id = act.repair_case_id
+    ) THEN
+        RETURN 'KEPT_REFERENCED';
     END IF;
 
     -- 진행 상황 행은 정확히 한 줄이어야 한다(B 4762900740). 0줄이면 행동만 지우고 진행 상황·그 사진이 남고, 여러 줄이면 하나를 조용히 고르게

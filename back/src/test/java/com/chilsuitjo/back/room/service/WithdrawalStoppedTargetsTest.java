@@ -104,6 +104,29 @@ class WithdrawalStoppedTargetsTest {
         .containsExactly(draft);
   }
 
+  /**
+   * 연결 전에 상대가 만든 수리 건(공개 시각이 비어 있음)은 ① 대상이 아니라, 탈퇴자가 자기 공유 중단 뒤 그 건에 남긴 진행 상황·사진 추가는 ② 대상으로 넣는다(C
+   * 6143801504 회귀 시험).
+   */
+  @Test
+  void listsActionsOnCounterpartsCaseWhoseShownTimeIsEmpty() {
+    UUID landlordCase = repairCase(null);
+    jdbc.update("UPDATE repair_case SET created_by_side = 'LANDLORD' WHERE id = ?", landlordCase);
+    UUID note = action("NOTE_PROGRESS", "TENANT", STOPPED.plusSeconds(10), landlordCase, null);
+    UUID added = action("ADD_PHOTO", "TENANT", STOPPED.plusSeconds(20), landlordCase, photo());
+
+    service.addPurgeTargets(member, room, WithdrawalFate.SHARED, PartySide.TENANT, STOPPED, AT);
+
+    assertThat(actionTargets()).containsExactlyInAnyOrder(note, added);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM withdrawal_purge_target WHERE member_id = ?"
+                    + " AND target_kind = 'REPAIR_CASE'",
+                Integer.class,
+                member))
+        .isZero();
+  }
+
   /** 탈퇴자가 공유 중이면 ② 대상이 없다. */
   @Test
   void listsNoActionWhenWithdrawerWasSharing() {

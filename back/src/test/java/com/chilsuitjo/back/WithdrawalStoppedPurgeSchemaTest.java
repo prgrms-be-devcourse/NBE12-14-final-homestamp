@@ -187,13 +187,16 @@ class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {
     assertEquals(1L, count("SELECT count(*) FROM progress_note WHERE id = ?", note));
   }
 
-  /**
-   * 공개 시각이 빈 수리 건의 행동은 ①이 건째로 맡으므로 지우지 않고 남긴다. 거절하지 않는다: 그만두기 전부터 공개 시각이 빈 건이면 ②가 매번 실패로 남기 때문이다.
-   * 감사는 ①이 건 단위로 남겨 ②는 남기지 않는다.
-   */
+  /** ① 대상 목록에 든 수리 건의 행동은 ①이 건째로 맡으므로 지우지 않고 남긴다(C 6143801504). 감사는 ①이 건 단위로 남겨 ②는 남기지 않는다. */
   @Test
-  void leavesActionOfUnshownCaseToTheDraftPurge() {
+  void leavesActionOfListedDraftCaseToTheDraftPurge() {
     UUID draft = repair(room);
+    jdbc.update(
+        "INSERT INTO withdrawal_purge_target (id, member_id, room_record_id, target_kind, target_id,"
+            + " withdrawn_at, created_at) VALUES (gen_random_uuid(), gen_random_uuid(), ?,"
+            + " 'REPAIR_CASE', ?, now(), now())",
+        room,
+        draft);
     UUID photo = photo("repair_case_id", draft);
     UUID onDraft = action("ADD_PHOTO", "TENANT", STOPPED.plusSeconds(1), draft, photo);
 
@@ -202,6 +205,42 @@ class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {
     assertEquals(1L, count("SELECT count(*) FROM photo WHERE id = ?", photo));
     assertEquals(
         0L, count("SELECT count(*) FROM deletion_log WHERE target_id IN (?, ?)", onDraft, photo));
+  }
+
+  /**
+   * 연결 전에 상대가 만든 수리 건은 연결 뒤 보여도 공개 시각이 비어 있을 수 있다(#716 전). ① 대상이 아니므로 탈퇴자가 자기 공유 중단 뒤 그 건에 남긴 진행
+   * 상황·사진은 ②가 지운다. 공개 시각만 보고 ①에 맡기면 아무도 지우지 않는다(C 6143801504 회귀 시험).
+   */
+  @Test
+  void deletesProgressOnCounterpartsCaseWhoseShownTimeIsEmpty() {
+    UUID landlordCase = repair(room);
+    jdbc.update(
+        "UPDATE repair_case SET created_by_side = 'LANDLORD', first_shown_at = NULL WHERE id = ?",
+        landlordCase);
+    Instant at = STOPPED.plusSeconds(60);
+    UUID note =
+        jdbc.queryForObject(
+            "INSERT INTO progress_note (id, room_record_id, repair_case_id, side, text, created_at)"
+                + " VALUES (gen_random_uuid(), ?, ?, 'TENANT', '부품 기다리는 중', ?) RETURNING id",
+            UUID.class,
+            room,
+            landlordCase,
+            Timestamp.from(at));
+    UUID photo = photo("progress_note_id", note);
+    UUID action = action("NOTE_PROGRESS", "TENANT", at, landlordCase, photo);
+
+    assertEquals("DELETED", purge(action));
+
+    assertEquals(0L, count("SELECT count(*) FROM action WHERE id = ?", action));
+    assertEquals(0L, count("SELECT count(*) FROM progress_note WHERE id = ?", note));
+    assertEquals(0L, count("SELECT count(*) FROM photo WHERE id = ?", photo));
+    assertEquals(1L, count("SELECT count(*) FROM repair_case WHERE id = ?", landlordCase));
+    assertEquals(1L, audited("PROGRESS_NOTE", note, "WITHDRAWAL"));
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM outbox WHERE kind = 'S3_DELETE' AND dedupe_key = ?",
+            "s3-delete:" + originalKey(photo)));
   }
 
   /**
