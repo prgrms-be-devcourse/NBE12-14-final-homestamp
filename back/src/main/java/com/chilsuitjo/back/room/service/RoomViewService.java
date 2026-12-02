@@ -174,7 +174,9 @@ public class RoomViewService {
         maskedPhone,
         endActions.endRequest(roomRecordId, roomActions),
         room.getEndedAt(),
-        room.getEndedAt() == null ? null : RoomEndActions.endSoloReason(roomActions.get()));
+        room.getEndedAt() == null ? null : RoomEndActions.endSoloReason(roomActions.get()),
+        // 정산 완료 뒤에도 칸 값은 남아 있어(RoomSettlement.settle) 상태로 거른다
+        room.getStatus() == RoomStatus.ENDED ? room.getAutocloseDueAt() : null);
   }
 
   /**
