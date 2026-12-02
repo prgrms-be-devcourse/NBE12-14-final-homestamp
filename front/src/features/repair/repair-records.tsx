@@ -41,6 +41,7 @@ import type { CorrectionAction } from "@/api/actions"
 import { sideText } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
+import { erasableKeys } from "@/features/repair/record-photos"
 import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
 
@@ -377,10 +378,14 @@ export function PhotoVisibility({
   r,
   role,
   onAction,
+  eraseOnly = false,
 }: {
   r: Repair
   role: Role
   onAction: OnAction
+  // 정산 완료·합류 전 기록: 서버가 erase를 준 내 사진만 보이고 [지우기]만 그려요(PHO-5c, #779).
+  // 잘못 올림 표시·링크 숨김·전체 숨김 해제는 지금처럼 그리지 않아요
+  eraseOnly?: boolean
 }) {
   // HTTP: 서버가 준 사진이면 내 사진·버튼을 서버 값(PhotoCard의 uploadedBy·availableActions)으로 정해요(06 4-5, #543).
   // 목업에는 serverPhotos가 없어 기록한 쪽이 수리 전 사진을 모두 관리해요
@@ -390,27 +395,30 @@ export function PhotoVisibility({
   const can = (key: string, ...actions: PhotoAction[]) =>
     !server ||
     actions.some((a) => server[key]?.availableActions.includes(a) ?? false)
+  const erasable = eraseOnly ? erasableKeys(r) : []
   const items: { key: string; src: string; label: string }[] = []
   r.photos.forEach((src, i) => {
-    if (mine(`b:${i}`))
-      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` })
+    const key = `b:${i}`
+    if (eraseOnly ? erasable.includes(key) : mine(key))
+      items.push({ key, src, label: `수리 전 ${i + 1}` })
   })
-  r.afterRecords
-    ?.filter((a) => a.by === role)
-    .forEach((a) =>
-      a.photos.forEach((src, i) =>
-        items.push({
-          key: `a:${a.id}:${i}`,
-          src,
-          label: `${a.title} ${i + 1}`,
-        }),
-      ),
-    )
+  if (!eraseOnly)
+    r.afterRecords
+      ?.filter((a) => a.by === role)
+      .forEach((a) =>
+        a.photos.forEach((src, i) =>
+          items.push({
+            key: `a:${a.id}:${i}`,
+            src,
+            label: `${a.title} ${i + 1}`,
+          }),
+        ),
+      )
   const labelOf = (keys: string[]) =>
     keys.map((k) => items.find((it) => it.key === k)?.label).join(", ")
   return (
     <Fold title="내 사진 관리" icon={<ImageIcon size={16} />}>
-      {r.hidden && (
+      {!eraseOnly && r.hidden && (
         <div className="info-box mt-2">
           <p>이전 방식으로 이 건의 사진 전체가 링크에서 숨겨져 있어요.</p>
           {r.author === role && (
@@ -449,13 +457,18 @@ export function PhotoVisibility({
                 : "hide-on-link"
               return {
                 ...it,
-                canWrong: b >= 0 && can(it.key, "mark-wrong", "unmark-wrong"),
+                canWrong:
+                  !eraseOnly &&
+                  b >= 0 &&
+                  can(it.key, "mark-wrong", "unmark-wrong"),
                 canErase: b >= 0 && can(it.key, "erase"),
                 wrong: b >= 0 && Boolean(r.wrongPhotos?.includes(b)),
                 masked: Boolean(maskOf(r, it.key)),
                 note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
                 extra:
-                  maskOf(r, it.key) || !can(it.key, linkAction) ? undefined : (
+                  eraseOnly ||
+                  maskOf(r, it.key) ||
+                  !can(it.key, linkAction) ? undefined : (
                     <Button
                       size="sm"
                       variant="outline"
@@ -479,29 +492,33 @@ export function PhotoVisibility({
                   ),
               }
             })}
-            onWrong={(keys, mark) => {
-              const e = tryOn(r, (x) =>
-                keys.forEach((k) =>
-                  toggleWrongPhoto(x, role, Number(k.slice(2))),
-                ),
-              )
-              if (e) return e
-              onAction(
-                keys.map((k) =>
-                  post(
-                    endpoints.photoAction(
-                      photoIdIn(r, k),
-                      mark ? "mark-wrong" : "unmark-wrong",
-                    ),
-                  ),
-                ),
-                `${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${labelOf(keys)}`,
-                (x) =>
-                  keys.forEach((k) =>
-                    toggleWrongPhoto(x, role, Number(k.slice(2))),
-                  ),
-              )
-            }}
+            onWrong={
+              eraseOnly
+                ? undefined
+                : (keys, mark) => {
+                    const e = tryOn(r, (x) =>
+                      keys.forEach((k) =>
+                        toggleWrongPhoto(x, role, Number(k.slice(2))),
+                      ),
+                    )
+                    if (e) return e
+                    onAction(
+                      keys.map((k) =>
+                        post(
+                          endpoints.photoAction(
+                            photoIdIn(r, k),
+                            mark ? "mark-wrong" : "unmark-wrong",
+                          ),
+                        ),
+                      ),
+                      `${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${labelOf(keys)}`,
+                      (x) =>
+                        keys.forEach((k) =>
+                          toggleWrongPhoto(x, role, Number(k.slice(2))),
+                        ),
+                    )
+                  }
+            }
             // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
             // 지운 뒤에는 호실·상세를 다시 받아 서버의 흔적(측·시각)으로 그려요. 명세에 없는 [개인정보로 가리기]는 그리지 않아요
             onErase={(keys) =>
