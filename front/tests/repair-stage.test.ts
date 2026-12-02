@@ -88,3 +88,53 @@ describe("수리 목록 묶음", () => {
     ).toBe("progress")
   })
 })
+
+// 처리 완료 건의 "정리 남음"/"끝남"을 서버 moneyLeft로(#778, C 7332781665). 반례: 합의했지만 낸 돈이 몫과 다른 건
+describe("서버 moneyLeft로 고르는 처리 완료 단계", () => {
+  // 서버 목록 모양: 제안·지불이 없고 moneyStatus만 "합의됨"이라 화면 계산은 "끝남"이에요
+  const agreedGap = repair({
+    status: "처리 완료",
+    ack: "확인됨",
+    moneyStatus: "합의됨",
+  })
+  test("화면 계산만으로는 끝남으로 보이던 건(지금 동작)", () => {
+    expect(repairStage(agreedGap).text).toBe("끝남")
+  })
+  test("서버가 남았다고 하면 정리 남음, 목록에 없으면 끝남", () => {
+    expect(
+      repairStage(agreedGap, false, {
+        status: "ready",
+        repairIds: new Set(["r-stage"]),
+      }).text,
+    ).toBe("고침 · 수리비 정리 남음")
+    expect(
+      repairStage(agreedGap, false, { status: "ready", repairIds: new Set() })
+        .text,
+    ).toBe("끝남")
+  })
+  test("읽는 중·실패면 끝남이라고 단정하지 않고 고침까지만, 끝난 수리 묶음에도 넣지 않아요", () => {
+    const stage = repairStage(agreedGap, false, { status: "pending" })
+    expect(stage.text).toBe("고침")
+    expect(repairGroup(agreedGap, "임대인", { status: "pending" })).not.toBe(
+      "done",
+    )
+  })
+  test("정산 완료 호실은 끝남", () => {
+    const undecided = repair({
+      status: "처리 완료",
+      ack: "확인됨",
+      moneyStatus: "미정",
+    })
+    expect(repairStage(undecided).text).toBe("고침 · 수리비 정리 남음")
+    expect(repairStage(undecided, false, { status: "settled" }).text).toBe(
+      "끝남",
+    )
+  })
+  test("처리 완료가 아니면 서버 값과 상관없이 지금과 같아요", () => {
+    expect(
+      repairStage(repair({ status: "처리 중", ack: "확인됨" }), false, {
+        status: "pending",
+      }).text,
+    ).toBe("고치는 중")
+  })
+})

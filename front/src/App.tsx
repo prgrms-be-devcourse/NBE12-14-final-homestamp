@@ -92,7 +92,7 @@ import { RoomDownload } from "@/features/download/room-download"
 import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
 import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
-import { useRoomMoneyLeft } from "@/api/home-money"
+import { moneyLinesOf, useRoomMoneyLeft } from "@/api/home-money"
 import {
   answerStepText,
   firstAnswerOf,
@@ -130,7 +130,7 @@ import {
   inviteeSide,
 } from "@/lib/workflows"
 import { moneyLabel } from "@/lib/activity"
-import { nextForMe } from "@/lib/repair-stage"
+import { nextForMe, type ServerMoneyView } from "@/lib/repair-stage"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
@@ -678,7 +678,7 @@ function HomeStampApp({
   const openCount = repairs.filter((r) => r.status !== "처리 완료").length
   // 수리비 정리가 남은 수리 건은 서버 판단(GET /api/me/home moneyLeft, 06 MONEY-5, #369)을 그대로 써요.
   // 화면에서 다시 판정하지 않고, 이 호실 목록에 있는 수리 건만 그려요(볼 수 없게 된 건은 빠짐). 기록이 늘면 다시 읽어요
-  const moneyLines = useRoomMoneyLeft(
+  const moneyState = useRoomMoneyLeft(
     accountId,
     hasRoomAccess ? roomId : undefined,
     // 홈·수리 목록에 들어올 때, 공용 입력 창이 수리 건을 바꿨을 때, 기록이 늘었을 때 다시 읽어요
@@ -689,12 +689,23 @@ function HomeStampApp({
     accountId,
     `${listing}:${repairTick}:${events.length}`,
   )
+  const moneyLines = moneyLinesOf(moneyState)
   const moneyLineOf = new Map(
-    (moneyLines ?? []).map((m) => [m.repairCaseId, m] as const),
+    moneyLines.map((m) => [m.repairCaseId, m] as const),
   )
   const moneyLeft = repairs.filter((r) => moneyLineOf.has(r.id))
   // 정산 완료 또는 상대 기록에 합류한 '합류 전 기록'은 읽기만
   const readOnly = room.status === "정산 완료" || isPreJoin(room)
+  // 수리 목록 카드의 처리 완료 건 "정리 남음"/"끝남"(#778, C 7332781665). 서버가 판단하는 호실은 moneyLeft에 있는지로 고르고,
+  // 읽는 중·실패면 "고침"까지만. 정산 완료 호실은 끝남, 합류 전 기록·서버에 없는 판은 지금처럼 화면 계산이에요
+  const repairMoney: ServerMoneyView | undefined =
+    room.status === "정산 완료"
+      ? { status: "settled" }
+      : isPreJoin(room) || moneyState.status === "unavailable"
+        ? undefined
+        : moneyState.status === "ready"
+          ? { status: "ready", repairIds: new Set(moneyLineOf.keys()) }
+          : { status: "pending" }
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
   const joinedName = db.rooms.find((x) => x.id === room.preJoinOf)?.name
   // 호실 단위 버튼(초대·하자 등록·거주 종료)은 서버가 준 availableActions로만 그려요(GET /api/rooms/{id}).
@@ -1585,6 +1596,7 @@ function HomeStampApp({
                       alone={isAlone(room)}
                       repairs={repairs}
                       moneyLeft={moneyLeft}
+                      money={repairMoney}
                       openCount={openCount}
                       filter={filter}
                       setFilter={setFilter}

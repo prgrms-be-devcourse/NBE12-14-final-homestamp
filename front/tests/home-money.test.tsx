@@ -9,7 +9,11 @@ import {
 import type { ReactNode } from "react"
 import { ApiContext } from "@/api/context"
 import type { HomeMoneyLine } from "@/api/answers"
-import { useRoomMoneyLeft } from "@/api/home-money"
+import {
+  moneyLinesOf,
+  useRoomMoneyLeft,
+  type RoomMoneyLeft,
+} from "@/api/home-money"
 import type { HomeStampApi } from "@/api/types"
 import { moneyFromHome, type HomeMoneyBody } from "@/api/http-answers"
 import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
@@ -107,27 +111,45 @@ describe("useRoomMoneyLeft", () => {
     return { answersList, wrapper }
   }
 
-  it("그 호실 줄만 주고, 처음 읽는 동안은 undefined예요", async () => {
+  const ids = (v: RoomMoneyLeft) =>
+    v.status === "ready" ? v.lines.map((m) => m.repairCaseId) : v.status
+
+  it("그 호실 줄만 주고, 처음 읽는 동안은 loading이에요", async () => {
     const { wrapper } = setup(async () => ({
       moneyLeft: [mine("room-1", "a"), mine("room-2", "b")],
     }))
     const { result } = renderHook(() => useRoomMoneyLeft("me", "room-1", "0"), {
       wrapper,
     })
-    expect(result.current).toBeUndefined()
-    await waitFor(() =>
-      expect(result.current?.map((m) => m.repairCaseId)).toEqual(["a"]),
-    )
+    expect(result.current.status).toBe("loading")
+    await waitFor(() => expect(ids(result.current)).toEqual(["a"]))
   })
 
-  it("실패하면 빈 목록이에요(카드 없음)", async () => {
+  it("처음 읽기가 실패하면 failed예요(성공한 빈 목록과 다름, #778)", async () => {
     const { wrapper } = setup(async () => {
       throw new Error("down")
     })
     const { result } = renderHook(() => useRoomMoneyLeft("me", "room-1", "0"), {
       wrapper,
     })
-    await waitFor(() => expect(result.current).toEqual([]))
+    await waitFor(() => expect(result.current.status).toBe("failed"))
+    expect(moneyLinesOf(result.current)).toEqual([])
+  })
+
+  it("성공한 빈 목록은 ready []예요", async () => {
+    const { wrapper } = setup(async () => ({ moneyLeft: [] }))
+    const { result } = renderHook(() => useRoomMoneyLeft("me", "room-1", "0"), {
+      wrapper,
+    })
+    await waitFor(() => expect(ids(result.current)).toEqual([]))
+  })
+
+  it("moneyLeft를 주지 않는 판(목업)은 unavailable이에요", async () => {
+    const { wrapper } = setup(async () => ({}))
+    const { result } = renderHook(() => useRoomMoneyLeft("me", "room-1", "0"), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.status).toBe("unavailable"))
   })
 
   it("다시 읽는 동안 앞 결과를 그대로 둬요(깜빡이지 않음)", async () => {
@@ -143,12 +165,12 @@ describe("useRoomMoneyLeft", () => {
       ({ refresh }) => useRoomMoneyLeft("me", "room-1", refresh),
       { wrapper, initialProps: { refresh: "0" } },
     )
-    await waitFor(() => expect(result.current).toHaveLength(1))
+    await waitFor(() => expect(ids(result.current)).toEqual(["a"]))
     rerender({ refresh: "1" })
     await waitFor(() => expect(answersList).toHaveBeenCalledTimes(2))
-    expect(result.current?.map((m) => m.repairCaseId)).toEqual(["a"])
+    expect(ids(result.current)).toEqual(["a"])
     release({ moneyLeft: [] })
-    await waitFor(() => expect(result.current).toEqual([]))
+    await waitFor(() => expect(ids(result.current)).toEqual([]))
   })
 
   it("다시 읽다 실패하면 앞 결과를 그대로 둬요", async () => {
@@ -162,10 +184,10 @@ describe("useRoomMoneyLeft", () => {
       ({ refresh }) => useRoomMoneyLeft("me", "room-1", refresh),
       { wrapper, initialProps: { refresh: "0" } },
     )
-    await waitFor(() => expect(result.current).toHaveLength(1))
+    await waitFor(() => expect(ids(result.current)).toEqual(["a"]))
     rerender({ refresh: "1" })
     await waitFor(() => expect(answersList).toHaveBeenCalledTimes(2))
     await new Promise((r) => setTimeout(r, 0))
-    expect(result.current?.map((m) => m.repairCaseId)).toEqual(["a"])
+    expect(ids(result.current)).toEqual(["a"])
   })
 })
