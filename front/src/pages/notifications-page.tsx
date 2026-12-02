@@ -88,6 +88,10 @@ export function NotificationsPage({
     onOpen(n)
   }
   const list = (q.data || []).filter(visible)
+  const firstAutoclose = new Map<string, string>()
+  for (const n of list)
+    if (n.topic === "AUTOCLOSE_SOON" && !firstAutoclose.has(n.roomId))
+      firstAutoclose.set(n.roomId, n.id)
   // 응답 필요 알림은 "모두 읽음"이 읽지 않아요(열어 볼 때만 읽음, #507)
   const readable = list.some((n) => !n.read && n.kind !== "RESPONSE")
   return (
@@ -128,7 +132,9 @@ export function NotificationsPage({
               </small>
               {resume &&
                 n.topic === "AUTOCLOSE_SOON" &&
-                resumable.has(n.roomId) && (
+                resumable.has(n.roomId) &&
+                // 같은 호실의 예고가 30일·7일 전 두 줄이어도 버튼은 위(먼저 보이는) 한 줄에만
+                firstAutoclose.get(n.roomId) === n.id && (
                   <SharingButtons
                     canStop={false}
                     canResume

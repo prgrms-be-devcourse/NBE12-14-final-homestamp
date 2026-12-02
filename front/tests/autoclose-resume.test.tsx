@@ -116,6 +116,17 @@ describe("자동 마감 예고의 [다시 공유하기]", () => {
     expect(screen.queryByRole("button", { name: "공유 그만두기" })).toBeNull()
   })
 
+  test("같은 호실 예고가 두 줄이어도 버튼은 하나예요", async () => {
+    setup(
+      [
+        notice("n7", "room-a", "AUTOCLOSE_SOON"),
+        notice("n30", "room-a", "AUTOCLOSE_SOON"),
+      ],
+      async () => [sharing({ roomId: "room-a" })],
+    )
+    await waitFor(() => expect(resumeButtons()).toHaveLength(1))
+  })
+
   test("정산 완료 호실이거나 공유 내역을 받지 못하면 보이지 않아요", async () => {
     setup([notice("n1", "room-a", "AUTOCLOSE_SOON")], async () => [
       sharing({ roomId: "room-a", roomStatus: "SETTLED" }),
