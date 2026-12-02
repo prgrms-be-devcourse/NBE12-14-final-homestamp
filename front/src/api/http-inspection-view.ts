@@ -116,6 +116,7 @@ const STATUS: Record<InspectionStatus, InspectionSession["status"]> = {
 // 서버가 주는 행동 이름은 API 끝 단어와 같아요(06 4-0). 화면에 버튼이 있는 것만 남겨요.
 const INSPECTION_ACTIONS: readonly InspectionAction[] = [
   "items",
+  "part-photos",
   "request-confirm",
   "confirm-all",
   "lock-alone",

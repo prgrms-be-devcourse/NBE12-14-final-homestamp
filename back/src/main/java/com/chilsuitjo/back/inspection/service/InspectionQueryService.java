@@ -410,6 +410,10 @@ public class InspectionQueryService {
         && gate.rejection(ActionType.ADD_ITEM).isEmpty()) {
       result.add("items");
     }
+    if (InspectionTransitions.canAddPartPhoto(store.current(row))
+        && gate.rejection(ActionType.ADD_PART_PHOTO).isEmpty()) {
+      result.add("part-photos");
+    }
     if (rules.canRequestConfirm(
             store.currentForRequest(row, gate.side()), gate.side(), clock.instant())
         && gate.rejection(ActionType.REQUEST_INSPECTION_CONFIRM).isEmpty()) {

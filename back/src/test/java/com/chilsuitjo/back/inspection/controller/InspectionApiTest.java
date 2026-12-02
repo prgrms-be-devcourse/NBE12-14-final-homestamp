@@ -554,7 +554,7 @@ class InspectionApiTest {
         .andExpect(jsonPath("$.mySide").value("LANDLORD"))
         .andExpect(jsonPath("$.items").isEmpty())
         // 상대도 작성 중에 빠뜨린 하자를 더할 수 있다(#286)
-        .andExpect(jsonPath("$.availableActions", contains("items")));
+        .andExpect(jsonPath("$.availableActions", contains("items", "part-photos")));
   }
 
   @Test
@@ -686,7 +686,7 @@ class InspectionApiTest {
 
     detail(landlord, inspection)
         .andExpect(jsonPath("$.counterpartCanRequestAt").exists())
-        .andExpect(jsonPath("$.availableActions", contains("items")));
+        .andExpect(jsonPath("$.availableActions", contains("items", "part-photos")));
     requestConfirm(landlord, inspection, "early")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("INVALID_STATE"));

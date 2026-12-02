@@ -258,10 +258,19 @@ public class InspectionTransitions implements Transitions<InspectionState> {
    * 사진만 남긴다. 하자 주장이 아니라 확인 요청을 열지 않는다. 정산 완료·공유 중단은 pipeline이 먼저 막는다.
    */
   private static InspectionState addPartPhoto(InspectionState now) {
-    if (!now.exists()) {
+    if (!canAddPartPhoto(now)) {
       throw new BusinessException(ErrorCode.INVALID_STATE);
     }
     return now;
+  }
+
+  /**
+   * 지금 부위 사진을 더할 수 있나(상세 조회의 {@code availableActions} {@code part-photos}, 06 4-0 "버튼과 실제 요청은 서버의
+   * 같은 함수"). {@link #apply}의 부위 사진 더하기와 같은 판단이다: 있는 점검이면 상태와 상관없이 받는다. 호실 단위 거절(정산 완료·공유 중단 등)은 여기서
+   * 보지 않는다({@code RoomGate.rejection}).
+   */
+  public static boolean canAddPartPhoto(InspectionState now) {
+    return now.exists();
   }
 
   private static InspectionState markUnconfirmed(InspectionState now) {

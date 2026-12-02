@@ -2,6 +2,7 @@ package com.chilsuitjo.back.inspection.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -146,6 +147,14 @@ class InspectionPartPhotoApiTest {
         .andExpect(jsonPath("$.partPhotos[1].photos", hasSize(2)))
         .andExpect(jsonPath("$.partPhotos[2].description").value("셋째"))
         .andExpect(jsonPath("$.partPhotos[2].photos", hasSize(1)));
+  }
+
+  @Test
+  void 점검이_있으면_누구든_상세에_부위_사진_버튼이_있다() throws Exception {
+    UUID inspection = start(tenant);
+
+    detail(tenant, inspection).andExpect(jsonPath("$.availableActions", hasItem("part-photos")));
+    detail(landlord, inspection).andExpect(jsonPath("$.availableActions", hasItem("part-photos")));
   }
 
   @Test

@@ -37,6 +37,7 @@ export type PaymentAction =
 export type InspectionAction =
   | "start" // 입주일을 받아 점검 시작
   | "items" // 하자 항목 남기기 · 빠뜨린 하자 더하기(POST /api/inspections/{id}/items)
+  | "part-photos" // 부위 사진 남기기(POST /api/inspections/{id}/part-photos, #857)
   | "request-confirm" // 확인 요청
   | "confirm-all" // 남은 항목 모두 맞아요(하자 기록 없음 확인 포함)
   | "finish-alone" // 상대 없이 혼자 마치기(06 4장 API 표에는 아직 없음)
