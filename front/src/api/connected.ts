@@ -63,7 +63,7 @@ export const CONNECTED_APIS: readonly {
   // 공유 그만두기·다시 공유 미리보기·다시 공유하기(06 4-3, CONS-3, #314). 버튼은 서버 availableActions가 있을 때만 보여요
   {
     method: "POST",
-    path: /^\/api\/rooms\/[^/]+\/(stop-sharing|resume-sharing)$/,
+    path: /^\/api\/rooms\/[^/]+\/(stop-sharing|resume-sharing|share-consent)$/,
   },
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/resume-sharing\/preview$/ },
   // 부위 목록·부위 더하기(06 4-3, ROOM-3, #356)

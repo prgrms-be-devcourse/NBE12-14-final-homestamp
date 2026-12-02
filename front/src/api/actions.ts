@@ -97,6 +97,7 @@ export type RoomAction =
   | "move-out-reject" // [아직 살고 있어요](서버 이름 reject)
   | "stop-sharing" // 공유 그만두기(연결된 회원, CONS-3)
   | "resume-sharing" // 다시 공유하기(공유를 그만둔 사람, CONS-3)
+  | "reconsent-sharing" // 바뀐 공유 동의 문구로 다시 동의(옛 판으로 동의한 채 공유 중인 사람, 03 6-2, CONS-2c)
 
 export const hasAction = <A extends string>(list: readonly A[], a: A) =>
   list.includes(a)

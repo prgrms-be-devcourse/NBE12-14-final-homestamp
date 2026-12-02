@@ -65,6 +65,8 @@ export const endpoints = {
   counterpartPhone: (rid: string) => `/api/rooms/${id(rid)}/counterpart-phone`,
   stopSharing: (rid: string) => `/api/rooms/${id(rid)}/stop-sharing`,
   resumeSharing: (rid: string) => `/api/rooms/${id(rid)}/resume-sharing`,
+  // 바뀐 문구로 공유 다시 동의(06 4-3, CONS-2c)
+  shareConsent: (rid: string) => `/api/rooms/${id(rid)}/share-consent`,
   resumePreview: (rid: string) =>
     `/api/rooms/${id(rid)}/resume-sharing/preview`,
   moveOut: (rid: string) => `/api/rooms/${id(rid)}/move-out`,
