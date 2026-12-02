@@ -77,6 +77,15 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("비밀번호가 바뀌었어요")
   })
+  test("정산 자동 마감 예고는 호실 서비스 안내 문구이고 이동할 기록은 없다(#537)", () => {
+    const [n] = toNotices([
+      body({ kind: "SERVICE", topic: "AUTOCLOSE_SOON", target: null }),
+    ])
+    expect(n.roomId).toBe("room-1")
+    expect(n.kind).toBe("SERVICE")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toBe("정산이 곧 지금 상태 그대로 마감돼요")
+  })
   test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
     const list = toNotices([
       body({ id: "a", kind: "INFO", topic: "SOMETHING_NEW", target: null }),
