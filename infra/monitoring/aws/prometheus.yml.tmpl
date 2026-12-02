@@ -14,11 +14,11 @@ scrape_configs:
       - targets: ["${WEB_IP}:9091"]
         labels:
           env: prod
-          slot: blue
+          color: blue
       - targets: ["${WEB_IP}:9092"]
         labels:
           env: prod
-          slot: green
+          color: green
       # 성능 시험 EC2(과정 허락·apply 뒤). PERF_IP가 비면 up.sh가 이 묶음을 지운다
       - targets: ["${PERF_IP}:9091"]
         labels:

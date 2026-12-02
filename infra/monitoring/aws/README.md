@@ -43,7 +43,7 @@ aws ssm start-session --target <monitoring_instance_id> --document-name AWS-Star
 
 ## 5. 운영 수집 켜기 (별도 PR·운영 배포 뒤)
 운영 앱의 관리 포트 9091(prod 프로필, health·prometheus만)과 `deploy.sh`의 `METRICS_ADDRESS`(앱 EC2 사설 IP, blue 9091·green 9092로 내보냄)는 지표 수집 PR에서 더해요. 그 이미지가 배포되고 앱 EC2의 배포 설정에 `METRICS_ADDRESS`를 넣기 전까지 운영 `env=prod`는 `up=0`이에요.
-- 꺼진 슬롯은 늘 `up=0`이에요(`slot` 이름표로 구분)
+- 꺼진 슬롯은 늘 `up=0`이에요(`color` 이름표로 구분, 04 11장)
 - 배포 전환 중 두 슬롯이 잠깐 함께 떠요. 카운터는 슬롯별로 세어 더해도 맞고, DB 전체를 세는 값(아웃박스 대기·밀린 뒷일)은 대시보드가 `max`로 봐요
 
 ## 6. 정리
