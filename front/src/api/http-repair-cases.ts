@@ -9,6 +9,7 @@ import {
   repairFromDetail,
   repairFromListItem,
   type RepairCaseDetailBody,
+  type RepairCaseListItemBody,
   type RepairCasePageBody,
 } from "./http-repair-view"
 import { createHttpPhotoUploads, type PhotoUploadsApi } from "./photo-uploads"
@@ -31,7 +32,7 @@ export async function listAllRepairs(
   request: HttpRequest,
   roomId: string,
 ): Promise<RepairList> {
-  const items: Repair[] = []
+  const bodies: RepairCaseListItemBody[] = []
   const seen = new Set<string>()
   let asOf: string | null | undefined
   let cursor: string | null = null
@@ -42,14 +43,22 @@ export async function listAllRepairs(
     )
     // 탈퇴한 상대 등으로 서버가 asOf를 비워 보낼 수 있어요(null·없음 모두 "기준 없음")
     if (asOf === undefined) asOf = page.asOf ?? null
-    items.push(...page.items.map((b) => repairFromListItem(b, roomId)))
+    bodies.push(...page.items)
     cursor = page.nextCursor
     // 같은 커서가 다시 오면(서버 오류) 끝없이 받지 않고 멈춰요
     if (cursor && seen.has(cursor))
       throw new Error("수리 건 목록을 끝까지 받지 못했어요.")
     if (cursor) seen.add(cursor)
   } while (cursor)
-  return { asOf: asOf ?? null, items }
+  // 대표 사진 썸네일 주소는 다 받은 뒤 한 번에 받아요(묶음 크기는 thumbUrls가 나눠요)
+  const urls = await thumbUrls(
+    request,
+    bodies.flatMap((b) => (b.coverPhotoId ? [b.coverPhotoId] : [])),
+  )
+  return {
+    asOf: asOf ?? null,
+    items: bodies.map((b) => repairFromListItem(b, roomId, urls)),
+  }
 }
 
 // partsOf: 호실 부위 목록. 목록을 받지 못해도 서버의 partName으로 상세를 보여요.

@@ -140,9 +140,12 @@ public class RepairListService {
     boolean more = page.size() > size;
     List<RepairCase> shown = more ? page.subList(0, size) : page;
     List<RepairCaseList.Item> items =
-        lines(roomRecordId, memberId, sight, shown, gate.settled()).stream()
-            .map(Line::item)
-            .toList();
+        withCovers(
+            roomRecordId,
+            memberId,
+            lines(roomRecordId, memberId, sight, shown, gate.settled()).stream()
+                .map(Line::item)
+                .toList());
     return new RepairCaseList(
         asOf, viewer, items, more ? shown.getLast().getId().toString() : null);
   }
@@ -447,6 +450,37 @@ public class RepairListService {
   /** 목록 한 줄과 그 줄의 보이는 판 부위. 부위 ID는 목록 응답에 없어 나란히 보기에만 쓴다. */
   private record Line(RepairCaseList.Item item, UUID roomPartId) {}
 
+  /**
+   * 줄마다 대표 사진(06 4-6 {@code coverPhotoId})을 채운다. 사진은 상세와 같은 사진 창구로 이 쪽의 건만 한 번에 읽고({@code
+   * PhotoService.cards}, {@link #summaries}와 같음), 지우지 않은 사진 중 표시 순서가 가장 앞선 한 장을 고른다. 보이는 사진이 없으면
+   * null이다.
+   */
+  private List<RepairCaseList.Item> withCovers(
+      UUID roomRecordId, UUID memberId, List<RepairCaseList.Item> items) {
+    if (items.isEmpty()) {
+      return items;
+    }
+    Map<PhotoTarget, List<PhotoCard>> cards =
+        photos.cards(
+            access.require(roomRecordId, memberId),
+            items.stream()
+                .<PhotoTarget>map(
+                    item -> new PhotoTarget.Ref(PhotoTargetType.REPAIR_CASE, item.id()))
+                .toList());
+    return items.stream()
+        .map(item ->
+            item.withCoverPhotoId(
+                cards
+                    .getOrDefault(
+                        new PhotoTarget.Ref(PhotoTargetType.REPAIR_CASE, item.id()), List.of())
+                    .stream()
+                    .filter(card -> card.erased() == null)
+                    .min(Comparator.comparingInt(PhotoCard::sortOrder))
+                    .map(PhotoCard::id)
+                    .orElse(null)))
+        .toList();
+  }
+
   /** 보이는 수리 건들의 줄({@link #list}와 {@link #summaries}가 같이 쓴다). 행동·판은 이 건들 것만 한 번에 읽는다. */
   private List<Line> lines(
       UUID roomRecordId,
@@ -542,7 +576,8 @@ public class RepairListService {
                                     paymentDetails.confirmedTotalsAsSeen(
                                         row.getRoomRecordId(), row.getId(), sight::sees)))))
                     .forDisplay(settled)),
-            waiting);
+            waiting,
+            null);
     return new Line(item, content.getRoomPartId());
   }
 

@@ -139,7 +139,7 @@ import { nextForMe, serverMoneyView } from "@/lib/repair-stage"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
-import { sideName, sideText } from "@/lib/words"
+import { sideName, sideText, withObject } from "@/lib/words"
 import { statusText } from "@/lib/plain-words"
 import { connectionText } from "@/lib/workflows"
 
@@ -548,6 +548,9 @@ function HomeStampApp({
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
   // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
   const [shareAskId, setShareAskId] = useState("")
+  // 방금 만든 호실에서 "지금 초대할까요?"를 물을 호실. 호실을 만들어도 상대 번호는 저장만 되고 초대는 따로라(06 4-3 POST /api/rooms)
+  // 만든 직후 한 번 물어요. 그 호실 상세가 와서 서버가 초대(invite)를 허락할 때만 열려요
+  const [inviteAskRoomId, setInviteAskRoomId] = useState("")
   // 홈 [수리 건에서 기록하기]가 넘긴 지불 창 미리 채움. 그 수리 건 상세에만 넘기고(다른 수리 건에서 앞 금액으로 열리지 않게),
   // 상세가 서버 수리비 칸을 받으면 열었든 못 열었든 다 쓴 것으로 버려요(#772)
   const [moneyPrefill, setMoneyPrefill] = useState<{
@@ -1190,6 +1193,45 @@ function HomeStampApp({
           </div>
         </DialogContent>
       </Dialog>
+      <Dialog
+        open={
+          !!inviteAskRoomId &&
+          room.id === inviteAskRoomId &&
+          roomHas("invite") &&
+          !modal
+        }
+        onOpenChange={(o) => {
+          if (!o) setInviteAskRoomId("")
+        }}
+      >
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{`${withObject(sideName(other(role)))} 지금 초대할까요?`}</DialogTitle>
+            <DialogDescription>
+              {room.phone
+                ? `호실을 만들 때 넣은 번호는 저장만 했어요. 초대하면 ${room.phone}로 문자가 가요.`
+                : `초대하면 ${subjectOf(sideName(other(role)))} 이 호실 기록을 함께 보고 답할 수 있어요.`}
+              {" 나중에 [상대 연결]에서 초대해도 돼요."}
+            </DialogDescription>
+          </DialogHeader>
+          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setInviteTarget(undefined)
+                setInviteAskRoomId("")
+                open("invite")
+              }}
+            >
+              지금 초대하기
+            </Button>
+            <Button variant="outline" onClick={() => setInviteAskRoomId("")}>
+              나중에
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {modal === "account" && account && (
         <AccountPanel
           account={account}
@@ -1242,6 +1284,7 @@ function HomeStampApp({
             toast(
               "호실 기록을 만들었어요. 입주 점검을 시작하거나 하자를 등록해 보세요.",
             )
+            if (CAN_INVITE) setInviteAskRoomId(id)
           }}
         />
       )}

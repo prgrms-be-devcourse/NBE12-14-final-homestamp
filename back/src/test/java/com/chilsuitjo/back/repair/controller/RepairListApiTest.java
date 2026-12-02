@@ -14,7 +14,17 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
+import com.chilsuitjo.back.photo.dto.ErasedPhoto;
+import com.chilsuitjo.back.photo.dto.PhotoCard;
+import com.chilsuitjo.back.photo.dto.PhotoTarget;
+import com.chilsuitjo.back.photo.rule.EraseReason;
+import com.chilsuitjo.back.photo.rule.PhotoStage;
+import com.chilsuitjo.back.photo.rule.PhotoTargetType;
+import com.chilsuitjo.back.photo.service.FakePhotoService;
+import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +55,7 @@ class RepairListApiTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private FakeWaitService waits;
   @Autowired private PaymentFixtures payments;
+  @Autowired private FakePhotoService photos;
 
   private UUID room;
   private UUID tenant;
@@ -94,6 +105,32 @@ class RepairListApiTest {
         // 마지막 당사자 행동은 집주인의 [맞아요]
         .andExpect(jsonPath("$.items[1].lastActionAt").value(lastCaseActionAt(older)))
         .andExpect(jsonPath("$.items[0].lastActionAt").value(createdAt(newer)));
+  }
+
+  @Test
+  void 대표_사진은_상세의_첫_사진이고_두_측_모두에게_보인다() throws Exception {
+    UUID older = register(tenant, "천장 누수");
+    UUID newer = register(tenant, "벽지 곰팡이");
+
+    for (UUID viewer : new UUID[] {tenant, landlord}) {
+      list(viewer)
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.items[0].coverPhotoId").value(firstPhotoOf(newer, viewer)))
+          .andExpect(jsonPath("$.items[1].coverPhotoId").value(firstPhotoOf(older, viewer)));
+    }
+  }
+
+  @Test
+  void 지운_사진은_건너뛰고_남은_사진이_없으면_대표_사진도_없다() throws Exception {
+    UUID caseId = register(tenant, "천장 누수");
+    UUID first = UUID.fromString(firstPhotoOf(caseId, tenant));
+    photos.put(room, card(caseId, first, 0, true));
+
+    list(tenant).andExpect(jsonPath("$.items[0].coverPhotoId").doesNotExist());
+
+    UUID next = UUID.randomUUID();
+    photos.put(room, card(caseId, next, 1, false));
+    list(tenant).andExpect(jsonPath("$.items[0].coverPhotoId").value(next.toString()));
   }
 
   @Test
@@ -506,6 +543,35 @@ class RepairListApiTest {
             "SELECT created_at FROM state.repair_case WHERE id = ?", Timestamp.class, caseId)
         .toInstant()
         .toString();
+  }
+
+  /** 상세가 주는 이 건의 첫 사진 ID. */
+  private String firstPhotoOf(UUID caseId, UUID viewer) throws Exception {
+    String body =
+        mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(viewer)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return JsonPath.read(body, "$.photos[0].id");
+  }
+
+  /** 세입자가 올린 이 건의 사진 카드(가짜 사진 서비스에 그대로 넣는다). */
+  private static PhotoCard card(UUID caseId, UUID id, int sortOrder, boolean erased) {
+    Instant at = Instant.now().minusSeconds(60);
+    return new PhotoCard(
+        id,
+        new PhotoTarget.Ref(PhotoTargetType.REPAIR_CASE, caseId),
+        PhotoStage.BEFORE,
+        PartySide.TENANT,
+        sortOrder,
+        at,
+        null,
+        false,
+        null,
+        null,
+        erased ? new ErasedPhoto(PartySide.TENANT, at, EraseReason.PRIVACY) : null,
+        List.of());
   }
 
   private String lastCaseActionAt(UUID caseId) {

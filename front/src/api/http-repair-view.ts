@@ -510,6 +510,8 @@ export interface RepairCaseListItemBody {
   defect: { ack: AckState }
   money: { status: string }
   waiting: ServerWaiting[]
+  // 목록 썸네일로 쓸 대표 사진(상세 photos 중 지우지 않은 첫 장). 사진이 없으면 null(06 4-6)
+  coverPhotoId?: string | null
 }
 export interface RepairCasePageBody {
   asOf: string | null
@@ -752,7 +754,7 @@ function repairBase(
     ack: ACK[b.defect.ack],
     moneyStatus: MONEY[b.money.status] ?? "미정",
     author: toRole(b.registeredBy),
-    // 목록에는 사진이 없어요. 상세는 repairFromDetail이 사진 카드와 받은 주소로 채워요(#366)
+    // 목록은 repairFromListItem이 대표 사진 한 장을, 상세는 repairFromDetail이 사진 카드와 받은 주소로 채워요(#366)
     photos: [],
     art: "",
     date: recordDate(b.createdAt),
@@ -769,13 +771,17 @@ function repairBase(
   }
 }
 
-// 목록 한 줄 → 화면 모델. 설명·원인 설명·사진은 목록에 없어 상세에서 받아요
+// 목록 한 줄 → 화면 모델. 설명·원인 설명은 목록에 없어 상세에서 받아요.
+// 사진은 대표 사진 한 장만(coverPhotoId), urls는 그 썸네일 주소예요(http-repair-cases가 view-urls로 받아 넘겨요)
 export function repairFromListItem(
   b: RepairCaseListItemBody,
   roomId: string,
+  urls: PhotoUrls = new Map(),
 ): Repair {
+  const cover = b.coverPhotoId ? urls.get(b.coverPhotoId) : undefined
   return {
     ...repairBase(b, roomId),
+    photos: cover ? [cover] : [],
     lastActionAt: b.lastActionAt,
     waiting: (b.waiting ?? []).map(waitOf),
   }

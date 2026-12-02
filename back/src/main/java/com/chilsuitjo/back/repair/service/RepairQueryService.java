@@ -49,6 +49,7 @@ import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.RepairStatus;
 import com.chilsuitjo.back.repair.rule.RepairTransitions;
+import com.chilsuitjo.back.repair.rule.SituationState;
 import com.chilsuitjo.back.repair.rule.SituationTransitions;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.service.RoomAccessService;
@@ -402,13 +403,24 @@ public class RepairQueryService {
   private List<RepairCaseDetail.CauseNote> causeNotesOf(
       RepairCase row, RoomGate gate, RoomAccess viewer) {
     RepairSight visibility = causeStore.visibilityFor(row, gate.side());
+    List<CauseNote> all = causeNoteRows.findByRepairCaseIdOrderByCreatedAtAscIdAsc(row.getId());
     List<CauseNote> visible =
-        causeNoteRows.findByRepairCaseIdOrderByCreatedAtAscIdAsc(row.getId()).stream()
-            .filter(note -> visibility.sees(note.getSide(), note.getCreatedAt()))
-            .toList();
+        all.stream().filter(note -> visibility.sees(note.getSide(), note.getCreatedAt())).toList();
     if (visible.isEmpty()) {
       return List.of();
     }
+    // 다음 수정본이 있는지는 보이는 범위가 아니라 실제 기록으로 본다(응답 버튼, CauseNoteStateStore.responseState와 같음).
+    // 이전 판은 같은 수리 건의 설명이다(V1 fk_cause_note_previous_id_room)
+    Set<UUID> superseded = new HashSet<>();
+    for (CauseNote note : all) {
+      if (note.getPreviousId() != null) {
+        superseded.add(note.getPreviousId());
+      }
+    }
+    // 설명 판마다 읽지 않고 응답 행동을 한 번에 읽는다(#836)
+    Map<UUID, List<ActionEntry>> responses =
+        causeStore.responsesOf(
+            row.getRoomRecordId(), visible.stream().map(CauseNote::getId).toList());
     Map<UUID, CauseNote> byId = new HashMap<>();
     Set<UUID> replaced = new HashSet<>();
     List<PhotoTarget> targets = new ArrayList<>();
@@ -430,11 +442,15 @@ public class RepairQueryService {
       for (CauseNote before = byId.get(note.getPreviousId());
           before != null;
           before = byId.get(before.getPreviousId())) {
-        previous.add(causeNoteView(before, visibility, cards, false, List.of()));
+        previous.add(causeNoteView(before, visibility, cards, responses, false, List.of()));
       }
+      List<ActionEntry> mine = responses.getOrDefault(note.getId(), List.of());
       boolean canRespond =
-          canAnswer && causeRules.canRespond(causeStore.responseState(note), gate.side());
-      result.add(causeNoteView(note, visibility, cards, canRespond, previous));
+          canAnswer
+              && causeRules.canRespond(
+                  CauseNoteStateStore.responseState(note, superseded.contains(note.getId()), mine),
+                  gate.side());
+      result.add(causeNoteView(note, visibility, cards, responses, canRespond, previous));
     }
     return List.copyOf(result);
   }
@@ -461,19 +477,23 @@ public class RepairQueryService {
     Map<PhotoTarget, List<PhotoCard>> cards = photos.cards(viewer, targets);
     boolean canAnswer =
         gate.side() != null && gate.rejection(ActionType.RESPOND_SITUATION).isEmpty();
+    // 진행 상황마다 읽지 않고 응답 행동·지금 답을 한 번씩 읽는다(#836)
+    Map<UUID, ActionEntry> lastResponses =
+        situationStore.lastResponses(
+            row.getRoomRecordId(), visible.stream().map(ProgressNote::getId).toList(), visibility);
+    Map<UUID, SituationState> states = situationStore.states(visible);
     List<RepairCaseDetail.ProgressNote> result = new ArrayList<>();
     for (ProgressNote note : visible) {
+      ActionEntry last = lastResponses.get(note.getId());
       RepairCaseDetail.ProgressResponse response =
-          situationStore
-              .lastResponse(note.getId(), visibility)
-              .map(entry ->
-                  new RepairCaseDetail.ProgressResponse(
-                      AckState.valueOf(entry.payloadAs(AnswerPayload.class).answer().name()),
-                      entry.reason(),
-                      entry.createdAt()))
-              .orElse(null);
+          last == null
+              ? null
+              : new RepairCaseDetail.ProgressResponse(
+                  AckState.valueOf(last.payloadAs(AnswerPayload.class).answer().name()),
+                  last.reason(),
+                  last.createdAt());
       boolean canRespond =
-          canAnswer && situationRules.canRespond(situationStore.state(note), gate.side());
+          canAnswer && situationRules.canRespond(states.get(note.getId()), gate.side());
       result.add(
           new RepairCaseDetail.ProgressNote(
               note.getId(),
@@ -493,11 +513,11 @@ public class RepairQueryService {
       CauseNote note,
       RepairSight visibility,
       Map<PhotoTarget, List<PhotoCard>> cards,
+      Map<UUID, List<ActionEntry>> responses,
       boolean canRespond,
       List<RepairCaseDetail.CauseNote> previous) {
     RepairCaseDetail.CauseResponse response =
-        causeStore
-            .lastResponse(note.getId(), visibility)
+        CauseNoteStateStore.lastOf(responses.getOrDefault(note.getId(), List.of()), visibility)
             .map(entry ->
                 new RepairCaseDetail.CauseResponse(
                     AckState.valueOf(entry.payloadAs(AnswerPayload.class).answer().name()),
@@ -531,9 +551,13 @@ public class RepairQueryService {
   List<ActionEntry> visibleActions(RepairCase row, RepairSight sight) {
     List<ActionEntry> all =
         new ArrayList<>(actionReader.findByTarget(ActionTarget.repairCase(row.getId())));
-    for (CorrectionView correction :
-        correctionReader.findByRecord(CorrectionTargetKind.REPAIR_CASE, row.getId())) {
-      actionReader.findByTarget(ActionTarget.correctionRequest(correction.id())).stream()
+    // 고친 내용마다 읽지 않고 한 번에 읽는다(#836)
+    List<ActionTarget> correctionTargets =
+        correctionReader.idsByRecord(CorrectionTargetKind.REPAIR_CASE, row.getId()).stream()
+            .map(ActionTarget::correctionRequest)
+            .toList();
+    if (!correctionTargets.isEmpty()) {
+      actionReader.findByTargets(row.getRoomRecordId(), correctionTargets).stream()
           .filter(entry -> entry.type() == ActionType.RESPOND_CORRECTION)
           .forEach(all::add);
     }
