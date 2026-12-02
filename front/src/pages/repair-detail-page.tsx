@@ -258,7 +258,7 @@ export function RepairDetailPage({
         }
         gallery={
           <>
-            <h3 className="mb-2.5 text-lg font-bold">수리 전 사진</h3>
+            <h3 className="mb-3 text-lg font-bold text-ink">수리 전 사진</h3>
             {!isGuest ||
             (!r.hidden &&
               !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
@@ -281,7 +281,7 @@ export function RepairDetailPage({
             )}
             {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
               <section>
-                <h3 className="mt-[22px] mb-2.5 text-lg font-bold">
+                <h3 className="mt-6 mb-3 text-lg font-bold text-ink">
                   수리 후 사진
                 </h3>
                 {serverAfterPhotos && (
@@ -503,7 +503,7 @@ export function RepairDetailPage({
               title="같은 부위의 입주 기록"
               count={sameZoneItems.length + sameZonePhotos.length}
               icon={<ClipboardCheck size={16} />}
-              className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
+              className="mt-0 rounded-2xl"
             >
               <div className="space-y-3">
                 {sameZonePhotos.map((p) => (

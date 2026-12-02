@@ -42,7 +42,7 @@ export function SharePage({
         </div>
       </header>
       <div className="guest-banner">
-        <Link2 size={22} />
+        <Link2 size={22} className="shrink-0" aria-hidden />
         <div>
           <h1>
             {sharedKind === "invite" ? "호실 연결 초대" : "퇴거 정산 확인 요청"}

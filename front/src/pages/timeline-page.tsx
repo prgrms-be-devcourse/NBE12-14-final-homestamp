@@ -24,7 +24,7 @@ export function TimelinePage({
     >
       {asOf && (
         <p className="mb-4 flex items-start gap-2 px-1 text-[13px] leading-[1.6] text-sub">
-          <Info size={16} aria-hidden />
+          <Info size={16} className="mt-0.5 shrink-0" aria-hidden />
           {`${Number(m)}월 ${Number(d)}일 기준 기록이에요. 공유를 그만둔 뒤 상대가 남긴 것은 보이지 않아요.`}
         </p>
       )}

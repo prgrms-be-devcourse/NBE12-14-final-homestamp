@@ -83,7 +83,7 @@ const isMoneyTurn = (turn?: string) =>
   turn === "지불 금액 확인"
 
 const card =
-  "min-w-0 gap-3.5 rounded-[18px] border border-line bg-white py-5 shadow-[0_1px_2px_#1f2a330a] ring-0"
+  "min-w-0 gap-4 rounded-2xl border border-line bg-white py-5 shadow-none ring-0"
 
 // 수리 건 상세(S-12):
 // - 하자·수리·수리비 상태와 내 응답·실행할 수 있는 버튼은 상단에 모아요(08 1장).
@@ -106,8 +106,8 @@ export function RepairDetail(p: RepairDetailProps) {
       ? p.onReplyProgress
       : () => setTab(turnTab)
     : undefined
-  const row = "flex items-start gap-2.5 py-2 first:pt-0 last:pb-0"
-  const rowLabel = "w-10 flex-none pt-0.5 text-xs font-bold text-sub"
+  const row = "flex items-start gap-3 py-2.5 first:pt-0 last:pb-0"
+  const rowLabel = "w-12 flex-none pt-0.5 text-xs font-bold text-sub"
 
   const tabs: { id: DetailTab; label: string; dot?: boolean }[] = [
     { id: "record", label: "하자 기록" },
@@ -118,42 +118,47 @@ export function RepairDetail(p: RepairDetailProps) {
   ]
 
   return (
-    <div className="flex flex-col gap-4">
-      {!p.isGuest && (
-        <Button
-          variant="link"
-          className="self-start text-[15px] text-brand"
-          onClick={p.onBack}
-        >
-          <ArrowLeft />
-          {p.backLabel}
-        </Button>
-      )}
-      <header className="relative flex flex-col gap-2">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            <h1 className="text-[26px] leading-[1.3] font-extrabold tracking-[-.5px] text-ink [overflow-wrap:anywhere] md:text-3xl">
-              {r.title}
-            </h1>
-            <p className="text-[15px] text-sub">
-              {r.zone.replace(" · ", " › ")} · {r.date} {sideName(r.author)}{" "}
-              등록
-              {r.recurrenceOf ? " · 이전 수리 건 이후 재발" : ""}
-            </p>
-          </div>
-          {!p.isGuest && p.onEdit && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={p.onEdit}>
-                <Pencil />
-                고치기
-              </Button>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1.5">
+        {!p.isGuest && (
+          <Button
+            variant="link"
+            className="h-auto min-h-9 self-start px-0 py-1 text-[15px] text-brand"
+            onClick={p.onBack}
+          >
+            <ArrowLeft size={16} aria-hidden />
+            {p.backLabel}
+          </Button>
+        )}
+        <header className="relative flex flex-col gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+              <h1 className="text-[26px] leading-[1.3] font-extrabold tracking-[-0.02em] text-ink [overflow-wrap:anywhere] md:text-3xl">
+                {r.title}
+              </h1>
+              <p className="text-[15px] text-sub">
+                {r.zone.replace(" · ", " › ")} · {r.date} {sideName(r.author)}{" "}
+                등록
+                {r.recurrenceOf ? " · 이전 수리 건 이후 재발" : ""}
+              </p>
             </div>
-          )}
-        </div>
-      </header>
+            {!p.isGuest && p.onEdit && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={p.onEdit}>
+                  <Pencil size={15} aria-hidden />
+                  고치기
+                </Button>
+              </div>
+            )}
+          </div>
+        </header>
+      </div>
 
-      <section className="grid rounded-[16px] border border-line bg-white lg:[&:has(>div:nth-child(2):not(:empty))]:grid-cols-2">
-        <div aria-label="현재 상태" className="divide-y divide-line px-4 py-3">
+      <section className="grid overflow-hidden rounded-2xl border border-line bg-white lg:[&:has(>div:nth-child(2):not(:empty))]:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div
+          aria-label="현재 상태"
+          className="divide-y divide-line p-5 max-md:p-4"
+        >
           {!(isAlone(room) && r.ack === "확인 대기") && (
             <div className={row}>
               <span className={rowLabel}>하자</span>
@@ -213,12 +218,17 @@ export function RepairDetail(p: RepairDetailProps) {
           )}
         </div>
         {!p.isGuest && (
-          <div className="space-y-2 border-t border-line px-4 py-3 empty:hidden lg:border-t-0 lg:border-l">
+          <div
+            className={cn(
+              "space-y-3 border-t border-line p-5 empty:hidden max-md:p-4 lg:border-t-0 lg:border-l",
+              turn ? "bg-turn-bg/55" : "bg-soft/55",
+            )}
+          >
             {turn &&
               (openTurn ? (
                 <Button size="sm" variant="outline" onClick={openTurn}>
                   <TurnBadge>내 차례</TurnBadge> {turn}
-                  <ChevronRight aria-hidden />
+                  <ChevronRight size={15} aria-hidden />
                 </Button>
               ) : (
                 <TurnBadge>{`내 차례 · ${turn}`}</TurnBadge>
@@ -245,32 +255,34 @@ export function RepairDetail(p: RepairDetailProps) {
             title="경과"
             count={events.length}
             icon={<History size={16} />}
-            className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
+            className="mt-0 rounded-2xl"
           >
             {p.timeline}
           </Fold>
         </>
       ) : (
-        <>
+        <div className="flex flex-col gap-3">
           {/* 섹션 탭: 사진·내용 / 수리비·지불 / 진행·원인 / 경과 (균일 너비) */}
           <div
             role="tablist"
             aria-label="하자 상세 항목"
-            className="inline-grid max-w-full auto-cols-fr grid-flow-col gap-1 overflow-x-auto rounded-[12px] border border-line bg-white p-1 shadow-[0_1px_2px_#1f2a3308] [scrollbar-width:none] max-md:grid max-md:w-full [&::-webkit-scrollbar]:hidden"
+            className="inline-grid max-w-full auto-cols-fr grid-flow-col gap-1 overflow-x-auto self-start rounded-xl border border-line bg-white p-1 [scrollbar-width:none] max-md:grid max-md:w-full [&::-webkit-scrollbar]:hidden"
           >
             {tabs.map((t) => {
               const active = tab === t.id
               return (
                 <button
                   key={t.id}
+                  id={`repair-tab-${t.id}`}
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  aria-controls={`repair-panel-${t.id}`}
                   onClick={() => setTab(t.id)}
                   className={cn(
-                    "inline-flex min-h-9 min-w-[104px] items-center justify-center gap-1.5 rounded-[9px] px-3 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-md:min-w-0",
+                    "inline-flex min-h-10 min-w-[104px] items-center justify-center gap-1.5 rounded-[9px] px-3 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-md:min-w-0",
                     active
-                      ? "bg-brand text-white shadow-[0_1px_2px_#1f2a3318]"
+                      ? "bg-brand text-white"
                       : "text-sub hover:bg-hover hover:text-ink",
                   )}
                 >
@@ -290,19 +302,24 @@ export function RepairDetail(p: RepairDetailProps) {
           </div>
 
           {tab === "record" && (
-            <div className="flex flex-col gap-4">
+            <div
+              id="repair-panel-record"
+              role="tabpanel"
+              aria-labelledby="repair-tab-record"
+              className="flex flex-col gap-4"
+            >
               <Card className={card}>
                 <CardContent className="space-y-4 px-5 max-md:px-4">
                   {/* 사진 도구 바: 사진 추가 · 사진 가리기/관리를 케밥 밖으로 꺼내 한눈에 */}
                   {(p.onAddPhotos || p.photoSettings) && (
-                    <div className="flex flex-wrap items-center justify-end gap-2 border-b border-line pb-3">
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-b border-line pb-3 max-md:justify-start">
                       {p.onAddPhotos && (
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={p.onAddPhotos}
                         >
-                          <Camera />
+                          <Camera size={15} aria-hidden />
                           {r.status === "처리 중"
                             ? "수리 후 사진 추가"
                             : "사진 추가"}
@@ -320,7 +337,7 @@ export function RepairDetail(p: RepairDetailProps) {
                           aria-expanded={showPhotos}
                           onClick={() => setShowPhotos((v) => !v)}
                         >
-                          <EyeOff />
+                          <EyeOff size={15} aria-hidden />
                           {showPhotos ? "사진 관리 닫기" : "사진 관리"}
                         </Button>
                       )}
@@ -336,16 +353,13 @@ export function RepairDetail(p: RepairDetailProps) {
           )}
 
           {tab === "money" && (p.money || p.payments) && (
-            <div className="flex flex-col gap-4">
-              <div
-                id="repair-money"
-                className={cn(
-                  "scroll-mt-4",
-                  moneyTurn &&
-                    "rounded-[18px] ring-2 ring-turn-line ring-offset-2 ring-offset-page",
-                )}
-              >
-                <Card className={card}>
+            <div
+              id="repair-panel-money"
+              role="tabpanel"
+              aria-labelledby="repair-tab-money"
+            >
+              <div id="repair-money" className="scroll-mt-4">
+                <Card className={cn(card, moneyTurn && "border-turn-line")}>
                   <CardContent className="space-y-5 px-5 max-md:px-4">
                     <NotReady
                       ready={READY.payments()}
@@ -369,7 +383,12 @@ export function RepairDetail(p: RepairDetailProps) {
           )}
 
           {tab === "progress" && (
-            <div className="flex flex-col gap-3">
+            <div
+              id="repair-panel-progress"
+              role="tabpanel"
+              aria-labelledby="repair-tab-progress"
+              className="flex flex-col gap-4"
+            >
               {(p.progress || p.causes) && (
                 <Card className={card}>
                   <CardContent className="space-y-4 px-5 max-md:px-4">
@@ -383,13 +402,13 @@ export function RepairDetail(p: RepairDetailProps) {
                 title="변경 이력"
                 count={events.length}
                 icon={<History size={16} />}
-                className="mt-0"
+                className="mt-0 rounded-2xl"
               >
                 {p.timeline}
               </Fold>
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   )

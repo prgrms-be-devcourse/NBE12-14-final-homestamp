@@ -374,7 +374,7 @@ export function RepairGridCard({
       onClick={onOpen}
       aria-label={label}
       className={cn(
-        "group row-span-3 grid w-full min-w-0 grid-rows-subgrid gap-y-0 overflow-hidden rounded-[14px] bg-white text-left transition-all hover:-translate-y-0.5 hover:shadow-[0_6px_18px_#1f2a3312] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+        "group row-span-3 grid w-full min-w-0 grid-rows-subgrid gap-y-0 overflow-hidden rounded-2xl bg-white text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
         turn
           ? "border-[1.5px] border-turn-line"
           : "border border-line hover:border-line-strong",
@@ -401,7 +401,7 @@ export function RepairGridCard({
               src={coverSrc}
               alt=""
               aria-hidden
-              className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+              className="size-full object-cover"
               onError={showUnavailable}
             />
           )
@@ -416,7 +416,7 @@ export function RepairGridCard({
           </div>
         )}
         {totalPhotos > 1 && (
-          <span className="absolute bottom-2 left-2 rounded-full bg-[#1f2a33]/75 px-2.5 py-0.5 text-[11px] font-bold text-white backdrop-blur-xs">
+          <span className="absolute bottom-2 left-2 rounded-full bg-[#1f2a33]/80 px-2.5 py-0.5 text-xs font-bold text-white">
             사진 {totalPhotos}장
           </span>
         )}
@@ -429,46 +429,42 @@ export function RepairGridCard({
         )}
       </div>
       {/* 같은 줄의 카드끼리 사진·제목·상태 영역의 시작 위치를 맞춰요. */}
-      <div className="flex min-w-0 flex-col gap-1.5 px-3.5 pt-3.5 pb-1.5">
+      <div className="flex min-w-0 flex-col gap-1.5 px-4 pt-3.5 pb-2">
         {turn && <TurnBadge>내 차례 · {statusText(turn)}</TurnBadge>}
         <div className="flex items-baseline justify-between gap-2">
-          <small className="truncate text-[12px] font-medium text-sub">
+          <small className="truncate text-xs font-medium text-sub">
             {r.zone.replace(" · ", " › ")}
           </small>
-          {ago && (
-            <small className="flex-none text-[11px] text-faint">{ago}</small>
-          )}
+          {ago && <small className="flex-none text-xs text-sub">{ago}</small>}
         </div>
         <strong className="line-clamp-2 text-[15px] leading-snug font-bold text-ink [overflow-wrap:anywhere]">
           {r.title}
         </strong>
       </div>
-      <div className="min-w-0 px-3.5 pb-3.5">
-        <div className="grid grid-cols-[38px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 border-t border-line/70 pt-2.5">
-          <span className="text-[11px] font-bold text-sub">수리</span>
+      <div className="min-w-0 px-4 pb-4">
+        <div className="grid grid-cols-[44px_minmax(0,1fr)] items-center gap-x-2 gap-y-2 border-t border-line/70 pt-3">
+          <span className="text-xs font-bold text-sub">수리</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusTag raw tone={repairTag.tone} className="font-bold">
               {repairTag.text}
             </StatusTag>
           </div>
-          <span className="text-[11px] font-bold text-sub">수리비</span>
+          <span className="text-xs font-bold text-sub">수리비</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusTag raw tone={moneyTag.tone} className="font-bold">
               {moneyTag.text}
             </StatusTag>
             {payCount > 0 && (
-              <small className="text-[11px] font-medium text-hint">
+              <small className="text-xs font-medium text-sub">
                 지불 {payCount}건
               </small>
             )}
           </div>
           {waits[0] && (
-            <small className="col-span-2 text-[11px] text-hint">
-              {waits[0]}
-            </small>
+            <small className="col-span-2 text-xs text-sub">{waits[0]}</small>
           )}
         </div>
-        {extra && <div className="mt-1 flex flex-wrap gap-1">{extra}</div>}
+        {extra && <div className="mt-2 flex flex-wrap gap-1">{extra}</div>}
       </div>
     </button>
   )
@@ -545,15 +541,15 @@ export function HomeDashboard(p: HomeDashboardProps) {
   return (
     <div
       className={cn(
-        "grid items-start gap-4",
+        "grid items-start gap-6",
         rooms.length > 0 &&
           "lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,1fr)] lg:gap-x-6",
       )}
     >
-      <div className="min-w-0 space-y-3">
+      <div className="min-w-0 space-y-4">
         <section
           aria-label="할 일"
-          className="divide-y divide-line/70 overflow-hidden rounded-[12px] border border-line bg-white empty:hidden"
+          className="divide-y divide-line/70 overflow-hidden rounded-2xl border border-line bg-white empty:hidden"
         >
           {p.answerSlot ??
             (toAnswer.length > 0 && (
@@ -573,9 +569,9 @@ export function HomeDashboard(p: HomeDashboardProps) {
 
         <section
           aria-labelledby="home-repairs"
-          className="min-w-0 overflow-hidden rounded-[14px] border border-line bg-white"
+          className="min-w-0 overflow-hidden rounded-2xl border border-line bg-white"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3.5 pt-3 pb-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3.5 pb-2">
             <h2
               id="home-repairs"
               className="m-0 text-base font-extrabold text-ink"
@@ -611,7 +607,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
               />
             )}
             {recent.length > 0 && (
-              <div className="space-y-0.5 px-3.5 pt-2 pb-2">
+              <div className="space-y-1 px-4 pt-2.5 pb-2.5">
                 <h3 className="m-0 text-sm font-bold text-sub">최근 수리</h3>
                 {recent.map((r) => (
                   <RepairListItem
@@ -628,14 +624,14 @@ export function HomeDashboard(p: HomeDashboardProps) {
             )}
           </div>
           {repairs.length === 0 && (
-            <p className="m-0 px-3.5 pb-3 text-sm text-sub">수리 기록 없음</p>
+            <p className="m-0 px-4 pb-3.5 text-sm text-sub">수리 기록 없음</p>
           )}
         </section>
         {!rooms.length && roomSection("m", "")}
       </div>
 
       {rooms.length > 0 && (
-        <aside className="min-w-0 space-y-3">
+        <aside className="min-w-0 space-y-4">
           <h2 className="m-0 text-base font-extrabold text-ink">손볼 곳</h2>
           <HousePlan spots={spots} title={room.name} />
           {p.partsSlot}
@@ -733,7 +729,7 @@ function RoomSection({
     <section
       aria-labelledby={id}
       className={cn(
-        "flex min-w-0 flex-col gap-2 rounded-[14px] bg-white p-4",
+        "flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-white p-4",
         className,
       )}
     >
@@ -742,7 +738,7 @@ function RoomSection({
           title="첫 호실 기록을 만들어 보세요"
           action={
             <Button onClick={p.onNewRoom}>
-              <Plus />새 호실 만들기
+              <Plus size={16} aria-hidden />새 호실 만들기
             </Button>
           }
         />

@@ -181,7 +181,7 @@ export function InspectionPage({
   // 점검 하자 항목: 썸네일 + 지금 기록(제목·부위·설명·상태)만. 이견·사진 추가·고친 이력은 항목의 '경과'에서 펼쳐 봐요.
   // 입주 점검 항목 카드 겉모양(흰 카드 · 안쪽 여백). 안쪽 배치는 rec-item 규칙 그대로
   const inspectionCard =
-    "min-w-0 self-start rounded-[16px] border border-line bg-white [&>.rec-item]:p-4 max-md:[&>.rec-item]:p-3.5"
+    "min-w-0 self-start rounded-2xl border border-line bg-white [&>.rec-item]:p-4"
   const inspectionContent = (i: Inspection, inComparison = false) => (
     <div className="rec-item relative">
       <div className="rec-thumb">

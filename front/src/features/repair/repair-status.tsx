@@ -49,40 +49,53 @@ export function RepairBadges({
     ? repairs.find((x) => x.id === r.recurrenceOf)
     : undefined
   const later = repairs.filter((x) => x.recurrenceOf === r.id)
+  const badges = [
+    !compact && r.status === "처리 완료" && (
+      <Status key="done">
+        {r.soloClosed
+          ? `처리 완료(${sideName(r.soloClosed)} 확인)`
+          : "처리 완료(둘 다 확인)"}
+      </Status>
+    ),
+    !compact && !(solo === "상대 없음" && r.ack === "확인 대기") && (
+      <Status key="ack">{`하자 · ${ackText(r.ack)}`}</Status>
+    ),
+    r.waits?.ack === "재통지" && (
+      <Status key="reack">하자 확인 재통지됨</Status>
+    ),
+    !compact && r.startFlag && <Status key="start">{r.startFlag}</Status>,
+    !compact && r.closeBy && (
+      <Status key="close">
+        종료 확인 대기 · {r.closeBy} 요청
+        {r.waits?.close ? ` · ${waitLabel(r.waits.close)}` : ""}
+      </Status>
+    ),
+    /* 상대 없음은 상세 맨 위 "혼자 기록 중" 표시 하나로 알려요(테스트 피드백 6) */
+    r.soloReason && r.soloReason !== "상대 없음" && (
+      <Status key="solo">{r.soloReason}</Status>
+    ),
+    r.confirmRequested && (
+      <Status key="confirm-req">{`종료 확인 요청됨 · 상대 연결 뒤${r.waits?.soloclose ? ` · ${waitLabel(r.waits.soloclose)}` : ""}`}</Status>
+    ),
+    /* 상대가 아직 없으면 줄마다 붙이지 않고 호실 맨 위에 한 번만 보여요(08-화면-기본-틀 8장). */
+    !r.soloReason &&
+      solo &&
+      solo !== "상대 없음" &&
+      r.status !== "처리 완료" && (
+        <Status key="room-solo">{soloReasonText[solo]}</Status>
+      ),
+  ].filter(Boolean)
+  if (
+    !badges.length &&
+    !r.ackDispute &&
+    !r.closeObjection &&
+    !prev &&
+    !later.length
+  )
+    return null
   return (
     <div className={compact ? "space-y-3" : "mb-5 space-y-3"}>
-      <div className="badges">
-        {!compact && r.status === "처리 완료" && (
-          <Status>
-            {r.soloClosed
-              ? `처리 완료(${sideName(r.soloClosed)} 확인)`
-              : "처리 완료(둘 다 확인)"}
-          </Status>
-        )}
-        {!compact && !(solo === "상대 없음" && r.ack === "확인 대기") && (
-          <Status>{`하자 · ${ackText(r.ack)}`}</Status>
-        )}
-        {r.waits?.ack === "재통지" && <Status>하자 확인 재통지됨</Status>}
-        {!compact && r.startFlag && <Status>{r.startFlag}</Status>}
-        {!compact && r.closeBy && (
-          <Status>
-            종료 확인 대기 · {r.closeBy} 요청
-            {r.waits?.close ? ` · ${waitLabel(r.waits.close)}` : ""}
-          </Status>
-        )}
-        {/* 상대 없음은 상세 맨 위 "혼자 기록 중" 표시 하나로 알려요(테스트 피드백 6) */}
-        {r.soloReason && r.soloReason !== "상대 없음" && (
-          <Status>{r.soloReason}</Status>
-        )}
-        {r.confirmRequested && (
-          <Status>{`종료 확인 요청됨 · 상대 연결 뒤${r.waits?.soloclose ? ` · ${waitLabel(r.waits.soloclose)}` : ""}`}</Status>
-        )}
-        {/* 상대가 아직 없으면 줄마다 붙이지 않고 호실 맨 위에 한 번만 보여요(08-화면-기본-틀 8장). */}
-        {!r.soloReason &&
-          solo &&
-          solo !== "상대 없음" &&
-          r.status !== "처리 완료" && <Status>{soloReasonText[solo]}</Status>}
-      </div>
+      {badges.length > 0 && <div className="badges">{badges}</div>}
       {r.ackDispute && (
         <div className="dispute-callout">
           <strong>
@@ -312,7 +325,7 @@ export function RepairActions({
     </div>
   )
   return (
-    <div className="repair-actions space-y-2">
+    <div className="repair-actions space-y-3">
       {reasons.length > 0 && (
         <div className="info-box">
           <div>
@@ -351,15 +364,21 @@ export function RepairActions({
       )}
       {responseActions.length > 0 && renderActions(responseActions)}
       {availableActions.length > 0 && (
-        <div>
+        <div
+          className={
+            canRespond || responseActions.length > 0
+              ? "border-t border-line/70 pt-2.5"
+              : undefined
+          }
+        >
           <h2 className="m-0 text-xs font-bold text-sub">할 수 있는 일</h2>
           {renderActions(availableActions)}
         </div>
       )}
       {needsAfterPhoto && (
-        <p className="muted text-sm">
-          <Camera size={14} className="mr-1 inline" />
-          수리 완료에는 수리 후 사진 1장 이상이 필요해요.
+        <p className="muted flex items-center gap-1.5 text-sm">
+          <Camera size={14} className="shrink-0" aria-hidden />
+          <span>수리 완료에는 수리 후 사진 1장 이상이 필요해요.</span>
         </p>
       )}
       {error && (

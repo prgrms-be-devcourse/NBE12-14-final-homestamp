@@ -575,10 +575,7 @@ export function PhotoVisibility({
   )
   if (open)
     return (
-      <section
-        aria-label="내 사진 관리"
-        className="rounded-[12px] border border-line bg-[#f8f9fb] p-3.5"
-      >
+      <section aria-label="내 사진 관리" className="rounded-xl bg-soft p-4">
         <div className="flex items-center gap-2 text-sm font-bold text-ink">
           <ImageIcon size={16} aria-hidden />
           <span>내 사진 관리</span>

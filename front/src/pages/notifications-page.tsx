@@ -65,20 +65,24 @@ export function NotificationsPage({
     <Panel
       title="알림 목록"
       action={
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !readable}
-          onClick={readAll}
-        >
-          <CheckCheck />
-          모두 읽음
-        </Button>
+        list.length > 0 ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !readable}
+            onClick={readAll}
+          >
+            <CheckCheck size={15} aria-hidden />
+            모두 읽음
+          </Button>
+        ) : undefined
       }
     >
-      <p className="muted mb-4 text-sm">
-        읽음 처리는 응답이나 동의가 아니에요.
-      </p>
+      {list.length > 0 && (
+        <p className="muted mb-4 text-sm">
+          읽음 처리는 응답이나 동의가 아니에요.
+        </p>
+      )}
       {q.loading && !q.data ? (
         <LoadingState label="알림을 불러오는 중이에요" />
       ) : q.error ? (
@@ -115,7 +119,7 @@ export function NotificationsPage({
               onClick={() => openNotice(n)}
             >
               {n.roomId ? "기록 보기" : "보기"}
-              <ChevronRight />
+              <ChevronRight size={15} aria-hidden />
             </Button>
           </div>
         ))

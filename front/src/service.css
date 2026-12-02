@@ -18,7 +18,7 @@ main {
 .panel {
   border: 1px solid var(--svc-line);
   border-radius: 16px;
-  box-shadow: 0 1px 2px #1f2a330a;
+  box-shadow: none;
   background: #fff;
   padding: 20px 0;
   gap: 14px;
@@ -101,7 +101,6 @@ main {
 }
 .svc-room-card.is-current {
   border-color: var(--svc-blue);
-  box-shadow: 0 0 0 1px var(--svc-blue) inset;
 }
 .svc-room-card-head {
   display: flex;
@@ -211,7 +210,7 @@ main {
   gap: 24px;
   align-items: center;
   justify-items: center;
-  padding: 32px 16px;
+  padding: 32px 20px;
   background: var(--svc-bg);
 }
 .auth-loading {
@@ -254,8 +253,8 @@ main {
   width: 100%;
   max-width: 440px;
   border: 1px solid var(--svc-line);
-  border-radius: 18px;
-  box-shadow: 0 8px 30px #1f2a330f;
+  border-radius: 16px;
+  box-shadow: none;
   background: #fff;
 }
 .auth-steps {
@@ -273,17 +272,17 @@ main {
   font-size: 13px;
   color: var(--svc-sub);
   padding: 8px;
-  border-radius: 10px;
-  background: #f3f4f6;
+  border-radius: 12px;
+  background: var(--svc-bg);
 }
 .auth-steps li span {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   flex: none;
   border-radius: 999px;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   background: #fff;
   border: 1px solid var(--svc-line);

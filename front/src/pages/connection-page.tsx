@@ -67,14 +67,14 @@ export function ConnectionPage({
             <div className="actions">
               {roomHas("invite") && (
                 <Button onClick={() => open("invite")}>
-                  <Link2 />
+                  <Link2 size={15} aria-hidden />
                   상대 초대하기
                 </Button>
               )}
               {/* 초대됨·거절됨 자리의 번호 고쳐 다시 초대(06 4-3 counterpart-phone, #430). 서버가 행동을 줄 때만 보여요 */}
               {roomHas("counterpart-phone") && (
                 <Button onClick={() => open("reinvite")}>
-                  <Link2 />
+                  <Link2 size={15} aria-hidden />
                   {room.connection === "거절됨"
                     ? "번호 고쳐 다시 초대"
                     : "번호 고치기 · 다시 초대"}

@@ -235,6 +235,14 @@
   textarea {
     -webkit-tap-highlight-color: transparent;
   }
+  ::selection {
+    background: var(--color-brand-soft);
+    color: var(--color-brand-ink);
+  }
+  input,
+  textarea {
+    caret-color: var(--color-brand);
+  }
   button:not(:disabled) {
     @apply cursor-pointer;
   }

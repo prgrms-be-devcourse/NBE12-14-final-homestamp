@@ -1,6 +1,7 @@
-import { Info, Search } from "lucide-react"
+import { Info, Search, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { CountChip } from "@/components/common/fold"
 import { EmptyState } from "@/components/common/states"
 import { RepairGridCard } from "@/components/common/home-dashboard"
 import type { Event, Repair, Role } from "@/data/demo"
@@ -64,11 +65,11 @@ export function RepairsPage({
   return (
     <>
       {/* 상태 탭 + 검색. 휴대폰: 탭은 화면 폭 안에서만 옆으로 밀어 보고(오른쪽 끝 흐림), 검색은 아래 전체 폭 */}
-      <div className="mb-[22px] flex min-w-0 flex-wrap items-center justify-between gap-5 max-[1000px]:flex-col max-[1000px]:items-stretch max-md:gap-3">
+      <div className="mb-6 flex min-w-0 flex-wrap items-center justify-between gap-4 max-lg:flex-col max-lg:items-stretch max-md:gap-3">
         <Tabs
           value={filter}
           onValueChange={(v) => setFilter(String(v))}
-          className="w-full min-w-0 min-[1001px]:w-auto max-md:-mx-[18px] max-md:w-[calc(100%+36px)] max-md:overflow-x-auto max-md:px-[18px] max-md:py-0.5 max-md:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
+          className="w-full min-w-0 lg:w-auto max-md:-mx-[18px] max-md:w-[calc(100%+36px)] max-md:overflow-x-auto max-md:px-[18px] max-md:py-0.5 max-md:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         >
           <TabsList className="flex h-auto w-auto flex-wrap items-center justify-start gap-2 rounded-none bg-transparent p-0 max-md:w-max max-md:flex-nowrap">
             {FILTERS.map((v) => {
@@ -79,11 +80,11 @@ export function RepairsPage({
                   key={v}
                   value={v}
                   data-chip
-                  className="h-9 flex-none gap-1.5 rounded-full border border-line bg-white py-0 pr-3 pl-3.5 text-sm leading-none font-semibold whitespace-nowrap text-sub shadow-none hover:border-line-strong hover:text-ink data-active:border-brand data-active:bg-brand data-active:text-white group-data-[variant=default]/tabs-list:data-active:shadow-none"
+                  className="min-h-10 flex-none gap-1.5 rounded-full border border-line bg-white py-0 pr-3 pl-3.5 text-sm leading-none font-semibold whitespace-nowrap text-sub shadow-none hover:border-line-strong hover:text-ink data-active:border-brand data-active:bg-brand data-active:text-white group-data-[variant=default]/tabs-list:data-active:shadow-none"
                 >
                   {v}
                   <span
-                    className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${warnChip ? "bg-wait-soft text-wait-ink" : count ? "bg-chip text-sub" : "bg-[#f5f6f8] text-faint"}`}
+                    className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${warnChip ? "bg-wait-soft text-wait-ink" : count ? "bg-chip text-sub" : "bg-soft text-sub"}`}
                     aria-hidden
                   >
                     {count}
@@ -93,25 +94,36 @@ export function RepairsPage({
             })}
           </TabsList>
         </Tabs>
-        <div className="relative max-[1000px]:w-full">
+        <div className="relative max-lg:w-full">
           <Search
             size={16}
-            className="absolute top-3.5 left-2.5 text-[#9ba9bd]"
+            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sub"
+            aria-hidden
           />
           <Input
-            className="h-11 w-[220px] bg-white pl-8 text-base max-[1000px]:w-full"
+            className="h-11 w-56 bg-white pr-9 pl-9 text-base max-lg:w-full"
             aria-label="하자 기록 검색"
             placeholder="제목 · 부위로 검색"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {search && (
+            <button
+              type="button"
+              aria-label="검색어 지우기"
+              onClick={() => setSearch("")}
+              className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 place-items-center rounded-md text-sub hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+            >
+              <X size={15} aria-hidden />
+            </button>
+          )}
         </div>
       </div>
       {/* 바깥 흰 패널 없이 페이지 바탕 위에 바로 네모 카드를 배치해 이중 테두리를 없애요 */}
       <div className="space-y-4">
         {asOf && (
           // 공유를 그만둔 뒤에는 그 시각까지의 기록으로 보여요(03 6-6 9번, 06 4-6 asOf)
-          <p className="flex items-start gap-2 rounded-[12px] border border-line bg-white px-3.5 py-2.5 text-[13px] leading-[1.6] text-sub">
+          <p className="flex items-start gap-2 rounded-xl border border-line bg-white px-4 py-3 text-[13px] leading-[1.6] text-sub">
             <Info size={16} className="mt-0.5 shrink-0" aria-hidden />
             {`${monthDay(asOf)} 기준 기록이에요. 공유를 그만둔 뒤 상대가 남긴 것은 보이지 않아요.`}
           </p>
@@ -151,18 +163,19 @@ export function RepairsPage({
           const grouped = filter === "전체" && !q
           const order: RepairGroup[] = ["mine", "theirs", "progress", "done"]
           const gridClass =
-            "grid grid-cols-1 gap-4 min-[460px]:grid-cols-2 lg:grid-cols-3"
+            "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
           return items.length ? (
             grouped ? (
-              <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-8">
                 {order.map((g) => {
                   const list = items.filter(
                     (r) => repairGroup(r, role, money) === g,
                   )
                   return list.length ? (
                     <section key={g} className="flex flex-col gap-3">
-                      <h3 className="px-0.5 text-sm font-bold text-ink">
-                        {`${REPAIR_GROUP_TITLE[g]} ${list.length}`}
+                      <h3 className="flex items-center gap-2 px-0.5 text-sm font-bold text-ink">
+                        <span>{REPAIR_GROUP_TITLE[g]}</span>{" "}
+                        <CountChip>{list.length}</CountChip>
                       </h3>
                       <div className={gridClass}>{list.map(cardItem)}</div>
                     </section>
@@ -173,7 +186,7 @@ export function RepairsPage({
               <div className={gridClass}>{items.map(cardItem)}</div>
             )
           ) : (
-            <div className="rounded-[16px] border border-line bg-white p-6">
+            <div className="rounded-2xl border border-line bg-white p-6">
               <EmptyState
                 title={
                   q

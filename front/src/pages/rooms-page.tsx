@@ -5,6 +5,7 @@ import {
   ChevronRight,
   House,
   Search,
+  X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -95,7 +96,7 @@ export function RoomsPage({
                   {r.name}
                 </h2>
                 {isCurrent && (
-                  <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand">
+                  <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand">
                     보는 중
                   </span>
                 )}
@@ -116,7 +117,7 @@ export function RoomsPage({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] bg-soft px-3 py-2 text-xs text-sub">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-soft px-3 py-2 text-xs text-sub">
             <span>
               입주{" "}
               <strong className="font-semibold text-ink">
@@ -144,18 +145,16 @@ export function RoomsPage({
                   <ArrowRight size={13} className="shrink-0" aria-hidden />
                   <span className="truncate">{step}</span>
                 </p>
-              ) : (
-                <span className="flex-1" />
-              )
+              ) : null
             })()}
             <Button
               size="sm"
-              className="shrink-0 max-sm:w-full"
+              className="ml-auto shrink-0 max-sm:w-full"
               variant={isCurrent ? "default" : "outline"}
               onClick={() => onOpenRoom(r.id)}
             >
               호실 상태 보기
-              <ChevronRight />
+              <ChevronRight size={15} aria-hidden />
             </Button>
           </div>
         </CardContent>
@@ -167,12 +166,12 @@ export function RoomsPage({
   const own = filtered.filter((r) => sideOf(r, accountId) === "임대인")
   const splitGroups =
     activeFilter === "전체" && !q && live.length > 0 && own.length > 0
-  const gridClass = "grid grid-cols-1 gap-3.5 md:grid-cols-2"
+  const gridClass = "grid grid-cols-1 gap-4 md:grid-cols-2"
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {accessibleRooms.length > 1 && (
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 max-md:gap-3">
           <Tabs
             value={activeFilter}
             onValueChange={(v) => setFilter(v as RoomFilter)}
@@ -184,11 +183,11 @@ export function RoomsPage({
                   key={value}
                   value={value}
                   data-chip
-                  className="h-9 flex-none gap-1.5 rounded-full border border-line bg-white py-0 pr-3 pl-3.5 text-sm leading-none font-semibold whitespace-nowrap text-sub shadow-none hover:border-line-strong hover:text-ink data-active:border-brand data-active:bg-brand data-active:text-white group-data-[variant=default]/tabs-list:data-active:shadow-none"
+                  className="min-h-10 flex-none gap-1.5 rounded-full border border-line bg-white py-0 pr-3 pl-3.5 text-sm leading-none font-semibold whitespace-nowrap text-sub shadow-none hover:border-line-strong hover:text-ink data-active:border-brand data-active:bg-brand data-active:text-white group-data-[variant=default]/tabs-list:data-active:shadow-none"
                 >
                   {value}
                   <span
-                    className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${count ? "bg-chip text-sub" : "bg-[#f5f6f8] text-faint"}`}
+                    className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${count ? "bg-chip text-sub" : "bg-soft text-sub"}`}
                     aria-hidden
                   >
                     {count}
@@ -197,24 +196,35 @@ export function RoomsPage({
               ))}
             </TabsList>
           </Tabs>
-          <div className="relative w-full md:w-[220px]">
+          <div className="relative w-full md:w-56">
             <Search
-              size={15}
-              className="absolute top-3 left-2.5 text-[#9ba9bd]"
+              size={16}
+              className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sub"
+              aria-hidden
             />
             <Input
-              className="h-10 w-full bg-white pl-8 text-sm"
+              className="h-11 w-full bg-white pr-9 pl-9 text-base"
               aria-label="내 호실 검색"
               placeholder="호실 이름 · 주소 검색"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="검색어 지우기"
+                onClick={() => setSearch("")}
+                className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 place-items-center rounded-md text-sub hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              >
+                <X size={15} aria-hidden />
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {!filtered.length ? (
-        <div className="rounded-[16px] border border-line bg-white p-6">
+        <div className="rounded-2xl border border-line bg-white p-6">
           <EmptyState
             title={
               q ? `‘${q}’에 맞는 호실이 없어요` : "이 조건에 맞는 호실이 없어요"
@@ -223,7 +233,7 @@ export function RoomsPage({
           />
         </div>
       ) : splitGroups ? (
-        <div className="space-y-6">
+        <div className="space-y-8">
           <section>
             <h2 className="room-group-title">
               사는 집 <CountChip>{live.length}</CountChip>

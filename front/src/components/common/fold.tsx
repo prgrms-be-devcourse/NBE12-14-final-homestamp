@@ -57,23 +57,23 @@ export function Fold({
       defaultOpen={defaultOpen}
       data-fold
       className={cn(
-        "mt-2.5 overflow-hidden rounded-[12px] border",
+        "mt-2.5 overflow-hidden rounded-xl border",
         amber ? "border-warn-line bg-warn-soft" : "border-line bg-white",
-        "in-data-fold:bg-[#f5f6f8]",
+        "in-data-fold:bg-hover",
         className,
       )}
     >
       <CollapsibleTrigger
         className={cn(
           "group/fold flex min-h-12 w-full cursor-pointer items-center gap-2.5 border-0 bg-transparent px-3.5 py-2.5 text-left text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand",
-          amber ? "hover:bg-[#f1f3f6]" : "hover:bg-hover",
+          amber ? "hover:bg-warn-soft" : "hover:bg-hover",
         )}
       >
         {icon && (
           <span
             className={cn(
               "grid size-[30px] flex-none place-items-center rounded-[9px]",
-              amber ? "bg-[#e3e7eb] text-warn-ink" : "bg-brand-soft text-brand",
+              amber ? "bg-line text-warn-ink" : "bg-brand-soft text-brand",
             )}
             aria-hidden
           >
@@ -89,7 +89,7 @@ export function Fold({
         </span>
         {meta && <span className="flex-none">{meta}</span>}
         <ChevronDown
-          className="flex-none text-[#8e9bb0] transition-transform duration-[180ms] group-data-[panel-open]/fold:rotate-180"
+          className="flex-none text-faint transition-transform duration-[180ms] group-data-[panel-open]/fold:rotate-180"
           size={18}
           aria-hidden
         />

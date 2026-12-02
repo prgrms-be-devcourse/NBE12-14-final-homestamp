@@ -103,7 +103,7 @@ export function AuthScreen({
               className="self-start -ml-2"
               onClick={onBack}
             >
-              <ArrowLeft />
+              <ArrowLeft size={16} aria-hidden />
               {backLabel}
             </Button>
           )}
@@ -130,7 +130,7 @@ export function AuthScreen({
               className="-ml-2"
               onClick={() => setMode("login")}
             >
-              <ArrowLeft />
+              <ArrowLeft size={16} aria-hidden />
               로그인으로
             </Button>
           ) : (
