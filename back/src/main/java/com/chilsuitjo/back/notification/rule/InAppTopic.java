@@ -86,13 +86,13 @@ public enum InAppTopic {
   /**
    * 사진 속 다른 사람이 권리 요청 창구로 내가 올린 사진을 지워 달라고 했다(06 PHO-7, 03 6-1 "다른 사람의 정보"). 올린 측에게만 가는 호실 알림이고 대상은
    * 그 사진이다(누르면 사진으로 가서 [사진 파일만 지우기]). 운영 명령({@code --photo-third-party-request})이 따로 연 트랜잭션에서
-   * 저장한다(V37, #691).
+   * 저장한다(V41, #691).
    */
   PHOTO_ERASE_REQUESTED(InAppKind.INFO, true),
 
   /**
    * 기한({@code photo.third-party.deadline}) 안에 지우지 않아 운영 명령이 내가 올린 사진의 파일을 지웠다(06 PHO-7a). 올린 측에게만
-   * 가는 호실 알림이고 대상은 그 사진이다. 지우기 행동({@code ERASE_PHOTO}, {@code ops:<담당>})과 같은 트랜잭션에 저장한다(V37, #691).
+   * 가는 호실 알림이고 대상은 그 사진이다. 지우기 행동({@code ERASE_PHOTO}, {@code ops:<담당>})과 같은 트랜잭션에 저장한다(V41, #691).
    */
   PHOTO_ERASED_ON_REQUEST(InAppKind.INFO, true);
 
