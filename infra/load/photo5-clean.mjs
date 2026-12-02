@@ -43,5 +43,8 @@ for (const k of keys) {
     console.error('실패: ' + k + ' ' + String(e.stderr || '').trim().split('\n').pop());
   }
 }
-console.log(`지움 ${keys.length - failed}개, 실패 ${failed}개. 확인: aws s3api head-object --bucket ${BUCKET} --key <키> → 404`);
+// S3 delete-object는 없는 키도 성공(204)으로 답하므로 이 수는 '보낸 삭제 요청'이지 '있던 파일'이 아니다.
+// 개발 사진 역할은 photos/ 목록 권한이 없어 없는 키 HEAD도 403이다(404가 아님). 실제로 지워졌는지는 팀 키(목록 권한)로 센다
+console.log(`삭제 요청 ${keys.length - failed}개 성공(없는 키 포함), 실패 ${failed}개.`);
+console.log(`확인(팀 키 프로필): aws s3api list-objects-v2 --bucket ${BUCKET} --prefix photos/<호실 기록 ID>/ --output json | jq '[.Contents[]?]|length' → 0. 개발 역할의 HEAD 403은 삭제 확인이 아니다`);
 process.exit(failed ? 1 : 0);

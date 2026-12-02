@@ -451,7 +451,7 @@ A와 C가 작고 효과가 크다. B·D는 A 뒤에 다시 재서 정한다.
 
 ```bash
 W=$(mktemp -d)   # room-seed와 같은 작업 폴더
-PG_CONTAINER=hs-load-pg PAIRS=<VUS 이상> node infra/load/room-seed.mjs 18300 "$W"
+PG_CONTAINER=hs-load-pg PAIRS=<VUS 이상> node infra/load/room-seed.mjs 18300 "$W"   # 실제 S3(photo.service=jpa) 앱이면 NO_REPAIR=1을 앞에 붙인다
 node infra/load/photo5-files.mjs "$W"     # 원본 1200KB·썸네일 40KB × 5쌍(ORIGINAL_KB·THUMB_KB)
 docker run --rm -v "$PWD/infra/load:/s:ro" -v "$W:/w" grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e \
   run -e VUS=1 -e ITER=1 /s/photo5.js
@@ -471,7 +471,14 @@ PG_CONTAINER=hs-load-pg node infra/load/photo5-clean.mjs "$W"   # 개발용 버�
 - **k6가 재지 않는 것**: 브라우저의 사진 다시 그리기(위치 정보 제거)·썸네일 만들기·SHA-256 계산·고르는 시간. 파일은 크기만 맞춘 가짜 JPEG다(48×24 이미지 + EOI 뒤 임의 바이트, 서버 `PhotoContentRules`로 통과 확인). 브라우저 체감은 개발자 도구 Performance로 [사진 고르기]부터 등록 응답까지를 따로 재서 k6 값과 나란히 적는다
 - 업로드 표 하루 한도 `upload.daily.member` 100(= 등록 20번/회원). 넘기면 429라 큰 회차는 앱 인자로 올리고 결과에 적는다
 - 실제 S3 업로드는 요청·저장 비용이 든다. 대량 회차(예: 사진 1,000장, 약 1.2GB)는 사용량 승인 뒤에만, 끝나면 `photo5-clean.mjs`로 지운다(`pending/`은 수명 규칙 1일)
-- 아직 확인하지 않은 것: 실제 S3에 보내는 multipart 본문(필드 순서·`file` 마지막)은 개발용 버킷 전에는 돌려 보지 못했다
+
+### 실제 S3 단일 흐름 2026-12-03 (도구 호환 확인, 성능 근거 아님)
+**조건**: dev `3299ff65` jar, `photo.service=jpa`, 버킷 `homestamp-photos-dev`(역할 `homestamp-photos-dev` 세션), 앱·DB는 D 노트북(서울 리전 S3까지 가정용 네트워크), VUS 1. 시드는 `NO_REPAIR=1 PAIRS=1`
+- 파일: 원본 1200KB·썸네일 40KB × 5쌍, presigned POST 10개 동시(`file` 마지막 칸, 체크섬·크기 조건 포함) → 모두 2xx
+- 확인: 표 200, 등록 201, 같은 키 재전송 같은 ID + `Idempotent-Replayed: true`, 상세 5장. 등록 뒤 버킷 `photos/` 10개, `pending/` 0개(복사 뒤 앱이 지움)
+- 시간(ms, 1회 + 이어서 3회): 등록 1,220(첫 요청) / 783~1,110, 업로드 10개 1,270~1,880, 흐름 2,100~3,240
+- 노트북→서울 S3 왕복이라 EC2(같은 리전)보다 느리다. NFR-PERF-2 판정은 RC에서 같은 리전으로 다시 잰다
+- 정리: `APPLY=1 photo5-clean.mjs` 뒤 팀 키 목록으로 `photos/` 10 → 0, 지운 키 HEAD 404 확인. 개발 역할로는 없는 키 HEAD가 403이고 S3 삭제는 없는 키도 204라, 삭제 확인은 팀 키 목록으로 한다
 
 ## 아웃박스 적체·복구 (`outbox-watch.mjs`)
 
