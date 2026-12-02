@@ -11,6 +11,7 @@
 // 결과는 auth_outcome 카운터의 outcome 이름표로 나눈다
 //   ok              기대한 성공
 //   expected_reject 시나리오가 일부러 만든 거절(틀린 비밀번호의 401 LOGIN_FAILED, 만료된 액세스 토큰의 401 LOGIN_REQUIRED)
+//   overload_reject 로그인 동시 처리 제한이 일부러 거절한 503 SERVER_BUSY(로그인만, #833 B). 실패가 아니라 설계한 거절이라 따로 센다
 //   violation       규칙 위반(틀린 비밀번호가 200, 동시 재발급이 서로 다른 토큰). 0이어야 한다
 //   unexpected      예상하지 못한 오류: 5xx·TRY_AGAIN·시간 초과(TIMEOUT)·연결 실패(NETWORK)·기대와 다른 4xx.
 //                   로컬은 nginx가 없어 429도 여기 든다(로그인 제한은 nginx IP별 제한뿐, 04 3-2)
@@ -95,7 +96,7 @@ const scenarios = {
 
 // 요약(--summary-export)에 단계·이름별 값이 나오게 하위 지표를 만든다. 한도는 판정용이 아니라 이름표 자리다(violation만 실제 판정)
 const thresholds = { 'auth_outcome{outcome:violation}': ['count<1'] };
-for (const o of ['ok', 'expected_reject', 'unexpected']) thresholds[`auth_outcome{outcome:${o}}`] = ['count>=0'];
+for (const o of ['ok', 'expected_reject', 'overload_reject', 'unexpected']) thresholds[`auth_outcome{outcome:${o}}`] = ['count>=0'];
 const names = MODE === 'mix' ? ['login', 'refresh', 'me'] : MODE === 'burst' ? ['refresh'] : ['login'];
 const stepNames = MODE === 'cost' ? ['cost-right', 'cost-wrong', 'cost-unknown'] : PHASES.length ? [...new Set(PHASES.map(p => p[2]).filter(s => s !== 'ramp'))] : ['all'];
 for (const n of names) {
@@ -104,6 +105,7 @@ for (const n of names) {
     thresholds[`http_req_duration{name:${n},step:${s}}`] = ['p(95)>=0'];
     thresholds[`http_reqs{name:${n},step:${s}}`] = ['count>=0'];
     thresholds[`auth_outcome{name:${n},step:${s},outcome:unexpected}`] = ['count>=0'];
+    thresholds[`auth_outcome{name:${n},step:${s},outcome:overload_reject}`] = ['count>=0'];
   }
 }
 
@@ -134,7 +136,8 @@ function codeOf(res) {
 function record(res, name, expect, s) {
   const code = codeOf(res);
   let kind;
-  if (expect === 'ok') kind = res.status >= 200 && res.status < 300 ? 'ok' : 'unexpected';
+  if (name === 'login' && res.status === 503 && code === 'SERVER_BUSY') kind = 'overload_reject';
+  else if (expect === 'ok') kind = res.status >= 200 && res.status < 300 ? 'ok' : 'unexpected';
   else if (`${res.status}:${code}` === expect) kind = 'expected_reject';
   else if (res.status >= 200 && res.status < 300) kind = 'violation';
   else kind = 'unexpected';
