@@ -20,6 +20,19 @@ public class WithdrawalPurgeTargets {
 
   public void add(
       UUID memberId, UUID roomRecordId, TargetKind kind, UUID targetId, Instant withdrawnAt) {
+    insert(memberId, roomRecordId, kind.name(), targetId, withdrawnAt);
+  }
+
+  /**
+   * 부분 삭제 ②의 대상 행동 하나({@code target_kind = 'ACTION'}, V43, #775 4번). 행동은 행동 기록 대상 종류({@link
+   * TargetKind})가 아니라 따로 둔다.
+   */
+  public void addAction(UUID memberId, UUID roomRecordId, UUID actionId, Instant withdrawnAt) {
+    insert(memberId, roomRecordId, "ACTION", actionId, withdrawnAt);
+  }
+
+  private void insert(
+      UUID memberId, UUID roomRecordId, String kind, UUID targetId, Instant withdrawnAt) {
     Timestamp at = Timestamp.from(withdrawnAt);
     jdbc.update(
         """
@@ -30,7 +43,7 @@ public class WithdrawalPurgeTargets {
         """,
         memberId,
         roomRecordId,
-        kind.name(),
+        kind,
         targetId,
         at,
         at);
