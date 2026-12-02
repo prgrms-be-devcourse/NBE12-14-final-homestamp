@@ -21,6 +21,12 @@ class WithdrawalRevealShownToBothTest {
   }
 
   @Test
+  void 남긴_측에게만_보이는_행동은_세지_않는다() {
+    // 나만 보는 행동은 탈퇴로 상대에게 새로 보이지 않는다(#822 B 리뷰)
+    assertThat(WithdrawalReveal.COUNTED).doesNotContainAnyElementsOf(ActionVisibility.ONLY_ACTOR);
+  }
+
+  @Test
   void 세는_목록과_세지_않는_목록의_합은_모든_행동이다() {
     EnumSet<ActionType> all = EnumSet.noneOf(ActionType.class);
     all.addAll(WithdrawalReveal.COUNTED);
