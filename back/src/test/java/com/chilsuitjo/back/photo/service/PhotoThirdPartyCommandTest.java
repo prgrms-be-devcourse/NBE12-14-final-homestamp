@@ -92,6 +92,7 @@ class PhotoThirdPartyCommandTest extends PhotoAttachTestSupport {
     assertThat(run(erase(photo, "sejin", today), db())).isEqualTo(3);
     assertThat(out()).contains("기한 전");
     assertThat(run(new String[] {REQUEST + "=" + photo}, db())).isZero();
+    assertThat(out()).contains("올린 측에 요청 알림을 남겼어요");
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM state.in_app_notification"
@@ -100,6 +101,31 @@ class PhotoThirdPartyCommandTest extends PhotoAttachTestSupport {
                 photo))
         .isEqualTo(1);
     assertThat(run(new String[] {REQUEST + "=" + UUID.randomUUID()}, db())).isEqualTo(4);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void 사진을_올린_측이_탈퇴했으면_요청_알림_없이_종료_5(boolean seatWithdrawn) {
+    UUID photo = existingPhoto(caseTarget(), PartySide.TENANT, NOW.minusSeconds(60), false);
+    if (seatWithdrawn) {
+      jdbc.update(
+          "UPDATE state.party SET status = 'WITHDRAWN', member_id = NULL WHERE id = ?",
+          tenantParty);
+    } else {
+      jdbc.update(
+          "UPDATE state.member SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE id = ?",
+          tenant);
+    }
+
+    assertThat(run(new String[] {REQUEST + "=" + photo}, db())).isEqualTo(5);
+    assertThat(out()).contains("올린 측이 활동 중인 회원이 아니라 알리지 못했어요");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM state.in_app_notification"
+                    + " WHERE topic = 'PHOTO_ERASE_REQUESTED' AND target_id = ?",
+                Long.class,
+                photo))
+        .isZero();
   }
 
   // ---- 도움 ----

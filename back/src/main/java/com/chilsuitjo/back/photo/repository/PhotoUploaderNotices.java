@@ -23,12 +23,12 @@ public class PhotoUploaderNotices {
   private final CounterpartReader parties;
   private final InAppNotifier notifications;
 
-  public void notify(UUID roomRecordId, PartySide uploadedBy, UUID photoId, InAppTopic topic) {
+  public boolean notify(UUID roomRecordId, PartySide uploadedBy, UUID photoId, InAppTopic topic) {
     PartyFacts uploader = parties.read(roomRecordId, uploadedBy).mine();
     if (uploader.memberId() == null) {
-      return;
+      return false;
     }
-    notifications.notify(
+    return notifications.notify(
         new InfoCommand(
             uploader.memberId(), roomRecordId, topic, RequestTarget.of(TargetKind.PHOTO, photoId)));
   }

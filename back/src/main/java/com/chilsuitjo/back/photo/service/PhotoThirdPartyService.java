@@ -81,15 +81,17 @@ public class PhotoThirdPartyService {
   /**
    * 요청을 받았다고 올린 측에 알린다({@code PHOTO_ERASE_REQUESTED}, 대상은 그 사진). 행동 기록은 남기지 않는다. 없는 사진은 {@code
    * NOT_FOUND}, 이미 지운 사진은 {@code ALREADY_ERASED}.
+   *
+   * @return 알림을 남겼으면 true, 받을 회원이 없거나 활동 중이 아니면 false
    */
   @Transactional
-  public void notifyRequested(UUID photoId) {
+  public boolean notifyRequested(UUID photoId) {
     Photo photo =
         photos.findById(photoId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     if (erased(photoId)) {
       throw new BusinessException(ErrorCode.ALREADY_ERASED);
     }
-    uploaderNotices.notify(
+    return uploaderNotices.notify(
         photo.getRoomRecordId(),
         photo.getUploadedBySide(),
         photoId,

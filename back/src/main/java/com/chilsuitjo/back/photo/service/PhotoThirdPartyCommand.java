@@ -36,8 +36,8 @@ import org.springframework.context.ConfigurableApplicationContext;
  * --spring.datasource.url=…} 같은 인자가 섞이면 다른 DB를 다루고도 0으로 끝날 수 있어 앱 문맥을 띄우기 전에 종료 2다({@code
  * SmsHoldCommand}와 같은 규칙).
  *
- * <p>종료 코드: 0 성공(같은 담당이 다시 돌린 지우기 포함), 3 바꿀 것이 없음(기한 전·이미 지운 사진), 4 없는 사진, 2 인자 오류, 1 그 밖의 오류.
- * 번호·이름·비밀값은 출력하지 않는다.
+ * <p>종료 코드: 0 성공(같은 담당이 다시 돌린 지우기 포함), 3 바꿀 것이 없음(기한 전·이미 지운 사진), 4 없는 사진, 5 요청 알림을 남길 수 없음, 2 인자
+ * 오류, 1 그 밖의 오류. 번호·이름·비밀값은 출력하지 않는다.
  */
 public final class PhotoThirdPartyCommand {
 
@@ -95,8 +95,11 @@ public final class PhotoThirdPartyCommand {
                 + command.operator());
         return 0;
       }
-      service.notifyRequested(command.photoId());
-      out.println("올린 측에 요청을 알렸어요: " + command.photoId());
+      if (!service.notifyRequested(command.photoId())) {
+        out.println("올린 측이 활동 중인 회원이 아니라 알리지 못했어요: " + command.photoId());
+        return 5;
+      }
+      out.println("올린 측에 요청 알림을 남겼어요: " + command.photoId());
       return 0;
     } catch (BusinessException e) {
       if (e.errorCode() == ErrorCode.NOT_FOUND) {
