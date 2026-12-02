@@ -78,6 +78,7 @@ import {
   ReaskWait,
   SupplementRequest,
 } from "@/components/common/supplement-request"
+import { sideBySideRows } from "@/lib/side-by-side-photos"
 
 type Commit = (
   request: RecordRequest,
@@ -698,8 +699,14 @@ export function InspectionPage({
             {(() => {
               // 서버 연결 때는 퇴거 점검 상세의 sideBySide(06 4-7, INSP-3b)가 부위 묶음·순서·표시를 정해요.
               // 기록은 받아 둔 입주·퇴거 항목과 수리 건에서 ID로 찾아요(같은 보이는 범위). 표시가 없는 칸에는 표시를 붙이지 않아요
-              const serverRows = session?.server?.sideBySide
-              if (serverRows) {
+              const serverParts = session?.server?.sideBySide
+              if (serverParts) {
+                // 부위 사진은 점검 상세의 partPhotos를 부위 ID로 맞춰요(F-11)
+                const serverRows = sideBySideRows(
+                  serverParts,
+                  partPhotos,
+                  roomId,
+                )
                 if (!serverRows.length)
                   return (
                     <EmptyState
@@ -726,7 +733,12 @@ export function InspectionPage({
                           p.mark === "PREEXISTING"
                             ? "입주 기존 하자"
                             : undefined,
-                        items: items(p.moveInItemIds),
+                        items: [
+                          ...p.moveInPhotos.map((x) => (
+                            <div key={x.id}>{photoContent(x)}</div>
+                          )),
+                          ...items(p.moveInItemIds),
+                        ],
                         empty: "입주 점검에 기록 없음",
                       },
                       {
@@ -752,7 +764,12 @@ export function InspectionPage({
                       {
                         key: "out",
                         label: "퇴거",
-                        items: items(p.moveOutItemIds),
+                        items: [
+                          ...p.moveOutPhotos.map((x) => (
+                            <div key={x.id}>{photoContent(x)}</div>
+                          )),
+                          ...items(p.moveOutItemIds),
+                        ],
                         empty: "퇴거 점검에 기록 없음",
                       },
                     ]}
