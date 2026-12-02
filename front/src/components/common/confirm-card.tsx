@@ -713,7 +713,13 @@ export function ConfirmCard({
                 </Button>
               )}
               {!readOnly && (
-                <Button size="sm" onClick={() => start(0)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-w-[124px] shrink-0 justify-center"
+                  onClick={() => start(0)}
+                >
                   확인 시작
                   <ChevronRight />
                 </Button>

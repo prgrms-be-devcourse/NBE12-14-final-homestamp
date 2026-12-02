@@ -941,9 +941,11 @@ function HomeStampApp({
     if (m === "repair") setRepairPrefill(undefined)
     setModal(m)
   }
+  const toastTimerRef = useRef<number | undefined>(undefined)
   function toast(text: string) {
     setMessage(text)
-    window.setTimeout(() => setMessage(""), 4500)
+    window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setMessage(""), 5500)
   }
   function commit(
     request: RecordRequest,
@@ -961,7 +963,9 @@ function HomeStampApp({
       toast("호실 연결 후에 기록할 수 있어요.")
       return Promise.resolve(false)
     }
-    if (/거주 종료$|정산 (혼자 )?끝내기/.test(text)) {
+    if (
+      /거주 종료$|정산 (혼자 )?끝내기 · (양측 확인|답이 오지 않음)/.test(text)
+    ) {
       setPending({
         text,
         confirm: () =>
@@ -2181,7 +2185,9 @@ function HomeStampApp({
             <DialogDescription>{pending?.text}</DialogDescription>
           </DialogHeader>
           <p className="muted">
-            정산이 끝나면 모든 기록은 읽기만 할 수 있어요.
+            {pending && /거주 종료$/.test(pending.text)
+              ? "거주 종료로 바뀌면 퇴거 점검과 정산을 진행할 수 있어요."
+              : "정산이 끝나면 모든 기록은 읽기만 할 수 있어요."}
           </p>
           <div className="actions">
             <Button
@@ -2199,6 +2205,7 @@ function HomeStampApp({
                 try {
                   if (await pending.confirm()) {
                     setPending(null)
+                    if (modal === "room-end") setModal(null)
                     toast("기록했어요.")
                   }
                 } finally {
@@ -2211,7 +2218,13 @@ function HomeStampApp({
           </div>
         </DialogContent>
       </Dialog>
-      <Toast message={message} onClose={() => setMessage("")} />
+      <Toast
+        message={message}
+        onClose={() => {
+          window.clearTimeout(toastTimerRef.current)
+          setMessage("")
+        }}
+      />
     </>
   )
 }

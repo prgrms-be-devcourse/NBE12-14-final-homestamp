@@ -172,12 +172,12 @@ export function RepairListItem({
     return (
       <button
         type="button"
-        className="grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-2 rounded-xl border border-line bg-white px-[7px] py-2 shadow-[0_1px_2px_#1f2a3308] transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-line bg-white px-[7px] py-2 text-left shadow-[0_1px_2px_#1f2a3308] transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]"
         aria-label={label}
         onClick={onOpen}
       >
-        <span aria-hidden />
-        <strong className="min-w-0 truncate text-center text-sm font-semibold text-ink">
+        <span className="hidden sm:block" aria-hidden />
+        <strong className="min-w-0 truncate text-sm font-semibold text-ink sm:text-center">
           {r.title}
         </strong>
         <span className="flex min-w-0 items-center justify-end gap-1.5 justify-self-end">

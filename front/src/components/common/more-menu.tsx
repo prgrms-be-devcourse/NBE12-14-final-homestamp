@@ -25,13 +25,17 @@ export function MoreMenu({
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!open) return
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
+      if (e.key === "Escape") {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     document.addEventListener("pointerdown", away)
     document.addEventListener("keydown", esc)
@@ -45,6 +49,7 @@ export function MoreMenu({
     <div ref={ref} className={cn("relative", className)}>
       {showLabel ? (
         <Button
+          ref={triggerRef}
           type="button"
           variant="outline"
           className="gap-1.5"
@@ -64,6 +69,7 @@ export function MoreMenu({
         </Button>
       ) : (
         <Button
+          ref={triggerRef}
           type="button"
           variant="ghost"
           size="icon-lg"
@@ -79,14 +85,14 @@ export function MoreMenu({
       {open && (
         <div
           role="menu"
-          className="absolute top-full right-0 z-20 mt-1 flex w-40 flex-col overflow-hidden rounded-[12px] border border-line bg-white shadow-[0_8px_24px_#1f2a3314]"
+          className="absolute top-full right-0 z-20 mt-1 flex w-max min-w-40 max-w-[min(15rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[12px] border border-line bg-white shadow-[0_8px_24px_#1f2a3314]"
         >
           {items.map((it) => (
             <button
               key={it.key}
               type="button"
               role="menuitem"
-              className="flex min-h-11 w-full items-center justify-between gap-2.5 border-t border-line px-4 text-left text-[15px] text-ink first:border-t-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+              className="flex min-h-11 w-full items-center justify-between gap-2.5 border-t border-line px-4 py-2 text-left text-[15px] text-ink first:border-t-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
               onClick={() => {
                 setOpen(false)
                 it.onSelect()

@@ -212,7 +212,7 @@ export function CostAgreement({
       { side: "임대인", amount: total - tenant - third },
     ]
   }
-  function submitProposal(f: FormData) {
+  function validatedLines(f: FormData): BurdenLine[] | string {
     if (server && plan !== "비용 없음" && confirmedTotal === 0) {
       return pendingTotal > 0
         ? `아직 확인된 지불 기록이 없어요. 확인 중인 지불 기록(${won(pendingTotal)})의 확인이 끝난 뒤 부담을 제안할 수 있어요.`
@@ -226,6 +226,11 @@ export function CostAgreement({
         return `전체 금액은 둘 다 확인한 지불 합계(${won(confirmedTotal)})와 같아야 해요.`
       }
     }
+    return l
+  }
+  function submitProposal(f: FormData) {
+    const l = validatedLines(f)
+    if (typeof l === "string") return l
     const reason = String(f.get("reason") || "")
     const preview = {
       lines: l,
@@ -240,6 +245,26 @@ export function CostAgreement({
       (x) => makeProposal(x, role, l, reason),
     )
   }
+  const totalGuide =
+    confirmedTotal > 0 ? (
+      <small className="muted">
+        지금 둘 다 확인한 금액은 {won(confirmedTotal)}이에요.
+        {pendingTotal > 0
+          ? ` 확인 중인 +${won(pendingTotal)}은 확인이 끝나면 포함돼요.`
+          : ""}
+      </small>
+    ) : pendingTotal > 0 ? (
+      <p className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-[1.6] text-warn-ink">
+        아직 둘 다 확인한 지불 기록이 없어요. 확인 중인 {won(pendingTotal)}의
+        지불 기록 확인이 끝나면 그 금액으로 제안할 수 있어요.
+      </p>
+    ) : (
+      <p className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-[1.6] text-warn-ink">
+        아직 확인된 지불 기록이 없어요. 금액을 나누려면 먼저 위에서 지불을
+        기록하고 상대 확인을 받아야 해요. 돈이 들지 않았다면 ‘비용 없음’을 골라
+        주세요.
+      </p>
+    )
   return (
     <Panel title={bare ? "비용 나누기" : "수리비 나누기"} bare={bare}>
       {!bare && (
@@ -516,26 +541,7 @@ export function CostAgreement({
               defaultValue={proposalDefaultTotal}
               required
             />
-            {confirmedTotal > 0 ? (
-              <small className="muted">
-                지금 둘 다 확인한 금액은 {won(confirmedTotal)}이에요.
-                {pendingTotal > 0
-                  ? ` 확인 중인 +${won(pendingTotal)}은 확인이 끝나면 포함돼요.`
-                  : ""}
-              </small>
-            ) : pendingTotal > 0 ? (
-              <p className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-[1.6] text-warn-ink">
-                아직 둘 다 확인한 지불 기록이 없어요. 확인 중인{" "}
-                {won(pendingTotal)}의 지불 기록 확인이 끝나면 그 금액으로 제안할
-                수 있어요.
-              </p>
-            ) : (
-              <p className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-[1.6] text-warn-ink">
-                아직 확인된 지불 기록이 없어요. 금액을 나누려면 먼저 위에서
-                지불을 기록하고 상대 확인을 받아야 해요. 돈이 들지 않았다면
-                ‘비용 없음’을 골라 주세요.
-              </p>
-            )}
+            {totalGuide}
           </div>
         )}
         {plan === "제3자 포함" && (
@@ -600,7 +606,7 @@ export function CostAgreement({
                   ? answerChangeProposal(x, role, false, reason)
                   : disputeProposal(x, role, reason),
             )
-          const l = lines(f)
+          const l = validatedLines(f)
           if (typeof l === "string") return l
           const preview = {
             lines: l,
@@ -657,6 +663,7 @@ export function CostAgreement({
                   defaultValue={proposalDefaultTotal}
                   required
                 />
+                {totalGuide}
               </div>
             )}
             {plan === "제3자 포함" && (
