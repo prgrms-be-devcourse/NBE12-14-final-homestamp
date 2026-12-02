@@ -206,10 +206,26 @@ export async function sendAnswers(
   return results
 }
 
+// 홈 "수리비 정리가 남은 수리 건" 한 줄(06 4-2 moneyLeft, MONEY-5a·5b, #369). 판단은 서버(C 창구)가 하고 화면은 다시 계산하지 않아요.
+// transfer는 AMOUNT_GAP일 때만 있어요(합의 전 금액은 보이지 않음)
+export type MoneyLeftReason =
+  "UNDECIDED" | "WAITING_AGREEMENT" | "DISPUTED" | "AMOUNT_GAP"
+export interface HomeMoneyLine {
+  roomId: string
+  repairCaseId: string
+  reason: MoneyLeftReason
+  transfer: { from: Role; to: Role; amount: number } | null
+}
+
 // 확인 카드 API. 뒤에는 HTTP(api/http-answers.ts)가 들어가요
 export interface AnswersApi {
-  // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요
-  list(s: Session): Promise<{ cards: AnswerCard[]; connected: boolean }>
+  // 내가 답할 것(GET /api/me/home "내가 답할 것"). connected가 거짓이면 서버에 아직 없어 빈 목록이에요.
+  // moneyLeft는 같은 응답의 수리비 정리가 남은 건이에요(없는 구현은 주지 않음)
+  list(s: Session): Promise<{
+    cards: AnswerCard[]
+    connected: boolean
+    moneyLeft?: HomeMoneyLine[]
+  }>
   // 고른 것을 보내요(기록마다 따로, 결과는 고른 순서대로)
   send(
     s: Session,

@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.auth.service.MemberPhoneHmacFill;
 import com.chilsuitjo.back.link.rule.LinkToken;
+import com.chilsuitjo.back.notification.dto.InviteSeat;
 import com.chilsuitjo.back.notification.rule.InvitePhoneClearResult;
 import com.chilsuitjo.back.notification.service.InvitePhoneOptOuts;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
@@ -611,6 +612,11 @@ class PublicLinkStopTest {
         throw new IllegalStateException("시험용 실패");
       }
       return real.clearInvitePhoneForOptOut(roomRecordId, partyId, phoneHmac);
+    }
+
+    @Override
+    public List<InviteSeat> otherInviteSeats(UUID roomRecordId, UUID partyId, String phoneHmac) {
+      return real.otherInviteSeats(roomRecordId, partyId, phoneHmac);
     }
 
     @Bean

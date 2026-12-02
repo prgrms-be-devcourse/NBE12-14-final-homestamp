@@ -5,7 +5,6 @@ import {
   Camera,
   Eye,
   History,
-  Link2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -94,7 +93,6 @@ export interface RepairDetailProps {
   onAddPhotos?: () => void
   onNewRepair?: () => void
   onShare?: () => void
-  onCopyLink?: () => void
 }
 // 내 차례가 오른쪽 칸(수리비 · 지불) 카드에 있는 경우: 휴대폰에서 그 카드를 사진 카드 바로 아래로 올리고 주황 테두리로 강조
 const turnCard = (turn?: string) =>
@@ -180,8 +178,7 @@ export function RepairDetail(p: RepairDetailProps) {
     p.onAddPhotos ||
     p.onNewRepair ||
     p.photoSettings ||
-    p.onShare ||
-    p.onCopyLink,
+    p.onShare,
   )
   const step =
     r.status === "처리 완료"
@@ -323,17 +320,6 @@ export function RepairDetail(p: RepairDetailProps) {
               >
                 <Share2 size={16} aria-hidden />
                 상대에게 알리기 · 이 기록으로 초대
-              </button>
-            )}
-            {p.onCopyLink && (
-              <button
-                type="button"
-                role="menuitem"
-                className={menuItem}
-                onClick={close(p.onCopyLink)}
-              >
-                <Link2 size={16} aria-hidden />
-                공유 링크 복사
               </button>
             )}
           </div>

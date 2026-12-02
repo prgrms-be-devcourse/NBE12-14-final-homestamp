@@ -24,13 +24,16 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * 운영 기본(prod + yml {@code app.sms.mode=disabled})에서 SSM에 솔라피 키가 일부만 미리 들어 있어도 정상 기동하고, 솔라피 부품은 하나도
- * 만들지 않는다(업체를 부를 길이 없음). 키를 먼저 넣고 나중에 모드를 바꾸는 순서를 막지 않는다.
+ * 문자를 끈 운영(prod + {@code app.sms.mode=disabled}, 첫 v0.2 배포 판. yml prod는 이제 solapi라 여기서 지정)에서 SSM에
+ * 솔라피 키가 일부만 미리 들어 있어도 정상 기동하고, 솔라피 부품은 하나도 만들지 않는다(업체를 부를 길이 없음). 키를 먼저 넣고 나중에 모드를 바꾸는 순서를 막지 않는다.
  */
 @Import(ProdTestSchema.MigratedDatabase.class)
 // 사진 파일 삭제 작업자를 켜야 prod가 시작한다(S3DeleteWorkerGuard). 하루 뒤에야 처음 돌아 S3를 부르지 않는다
 @SpringBootTest(
     properties = {
+      // yml prod는 solapi(팀 내부 판)다. 문자를 끈 판(disabled)의 계약을 그대로 보려고 모드와 결과 조회를 그 판 값으로 둔다
+      "app.sms.mode=disabled",
+      "app.delivery.poller.enabled=false",
       "app.outbox.worker.enabled=false",
       "app.photo-erase.worker.enabled=true",
       "app.photo-erase.worker.interval-ms=86400000"

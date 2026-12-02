@@ -272,6 +272,20 @@ public class RepairListService {
   }
 
   /**
+   * 이 호실들 가운데 상태 행이 처리 완료({@code DONE})·종료 확인 대기({@code CLOSE_WAIT})인 수리 건이 있는 호실(홈 {@code
+   * moneyLeft}, #369·#679). 한 번의 조회로 호실 수와 상관없이 읽는다. 여기 없는 호실은 {@link #moneyFacts}도 빈 목록이라 부르는 쪽이
+   * 건너뛸 수 있다. 다만 공유를 그만둔 호실({@code asOf})은 보이는 상태가 상태 행과 다를 수 있어 이 거르기를 쓰지 않는다.
+   */
+  public Set<UUID> roomsWithMoneyCandidates(Collection<UUID> roomRecordIds) {
+    if (roomRecordIds.isEmpty()) {
+      return Set.of();
+    }
+    return Set.copyOf(
+        cases.findRoomsWithMoneyCandidates(
+            roomRecordIds, RepairStatus.DONE, RepairStatus.CLOSE_WAIT));
+  }
+
+  /**
    * 이 호실에서 돈이 남았는지 볼 수리 건의 돈 사실(홈 "수리비 정리가 남은 수리 건", 06 MONEY-5, #594). 다른 도메인이 부르는 창구다(정산의 {@code
    * MoneyLeftQuery}, 09 3장 "settlement → repair"). 판단은 부르는 쪽이 한다. 호실 당사자가 아니면 {@code NOT_FOUND}다.
    *
