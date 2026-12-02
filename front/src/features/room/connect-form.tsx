@@ -156,13 +156,12 @@ export function ConnectForm({
           : "초대받은 호실"}
         에 <strong>{sideText(role)}</strong>으로 연결할까요?
       </p>
-      {!sharedRoom?.phone && (
-        <p className="muted">
-          이 기록에는 등록된 초대 번호가 없습니다. 초대한 쪽에 번호를 확인해
-          다시 초대해 달라고 요청해 주세요.
+      {!sharedRoom?.phone ? (
+        <p className="form-error">
+          이 기록에는 등록된 초대 번호가 없어요. 초대한 분께 다시 초대를 요청해
+          주세요.
         </p>
-      )}
-      {phoneMatched ? (
+      ) : phoneMatched ? (
         <>
           <ConsentList
             rows={[

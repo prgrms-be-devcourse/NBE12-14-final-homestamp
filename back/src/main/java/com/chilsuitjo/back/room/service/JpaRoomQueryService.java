@@ -203,7 +203,10 @@ public class JpaRoomQueryService implements RoomQueryService {
         seats.room().getStatus(),
         JpaRoomGateReader.memberGate(seats, me).joinedAway(),
         asOf != null,
-        asOf);
+        asOf,
+        // 호실 상세 autocloseDueAt과 같은 규칙(#819): 거주 종료일 때만, 정산 완료 뒤 남은 칸 값은 주지 않는다
+        seats.room().getStatus() == RoomStatus.ENDED ? seats.room().getAutocloseDueAt() : null,
+        seats.room().getEndedAt());
   }
 
   /** 부위 목록과 같은 계산({@link PartViews#one})을 쓴다. 목록과 등록 판단이 어긋나지 않게 따로 계산하지 않는다(#183). */

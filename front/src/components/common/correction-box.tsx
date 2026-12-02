@@ -236,6 +236,7 @@ export function CorrectionPanel({
               showReason
             >
               <SupplementRequest
+                size="sm"
                 label={
                   resubmitPhotos
                     ? "사진 더해서 다시 요청"
@@ -272,7 +273,7 @@ export function CorrectionPanel({
             title="고치기 요청"
             sub={`${g.items.map((c) => c.field).join(" · ")} 변경`}
             meta={
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#f1f3f6] px-[9px] py-[3px] text-[13px] leading-[1.6] font-[650] whitespace-nowrap text-[#5b6670] max-sm:px-[7px] max-sm:py-0.5 max-sm:text-xs">
+              <span className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-[9px] py-[3px] text-[13px] leading-[1.6] font-[650] whitespace-nowrap text-sub max-sm:px-[7px] max-sm:py-0.5 max-sm:text-xs">
                 {answerable.length ? "내 확인 필요" : groupStatus(g)}
               </span>
             }
@@ -315,7 +316,7 @@ export function CorrectionPanel({
                 </CorrectionRow>
               ))}
               {onAcceptAll && answerable.length > 1 && (
-                <Button size="sm" onClick={onAcceptAll}>
+                <Button size="sm" className="self-start" onClick={onAcceptAll}>
                   변경 항목 모두 확인 ({answerable.length})
                 </Button>
               )}

@@ -29,6 +29,8 @@ export function RoomEndCard({
   onMoveOut,
   onConfirm,
   onReject,
+  bare = false,
+  inlineDialog = false,
 }: {
   view: RoomEndView
   role: Role
@@ -40,6 +42,8 @@ export function RoomEndCard({
   onConfirm: () => void
   // 저장 결과(성공 true, 실패 false)를 돌려주면 성공일 때만 창을 닫아요
   onReject: (reason: string) => void | Promise<boolean>
+  bare?: boolean
+  inlineDialog?: boolean
 }) {
   const [rejecting, setRejecting] = useState(false)
   const hasButton = canMoveOut || canConfirm || canReject
@@ -73,19 +77,38 @@ export function RoomEndCard({
     }
   })()
 
-  return (
-    <Panel className="mb-5" title="거주 종료">
-      {line && <p className="mb-3">{line}</p>}
+  const content = (
+    <>
+      {line && (
+        <p
+          className={
+            bare
+              ? "m-0 min-w-0 grow basis-48 text-sm text-sub break-words"
+              : "mb-3"
+          }
+        >
+          {line}
+        </p>
+      )}
       {hasButton && (
         <div className="actions">
-          {canConfirm && <Button onClick={onConfirm}>맞아요</Button>}
+          {canConfirm && (
+            <Button size={bare ? "sm" : "default"} onClick={onConfirm}>
+              맞아요
+            </Button>
+          )}
           {canReject && (
-            <Button variant="outline" onClick={() => setRejecting(true)}>
+            <Button
+              size={bare ? "sm" : "default"}
+              variant="outline"
+              onClick={() => setRejecting(true)}
+            >
               아직 살고 있어요
             </Button>
           )}
           {canMoveOut && (
             <Button
+              size={bare ? "sm" : "default"}
               variant={canConfirm ? "outline" : "default"}
               onClick={onMoveOut}
             >
@@ -97,6 +120,7 @@ export function RoomEndCard({
       {/* [아직 살고 있어요]는 사유와 함께 답해요(06 S-06, move-out/reject REASON_REQUIRED) */}
       <ActionDialog
         open={rejecting}
+        inline={inlineDialog}
         title="아직 살고 있어요"
         description="집주인의 거주 종료 요청에 답해요. 사유가 함께 남아요."
         submitLabel="보내기"
@@ -120,6 +144,15 @@ export function RoomEndCard({
           />
         </div>
       </ActionDialog>
+    </>
+  )
+  return bare ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 px-3.5 py-2 [&_.actions]:m-0">
+      {content}
+    </div>
+  ) : (
+    <Panel className="mb-5" title="거주 종료">
+      {content}
     </Panel>
   )
 }

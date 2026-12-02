@@ -220,6 +220,7 @@ export function AccountPanel({
                 <Button
                   type="button"
                   variant="outline"
+                  className="flex-1"
                   onClick={() => edit(null)}
                 >
                   취소
@@ -329,6 +330,7 @@ export function AccountPanel({
                 <Button
                   type="button"
                   variant="outline"
+                  className="flex-1"
                   onClick={() => edit(null)}
                 >
                   취소

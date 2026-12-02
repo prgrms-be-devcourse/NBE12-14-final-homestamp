@@ -154,9 +154,9 @@ describe("부위 관리 카드", () => {
       await screen.findByRole("button", { name: "설비·가전 · 냉장고 숨기기" }),
     )
     await screen.findByText("설비·가전 · 냉장고을(를) 숨겼어요.")
-    await screen.findByText(
-      "보이는 부위 28개 · 숨긴 부위 1개 · 꺼 둔 설비·가전 1개",
-    )
+    await screen.findByText("보이는 부위 28개")
+    expect(screen.getByText("숨긴 부위 1개")).toBeTruthy()
+    expect(screen.getByText("꺼 둔 설비·가전 1개")).toBeTruthy()
     await openFold("숨긴 부위")
     expect(
       await screen.findByText(

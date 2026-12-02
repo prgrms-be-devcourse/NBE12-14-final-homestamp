@@ -2,7 +2,7 @@ import type { RoomMoneyLeft } from "@/api/home-money"
 import type { Repair, Role } from "@/data/demo"
 import { moneyLabel } from "@/lib/activity"
 import { hasUnsettledMoney } from "@/lib/service-rules"
-import type { StatusTone } from "@/lib/plain-words"
+import { REPAIR_NOT_STARTED, type StatusTone } from "@/lib/plain-words"
 import { myTurn, theirWaits } from "@/lib/turn"
 
 // 목록에서 수리 건 하나를 한 단계 말로 보여요. 하자 확인·수리·수리비 세 줄은 상세(08 1장)에서 따로 보이고,
@@ -56,7 +56,7 @@ export function serverMoneyView(
   }
 }
 
-// alone: 상대가 아직 없으면 "확인 기다리는 중" 대신 "고치기 전"(기다릴 상대가 없어요)
+// alone: 상대가 아직 없으면 "확인 기다리는 중" 대신 "수리 시작 전"(기다릴 상대가 없어요)
 export function repairStage(
   r: Repair,
   alone = false,
@@ -69,7 +69,7 @@ export function repairStage(
   if (r.status === "처리 중") return { text: "고치는 중", tone: "progress" }
   // 아직 고치기 전: 하자를 어디까지 이야기했는지로 나눠요
   if (r.ack === "확인됨" || (alone && r.ack === "확인 대기"))
-    return { text: "고치기 전", tone: "progress" }
+    return { text: REPAIR_NOT_STARTED, tone: "progress" }
   if (r.ack === "보충 요청")
     return { text: "사진·설명이 더 필요해요", tone: "wait" }
   if (r.ack === "이견") return { text: "서로 기억이 달라요", tone: "wait" }

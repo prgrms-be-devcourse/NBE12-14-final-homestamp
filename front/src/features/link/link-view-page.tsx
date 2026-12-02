@@ -107,11 +107,21 @@ export function LinkViewPage({
         <Logo />
       </header>
       {!token ? (
-        <Invalid />
+        <Invalid
+          member={member}
+          session={session}
+          onLogin={onLogin}
+          onContinue={onContinue}
+        />
       ) : !current ? (
         <LoadingState label="링크를 여는 중이에요" />
       ) : current.state === "invalid" ? (
-        <Invalid />
+        <Invalid
+          member={member}
+          session={session}
+          onLogin={onLogin}
+          onContinue={onContinue}
+        />
       ) : current.state === "error" ? (
         <ErrorState message={current.message} onRetry={retry} />
       ) : (
@@ -130,10 +140,37 @@ export function LinkViewPage({
   )
 }
 
-function Invalid() {
+function Invalid({
+  member,
+  session,
+  onLogin,
+  onContinue,
+}: {
+  member: boolean
+  session?: SessionCheck
+  onLogin: () => void
+  onContinue: () => void
+}) {
   return (
     <Card className="guest-cta" role="alert">
       <h2>더 이상 열 수 없는 링크예요</h2>
+      <p className="text-sm leading-relaxed text-body">
+        링크를 보낸 분께 새 링크를 요청해 주세요. 이미 회원이라면 로그인해서
+        호실 기록을 확인할 수 있어요.
+      </p>
+      {!session && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {member ? (
+            <Button type="button" variant="outline" onClick={onContinue}>
+              앱으로 가기
+            </Button>
+          ) : (
+            <Button type="button" variant="outline" onClick={onLogin}>
+              이미 회원이라면 로그인
+            </Button>
+          )}
+        </div>
+      )}
     </Card>
   )
 }
@@ -249,6 +286,9 @@ function Shown({
       )}
       <Card className="guest-cta">
         <p>여기서 보기만 해서는 답한 것으로 남지 않아요</p>
+        <p className="text-xs text-sub">
+          앱을 설치하지 않아도 웹에서 바로 확인할 수 있어요.
+        </p>
         <Join
           member={member}
           session={session}
@@ -322,42 +362,72 @@ function RecordView({
       {record.statusLines.length > 0 && (
         <ul
           aria-label="전체 상태"
-          className="mb-3 text-sm text-muted-foreground"
+          className="mb-3 flex flex-wrap gap-1.5 text-xs"
         >
           {record.statusLines.map((line, i) => (
-            <li key={i}>{line}</li>
+            <li
+              key={i}
+              className="inline-flex items-center rounded-full bg-tag px-2.5 py-1 font-semibold text-body"
+            >
+              {line}
+            </li>
           ))}
         </ul>
       )}
-      {record.description && <p>{record.description}</p>}
+      {record.description && (
+        <p className="mb-3 whitespace-pre-wrap text-sm leading-relaxed text-body [overflow-wrap:anywhere]">
+          {record.description}
+        </p>
+      )}
       {record.photos.length > 0 && (
         <Photos photos={record.photos} onReload={onReload} />
       )}
       {record.items.length > 0 && (
-        <ol aria-label="항목" className="flex flex-col gap-3">
+        <ol aria-label="항목" className="mt-3 flex flex-col gap-3">
           {record.items.map((item, i) => (
-            <li key={i} className="flex flex-col gap-1 rounded-lg border p-3">
-              <h3 className="font-semibold">{item.partName}</h3>
-              {item.description && <p>{item.description}</p>}
-              <p>
-                <strong>{item.statusLine}</strong>
-              </p>
+            <li
+              key={i}
+              className="flex flex-col gap-2 rounded-[12px] border border-line bg-white p-3.5"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-base font-bold text-ink">
+                  {item.partName}
+                </h3>
+                <p>
+                  <strong className="inline-flex rounded-full bg-brand-soft px-2.5 py-0.5 text-xs font-semibold text-brand">
+                    {item.statusLine}
+                  </strong>
+                </p>
+              </div>
+              {item.description && (
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-body [overflow-wrap:anywhere]">
+                  {item.description}
+                </p>
+              )}
               {item.photos.length ? (
                 <Photos photos={item.photos} onReload={onReload} />
               ) : (
-                <p className="muted">사진 없음</p>
+                <p className="muted text-xs">사진 없음</p>
               )}
             </li>
           ))}
         </ol>
       )}
       {record.history.length > 0 && (
-        <section aria-label="경과" className="mt-4 text-sm">
-          <h3 className="mb-1 font-semibold">경과</h3>
-          <ul className="flex flex-col gap-1 text-muted-foreground">
+        <section
+          aria-label="경과"
+          className="mt-5 border-t border-line pt-4 text-sm"
+        >
+          <h3 className="mb-2 font-bold text-ink">경과</h3>
+          <ul className="flex flex-col gap-1.5 text-sub">
             {record.history.map((h, i) => (
-              <li key={i}>
-                <time dateTime={h.at}>{formatted(dayTime, h.at)}</time>{" "}
+              <li key={i} className="leading-relaxed">
+                <time
+                  dateTime={h.at}
+                  className="mr-1.5 font-medium text-ink tabular-nums"
+                >
+                  {formatted(dayTime, h.at)}
+                </time>
                 {h.label}
               </li>
             ))}
@@ -393,21 +463,31 @@ function Photos({
 }) {
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
   return (
-    <div className="flex flex-wrap gap-2" aria-label="사진">
+    <div className="mt-1 flex flex-wrap items-start gap-2.5" aria-label="사진">
       {photos.map((photo) =>
         photo.erased || !photo.thumbUrl ? (
-          <div key={photo.id} className="muted" data-photo="erased">
+          <div
+            key={photo.id}
+            className="rounded-lg border border-dashed border-line bg-soft px-3 py-2 text-xs text-sub"
+            data-photo="erased"
+          >
             {erasedLine(photo)}
           </div>
         ) : failed.has(photo.id) ? (
           <div
             key={photo.id}
-            className="muted"
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-soft px-3 py-2 text-xs text-body"
             data-photo="failed"
             role="alert"
           >
-            <ImageOff size={16} aria-hidden /> 사진을 불러오지 못했어요{" "}
-            <Button size="sm" variant="outline" onClick={onReload}>
+            <ImageOff size={16} aria-hidden />
+            <span>사진을 불러오지 못했어요</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onReload}
+            >
               다시 불러오기
             </Button>
           </div>
@@ -418,6 +498,8 @@ function Photos({
             target="_blank"
             rel="noopener noreferrer"
             referrerPolicy="no-referrer"
+            title="원본 사진 새 창에서 보기"
+            className="inline-block overflow-hidden rounded-lg border border-line bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
             onClick={(event) => {
               // 화면을 오래 열어 두면 주소가 끝나 있어요. 끝난 주소는 열지 않고 링크를 다시 열어 새 주소를 받아요
               if (expired(photo)) {
@@ -431,7 +513,9 @@ function Photos({
               alt="기록 사진"
               width={96}
               height={96}
+              loading="lazy"
               referrerPolicy="no-referrer"
+              className="block h-24 w-24 object-cover transition-opacity hover:opacity-90"
               onError={() => setFailed((prev) => new Set(prev).add(photo.id))}
             />
           </a>

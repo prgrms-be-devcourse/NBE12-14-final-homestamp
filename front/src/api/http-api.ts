@@ -57,12 +57,12 @@ export function createHttpApi(request: HttpRequest): HomeStampApi {
         idempotent: false,
       })
     },
-    // 멱등 키는 06 4-1대로 보내요. 다시 불러도 결과가 같아요(이미 열람인 통지는 바뀌지 않음)
+    // 열람은 같은 요청을 보내도 결과가 같아 멱등 키를 저장하지 않아요(06 4-1).
     async markRequestsShown(_s, roomId, requestIds, openedNoticeId) {
       return request<{ viewed: number }>(
         "POST",
         endpoints.requestsShown(roomId),
-        { body: { requestIds, openedNoticeId } },
+        { body: { requestIds, openedNoticeId }, idempotent: false },
       )
     },
     // 명세에 '모두 읽음' API가 없어 한 건씩 읽음 처리합니다.

@@ -1,28 +1,32 @@
-import { Building2, LogOut } from "lucide-react"
+import { Bell, Building2, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Choice, Logo, Status } from "@/components/common/blocks"
+import { Choice, Logo } from "@/components/common/blocks"
+import { StatusTag } from "@/components/common/home-dashboard"
 import type { Room } from "@/data/demo"
 import type { Page } from "@/lib/router"
 import { activeTabOf, nav, type NavTabId } from "@/components/common/app-nav"
 import { connectionText } from "@/lib/workflows"
 import type { RoomOption } from "@/lib/room-options"
 
-// PC 전용 좌측 슬림 사이드바: 로고 → 호실 전환 → 4개 핵심 메뉴 → 내 계정
+// PC 전용 좌측 사이드바: 로고 + 알림 → 주 메뉴 4개 → 지금 보는 호실 → 내 계정
 export function SideMenu({
   page,
   openCount,
   invitations,
+  unread = 0,
   room,
   roomOptions,
   account,
   roleText,
   onRoom,
   onGo,
+  onNotifications,
   onAccount,
 }: {
   page: Page
   openCount: number
   invitations: number
+  unread?: number
   room?: Room
   // 호실 이름은 겹칠 수 있어서 값은 호실 ID로 골라요
   roomOptions: RoomOption[]
@@ -30,6 +34,7 @@ export function SideMenu({
   roleText: string
   onRoom: (roomId: string) => void
   onGo: (p: NavTabId) => void
+  onNotifications?: () => void
   onAccount: () => void
 }) {
   const activeTab = page === "notifications" ? null : activeTabOf(page)
@@ -37,31 +42,20 @@ export function SideMenu({
     <>
       <div className="side-top">
         <Logo />
+        {onNotifications && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className={`bell size-9 shrink-0 rounded-[10px] ${page === "notifications" ? "bg-brand-soft" : ""}`}
+            aria-label={`알림 ${unread}개`}
+            aria-current={page === "notifications" ? "page" : undefined}
+            onClick={onNotifications}
+          >
+            <Bell size={18} />
+            {unread > 0 && <span>{unread}</span>}
+          </Button>
+        )}
       </div>
-      {room && (
-        <div className="side-room-box">
-          <div className="side-room-head">
-            <Building2 size={14} aria-hidden />
-            <span>지금 보는 호실</span>
-          </div>
-          {roomOptions.length > 1 ? (
-            <div className="side-room-select">
-              <Choice
-                label="현재 호실 선택"
-                value={room.id}
-                values={roomOptions}
-                onChange={onRoom}
-              />
-            </div>
-          ) : (
-            <strong className="side-room-name">{room.name}</strong>
-          )}
-          <div className="badges mt-2">
-            <Status>{room.status}</Status>
-            <Status>{connectionText(room)}</Status>
-          </div>
-        </div>
-      )}
       <nav aria-label="주 메뉴">
         {nav.map((n) => {
           const active = activeTab === n.id
@@ -75,7 +69,7 @@ export function SideMenu({
               className={`nav-item ${active ? "active" : ""}`}
               onClick={() => onGo(n.id)}
             >
-              <n.icon size={19} aria-hidden />
+              <n.icon size={18} aria-hidden />
               {n.label}
               {badge > 0 && (
                 <span
@@ -94,6 +88,30 @@ export function SideMenu({
         })}
       </nav>
       <div className="sidebar-bottom">
+        {room && (
+          <div className="side-room-box">
+            <div className="side-room-head">
+              <Building2 size={13} aria-hidden />
+              <span>지금 보는 호실</span>
+            </div>
+            {roomOptions.length > 1 ? (
+              <div className="side-room-select">
+                <Choice
+                  label="현재 호실 선택"
+                  value={room.id}
+                  values={roomOptions}
+                  onChange={onRoom}
+                />
+              </div>
+            ) : (
+              <strong className="side-room-name">{room.name}</strong>
+            )}
+            <div className="badges mt-2">
+              <StatusTag>{room.status}</StatusTag>
+              <StatusTag>{connectionText(room)}</StatusTag>
+            </div>
+          </div>
+        )}
         <Button variant="ghost" className="profile" onClick={onAccount}>
           <span className="avatar">{account?.name.slice(0, 1) || "나"}</span>
           <span>

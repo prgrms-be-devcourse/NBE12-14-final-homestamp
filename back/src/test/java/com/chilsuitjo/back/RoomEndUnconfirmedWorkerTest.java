@@ -95,6 +95,8 @@ class RoomEndUnconfirmedWorkerTest {
         .isEqualTo(((Timestamp) moveOut.get("created_at")).toInstant())
         .isNotEqualTo(now.minusSeconds(60));
     assertThat(notifications(landlordMember)).containsExactly("REQUEST_UNCONFIRMED");
+    // 미확인 뒤 적용도 거주 종료 안내를 양쪽에 남긴다(#821)
+    assertThat(residenceEndedNotices()).isEqualTo(2);
   }
 
   @Test
@@ -107,6 +109,7 @@ class RoomEndUnconfirmedWorkerTest {
     assertThat(actions())
         .extracting(a -> a.get("type"))
         .containsExactly("MARK_UNCONFIRMED", "MOVE_OUT");
+    assertThat(residenceEndedNotices()).isEqualTo(2);
   }
 
   @Test
@@ -182,6 +185,7 @@ class RoomEndUnconfirmedWorkerTest {
         .isEqualTo("LIVING");
     assertThat(actions()).isEmpty();
     assertThat(notifications(landlordMember)).isEmpty();
+    assertThat(residenceEndedNotices()).isZero();
   }
 
   // ---- 돕는 것 ----
@@ -237,6 +241,13 @@ class RoomEndUnconfirmedWorkerTest {
             + " payload->>'solo_reason' AS solo_reason,"
             + " payload->>'responseRequestId' AS response_request_payload"
             + " FROM record.action WHERE room_record_id = ? ORDER BY room_seq",
+        room);
+  }
+
+  private int residenceEndedNotices() {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM in_app_notification WHERE room_record_id = ? AND topic = 'RESIDENCE_ENDED'",
+        Integer.class,
         room);
   }
 

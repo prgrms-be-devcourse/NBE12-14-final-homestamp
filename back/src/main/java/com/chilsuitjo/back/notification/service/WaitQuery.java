@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -53,4 +54,20 @@ public interface WaitQuery {
    * <p>예: 그 방향의 마지막 요청이 공유 중단으로 닫혔는지 보고 다시 공유한 뒤 [확인 요청]을 다시 열지 정한다(#314 Q6).
    */
   Optional<RequestView> latestInspectionConfirm(UUID inspectionId, PartySide requestedBySide);
+
+  /**
+   * 거주 종료가 닫은 확인 요청 가운데 한 측이 요청했던 것의 수(거주 종료 안내 "기다리던 확인 요청 N건은 거주 종료로 닫혔어요", 03 A 204, 08 부록, #821
+   * A 7334773263). 종류는 하자 확인·진행 상황 묻기·상황 변화 확인 셋이고, 같은 거주 종료가 닫은 거주 종료 요청 자체와 수리 종료 확인은 빼요({@link
+   * #ROOM_ENDED_NOTICE_KINDS}).
+   *
+   * <p>지금 행으로 다시 세도 그때 결과와 같다: 거주 종료는 호실마다 한 번이고 되돌리지 않아 {@code ROOM_ENDED}로 닫힌 줄은 모두 그 거주 종료의 것이고,
+   * 닫힌 요청은 다시 열리지 않는다. 요청이 가리키는 기록은 FK로 지워지지 않고(V1, {@code ON DELETE} 없음) 탈퇴 파기(V37·V43·V45)는 요청이
+   * 걸린 초안을 남긴다. 줄이 사라지는 호실 삭제 때는 알림도 같이 지워진다. 한 측 자리에는 한 회원만 연결되어 측으로 세도 사람별 수와 같다(#821 A
+   * 7334886772).
+   */
+  int closedByRoomEnd(UUID roomRecordId, PartySide requestedBySide);
+
+  /** {@link #closedByRoomEnd}가 세는 종류(03 A 204). */
+  Set<RequestKind> ROOM_ENDED_NOTICE_KINDS =
+      Set.of(RequestKind.DEFECT_CONFIRM, RequestKind.PROGRESS_CHECK, RequestKind.SITUATION_CHECK);
 }

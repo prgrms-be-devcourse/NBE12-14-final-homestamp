@@ -14,6 +14,7 @@ import com.chilsuitjo.back.notification.dto.InAppNotificationView;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.InAppKind;
 import com.chilsuitjo.back.notification.service.InAppNotificationService;
+import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.payment.service.PaymentReader;
 import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.room.dto.MemberRoom;
@@ -35,8 +36,10 @@ class NotificationListServiceTest {
   private final RoomQueryService roomQuery = mock(RoomQueryService.class);
   private final RepairListService repairs = mock(RepairListService.class);
   private final PaymentReader payments = mock(PaymentReader.class);
+  private final WaitQuery waits = mock(WaitQuery.class);
   private final NotificationListService service =
-      new NotificationListService(notifications, roomQuery, new RequestParents(repairs, payments));
+      new NotificationListService(
+          notifications, roomQuery, new RequestParents(repairs, payments), waits);
 
   private final UUID me = UUID.randomUUID();
   private final UUID room = UUID.randomUUID();
@@ -102,12 +105,59 @@ class NotificationListServiceTest {
             null,
             Instant.EPOCH,
             false,
+            null,
+            null,
+            null,
             null);
     when(notifications.list(me)).thenReturn(List.of(repairLine, account));
 
     assertThat(service.list(me)).containsExactly(repairLine, account);
     verify(roomQuery, never()).roomsOf(any());
     verifyNoInteractions(repairs, payments);
+  }
+
+  @Test
+  void 거주_종료_안내에는_마감_예정일과_내_측의_닫힌_건수를_호실마다_한_번_세어_채운다() {
+    Instant due = Instant.parse("2027-03-01T00:00:00Z");
+    Instant ended = Instant.parse("2026-12-01T14:59:59.999Z");
+    InAppNotificationView first = residenceEnded(room);
+    InAppNotificationView second = residenceEnded(room);
+    InAppNotificationView elsewhere = residenceEnded(UUID.randomUUID());
+    when(notifications.list(me)).thenReturn(List.of(first, second, elsewhere));
+    when(roomQuery.roomsOf(me))
+        .thenReturn(
+            List.of(
+                new MemberRoom(
+                    room, PartySide.TENANT, RoomStatus.ENDED, false, false, null, due, ended)));
+    when(waits.closedByRoomEnd(room, PartySide.TENANT)).thenReturn(2);
+
+    List<InAppNotificationView> lines = service.list(me);
+
+    assertThat(lines.get(0).endedAt()).isEqualTo(ended);
+    assertThat(lines.get(0).autocloseDueAt()).isEqualTo(due);
+    assertThat(lines.get(0).closedRequestCount()).isEqualTo(2);
+    assertThat(lines.get(1).closedRequestCount()).isEqualTo(2);
+    // 지금 당사자가 아닌 호실은 비워 둔다
+    assertThat(lines.get(2).autocloseDueAt()).isNull();
+    assertThat(lines.get(2).closedRequestCount()).isNull();
+    verify(waits, org.mockito.Mockito.times(1)).closedByRoomEnd(room, PartySide.TENANT);
+    verifyNoInteractions(repairs, payments);
+  }
+
+  private static InAppNotificationView residenceEnded(UUID roomId) {
+    return new InAppNotificationView(
+        UUID.randomUUID(),
+        InAppKind.SERVICE,
+        "RESIDENCE_ENDED",
+        roomId,
+        null,
+        null,
+        Instant.EPOCH,
+        false,
+        null,
+        null,
+        null,
+        null);
   }
 
   private static InAppNotificationView line(UUID roomId, TargetKind kind, UUID id) {
@@ -120,6 +170,9 @@ class NotificationListServiceTest {
         null,
         Instant.EPOCH,
         false,
+        null,
+        null,
+        null,
         null);
   }
 
@@ -130,6 +183,8 @@ class NotificationListServiceTest {
         RoomStatus.LIVING,
         false,
         sharingStopped,
-        sharingStopped ? Instant.EPOCH : null);
+        sharingStopped ? Instant.EPOCH : null,
+        null,
+        null);
   }
 }

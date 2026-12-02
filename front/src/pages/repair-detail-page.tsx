@@ -2,7 +2,7 @@ import type { RecordRequest } from "@/api/records"
 import { useShownOnDisplay } from "@/features/link/use-shown-on-display"
 import { isAlone } from "@/lib/repair-rules"
 import { useRef, useState, type ReactNode } from "react"
-import { ClipboardCheck, MessageSquareText, ShieldCheck } from "lucide-react"
+import { ClipboardCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -34,7 +34,7 @@ import {
   NotFoundState,
 } from "@/components/common/states"
 import { CorrectionHistory } from "@/components/common/correction-box"
-import { RepairDetail } from "@/features/repair/repair-detail"
+import { RepairDetail, type DetailTab } from "@/features/repair/repair-detail"
 import { SentRequestsProvider } from "@/components/common/sent-line"
 import {
   useRepairCase,
@@ -43,6 +43,7 @@ import {
 import {
   beforePhotos,
   hasErasablePhoto,
+  splitWrong,
   visibleAfter,
   visibleBefore,
 } from "@/features/repair/record-photos"
@@ -68,7 +69,7 @@ type OnAction = (
   request: RecordRequest,
   text: string,
   update: (r: Repair) => void,
-) => void
+) => Promise<boolean> | void
 const afterConfirmPhotos = (r: Repair) =>
   (r.notes || [])
     .filter((n) => n.kind.includes("확인 뒤 추가"))
@@ -92,8 +93,6 @@ export interface RepairDetailPageProps {
   onOpenModal: (m: "after" | "repair") => void
   onRecur: (r: Repair) => void
   onOpenRepair: (id: string) => void
-  // 호실 행동(초대)은 아직 호실의 availableActions로 옮기기 전이라 App이 정해서 넘겨요.
-  onInvite?: () => void
   canAddRepair: boolean
   partPhotos: PartPhoto[]
   inspections: Inspection[]
@@ -121,7 +120,6 @@ export function RepairDetailPage({
   onOpenModal,
   onRecur,
   onOpenRepair,
-  onInvite,
   canAddRepair,
   partPhotos,
   inspections,
@@ -132,9 +130,19 @@ export function RepairDetailPage({
   serverOnly = false,
 }: RepairDetailPageProps) {
   const correctionsRef = useRef<RepairCorrectionsHandle>(null)
+  // 상세 탭(지불 기록 미리 채움으로 들어오면 바로 수리비·지불 탭으로)
+  const [tab, setTab] = useState<DetailTab>(moneyPrefill ? "money" : "record")
   // 진행 상황 남기기 창 열기 신호와 수리 시작 뒤 이어서 묻기(테스트 피드백 12)
   const [noteToken, setNoteToken] = useState(0)
   const [askNote, setAskNote] = useState(false)
+  const openProgressNote = () => {
+    setTab("progress")
+    setNoteToken((t) => t + 1)
+  }
+  const handleTabChange = (next: DetailTab) => {
+    setTab(next)
+    if (next !== "progress") setNoteToken(0)
+  }
   // 수리 건은 API(GET /api/repair-cases/{id})로 읽고, 버튼은 응답의 availableActions로만 그려요.
   // 목업 동안은 다른 도메인(지불·고치기 등)이 기록을 바꾸면 db가 바뀌어 다시 불러와요.
   const { view, run, error } = useRepairCase(
@@ -186,6 +194,19 @@ export function RepairDetailPage({
         !/부담|금액|지불|비용|정산|원/.test(e.text.replace(r.title, ""))),
   )
   const canAct = !isGuest && !readOnly
+  const before = beforePhotos(r, isGuest)
+  const serverAfterPhotos =
+    r.serverPhotos && r.afterPhotos
+      ? splitWrong(
+          r.afterPhotos.map((src, n) => ({
+            src,
+            redacted: r.serverPhotos?.[`a:${n}`]?.redacted,
+          })),
+          r.afterPhotos.flatMap((_, n) =>
+            r.serverPhotos?.[`a:${n}`]?.wrong ? [n] : [],
+          ),
+        )
+      : undefined
   const sameZoneItems = inspections.filter(
     (i) => i.roomId === room.id && i.kind === "in" && i.zone === r.zone,
   )
@@ -211,6 +232,10 @@ export function RepairDetailPage({
         role={role}
         events={evs}
         isGuest={isGuest}
+        readOnly={readOnly}
+        activeTab={tab}
+        onTabChange={handleTabChange}
+        onReplyProgress={has("progress-notes") ? openProgressNote : undefined}
         backLabel={`${room.name} 수리 기록`}
         onBack={onBack}
         notices={
@@ -233,35 +258,48 @@ export function RepairDetailPage({
         }
         gallery={
           <>
-            <h3 className="mb-2.5 text-lg font-bold">수리 전 사진</h3>
+            <h3 className="mb-3 text-lg font-bold text-ink">수리 전 사진</h3>
             {!isGuest ||
             (!r.hidden &&
               !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
               <>
                 <PhotoGallery
                   title={`${r.title} · 수리 전`}
-                  photos={beforePhotos(r, isGuest).main}
+                  photos={before.main}
                   masks={beforeMasks(r, isGuest)}
+                  redacted={before.mainRedacted}
                   art={r.art}
                   description={
                     isGuest ? safeSharedText(r.description) : r.description
                   }
                   layout="strip"
                 />
-                <WrongPhotos
-                  photos={beforePhotos(r, isGuest).wrong}
-                  masks={beforePhotos(r, isGuest).wrongMasks}
-                />
+                <WrongPhotos photos={before.wrong} masks={before.wrongMasks} />
               </>
             ) : (
               <Empty text="등록한 사람이 링크에서 사진을 숨겼어요." />
             )}
             {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
               <section>
-                <h3 className="mt-[22px] mb-2.5 text-lg font-bold">
+                <h3 className="mt-6 mb-3 text-lg font-bold text-ink">
                   수리 후 사진
                 </h3>
-                {r.afterRecords?.length
+                {serverAfterPhotos && (
+                  <>
+                    <PhotoGallery
+                      title={`${r.title} · 수리 후`}
+                      photos={serverAfterPhotos.main.map(({ src }) => src)}
+                      redacted={serverAfterPhotos.main.map(
+                        ({ redacted }) => redacted,
+                      )}
+                      layout="strip"
+                    />
+                    <WrongPhotos
+                      photos={serverAfterPhotos.wrong.map(({ src }) => src)}
+                    />
+                  </>
+                )}
+                {!serverAfterPhotos && r.afterRecords?.length
                   ? r.afterRecords.map((record) => (
                       <div key={record.id} className="after-record">
                         <h4>{record.title}</h4>
@@ -291,30 +329,31 @@ export function RepairDetailPage({
                       </div>
                     ))
                   : null}
-                {Boolean(
-                  r.afterPhotos?.some(
-                    (photo) =>
-                      !r.afterRecords?.some((record) =>
-                        record.photos.includes(photo),
-                      ),
-                  ),
-                ) && (
-                  <>
-                    <p className="muted">
-                      기존 수리 후 기록 · 등록일·등록자 정보 없음
-                    </p>
-                    <PhotoGallery
-                      title={`${r.title} · 수리 후`}
-                      photos={r.afterPhotos!.filter(
-                        (photo) =>
-                          !r.afterRecords?.some((record) =>
-                            record.photos.includes(photo),
-                          ),
-                      )}
-                      layout="strip"
-                    />
-                  </>
-                )}
+                {!serverAfterPhotos &&
+                  Boolean(
+                    r.afterPhotos?.some(
+                      (photo) =>
+                        !r.afterRecords?.some((record) =>
+                          record.photos.includes(photo),
+                        ),
+                    ),
+                  ) && (
+                    <>
+                      <p className="muted">
+                        기존 수리 후 기록 · 등록일·등록자 정보 없음
+                      </p>
+                      <PhotoGallery
+                        title={`${r.title} · 수리 후`}
+                        photos={r.afterPhotos!.filter(
+                          (photo) =>
+                            !r.afterRecords?.some((record) =>
+                              record.photos.includes(photo),
+                            ),
+                        )}
+                        layout="strip"
+                      />
+                    </>
+                  )}
               </section>
             )}
             <RepairMaskedNotes
@@ -346,9 +385,7 @@ export function RepairDetailPage({
               role={role}
               actions={actions}
               onCommand={command}
-              onOpen={onOpenModal}
               onRecur={onRecur}
-              onProgress={() => setNoteToken((t) => t + 1)}
               onStarted={() => setAskNote(true)}
             />
           ) : undefined
@@ -433,37 +470,30 @@ export function RepairDetailPage({
           ) : undefined
         }
         causes={
-          !isGuest ? (
-            <Fold
-              title="원인 설명"
-              count={r.causes?.length ?? 0}
-              icon={<MessageSquareText size={16} />}
-              className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
-            >
-              <CauseNotes
-                repair={r}
-                role={role}
-                readOnly={!has("cause-notes")}
-                onCommand={command}
-              />
-            </Fold>
+          !isGuest && (has("cause-notes") || Boolean(r.causes?.length)) ? (
+            <CauseNotes
+              repair={r}
+              role={role}
+              readOnly={!has("cause-notes")}
+              onCommand={command}
+            />
           ) : undefined
         }
         progress={
-          // 고치는 중이거나 남긴 게 있으면 접지 않고 지금 할 일 바로 아래에 보여요(테스트 피드백 12)
           !isGuest &&
-          (r.status === "처리 중" || (r.progressNotes?.length ?? 0) > 0) ? (
-            <div>
-              <ProgressNotes
-                repair={r}
-                role={role}
-                canNote={has("progress-notes")}
-                canAsk={has("ask-progress")}
-                onCommand={command}
-                writeToken={noteToken}
-                alone={isAlone(room)}
-              />
-            </div>
+          (r.status === "처리 중" ||
+            has("progress-notes") ||
+            has("ask-progress") ||
+            (r.progressNotes?.length ?? 0) > 0) ? (
+            <ProgressNotes
+              repair={r}
+              role={role}
+              canNote={has("progress-notes")}
+              canAsk={has("ask-progress")}
+              onCommand={command}
+              writeToken={noteToken}
+              alone={isAlone(room)}
+            />
           ) : undefined
         }
         sameZone={
@@ -473,7 +503,7 @@ export function RepairDetailPage({
               title="같은 부위의 입주 기록"
               count={sameZoneItems.length + sameZonePhotos.length}
               icon={<ClipboardCheck size={16} />}
-              className="mt-0 rounded-[18px] shadow-[0_1px_2px_#1f2a330a]"
+              className="mt-0 rounded-2xl"
             >
               <div className="space-y-3">
                 {sameZonePhotos.map((p) => (
@@ -518,21 +548,15 @@ export function RepairDetailPage({
             </Fold>
           ) : undefined
         }
-        extra={
-          !isGuest ? (
-            <p className="svc-note">
-              <ShieldCheck size={16} aria-hidden />
-              하자를 확인해도 비용을 누가 낼지는 따로 정해요. HomeStamp는 누가
-              맞는지 판단하지 않아요.
-            </p>
-          ) : undefined
-        }
         photoSettings={
-          canAct ? (
-            <PhotoVisibility r={r} role={role} onAction={onAction} />
-          ) : // 정산 완료·합류 전 기록도 개인정보 사진 지우기는 돼요(06 PHO-5c, #779). 서버가 erase를 준 내 사진이 있을 때만 열어요
-          !isGuest && hasErasablePhoto(r) ? (
-            <PhotoVisibility r={r} role={role} onAction={onAction} eraseOnly />
+          !isGuest && (canAct || hasErasablePhoto(r)) ? (
+            <PhotoVisibility
+              r={r}
+              role={role}
+              onAction={onAction}
+              readOnly={readOnly}
+              open
+            />
           ) : undefined
         }
         onEdit={
@@ -541,12 +565,13 @@ export function RepairDetailPage({
             : undefined
         }
         onAddPhotos={
-          has("photos") && r.author === role
-            ? () => correctionsRef.current?.openPhotos()
+          has("photos") && (r.author === role || r.status === "처리 중")
+            ? r.status === "처리 중"
+              ? () => onOpenModal("after")
+              : () => correctionsRef.current?.openPhotos()
             : undefined
         }
         onNewRepair={canAddRepair ? () => onOpenModal("repair") : undefined}
-        onShare={onInvite}
       />
       {/* 수리를 시작하면 다음 할 일을 이어서 물어요(설문처럼 한 장면씩, 테스트 피드백 12) */}
       <Dialog open={askNote} onOpenChange={(o) => !o && setAskNote(false)}>
@@ -558,17 +583,17 @@ export function RepairDetailPage({
               바로 보여요.
             </DialogDescription>
           </DialogHeader>
-          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+          <div className="modal-footer">
+            <Button variant="outline" onClick={() => setAskNote(false)}>
+              나중에
+            </Button>
             <Button
               onClick={() => {
                 setAskNote(false)
-                setNoteToken((t) => t + 1)
+                openProgressNote()
               }}
             >
               진행 상황 남기기
-            </Button>
-            <Button variant="outline" onClick={() => setAskNote(false)}>
-              나중에
             </Button>
           </div>
         </DialogContent>

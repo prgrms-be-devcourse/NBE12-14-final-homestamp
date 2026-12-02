@@ -1,7 +1,16 @@
 import type { Notice } from "@/data/demo"
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { Check, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { HomeActionRow } from "@/components/common/home-action-row"
+import { ErrorState, LoadingState } from "@/components/common/states"
 import { Textarea } from "@/components/ui/textarea"
 import {
   Dialog,
@@ -15,10 +24,12 @@ import type {
   AnswerCard,
   AnswerChoice,
   SendResult,
+  HomeStaleRepair,
 } from "@/api/answers"
 import {
   answerLabel,
   firstText,
+  hoursLeft,
   cardOrder,
   failureText,
   needsReason,
@@ -28,6 +39,7 @@ import {
 import { clearDraft, loadDraft, saveDraft } from "@/lib/answer-draft"
 import { useApi } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
+import { markShownInChunks } from "@/api/requests-shown"
 import { hasResidentId, RESIDENT_ID_MESSAGE } from "@/lib/service-rules"
 
 // 확인 카드(03 1-4 "확인 카드", 08 12장, 06 NOTI-7): 홈 맨 위에서 내가 답할 것을 두 칸으로 보여 주고,
@@ -47,67 +59,326 @@ interface Props {
   // 확인 카드 서버 연결 전(connected 거짓)에 대신 보여 줄 응답 필요 알림(#507). 보여 주는 것은 읽음이 아니에요
   responseNotices?: readonly Notice[]
   onOpenNotice?: (n: Notice) => void
+  title?: string
+  compact?: boolean
+  inlineDialog?: boolean
+  onCardShown?: (card: AnswerCard) => void
 }
 
 type Step = "cards" | "summary" | "result"
 
-// 홈 맨 위 확인 카드: 내가 답할 것을 받아 오고(api.answers), 보낸 뒤와 기록이 바뀔 때 다시 받아요
+// 홈 맨 위 확인 카드: 내가 답할 것을 받아 오고(api.answers), 보낸 뒤와 기록이 바뀔 때 다시 받아요.
+// roomId를 주면 그 호실의 확인할 일만 걸러 보여 주고(열람 처리도 화면에 보인 것만), hideWhenEmpty면 비어 있을 때 그리지 않아요.
 export function HomeConfirmCard({
   accountId,
+  roomId,
+  hideWhenEmpty = false,
+  compact = false,
+  embedded = false,
+  title = "확인할 일",
   readOnly,
   onOpenRecord,
+  onStale,
+  suspended,
   responseNotices,
   onOpenNotice,
 }: {
   accountId: string
+  roomId?: string
+  hideWhenEmpty?: boolean
+  compact?: boolean
+  embedded?: boolean
+  title?: string
   readOnly?: boolean
   onOpenRecord: (card: AnswerCard) => void
+  onStale?: (repairs: HomeStaleRepair[]) => void
+  suspended?: boolean
   responseNotices?: readonly Notice[]
   onOpenNotice?: (n: Notice) => void
 }) {
   const api = useApi()
-  const [state, setState] = useState<{
-    cards: AnswerCard[]
-    connected: boolean
-    error?: string
-  }>({ cards: [], connected: true })
+  const [state, setState] =
+    useState<Awaited<ReturnType<typeof api.answers.list>>>()
+  const [error, setError] = useState("")
   const [tick, setTick] = useState(0)
-  // 목업은 저장소가 바뀌면(다른 화면에서 답함 등) 다시 받아요. HTTP는 기록을 다시 받을 때 알려 줘요
+  const [listOpen, setListOpen] = useState(false)
+  const shown = useRef(new Set<string>())
+  const retry = () => {
+    setError("")
+    setTick((t) => t + 1)
+  }
+
   useEffect(() => api.records.subscribe(() => setTick((t) => t + 1)), [api])
   useEffect(() => {
     let alive = true
     api.answers.list({ accountId }).then(
-      (r) => alive && setState(r),
-      (e) => alive && setState((s) => ({ ...s, error: errorMessage(e) })),
+      (result) => {
+        if (!alive) return
+        setState(result)
+        setError("")
+        if (result.stale) onStale?.(result.stale)
+      },
+      (e) => {
+        if (alive) setError(errorMessage(e))
+      },
     )
     return () => {
       alive = false
     }
-  }, [api, accountId, tick])
-  const session = { accountId }
-  return (
-    <>
+  }, [api, accountId, onStale, tick])
+
+  const visibleCards = useMemo(
+    () =>
+      !state
+        ? []
+        : roomId
+          ? state.cards.filter((c) => c.roomId === roomId)
+          : state.cards,
+    [state, roomId],
+  )
+  const visibleNotices = useMemo(
+    () =>
+      roomId
+        ? (responseNotices ?? []).filter((n) => n.roomId === roomId)
+        : (responseNotices ?? []),
+    [responseNotices, roomId],
+  )
+
+  const markCardsShown = useCallback(
+    (cards: readonly AnswerCard[]) => {
+      if (suspended || error || !state?.connected) return
+      const byRoom = new Map<string, string[]>()
+      for (const { serverRequestId, roomId: cardRoomId } of cards) {
+        if (!serverRequestId || shown.current.has(serverRequestId)) continue
+        const ids = byRoom.get(cardRoomId) ?? []
+        ids.push(serverRequestId)
+        byRoom.set(cardRoomId, ids)
+        shown.current.add(serverRequestId)
+      }
+      for (const [cardRoomId, ids] of byRoom)
+        void markShownInChunks(api, accountId, cardRoomId, ids)
+    },
+    [api, accountId, error, state, suspended],
+  )
+  const recordList =
+    visibleCards.length > 0 && visibleCards.every((card) => card.openInRecord)
+  const collapsed = embedded || compact
+  const urgentHours = useMemo(
+    () =>
+      visibleCards
+        .filter((c) => c.first)
+        .map((c) => hoursLeft(c.dueAt))
+        .filter((h): h is number => h !== undefined)
+        .reduce<number | undefined>(
+          (min, h) => (min === undefined || h < min ? h : min),
+          undefined,
+        ),
+    [visibleCards],
+  )
+  const urgentHint =
+    urgentHours !== undefined ? `먼저 볼 것 ${urgentHours}시간 남음` : undefined
+  useEffect(() => {
+    if (!collapsed || (listOpen && recordList)) markCardsShown(visibleCards)
+  }, [collapsed, listOpen, markCardsShown, recordList, visibleCards])
+  const openRecord = (card: AnswerCard) => {
+    if (embedded) setListOpen(false)
+    onOpenRecord(card)
+  }
+
+  if (error)
+    return (
+      <Shell title={title}>
+        <ErrorState message={error} onRetry={retry} />
+      </Shell>
+    )
+  if (!state) {
+    if (hideWhenEmpty) return null
+    return (
+      <Shell title={title}>
+        <LoadingState label="확인할 일을 불러오는 중이에요" />
+      </Shell>
+    )
+  }
+
+  if (
+    hideWhenEmpty &&
+    visibleCards.length === 0 &&
+    (state.connected || visibleNotices.length === 0)
+  )
+    return null
+
+  let content: ReactNode
+  if (recordList) {
+    if (compact && !embedded) {
+      const firstCard = visibleCards[0]
+      const firstLabel = firstCard.roomName
+        ? `${firstCard.roomName} · ${firstCard.title}`
+        : firstCard.title
+      const summary =
+        visibleCards.length === 1
+          ? firstLabel
+          : `${firstLabel} 외 ${visibleCards.length - 1}건`
+      const summaryText = urgentHint ? `${summary} · ${urgentHint}` : summary
+      return (
+        <>
+          <section
+            aria-labelledby="home-answer"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[14px] bg-white px-4 py-3 shadow-[inset_0_0_0_1.5px_var(--color-turn)]"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full bg-turn-badge px-1.5 text-sm font-extrabold text-white tabular-nums">
+                {visibleCards.length}
+              </span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <h2
+                  id="home-answer"
+                  className="m-0 shrink-0 text-[15px] font-extrabold text-ink"
+                >
+                  {title}
+                </h2>
+                <span className="truncate text-sm text-sub">{summaryText}</span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-w-[124px] shrink-0 justify-center"
+              onClick={() => {
+                if (visibleCards.length === 1) {
+                  markCardsShown([firstCard])
+                  onOpenRecord(firstCard)
+                } else {
+                  setListOpen(true)
+                }
+              }}
+            >
+              {visibleCards.length === 1 ? "바로 보기" : "목록 보기"}
+              <ChevronRight />
+            </Button>
+          </section>
+          {visibleCards.length > 1 && (
+            <Dialog open={listOpen} onOpenChange={setListOpen}>
+              <DialogContent className="app-dialog">
+                <DialogHeader>
+                  <DialogTitle>
+                    {title} ({visibleCards.length}건)
+                  </DialogTitle>
+                  <DialogDescription>
+                    항목을 고르면 해당 기록 화면으로 바로 이동해요.
+                  </DialogDescription>
+                </DialogHeader>
+                <ul className="m-0 grid list-none gap-2 p-0">
+                  {visibleCards.map((card) => (
+                    <li key={card.requestId}>
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-line bg-white p-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-brand"
+                        onClick={() => {
+                          setListOpen(false)
+                          onOpenRecord(card)
+                        }}
+                      >
+                        <span className="grid min-w-0 gap-0.5">
+                          <strong className="break-words text-sm text-ink">
+                            {card.title}
+                          </strong>
+                          {card.roomName && (
+                            <small className="text-sub">{card.roomName}</small>
+                          )}
+                          {card.detail && (
+                            <small className="text-sub">{card.detail}</small>
+                          )}
+                        </span>
+                        <ChevronRight
+                          size={18}
+                          className="shrink-0 text-faint"
+                          aria-hidden
+                        />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </DialogContent>
+            </Dialog>
+          )}
+        </>
+      )
+    }
+    content = (
+      <Shell count={visibleCards.length} title={title}>
+        <ul className="m-0 grid list-none gap-2 p-0">
+          {visibleCards.map((card) => (
+            <li key={card.requestId}>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-line bg-white p-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-brand"
+                onClick={() => openRecord(card)}
+              >
+                <span className="grid min-w-0 gap-0.5">
+                  <strong className="break-words text-sm text-ink">
+                    {card.title}
+                  </strong>
+                  {card.roomName && (
+                    <small className="text-sub">{card.roomName}</small>
+                  )}
+                  {card.detail && (
+                    <small className="text-sub">{card.detail}</small>
+                  )}
+                </span>
+                <ChevronRight
+                  size={18}
+                  className="shrink-0 text-faint"
+                  aria-hidden
+                />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Shell>
+    )
+  } else
+    content = (
       <ConfirmCard
         accountId={accountId}
-        cards={state.cards}
+        cards={visibleCards}
         connected={state.connected}
         readOnly={readOnly}
-        onOpenRecord={onOpenRecord}
-        responseNotices={responseNotices}
+        onOpenRecord={openRecord}
+        responseNotices={visibleNotices}
         onOpenNotice={onOpenNotice}
+        title={title}
+        compact={compact && !embedded}
+        inlineDialog={embedded}
+        onCardShown={collapsed ? (card) => markCardsShown([card]) : undefined}
         onSend={async (choices) => {
-          const results = await api.answers.send(session, state.cards, choices)
-          // 보낸 결과를 기록 화면에도 보이게 다시 받아요(목업은 이미 바뀜)
+          const session = { accountId }
+          const results = await api.answers.send(session, visibleCards, choices)
           await api.records.load(session).catch(() => {})
           setTick((t) => t + 1)
           return results
         }}
       />
-      {state.error && (
-        <p role="alert" className="form-error">
-          {state.error}
-        </p>
-      )}
+    )
+  if (!embedded) return content
+  return (
+    <>
+      <HomeActionRow
+        label={title}
+        hint={urgentHint}
+        count={state.connected ? visibleCards.length : undefined}
+        attention
+        opensDialog
+        onClick={() => setListOpen(true)}
+      />
+      <Dialog open={listOpen} onOpenChange={setListOpen}>
+        <DialogContent className="app-dialog max-h-[85dvh] overflow-y-auto">
+          <DialogHeader className="sr-only">
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          {content}
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
@@ -121,6 +392,10 @@ export function ConfirmCard({
   readOnly = false,
   responseNotices = [],
   onOpenNotice,
+  title = "확인할 일",
+  compact = false,
+  inlineDialog = false,
+  onCardShown,
 }: Props) {
   const ordered = useMemo(() => cardOrder(cards), [cards])
   const { first, later } = useMemo(() => splitColumns(cards), [cards])
@@ -158,6 +433,10 @@ export function ConfirmCard({
     (c) => needsReason(c.answer) && !c.reason?.trim(),
   )
   const current = ordered[index]
+  useEffect(() => {
+    if (connected && open && step === "cards" && !leaving && current)
+      onCardShown?.(current)
+  }, [connected, current, leaving, onCardShown, open, step])
 
   function start(at = 0) {
     setStep("cards")
@@ -235,8 +514,12 @@ export function ConfirmCard({
     setBusy(true)
     setError("")
     setLeaving(false)
-    const sent = await onSend(chosen)
-    setBusy(false)
+    let sent: Awaited<ReturnType<typeof onSend>>
+    try {
+      sent = await onSend(chosen)
+    } finally {
+      setBusy(false)
+    }
     // 보낸 것은 지우고, 보내지 못한 것만 남겨요(다시 보기에서 고칠 수 있게)
     const failed = new Set(sent.filter((r) => !r.ok).map((r) => r.requestId))
     remember(new Map([...choices].filter(([id]) => failed.has(id))))
@@ -248,7 +531,7 @@ export function ConfirmCard({
   // 여기서 보여 주거나 눌러도 알림 읽음이 아니에요. 읽음(기다림 시작)은 알림 목록에서 알림을 열 때만이에요
   if (!connected)
     return (
-      <Shell>
+      <Shell title={title}>
         <p className="m-0 text-sm text-sub">
           확인 카드는 아직 서버에 연결되지 않았어요. 각 기록 화면에서 답할 수
           있어요.
@@ -275,8 +558,182 @@ export function ConfirmCard({
       </Shell>
     )
 
+  const dialogTitle =
+    step === "cards"
+      ? "다 고른 뒤 한 번에 보내요"
+      : step === "summary"
+        ? "이렇게 보낼게요"
+        : "보냈어요"
+  const dialogDesc =
+    step === "cards" && current
+      ? `${index + 1}/${ordered.length} · 보내기 전에는 답이 아니에요`
+      : step === "summary"
+        ? "[맞아요]는 보낸 뒤 되돌릴 수 없어요. 보내기 전에 다시 볼 수 있어요."
+        : "기록마다 따로 처리했어요."
+  const dialogBody = leaving ? (
+    <div className="flex flex-col gap-3">
+      <p className="m-0">고른 {chosen.length}건을 보낼까요?</p>
+      <div className="modal-footer">
+        <Button variant="outline" onClick={discardAll}>
+          버리기
+        </Button>
+        <Button variant="outline" onClick={() => setLeaving(false)}>
+          계속 고르기
+        </Button>
+        <Button onClick={send} disabled={busy}>
+          보내기
+        </Button>
+      </div>
+    </div>
+  ) : step === "cards" && current ? (
+    <CardStep
+      card={current}
+      choice={choices.get(current.requestId)}
+      onChoose={(a) => choose(current, a)}
+      onUnchoose={() => unchoose(current)}
+      onReason={(r) => setReason(current, r)}
+      onOpenRecord={() => {
+        setOpen(false)
+        onOpenRecord(current)
+      }}
+      onNext={goNext}
+      onSkip={goNext}
+      onSummary={() => setStep("summary")}
+    />
+  ) : step === "summary" ? (
+    <div className="flex flex-col gap-3">
+      {chosen.length ? (
+        <p className="m-0 text-[15px]">
+          맞아요 {counts.ack} · 더 필요해요 {counts.needMore} · 이견{" "}
+          {counts.dispute}
+        </p>
+      ) : (
+        <p className="m-0 text-sub">아직 고른 것이 없어요.</p>
+      )}
+      {missingReason.length > 0 && (
+        <p className="m-0 text-sm text-sub">
+          사유를 적지 않은 답 {missingReason.length}건
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <div className="modal-footer">
+        <Button variant="outline" onClick={() => start(0)}>
+          하나씩 다시 보기
+        </Button>
+        <Button onClick={send} disabled={busy || !chosen.length}>
+          보내기 ({chosen.length}건)
+        </Button>
+      </div>
+    </div>
+  ) : (
+    <ResultStep
+      results={results}
+      cards={cards}
+      onReview={(id) => {
+        const at = ordered.findIndex((c) => c.requestId === id)
+        start(at < 0 ? 0 : at)
+      }}
+      onClose={() => setOpen(false)}
+    />
+  )
+
+  if (inlineDialog && open) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="m-0 text-lg font-bold text-ink">{dialogTitle}</h2>
+            <p className="m-0 text-sm text-sub">{dialogDesc}</p>
+          </div>
+          <Button type="button" size="sm" variant="ghost" onClick={close}>
+            목록으로
+          </Button>
+        </div>
+        {dialogBody}
+      </div>
+    )
+  }
+
+  const dialog = (
+    <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
+      <DialogContent className="app-dialog">
+        <DialogHeader>
+          <DialogTitle>{dialogTitle}</DialogTitle>
+          <DialogDescription>{dialogDesc}</DialogDescription>
+        </DialogHeader>
+        {dialogBody}
+      </DialogContent>
+    </Dialog>
+  )
+
+  if (compact) {
+    const summary =
+      cards.length === 0
+        ? "지금 답할 일이 없어요."
+        : [
+            first.length > 0 && `먼저 보면 좋아요 ${first.length}건`,
+            later.length > 0 && `정산 전까지 보면 돼요 ${later.length}건`,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+    return (
+      <>
+        <section
+          aria-labelledby="home-answer"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[14px] bg-white px-4 py-3 shadow-[inset_0_0_0_1.5px_var(--color-turn)]"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span
+              className={
+                "inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1.5 text-sm font-extrabold tabular-nums " +
+                (cards.length ? "bg-turn-badge text-white" : "bg-tag text-sub")
+              }
+            >
+              {cards.length}
+            </span>
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <h2
+                id="home-answer"
+                className="m-0 shrink-0 text-[15px] font-extrabold text-ink"
+              >
+                {title}
+              </h2>
+              <span className="truncate text-sm text-sub">{summary}</span>
+            </div>
+          </div>
+          {cards.length > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {draft.length > 0 && (
+                <Button size="sm" variant="outline" onClick={resume}>
+                  이어서 보내기 ({draft.length})
+                </Button>
+              )}
+              {!readOnly && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-w-[124px] shrink-0 justify-center"
+                  onClick={() => start(0)}
+                >
+                  확인 시작
+                  <ChevronRight />
+                </Button>
+              )}
+            </div>
+          )}
+        </section>
+        {dialog}
+      </>
+    )
+  }
+
   return (
-    <Shell count={cards.length}>
+    <Shell count={cards.length} title={title}>
       {draft.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-[12px] bg-turn-bg p-3 text-sm">
           <span className="flex-1">
@@ -321,104 +778,21 @@ export function ConfirmCard({
           )}
         </>
       )}
-
-      <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
-        <DialogContent className="app-dialog">
-          <DialogHeader>
-            <DialogTitle>
-              {step === "cards"
-                ? "다 고른 뒤 한 번에 보내요"
-                : step === "summary"
-                  ? "이렇게 보낼게요"
-                  : "보냈어요"}
-            </DialogTitle>
-            <DialogDescription>
-              {step === "cards" && current
-                ? `${index + 1}/${ordered.length} · 보내기 전에는 답이 아니에요`
-                : step === "summary"
-                  ? "[맞아요]는 보낸 뒤 되돌릴 수 없어요. 보내기 전에 다시 볼 수 있어요."
-                  : "기록마다 따로 처리했어요."}
-            </DialogDescription>
-          </DialogHeader>
-
-          {leaving ? (
-            <div className="flex flex-col gap-3">
-              <p className="m-0">고른 {chosen.length}건을 보낼까요?</p>
-              <div className="modal-footer">
-                <Button variant="outline" onClick={discardAll}>
-                  버리기
-                </Button>
-                <Button variant="outline" onClick={() => setLeaving(false)}>
-                  계속 고르기
-                </Button>
-                <Button onClick={send} disabled={busy}>
-                  보내기
-                </Button>
-              </div>
-            </div>
-          ) : step === "cards" && current ? (
-            <CardStep
-              card={current}
-              choice={choices.get(current.requestId)}
-              onChoose={(a) => choose(current, a)}
-              onUnchoose={() => unchoose(current)}
-              onReason={(r) => setReason(current, r)}
-              onOpenRecord={() => {
-                setOpen(false)
-                onOpenRecord(current)
-              }}
-              onNext={goNext}
-              onSkip={goNext}
-              onSummary={() => setStep("summary")}
-            />
-          ) : step === "summary" ? (
-            <div className="flex flex-col gap-3">
-              {chosen.length ? (
-                <p className="m-0 text-[15px]">
-                  맞아요 {counts.ack} · 더 필요해요 {counts.needMore} · 이견{" "}
-                  {counts.dispute}
-                </p>
-              ) : (
-                <p className="m-0 text-sub">아직 고른 것이 없어요.</p>
-              )}
-              {missingReason.length > 0 && (
-                <p className="m-0 text-sm text-sub">
-                  사유를 적지 않은 답 {missingReason.length}건
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="form-error">
-                  {error}
-                </p>
-              )}
-              <div className="modal-footer">
-                <Button variant="outline" onClick={() => start(0)}>
-                  하나씩 다시 보기
-                </Button>
-                <Button onClick={send} disabled={busy || !chosen.length}>
-                  보내기 ({chosen.length}건)
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <ResultStep
-              results={results}
-              cards={cards}
-              onReview={(id) => {
-                const at = ordered.findIndex((c) => c.requestId === id)
-                start(at < 0 ? 0 : at)
-              }}
-              onClose={() => setOpen(false)}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
+      {dialog}
     </Shell>
   )
 }
 
 // count가 없으면(서버 연결 전) 숫자를 보이지 않아요
-function Shell({ count, children }: { count?: number; children: ReactNode }) {
+function Shell({
+  count,
+  title = "확인할 일",
+  children,
+}: {
+  count?: number
+  title?: string
+  children: ReactNode
+}) {
   return (
     <section
       aria-labelledby="home-answer"
@@ -429,14 +803,14 @@ function Shell({ count, children }: { count?: number; children: ReactNode }) {
           <span
             className={
               "inline-grid h-[34px] min-w-[34px] place-items-center rounded-full px-2 text-[17px] font-extrabold tabular-nums " +
-              (count ? "bg-turn text-white" : "bg-tag text-sub")
+              (count ? "bg-turn-badge text-white" : "bg-tag text-sub")
             }
           >
             {count}
           </span>
         )}
         <h2 id="home-answer" className="m-0 text-lg font-extrabold text-ink">
-          확인할 일
+          {title}
         </h2>
       </div>
       {children}

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { describe, expect, test, vi } from "vitest"
 import { ApiProvider } from "../src/api"
 import { endpoints } from "../src/api/endpoints"
@@ -11,7 +17,8 @@ import {
   type InspectionItemBody,
 } from "../src/api/http-inspection-view"
 import type { ServerPhotoCard } from "../src/api/http-repair-view"
-import { post } from "../src/api/records"
+import { erasePhotoRequest, post } from "../src/api/records"
+import * as photoFiles from "../src/lib/photos"
 import { UNAVAILABLE_PHOTO } from "../src/lib/photos"
 import { InspectionItemCorrections } from "../src/features/inspection/inspection-corrections"
 import { fakeApi } from "./support/fake-server"
@@ -307,7 +314,7 @@ describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고
     fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "사진 2 선택" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "사진 3 선택" }))
-    fireEvent.click(screen.getByRole("button", { name: "지우기" }))
+    fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
     // 되돌릴 수 없다고 한 번 더 묻고(08 5-4), erase를 받지 못한 사진 2는 빠져요
     expect(screen.getByText("사진 1, 사진 3")).toBeTruthy()
     expect(onAct).not.toHaveBeenCalled()
@@ -323,6 +330,47 @@ describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고
     expect(screen.queryByRole("button", { name: /지우기/ })).toBeNull()
   })
 
+  test("읽기 전용 점검 사진도 가린 사본을 읽어 원본의 지우기 요청에 함께 보내요", async () => {
+    const file = new File(["copy"], "copy.png", { type: "image/png" })
+    const read = vi
+      .spyOn(photoFiles, "readPhotos")
+      .mockResolvedValue(["redacted-data"])
+    // jsdom에서 change로 주입한 파일은 폼에서 새로 만든 FormData로 옮겨지지 않아요.
+    const formGet = FormData.prototype.get
+    const get = vi
+      .spyOn(FormData.prototype, "get")
+      .mockImplementation(function (this: FormData, name) {
+        return name === "redacted" ? file : formGet.call(this, name)
+      })
+    try {
+      const onAct = show(
+        [
+          card({
+            id: "p-a",
+            redactedFromPhotoId: "p-original",
+            availableActions: ["erase"],
+          }),
+        ],
+        { readOnly: true },
+      )
+      expect(screen.getByText("가린 사본")).toBeTruthy()
+      fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
+      fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
+      const dialog = within(screen.getByRole("dialog"))
+      expect(dialog.getByLabelText(/개인정보를 가린 사본/)).toBeTruthy()
+      fireEvent.click(dialog.getByRole("button", { name: "지우기" }))
+      await waitFor(() =>
+        expect(onAct.mock.calls[0]?.[0]).toEqual([
+          erasePhotoRequest("p-a", "redacted-data"),
+        ]),
+      )
+      expect(read).toHaveBeenCalledWith([file])
+    } finally {
+      get.mockRestore()
+      read.mockRestore()
+    }
+  })
+
   test("잠긴 점검도 사진 관리는 그대로이고, 서버가 준 erase로 지워요(PHO-5c)", () => {
     const onAct = show([card({ id: "p-a", availableActions: ["erase"] })], {
       body: {
@@ -332,7 +380,7 @@ describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고
       },
     })
     fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
-    fireEvent.click(screen.getByRole("button", { name: "지우기" }))
+    fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "지우기",
@@ -362,7 +410,7 @@ describe("점검 사진 관리 버튼은 서버가 준 행동으로만 그리고
     ).toBeNull()
     expect(screen.queryByRole("checkbox", { name: "사진 2 선택" })).toBeNull()
     fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))
-    fireEvent.click(screen.getByRole("button", { name: "지우기" }))
+    fireEvent.click(screen.getByRole("button", { name: "사진 지우기" }))
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "지우기",

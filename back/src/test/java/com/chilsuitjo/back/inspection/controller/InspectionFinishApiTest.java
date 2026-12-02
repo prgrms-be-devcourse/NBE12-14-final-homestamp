@@ -83,6 +83,14 @@ class InspectionFinishApiTest {
     assertThat(actions.get(2).get("request_id")).isEqualTo(actions.get(3).get("request_id"));
     // 점검은 거주 종료와 따로 잠긴다(03 H)
     assertThat(inspectionStatus(inspection)).isEqualTo("DRAFT");
+    // 퇴거 점검 마침도 같은 거주 종료 저장을 지나 양쪽에 거주 종료 안내가 남는다(#821)
+    assertThat(
+            jdbc.queryForList(
+                "SELECT member_id FROM state.in_app_notification"
+                    + " WHERE room_record_id = ? AND topic = 'RESIDENCE_ENDED'",
+                UUID.class,
+                room))
+        .containsExactlyInAnyOrder(tenant, landlord);
   }
 
   @Test

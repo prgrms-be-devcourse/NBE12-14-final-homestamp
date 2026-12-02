@@ -5,6 +5,7 @@ import {
   type AnswerKind,
   type AnswersApi,
   type HomeMoneyLine,
+  type HomeStaleRepair,
   type MoneyLeftReason,
 } from "./answers"
 import { endpoints } from "./endpoints"
@@ -47,6 +48,7 @@ export interface HomeMoneyBody {
 }
 interface HomeBody {
   toAnswer?: HomeToAnswerBody[]
+  stale?: HomeStaleRepair[]
   moneyLeft?: HomeMoneyBody[]
   rooms?: { items?: HomeRoomBody[] }
 }
@@ -128,6 +130,7 @@ export function createHttpAnswers(request: HttpRequest): AnswersApi {
         return {
           cards: (body.toAnswer ?? []).map((b) => cardFromHome(b, roomNames)),
           connected: true,
+          ...(body.stale ? { stale: body.stale } : {}),
           moneyLeft: (body.moneyLeft ?? []).map(moneyFromHome),
         }
       } catch (e) {

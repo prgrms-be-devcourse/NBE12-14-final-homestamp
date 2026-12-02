@@ -79,9 +79,8 @@ export const CONNECTED_APIS: readonly {
   // 호실 기록 내려받기 목록과 사진 주소 받기(06 4장·4-5, DL-1·S-19, #321)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
-  // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
-  // 버튼은 사진 카드의 availableActions로만 그려요. [지우고 가린 사본 올리기](redactedUpload)는 아직 보내지 않아요.
-  // 점검 항목 사진도 같은 주소로 서버 사진 ID를 보내요(링크 숨김·다시 공개·잘못 올림 표시·떼기 #733, 개인정보 사진 지우기)
+  // 수리 건·점검 항목 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543·#733)와 개인정보 사진 지우기(PHO-5, 가린 사본 포함).
+  // 버튼은 사진 카드의 availableActions로만 그려요.
   {
     method: "POST",
     path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong|erase)$/,
@@ -89,12 +88,12 @@ export const CONNECTED_APIS: readonly {
   // 사진 올리기: 업로드 표 받기(06 4-5, PHO-1, #365). S3에는 화면이 presigned POST로 직접 올려요
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/upload-tickets$/ },
   // 입주 점검 시작·상세·확인 요청·항목 응답·남은 항목 모두 확인·보충·혼자 잠그기(06 4-7, INSP-1, #357·#504).
-  // 점검 ID는 위 호실 경과에서 찾아요. 항목 더하기(사진은 업로드 표로)도 연결했어요. 부위 사진은 아직 연결 전이에요
+  // 점검 ID는 위 호실 경과에서 찾아요. 항목 더하기·부위 사진(사진은 업로드 표로, #857)도 연결했어요
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/inspections$/ },
   { method: "GET", path: /^\/api\/inspections\/[^/]+$/ },
   {
     method: "POST",
-    path: /^\/api\/inspections\/[^/]+\/(items|request-confirm|confirm-all|lock-alone|finish)$/,
+    path: /^\/api\/inspections\/[^/]+\/(items|part-photos|request-confirm|confirm-all|lock-alone|finish)$/,
   },
   {
     method: "POST",
@@ -154,8 +153,8 @@ export const CONNECTED_APIS: readonly {
   // 설정 공유 내역(06 4-2 `GET /api/me/sharing`, CONS-2·3, #747). 읽기 전용, 버튼은 #314에서 더해요
   { method: "GET", path: /^\/api\/me\/sharing$/ },
   // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
-  // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
   { method: "GET", path: /^\/api\/me\/notifications$/ },
+  { method: "GET", path: /^\/api\/me\/notifications\/unread-count$/ },
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
   { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },

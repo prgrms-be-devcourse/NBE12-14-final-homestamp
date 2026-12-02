@@ -39,7 +39,7 @@ export function RoomForm({
   const [error, setError] = useState("")
   return (
     <FormDialog
-      title="호실 기록 만들기"
+      title="새 호실 만들기"
       description="한 거주 기간의 입주 점검, 수리, 정산이 이 기록 하나에 모여요."
       error={error}
       onError={setError}
@@ -161,15 +161,13 @@ export function RoomForm({
         className="flex flex-col gap-4 rounded-[14px] border border-line bg-soft p-4 max-sm:p-3.5"
       >
         <p id="room-optional" className="m-0 text-[13px] font-bold text-sub">
-          선택 · 나중에 넣어도 돼요
+          나중에 넣어도 돼요
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="field">
             <label htmlFor="date">입주일 · 선택</label>
             <Input id="date" name="date" type="date" className="bg-white" />
-            <small className="muted">
-              비워 두면 입주 점검을 시작할 때 물어요.
-            </small>
+            <small className="muted">비워 두면 입주 점검 때 물어요.</small>
           </div>
           <div className="field">
             <label htmlFor="room-phone">
@@ -182,7 +180,7 @@ export function RoomForm({
               inputMode="numeric"
               autoComplete="off"
               className="bg-white"
-              placeholder="초대할 때 넣어도 돼요"
+              placeholder="01012345678"
             />
             <small className="muted">
               번호를 넣어도 바로 초대되지 않아요. 초대할 때 이 번호를 써요.

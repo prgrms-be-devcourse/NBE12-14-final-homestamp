@@ -21,7 +21,7 @@ export function PartPhotoContent({ record }: { record: PartPhoto }) {
       <div className="rec-body">
         <div className="rec-head">
           <h3>{title}</h3>
-          <Badge variant="secondary">부위 사진</Badge>
+          <Badge variant="secondary">부위 사진 · 참고용</Badge>
         </div>
         <small className="rec-meta">
           {record.zone} · {record.recordedAt} · {sideName(record.author)} 등록
@@ -29,9 +29,6 @@ export function PartPhotoContent({ record }: { record: PartPhoto }) {
           {record.afterEnd ? " · 거주 종료 뒤 추가" : ""}
         </small>
         {description && <RecordDescription text={description} />}
-        <small className="rec-meta">
-          상대 확인 대상이 아니에요. 하자 유무를 판단하지 않아요.
-        </small>
       </div>
     </div>
   )

@@ -37,6 +37,8 @@ export interface SharingButtonsProps {
   // 저장 결과(성공 true, 실패 false). 실패 안내는 부르는 쪽이 띄워요
   onStop: () => Promise<boolean>
   onResume: (seenRecordCount: number) => Promise<boolean>
+  // 이미 열린 Dialog 안에서 쓸 때: 중첩 Dialog 대신 인라인 확인 패널로 그려요
+  inlineDialog?: boolean
 }
 
 // 호실 홈의 공유 카드
@@ -62,6 +64,7 @@ export function SharingButtons({
   loadPreview,
   onStop,
   onResume,
+  inlineDialog = false,
 }: SharingButtonsProps) {
   const [stopping, setStopping] = useState(false)
   const [resuming, setResuming] = useState(false)
@@ -71,16 +74,23 @@ export function SharingButtons({
     <>
       <div className="actions">
         {canResume && (
-          <Button onClick={() => setResuming(true)}>다시 공유하기</Button>
+          <Button type="button" onClick={() => setResuming(true)}>
+            다시 공유하기
+          </Button>
         )}
         {canStop && (
-          <Button variant="outline" onClick={() => setStopping(true)}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setStopping(true)}
+          >
             공유 그만두기
           </Button>
         )}
       </div>
       <ActionDialog
         open={stopping}
+        inline={inlineDialog}
         title="이 호실 기록 공유를 그만둘까요?"
         submitLabel="공유 그만두기"
         onClose={() => setStopping(false)}
@@ -113,6 +123,7 @@ export function SharingButtons({
           loadPreview={loadPreview}
           onResume={onResume}
           onClose={() => setResuming(false)}
+          inlineDialog={inlineDialog}
         />
       )}
     </>
@@ -125,11 +136,13 @@ function ResumeDialog({
   loadPreview,
   onResume,
   onClose,
+  inlineDialog = false,
 }: {
   counterpartName: string
   loadPreview?: () => Promise<ResumeSharingPreview>
   onResume: (seenRecordCount: number) => Promise<boolean>
   onClose: () => void
+  inlineDialog?: boolean
 }) {
   // 부르는 쪽이 그릴 때마다 새 함수를 넘겨도 창을 연 동안은 처음 받은 함수만 써요(다시 받기는 attempt로만)
   const [load] = useState(() => loadPreview)
@@ -154,6 +167,7 @@ function ResumeDialog({
   return (
     <ActionDialog
       open
+      inline={inlineDialog}
       title="다시 공유하기"
       submitLabel="동의하고 다시 공유하기"
       onClose={onClose}

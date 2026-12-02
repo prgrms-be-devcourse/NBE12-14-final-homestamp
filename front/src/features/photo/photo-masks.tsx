@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react"
+import { useId, useState, type ReactNode } from "react"
 import { EyeOff, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
+import { Input } from "@/components/ui/input"
 import { ActionDialog } from "@/components/common/action-dialog"
+import { readPhotos } from "@/lib/photos"
 import type { PhotoMask, Role } from "@/data/demo"
 import { maskLabel } from "@/lib/photo-privacy"
 import { sideText } from "@/lib/words"
@@ -28,24 +30,36 @@ export function PhotoManageList({
   items,
   onWrong,
   onErase,
+  allowRedaction = false,
 }: {
   items: ManagedPhoto[]
-  // 없으면 [잘못 올린 사진 표시]를 그리지 않아요(정산 완료·합류 전 기록은 지우기만, PHO-5c)
-  onWrong?: (keys: string[], mark: boolean) => string | void
-  onErase?: (keys: string[]) => string | void
+  onWrong?: (
+    keys: string[],
+    mark: boolean,
+  ) => string | void | Promise<string | void>
+  onErase?: (
+    keys: string[],
+    redacted?: string,
+  ) => string | void | Promise<string | void>
+  allowRedaction?: boolean
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
+  const [hasRedacted, setHasRedacted] = useState(false)
   const [error, setError] = useState("")
+  const eraseHintId = useId()
   const sel = items.filter((it) => picked.includes(it.key) && !it.masked)
   const wrongable = sel.filter((it) => it.canWrong)
   const erasable = sel.filter((it) => it.canErase)
   // 고른 사진 중 표시 안 된 게 하나라도 있으면 '표시', 모두 표시돼 있으면 '표시 떼기'
   const mark = wrongable.some((it) => !it.wrong)
   const selectable = items.filter((it) => !it.masked)
+  const showErase = onErase && selectable.some((it) => it.canErase)
   const all =
     selectable.length > 0 && selectable.every((it) => picked.includes(it.key))
-  const done = (e: string | void) => {
+  const [busy, setBusy] = useState(false)
+  const done = async (result: string | void | Promise<string | void>) => {
+    const e = await result
     if (e) {
       setError(e)
       return e
@@ -76,34 +90,44 @@ export function PhotoManageList({
             <Button
               size="sm"
               variant="outline"
-              disabled={!wrongable.length}
-              onClick={() =>
-                done(
-                  onWrong(
-                    wrongable
-                      .filter((it) => Boolean(it.wrong) !== mark)
-                      .map((it) => it.key),
-                    mark,
-                  ),
-                )
-              }
+              disabled={busy || !wrongable.length}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  await done(
+                    onWrong(
+                      wrongable
+                        .filter((it) => Boolean(it.wrong) !== mark)
+                        .map((it) => it.key),
+                      mark,
+                    ),
+                  )
+                } finally {
+                  setBusy(false)
+                }
+              }}
             >
               {mark || !wrongable.length ? "잘못 올린 사진 표시" : "표시 떼기"}
             </Button>
           )}
-          {/* 서버가 지우기를 준 사진이 하나도 없으면 버튼을 그리지 않아요 */}
-          {onErase && items.some((it) => it.canErase) && (
+          {showErase && (
             <Button
               size="sm"
-              variant="outline"
-              disabled={!erasable.length}
+              variant="destructive"
+              disabled={busy || !erasable.length}
+              aria-describedby={eraseHintId}
               onClick={() => setConfirm(true)}
             >
               <Trash2 />
-              지우기
+              사진 지우기
             </Button>
           )}
         </div>
+        {showErase && (
+          <p className="muted m-0 basis-full text-sm" id={eraseHintId}>
+            개인정보가 포함된 사진만 지울 수 있어요.
+          </p>
+        )}
       </div>
       {/* 갤러리처럼 사진을 바둑판으로: 사진을 눌러 고르고, 아래에 '사진 1' 같은 이름과 표시를 붙여요 */}
       <div className="photo-manage-list photo-pick-grid">
@@ -141,9 +165,8 @@ export function PhotoManageList({
               </span>
             </label>
             <strong className="photo-pick-name">{it.label}</strong>
-            {(it.masked || it.wrong || it.note) && (
+            {(it.wrong || it.note) && (
               <span className="photo-pick-tags">
-                {it.masked && <span>개인정보 이유로 가림</span>}
                 {it.wrong && <span>잘못 올린 사진</span>}
                 {it.note && <span>{it.note}</span>}
               </span>
@@ -167,14 +190,60 @@ export function PhotoManageList({
           }
           description="사진 파일만 지워요. 되돌릴 수 없어요."
           submitLabel={
-            erasable.length > 1 ? `${erasable.length}장 지우기` : "지우기"
+            erasable.length > 1
+              ? `${erasable.length}장 지우기`
+              : hasRedacted
+                ? "지우고 가린 사본 올리기"
+                : "지우기"
           }
-          onClose={() => setConfirm(false)}
-          onSubmit={() => done(onErase(erasable.map((it) => it.key)))}
+          submitVariant="destructive"
+          onClose={() => {
+            setConfirm(false)
+            setHasRedacted(false)
+          }}
+          onSubmit={async (form) => {
+            const keys = erasable.map((it) => it.key)
+            if (!keys.length) return "지울 사진을 다시 골라 주세요."
+            const file = form.get("redacted")
+            let redacted: string | undefined
+            if (
+              allowRedaction &&
+              keys.length === 1 &&
+              file instanceof File &&
+              file.name
+            ) {
+              try {
+                const [photo] = await readPhotos([file])
+                redacted = photo
+              } catch (e) {
+                return e instanceof Error
+                  ? e.message
+                  : "가린 사본을 읽지 못했어요."
+              }
+              if (!redacted) return "가린 사본을 읽지 못했어요."
+            }
+            return done(onErase(keys, redacted))
+          }}
         >
           <p className="muted text-sm">
             {erasable.map((it) => it.label).join(", ")}
           </p>
+          {allowRedaction && erasable.length === 1 && (
+            <label className="field">
+              <span>개인정보를 가린 사본 (선택)</span>
+              <Input
+                type="file"
+                name="redacted"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) =>
+                  setHasRedacted(Boolean(e.target.files?.length))
+                }
+              />
+              <small className="muted">
+                가린 사본을 선택하면 사본으로 바꾸고 원본을 지워요.
+              </small>
+            </label>
+          )}
           <p className="fix-notice">
             기록과 지운 흔적(지운 측·시각)은 남아요. 이미 내려받은 사본에는 남아
             있을 수 있어요.

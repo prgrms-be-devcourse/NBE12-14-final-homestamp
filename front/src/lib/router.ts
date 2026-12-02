@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 // 화면 주소(명세 5-1 화면 목록 기준). 호실 안 화면은 /rooms/:roomId 아래에 둡니다.
-//   /                         홈(마지막으로 본 호실)
+//   /                         홈(/rooms로 이동)
 //   /notifications            알림 목록(S-04)
-//   /rooms                    내 호실 목록
-//   /rooms/:roomId            호실 기록 요약(S-06)
+//   /rooms                    홈(확인할 일 · 받은 초대 · 내 호실 목록)
+//   /rooms/:roomId            호실 상세 · 요약(S-06)
 //   /rooms/:roomId/repairs    하자·수리 목록, /rooms/:roomId/repairs/:repairId 수리 건 상세(S-12)
 //   /rooms/:roomId/inspection · checkout · connection · money · timeline
 // 가입 전 링크 화면은 /l·/r/ 주소(LinkViewPage)를 써요. 예전 ?share= 데모 주소는 지웠어요(#225).
@@ -48,7 +48,7 @@ export function parsePath(path: string, prev: Route): Route {
       }
     })
   const ok = (r: Partial<Route>): Route => ({ ...prev, ...r, notFound: false })
-  if (!seg.length) return ok({ page: "home" })
+  if (!seg.length) return ok({ page: "rooms" })
   if (seg[0] === "notifications" && seg.length === 1)
     return ok({ page: "notifications" })
   if (seg[0] === "rooms") {

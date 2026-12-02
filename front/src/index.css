@@ -9,8 +9,6 @@
 @import "@fontsource/gothic-a1/800.css";
 @import "@fontsource/ibm-plex-sans/latin-700.css";
 
-@custom-variant dark (&:is(.dark *));
-
 /* ── homestamp 디자인 토큰 ──
    화면 색은 여기 이름으로만 써요(예: text-ink, text-sub, bg-page, bg-brand-soft, border-warn-line).
    색을 바꾸려면 이 블록의 값만 고치면 화면 전체가 같이 바뀌어요. */
@@ -26,11 +24,11 @@
      평면도는 세 가지만: 내가 할 일(주황) · 진행 중(남색) · 끝남(흐린 회색). 하자 확인 표시는 붉은색(하자에만).
      수리 카드에는 색 꼬리표를 지금 핵심 하나만 두고 나머지는 회색 글로 낮춰요.
      주황은 '내 차례'에만, 붉은색은 '확인 표시'에만 써요. 이견은 색 없이 글로만 보여요. */
-  --color-page: #eceef0; /* 화면 바탕 */
+  --color-page: #f3f4f6; /* 화면 바탕 */
   --color-ink: #1f2a33; /* 제목·본문 진한 글자 */
   --color-body: #46525e; /* 설명 글 */
   --color-sub: #5b6670; /* 보조 글자 */
-  --color-hint: #6f7a85; /* 흐린 안내 글자 */
+  --color-hint: #5b6670; /* 흐린 안내 글자 (WCAG AA 4.5:1 충족) */
   --color-faint: #8c96a0; /* 화살표 아이콘 등 */
   --color-line: #dde2e7; /* 테두리 */
   --color-line-strong: #cbd2d8; /* 올려 둔(hover) 테두리 */
@@ -51,6 +49,7 @@
   --color-warn-line: #d5dae0;
 
   --color-turn: #d9680f; /* 내 차례 */
+  --color-turn-badge: #b85106; /* 내 차례 흰 글자 배지 (WCAG AA 4.65:1) */
   --color-turn-soft: #fdebd9;
   --color-turn-ink: #a9480a;
   --color-turn-bg: #fff4ea;
@@ -134,7 +133,7 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: #6f7a85;
+  --muted-foreground: #5b6670;
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -155,40 +154,6 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {
@@ -235,16 +200,31 @@
   textarea {
     -webkit-tap-highlight-color: transparent;
   }
+  ::selection {
+    background: var(--color-brand-soft);
+    color: var(--color-brand-ink);
+  }
+  input,
+  textarea {
+    caret-color: var(--color-brand);
+  }
   button:not(:disabled) {
     @apply cursor-pointer;
   }
   @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
     *,
     *::before,
     *::after {
-      scroll-behavior: auto !important;
-      animation: none !important;
-      transition: none !important;
+      animation-duration: 0.01ms;
+      animation-iteration-count: 1;
+      transition-duration: 120ms;
+    }
+    .animate-spin {
+      animation-duration: 2.5s;
+      animation-iteration-count: infinite;
     }
   }
 }

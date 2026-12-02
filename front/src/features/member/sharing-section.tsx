@@ -4,6 +4,7 @@ import { errorMessage } from "@/api/errors"
 import type { SharingRoom } from "@/api/auth"
 import type { ResumeSharingPreview } from "@/api/sharing"
 import { Button } from "@/components/ui/button"
+import { StatusTag } from "@/components/common/home-dashboard"
 import { SharingButtons } from "@/features/room/sharing-card"
 import {
   SHARING_EMPTY_MESSAGE,
@@ -91,8 +92,23 @@ export function SharingSection({
           <ul aria-label="호실별 공유 내역" className="space-y-3">
             {data.rooms.map((room) => (
               <li key={room.roomId} className="space-y-1 text-sm">
-                <p className="font-medium">{sharingRoomTitle(room)}</p>
-                <p className="muted">{sharingStatusLine(room)}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-medium">{sharingRoomTitle(room)}</p>
+                  <StatusTag
+                    raw
+                    tone={
+                      room.joinedAway || room.myStatus === "SHARING_STOPPED"
+                        ? "progress"
+                        : room.counterpartStatus === "CONNECTED"
+                          ? "done"
+                          : room.counterpartStatus === "INVITED"
+                            ? "wait"
+                            : "progress"
+                    }
+                  >
+                    {sharingStatusLine(room)}
+                  </StatusTag>
+                </div>
                 <ol
                   aria-label={`${sharingRoomTitle(room)} 이력`}
                   className="list-disc pl-5"
@@ -105,6 +121,7 @@ export function SharingSection({
                 </ol>
                 {actions && (
                   <SharingButtons
+                    inlineDialog
                     canStop={has(room, "stop-sharing")}
                     canResume={has(room, "resume-sharing")}
                     counterpartName={

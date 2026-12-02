@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createDemo } from "./support/demo"
 import {
   repairFromDetail,
@@ -7,6 +7,7 @@ import {
   type ServerMoney,
 } from "../src/api/http-repair-view"
 import { CostAgreement } from "../src/features/proposal/repair-discussions"
+import { RepairPayments } from "../src/features/payment/repair-payments"
 
 // 서버 수리비 칸(06 4-6 money)으로 그린 부담 제안 버튼·이력의 말
 const body = (money: ServerMoney): RepairCaseDetailBody => ({
@@ -42,7 +43,7 @@ const terms = (proposalId: string, amount: number) => ({
   proposedBySide: "LANDLORD" as const,
   proposedAt: "2026-11-26T00:00:00Z",
 })
-const show = (money: ServerMoney) => {
+const show = (money: ServerMoney, onAction = vi.fn()) => {
   const { repair } = repairFromDetail(body(money))
   render(
     <CostAgreement
@@ -50,7 +51,7 @@ const show = (money: ServerMoney) => {
       room={createDemo().rooms[0]}
       role="임대인"
       readOnly={false}
-      onAction={vi.fn()}
+      onAction={onAction}
     />,
   )
 }
@@ -99,5 +100,169 @@ describe("서버 수리비 칸의 버튼과 이력", () => {
     fireEvent.click(screen.getByText("이전 제안"))
     expect(screen.queryByText(/거둠/)).toBeNull()
     expect(screen.getByText(/닫힘/)).toBeTruthy()
+  })
+})
+
+test("수리비 역제안은 본 안 ID와 이견 사유를 한 요청으로 보내고 실패 시 창을 유지한다", async () => {
+  const onAction = vi.fn(async () => false)
+  show(
+    {
+      status: "AGREEMENT_WAIT",
+      confirmedTotal: 50_000,
+      waiting: {
+        ...terms("pr1", 50_000),
+        proposedBySide: "TENANT",
+        availableActions: ["agree", "dispute"],
+      },
+      availableActions: ["payments", "proposals"],
+    },
+    onAction,
+  )
+
+  fireEvent.click(screen.getByRole("button", { name: "아니에요 · 다른 안" }))
+  fireEvent.change(screen.getByLabelText("이유 (필수)"), {
+    target: { value: "절반씩 부담하고 싶어요." },
+  })
+  fireEvent.click(screen.getByRole("checkbox", { name: /다른 안 제안하기/ }))
+  fireEvent.change(screen.getByLabelText(/임차인 부담/), {
+    target: { value: "25000" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "보내기" }))
+
+  await waitFor(() =>
+    expect(onAction).toHaveBeenCalledWith(
+      {
+        path: "/api/repair-cases/c1/proposals",
+        body: {
+          lines: [
+            { kind: "TENANT", amount: 25000, thirdPartyLabel: null },
+            { kind: "LANDLORD", amount: 25000, thirdPartyLabel: null },
+          ],
+          noCost: false,
+          seenProposalId: "pr1",
+          disputeReason: "절반씩 부담하고 싶어요.",
+        },
+      },
+      expect.any(String),
+      expect.any(Function),
+    ),
+  )
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "기록을 보내지 못했어요",
+  )
+  expect(
+    (screen.getByLabelText("이유 (필수)") as HTMLTextAreaElement).value,
+  ).toBe("절반씩 부담하고 싶어요.")
+})
+
+describe("확인 전 지불 기록이 있을 때 수리비 제안 불가 원인 안내", () => {
+  const pendingPayment = {
+    id: "pay1",
+    payer: { kind: "TENANT" as const },
+    payee: { kind: "VENDOR" as const },
+    amount: 50_000,
+    paidOn: "2026-11-26",
+    recordedBySide: "LANDLORD" as const,
+    versionNo: 1,
+    response: "PENDING" as const,
+    createdAt: "2026-11-26T01:00:00Z",
+    availableActions: [],
+  }
+
+  test("집주인이 세입자→업체 50,000원을 등록하고 세입자가 아직 확인하지 않았으면 원인과 필요한 행동을 안내한다", () => {
+    const money: ServerMoney = {
+      status: "UNDECIDED",
+      confirmedTotal: 0,
+      payments: [pendingPayment],
+      availableActions: ["payments"],
+    }
+    const { repair } = repairFromDetail(body(money))
+    const room = createDemo().rooms[0]
+
+    render(
+      <>
+        <RepairPayments
+          r={repair}
+          room={room}
+          role="임대인"
+          readOnly={false}
+          onAction={vi.fn()}
+          actionsOf={() => []}
+          correctionActionsOf={() => []}
+        />
+        <CostAgreement
+          repair={repair}
+          room={room}
+          role="임대인"
+          readOnly={false}
+          onAction={vi.fn()}
+        />
+      </>,
+    )
+
+    expect(screen.getByText(/확인된 금액 · 수리비 나누기 기준/)).toBeTruthy()
+    expect(
+      screen.getByText(/확인 중 · 확인되면 나누기에 들어가요/),
+    ).toBeTruthy()
+    expect(
+      screen.getByText(
+        /세입자가 위 지불 기록을 확인하면 50,000원에 대해 수리비를 제안할 수 있어요/,
+      ),
+    ).toBeTruthy()
+  })
+
+  test("확인해야 할 당사자(세입자) 화면에서는 위 지불 기록에서 먼저 확인해 달라고 안내한다", () => {
+    const money: ServerMoney = {
+      status: "UNDECIDED",
+      confirmedTotal: 0,
+      payments: [pendingPayment],
+      availableActions: ["payments"],
+    }
+    const { repair } = repairFromDetail(body(money))
+
+    render(
+      <CostAgreement
+        repair={repair}
+        room={createDemo().rooms[0]}
+        role="임차인"
+        readOnly={false}
+        onAction={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByText(
+        /위 지불 기록에서 먼저 확인해 주시면 50,000원에 대해 수리비를 제안할 수 있어요/,
+      ),
+    ).toBeTruthy()
+  })
+
+  test("지불 기록이 아예 없을 때 비용 부담 제안을 열면 먼저 지불을 기록하고 확인받아야 한다고 안내한다", async () => {
+    const onAction = vi.fn()
+    show(
+      {
+        status: "UNDECIDED",
+        confirmedTotal: 0,
+        payments: [],
+        availableActions: ["payments", "proposals"],
+      },
+      onAction,
+    )
+    expect(
+      screen.getByText(/지불 기록을 먼저 등록하고 확인을 받으면/),
+    ).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: "수리비 제안" }))
+    fireEvent.change(screen.getByLabelText("전체 금액 (원)"), {
+      target: { value: "50000" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "제안 보내기" }))
+
+    expect(
+      await screen.findByText(
+        /먼저 위에서 지불을 기록하고 상대 확인을 받은 뒤 부담을 제안할 수 있어요/,
+      ),
+    ).toBeTruthy()
+    expect(onAction).not.toHaveBeenCalled()
   })
 })

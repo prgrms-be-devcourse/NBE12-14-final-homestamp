@@ -4,6 +4,7 @@ import {
   type DemoState,
   type Event,
   type Inspection,
+  type PartPhoto,
   type Notice,
   type Repair,
   type Room,
@@ -16,7 +17,7 @@ import {
   inspectionIdInTimeline,
   inspectionPhotoIdsOf,
 } from "./http-inspection-view"
-import { thumbUrls } from "./http-photo-urls"
+import { thumbUrls } from "./http-photo-view"
 import {
   getRoomSettlement,
   isSettlementBody,
@@ -135,6 +136,8 @@ export function createHttpRecords(
     list?: RepairList
     timeline?: RoomTimelineBody
     inspections?: Inspection[]
+    // 점검 상세의 부위 사진(06 4-7 partPhotos). inspections와 늘 함께 받아요
+    partPhotos?: PartPhoto[]
     error?: unknown
   }
   const kept = (roomId: string) => {
@@ -154,7 +157,12 @@ export function createHttpRecords(
     kind: "MOVE_IN" | "MOVE_OUT",
   ) => {
     const id = inspectionIdInTimeline(timeline, kind)
-    if (!id) return { session: undefined, items: [] as Inspection[] }
+    if (!id)
+      return {
+        session: undefined,
+        items: [] as Inspection[],
+        partPhotos: [] as PartPhoto[],
+      }
     const b = await getInspection(request, id)
     // 항목 사진 썸네일은 view-urls로 따로 받아요(수리 건 상세와 같음, #733). 401 말고는 사진만 "불러오지 못함"이에요
     return inspectionFromDetail(
@@ -174,6 +182,7 @@ export function createHttpRecords(
         moveIn: moveIn.session,
         moveOut: moveOut.session,
         items: [...moveIn.items, ...moveOut.items],
+        partPhotos: [...moveIn.partPhotos, ...moveOut.partPhotos],
       }
     } catch {
       return undefined
@@ -191,7 +200,12 @@ export function createHttpRecords(
     ])
     if (d.status === "rejected") {
       if (isNotFound(d.reason))
-        return { room: null, list: { asOf: null, items: [] }, inspections: [] }
+        return {
+          room: null,
+          list: { asOf: null, items: [] },
+          inspections: [],
+          partPhotos: [],
+        }
       const room = before ? { ...before, ...kept(roomId) } : null
       return { room, error: d.reason }
     }
@@ -212,13 +226,15 @@ export function createHttpRecords(
       list: l.status === "fulfilled" ? l.value : undefined,
       timeline,
       inspections: fresh?.items,
+      partPhotos: fresh?.partPhotos,
     }
   }
-  // 받은 호실의 점검 항목으로 바꿔요. 받지 못한 호실은 앞서 받은 것을 두고, 목록에서 빠진 호실 것은 지워요
+  // 받은 호실의 점검 항목·부위 사진으로 바꿔요. 받지 못한 호실은 앞서 받은 것을 두고, 목록에서 빠진 호실 것은 지워요
   const withInspections = (
     rooms: readonly Room[],
     fresh: ReadonlyMap<string, Inspection[]>,
-  ): Pick<DemoState, "inspections"> => {
+    freshPhotos: ReadonlyMap<string, PartPhoto[]>,
+  ): Pick<DemoState, "inspections" | "partPhotos"> => {
     const roomIds = new Set(rooms.map((r) => r.id))
     return {
       inspections: [
@@ -226,6 +242,12 @@ export function createHttpRecords(
           (i) => roomIds.has(i.roomId) && !fresh.has(i.roomId),
         ),
         ...[...fresh.values()].flat(),
+      ],
+      partPhotos: [
+        ...state.partPhotos.filter(
+          (p) => roomIds.has(p.roomId) && !freshPhotos.has(p.roomId),
+        ),
+        ...[...freshPhotos.values()].flat(),
       ],
     }
   }
@@ -313,7 +335,7 @@ export function createHttpRecords(
     // 수리 건 목록·경과·입주 점검도 호실마다 상세와 함께 받아요(detailOf). 정산은 받지 않아요(퇴거·정산 화면에 들어갈 때 받아요, #509).
     // 받은 초대(GET /api/invitations, ROOM-5)도 함께 받아요. 초대만 실패하면 앞서 받은 초대를 두고 호실은 반영한 뒤 알려요
     const invited = fetchInvitations()
-    const [summaries, notices] = await Promise.all([
+    const [summaries, notices, unreadNoticeCount] = await Promise.all([
       listAllRooms(request),
       request<unknown>("GET", endpoints.notifications)
         .then(toNotices)
@@ -323,6 +345,10 @@ export function createHttpRecords(
             ? ([] as Notice[])
             : state.notices,
         ),
+      // 안 읽은 수는 서버 값을 써요(GET /api/me/notifications/unread-count). 받지 못하면 화면이 받은 목록에서 세요
+      request<{ count: number }>("GET", endpoints.unreadCount)
+        .then((b) => (typeof b?.count === "number" ? b.count : undefined))
+        .catch(() => undefined),
     ])
     const invitations = await invited
     const before = new Map(state.rooms.map((r) => [r.id, r]))
@@ -342,12 +368,21 @@ export function createHttpRecords(
     const fresh = new Map<string, RepairList>()
     const freshTimelines = new Map<string, RoomTimelineBody>()
     const freshInspections = new Map<string, Inspection[]>()
-    for (const { room, list, timeline, inspections, error } of results) {
+    const freshPartPhotos = new Map<string, PartPhoto[]>()
+    for (const {
+      room,
+      list,
+      timeline,
+      inspections,
+      partPhotos,
+      error,
+    } of results) {
       if (!room || error || newer(room.id, startedAt)) continue
       freshAt.set(room.id, startedAt)
       if (list) fresh.set(room.id, list)
       if (timeline) freshTimelines.set(room.id, timeline)
       if (inspections) freshInspections.set(room.id, inspections)
+      if (partPhotos) freshPartPhotos.set(room.id, partPhotos)
     }
     const repaired = withRepairs(rooms, fresh)
     // 기다리는 사이 더 늦게 시작한 받기가 받은 초대를 반영했으면 그 값(과 이 받기의 초대 오류)은 버려요
@@ -359,9 +394,10 @@ export function createHttpRecords(
       rooms,
       ...repaired,
       ...withEvents(rooms, freshTimelines, repaired.repairs),
-      ...withInspections(rooms, freshInspections),
+      ...withInspections(rooms, freshInspections, freshPartPhotos),
       ...withSettlements(rooms),
       notices,
+      unreadNoticeCount,
       invitations: takeInvitations ? invitations.list : state.invitations,
     }
     emit()
@@ -379,6 +415,7 @@ export function createHttpRecords(
       list,
       timeline,
       inspections,
+      partPhotos,
       error,
     } = await detailOf(
       s,
@@ -404,12 +441,15 @@ export function createHttpRecords(
     const freshInspections = new Map<string, Inspection[]>(
       inspections ? [[roomId, inspections]] : [],
     )
+    const freshPartPhotos = new Map<string, PartPhoto[]>(
+      partPhotos ? [[roomId, partPhotos]] : [],
+    )
     state = {
       ...state,
       rooms,
       ...repaired,
       ...withEvents(rooms, freshTimelines, repaired.repairs),
-      ...withInspections(rooms, freshInspections),
+      ...withInspections(rooms, freshInspections, freshPartPhotos),
       ...withSettlements(rooms),
     }
     emit()
@@ -518,16 +558,26 @@ export function createHttpRecords(
       try {
         for (const r of list) {
           // 연결 전 주소면 사진을 올리지 않고 http-client가 "연결 전"으로 안내해요(쓰이지 않을 업로드 표를 받지 않게)
-          const body =
-            r.photos && isConnected("POST", r.path)
-              ? {
-                  ...(r.body as Record<string, unknown>),
-                  uploadTickets: await photoUploads.upload(
-                    c.options.roomId,
-                    r.photos,
-                  ),
-                }
-              : r.body
+          let body = r.body
+          if (isConnected("POST", r.path)) {
+            if (r.redactedPhoto) {
+              const [redactedUpload] = await photoUploads.upload(
+                c.options.roomId,
+                [r.redactedPhoto],
+              )
+              if (!redactedUpload)
+                throw new Error("가린 사본을 올리지 못했어요.")
+              body = { redactedUpload }
+            } else if (r.photos) {
+              body = {
+                ...(r.body as Record<string, unknown>),
+                uploadTickets: await photoUploads.upload(
+                  c.options.roomId,
+                  r.photos,
+                ),
+              }
+            }
+          }
           made = await request<typeof made>("POST", r.path, {
             body,
           })

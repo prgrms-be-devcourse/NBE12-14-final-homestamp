@@ -139,6 +139,19 @@ describe("서버 알림 → 화면 알림", () => {
       "상대가 개인정보 때문에 사진을 지웠어요",
     ])
   })
+  test("다른 사람의 사진 삭제 요청과 처리 결과를 각각 알린다", () => {
+    const photoNotice = (topic: string) =>
+      body({ kind: "INFO", topic, target: { kind: "PHOTO", id: "photo-1" } })
+    expect(
+      toNotices([
+        photoNotice("PHOTO_ERASE_REQUESTED"),
+        photoNotice("PHOTO_ERASED_ON_REQUEST"),
+      ]).map(({ title }) => title),
+    ).toEqual([
+      "다른 사람이 내가 올린 사진의 삭제를 요청했어요",
+      "다른 사람의 요청으로 내가 올린 사진이 지워졌어요",
+    ])
+  })
   test('공유 그만두기·다시 공유·탈퇴 "이제 보여요" 알림은 건수·이름 없이 보인다(#314)', () => {
     const info = (topic: string, createdAt = "2026-11-29T16:00:00Z") =>
       body({ kind: "INFO", topic, target: null, createdAt })
@@ -162,12 +175,72 @@ describe("서버 알림 → 화면 알림", () => {
   })
 })
 
+describe("거주 종료 안내(#821, 08 부록)", () => {
+  // 알림 시각 2026-12-01T15:30Z = 한국 12월 2일, 마감 예정 2027-03-01T15:30Z = 3월 2일
+  const ended = (over: Partial<Parameters<typeof body>[0]> = {}) =>
+    toNotices([
+      body({
+        kind: "SERVICE",
+        topic: "RESIDENCE_ENDED",
+        target: null,
+        createdAt: "2026-12-01T15:30:00Z",
+        autocloseDueAt: "2027-03-01T15:30:00Z",
+        closedRequestCount: 2,
+        ...over,
+      }),
+    ])[0]
+
+  test("닫힌 확인 요청 수와 마감 예정일을 담은 문장이고 이동할 기록은 없다", () => {
+    const n = ended()
+    expect(n.title).toBe(
+      "12월 2일 거주 종료됐어요. 이제 정산을 마무리해요. 기다리던 확인 요청 2건은 거주 종료로 닫혔어요(하자에 대한 의견은 정산이 끝나기 전까지 남길 수 있어요). 돈 문제는 정산 항목으로 올려 주세요. 3월 2일에는 지금 상태 그대로 마감돼요.",
+    )
+    expect(n.repairId).toBeUndefined()
+    expect(n.topic).toBe("RESIDENCE_ENDED")
+  })
+
+  test("날짜는 알림 시각이 아니라 거주 종료 시각이에요(한국 자정을 사이에 둔 경우)", () => {
+    // 거주 종료 14:59:59.999Z = 12월 1일 23:59, 알림 15:00:00.010Z = 12월 2일
+    const n = ended({
+      endedAt: "2026-12-01T14:59:59.999Z",
+      createdAt: "2026-12-01T15:00:00.010Z",
+    })
+    expect(n.title.startsWith("12월 1일 거주 종료됐어요.")).toBe(true)
+  })
+
+  test("닫힌 건수가 0이면 그 문장을 빼요", () => {
+    expect(ended({ closedRequestCount: 0 }).title).toBe(
+      "12월 2일 거주 종료됐어요. 이제 정산을 마무리해요. 돈 문제는 정산 항목으로 올려 주세요. 3월 2일에는 지금 상태 그대로 마감돼요.",
+    )
+  })
+
+  test("정산 완료 뒤(마감 예정일 없음)에는 날짜 문장을 빼고 나머지는 그대로예요", () => {
+    expect(ended({ autocloseDueAt: null }).title).toBe(
+      "12월 2일 거주 종료됐어요. 이제 정산을 마무리해요. 기다리던 확인 요청 2건은 거주 종료로 닫혔어요(하자에 대한 의견은 정산이 끝나기 전까지 남길 수 있어요). 돈 문제는 정산 항목으로 올려 주세요.",
+    )
+  })
+
+  test("이전 서버(두 칸 없음)면 건수·날짜 문장 없이 보여요", () => {
+    const n = toNotices([
+      body({
+        kind: "SERVICE",
+        topic: "RESIDENCE_ENDED",
+        target: null,
+        createdAt: "2026-12-01T15:30:00Z",
+      }),
+    ])[0]
+    expect(n.title).toBe(
+      "12월 2일 거주 종료됐어요. 이제 정산을 마무리해요. 돈 문제는 정산 항목으로 올려 주세요.",
+    )
+  })
+})
+
 describe("HTTP 알림 API", () => {
-  test("목록과 읽음 주소는 연결됐고, 안 읽은 수는 아직 부르지 않는다", () => {
+  test("알림 목록과 읽음 처리, 안 읽은 수 조회를 서버로 보낸다", () => {
     expect(isConnected("GET", "/api/me/notifications")).toBe(true)
     expect(isConnected("POST", "/api/me/notifications/n1/read")).toBe(true)
     expect(isConnected("POST", "/api/me/notifications/a/b/read")).toBe(false)
-    expect(isConnected("GET", "/api/me/notifications/unread-count")).toBe(false)
+    expect(isConnected("GET", "/api/me/notifications/unread-count")).toBe(true)
   })
   test("목록을 받는 것은 읽음을 보내지 않고, 연 알림 한 건만 읽음을 보낸다", async () => {
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {

@@ -1,4 +1,5 @@
 import {
+  erasePhotoRequest,
   inspectionIdIn,
   notInSpec,
   post,
@@ -379,7 +380,12 @@ export function InspectionItemCorrections({
                   !readOnly && canPhoto(key, "mark-wrong", "unmark-wrong"),
                 canErase: canPhoto(key, "erase"),
                 masked: Boolean(maskOf(i, key)),
-                note: hidden ? "링크에서 숨김" : undefined,
+                note: [
+                  i.serverPhotos?.[key]?.redacted && "가린 사본",
+                  hidden && "링크에서 숨김",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
                 extra:
                   !readOnly && canPhoto(key, linkAction) ? (
                     <Button
@@ -424,17 +430,17 @@ export function InspectionItemCorrections({
                         ),
                     )
             }
-            // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
-            // 지운 뒤에는 상세를 다시 받아 서버의 흔적(측·시각)으로 그려요(수리 건 #726과 같음)
-            onErase={(keys) =>
-              run(
-                keys.map((k) =>
-                  post(endpoints.photoAction(photoId(k), "erase")),
-                ),
+            allowRedaction
+            onErase={async (keys, redacted) => {
+              const saved = await onAct(
+                keys.map((key) => erasePhotoRequest(photoId(key), redacted)),
                 `${i.title} · 개인정보 사진 지우기 · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
                 () => {},
+                i.id,
               )
-            }
+              if (saved === false)
+                return "사진을 지우지 못했어요. 다시 시도해 주세요."
+            }}
           />
         </Fold>
       )}

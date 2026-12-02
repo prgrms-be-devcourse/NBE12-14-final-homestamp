@@ -27,11 +27,11 @@ const repair = (patch: Partial<Repair> = {}): Repair => ({
 })
 
 describe("수리 목록 한 단계 말", () => {
-  test("고치기 전은 하자 이야기가 어디까지 왔는지로 나눈다", () => {
+  test("수리 시작 전은 하자 이야기가 어디까지 왔는지로 나눈다", () => {
     expect(repairStage(repair()).text).toBe("확인 기다리는 중")
     expect(
       repairStage(repair({ status: "확인 완료", ack: "확인됨" })).text,
-    ).toBe("고치기 전")
+    ).toBe("수리 시작 전")
     expect(repairStage(repair({ ack: "보충 요청" })).text).toBe(
       "사진·설명이 더 필요해요",
     )

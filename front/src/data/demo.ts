@@ -329,6 +329,8 @@ export interface PhotoServerState {
   mine: boolean
   // 지금 누를 수 있는 사진 행동(hide-on-link·show-on-link·mark-wrong·unmark-wrong·erase)
   availableActions: string[]
+  wrong?: boolean
+  redacted?: boolean
 }
 // 점검 하자 항목의 이견 기록(누가·사유·시각). 원본 기록은 그대로 두고 덧붙입니다.
 // kind: 점검 항목 응답의 보류(더 필요한 게 있어요)·이견(사실과 달라요). 없으면 이전 방식의 이견이에요.
@@ -393,6 +395,12 @@ export interface InspectionItemServerState {
   availableActions: string[]
   // "잠긴 뒤 추가"(INSP-1e)
   addedAfterLock: boolean
+  photos?: {
+    id: string
+    index: number
+    hiddenOnLink: boolean
+    availableActions: PhotoServerState["availableActions"]
+  }[]
 }
 // ERD photo.inspection_id + room_part_id + MOVE_IN/MOVE_OUT에 대응하는 목업.
 // 하자 항목과 달리 확인 상태를 갖지 않습니다. zone은 기존 화면의 부위 키입니다.
@@ -669,6 +677,7 @@ export interface DemoState {
   settlements: Settlement[]
   events: Event[]
   notices: Notice[]
+  unreadNoticeCount?: number
   // 호실별 수리 건 목록의 기준 시각(06 4-6 목록 asOf, 호실 ID → ISO 또는 null). HTTP만 채워요(목업은 없음)
   repairListAsOf?: Record<string, string | null>
   // 호실별 부위 목록(호실 ID → 부위). 목업만 채워요. 호실을 만들 때 기본 목록을 복사해요(lib/room-parts)
