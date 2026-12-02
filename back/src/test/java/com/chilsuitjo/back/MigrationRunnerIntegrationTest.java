@@ -169,7 +169,7 @@ class MigrationRunnerIntegrationTest {
     report("db_users=" + users(log, db) + " migration_verbs=" + verbs);
     assertThat(users(log, db)).containsOnly(MIGRATION);
     // 권한·역할을 바꾸는 문장은 함수의 PUBLIC 실행 권한 회수 REVOKE만 있어야 한다(V1 purge_room_record·
-    // purge_member_acknowledgements, V37 탈퇴 삭제 함수 둘, V39·V42 삭제 감사 함수(#782), V43 탈퇴 부분 삭제 ②, V44 ①
+    // purge_member_acknowledgements, V37 탈퇴 삭제 함수 둘, V39·V42 삭제 감사 함수(#782), V43 탈퇴 부분 삭제 ②, V45 ①
     // 다시 만듦)
     List<String> executed = statements(log, db, MIGRATION);
     assertThat(executed)

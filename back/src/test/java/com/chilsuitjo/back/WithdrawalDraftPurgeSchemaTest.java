@@ -314,7 +314,7 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
   }
 
   /**
-   * V44(#775 5번, D 7333480565): 같은 탈퇴가 증빙 파일을 먼저 지운({@code WITHDRAWAL}) 보인 적 없는 지불은 지우고, 개인정보로
+   * V45(#775 5번, D 7333480565): 같은 탈퇴가 증빙 파일을 먼저 지운({@code WITHDRAWAL}) 보인 적 없는 지불은 지우고, 개인정보로
    * 지운({@code PRIVACY}) 사진이 있는 초안은 그대로 남긴다. 탈퇴 때 넣은 파일 삭제 줄과 같은 키라 줄이 늘지 않는다.
    */
   @Test
