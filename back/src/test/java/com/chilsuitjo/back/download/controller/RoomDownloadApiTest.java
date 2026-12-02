@@ -7,9 +7,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.chilsuitjo.back.StatementCounter;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.persistence.EntityManagerFactory;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -44,6 +46,7 @@ class RoomDownloadApiTest {
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private EntityManagerFactory emf;
 
   private UUID room;
   private UUID tenant;
@@ -421,6 +424,33 @@ class RoomDownloadApiTest {
         .isEqualTo(mine.toString());
     assertThat((String) JsonPath.read(tenantSees, "$.record.pendingCorrections[0].status"))
         .isEqualTo("WAITING");
+  }
+
+  /** 수리 건과 고친 내용이 늘어도 내려받기의 조회 수는 그대로다(#836: 기록마다, 고친 내용마다 따로 읽었다). */
+  @Test
+  void 수리_건과_고친_내용이_늘어도_내려받기의_조회_수는_늘지_않는다() throws Exception {
+    pendingCorrectionOnNewCase();
+    long one = StatementCounter.count(emf, () -> download(tenant).andExpect(status().isOk()));
+
+    for (int i = 0; i < 3; i++) {
+      pendingCorrectionOnNewCase();
+    }
+    long four = StatementCounter.count(emf, () -> download(tenant).andExpect(status().isOk()));
+
+    assertThat(four).isEqualTo(one);
+    List<String> statuses =
+        JsonPath.read(
+            body(download(tenant).andExpect(status().isOk())),
+            "$.record.pendingCorrections[*].status");
+    assertThat(statuses).containsExactly("REJECTED", "REJECTED", "REJECTED", "REJECTED");
+  }
+
+  /** 하자를 등록해 도장을 찍고 제목을 고쳐 이견을 받은 수리 건(확인 전 고친 내용 하나). */
+  private void pendingCorrectionOnNewCase() throws Exception {
+    UUID caseId = register(1);
+    respond(caseId, landlord, "ACK", null).andExpect(status().isOk());
+    UUID id = correct(caseId, tenant, "title", "천장 물샘", "오타");
+    respondCorrection(id, landlord, "DISPUTE", "물은 안 새요").andExpect(status().isOk());
   }
 
   /** 도장 뒤 수리 건 칸 하나를 고치고 고친 내용 ID를 돌려준다. */

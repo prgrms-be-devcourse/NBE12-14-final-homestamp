@@ -32,6 +32,16 @@ public class CorrectionReader {
   }
 
   /**
+   * 이 호실의 고친 내용 모두를 기록마다 나눠 준다({@link #findByRecord}와 같은 값). 기록이 많을 때 기록마다 부르지 않게 한 번에 읽는다(#836).
+   * 고친 내용이 없는 기록은 없다.
+   *
+   * @return 기록의 대상 글자({@code CorrectionTargetKind.targetKey}) → 그 기록의 고친 내용(만든 순서)
+   */
+  public Map<String, List<CorrectionView>> findByRoom(UUID roomRecordId) {
+    return store.viewsByRecord(roomRecordId);
+  }
+
+  /**
    * 그 기록에서 고친 내용을 마지막으로 다시 보낸 시각. 없으면 null. 대상 도메인은 자기 다시 요청([보충하고 다시 확인 요청] 등)의 7일을 셀 때 이 시각도 함께
    * 센다(같은 기록의 다시 요청끼리, #278).
    */
