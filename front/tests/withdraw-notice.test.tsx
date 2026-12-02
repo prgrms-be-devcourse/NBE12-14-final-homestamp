@@ -85,6 +85,27 @@ test("0인 칸은 숨기고, 상대도 탈퇴한 호실은 있을 때만 보여 
   expect(withdrawPreviewLines(preview())).toEqual([])
 })
 
+test("공유를 그만둔 동안의 기록은 지워질 것과 상대에게 보일 것을 이름 없이 보여 준다(KEEP-4e)", () => {
+  expect(
+    withdrawPreviewLines(
+      preview({
+        sharedRooms: 1,
+        counterparts: 1,
+        unseenRecords: 2,
+        revealedRecords: 3,
+      }),
+    ),
+  ).toEqual([
+    "함께 쓴 기록이 남는 호실 1개 · 상대 1명",
+    "공유를 그만둔 동안 남긴 기록 2건은 상대가 본 적이 없어 지워져요",
+    "상대가 공유를 그만둔 동안 남긴 기록 3건은 함께 만든 기록으로 남고, 탈퇴하면 상대에게도 보여요",
+  ])
+  // 0이거나 이전 서버가 보내지 않으면 줄이 없어요
+  expect(
+    withdrawPreviewLines(preview({ unseenRecords: 0, revealedRecords: 0 })),
+  ).toEqual([])
+})
+
 test("영향받는 호실이 없으면 그렇다고 알린다", async () => {
   render(
     <WithdrawSection

@@ -143,10 +143,15 @@ export interface WithdrawPreview {
   soloRooms: number
   deletedOnBothWithdrawn: number
   openRepairs: number
+  // sharedRooms에서 내가 지금 공유를 그만둔 뒤 남겨 탈퇴하면 지워지는 기록 수(KEEP-4g, #314 7311473259·7313832422).
+  // 이전 서버는 보내지 않아요
+  unseenRecords?: number
+  // sharedRooms에서 상대가 지금 공유를 그만둔 동안 내가 남겨, 탈퇴하면 함께 만든 기록으로 남고 상대에게 보이는 기록 수(KEEP-4h)
+  revealedRecords?: number
 }
 // 설정 공유 내역(06 4-2 GET /api/me/sharing, S-18, CONS-2·3, #747). 내가 공유 동의를 남긴 호실마다
 // 내가 남긴 동의·그만두기·다시 공유 이력이에요. 상대가 공유를 그만둔 것은 counterpartStatus로만 와요.
-// [공유 그만두기]·[다시 공유하기] 버튼과 결과 알림은 공유 중단 입구를 켤 때(#314) 더해요
+// [공유 그만두기]·[다시 공유하기]는 availableActions로 그려요(#314). 그만둔 결과는 알림함의 결과 알림(SHARING_STOPPED)이 보여 줘요
 export type SharingEventType =
   "SHARE_CONSENT" | "STOP_SHARING" | "RESUME_SHARING"
 export interface SharingEvent {
@@ -168,6 +173,8 @@ export interface SharingRoom {
   // 내가 지금 공유를 그만둔 시각
   sharingStoppedAt: string | null
   history: SharingEvent[]
+  // 지금 누를 수 있는 공유 행동(stop-sharing·resume-sharing). 호실 상세와 같은 판단이에요(#314)
+  availableActions?: string[]
 }
 export interface SignupInput {
   email: string
