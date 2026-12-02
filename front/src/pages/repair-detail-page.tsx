@@ -194,10 +194,14 @@ export function RepairDetailPage({
         !/부담|금액|지불|비용|정산|원/.test(e.text.replace(r.title, ""))),
   )
   const canAct = !isGuest && !readOnly
+  const before = beforePhotos(r, isGuest)
   const serverAfterPhotos =
     r.serverPhotos && r.afterPhotos
       ? splitWrong(
-          r.afterPhotos,
+          r.afterPhotos.map((src, n) => ({
+            src,
+            redacted: r.serverPhotos?.[`a:${n}`]?.redacted,
+          })),
           r.afterPhotos.flatMap((_, n) =>
             r.serverPhotos?.[`a:${n}`]?.wrong ? [n] : [],
           ),
@@ -260,18 +264,16 @@ export function RepairDetailPage({
               <>
                 <PhotoGallery
                   title={`${r.title} · 수리 전`}
-                  photos={beforePhotos(r, isGuest).main}
+                  photos={before.main}
                   masks={beforeMasks(r, isGuest)}
+                  redacted={before.mainRedacted}
                   art={r.art}
                   description={
                     isGuest ? safeSharedText(r.description) : r.description
                   }
                   layout="strip"
                 />
-                <WrongPhotos
-                  photos={beforePhotos(r, isGuest).wrong}
-                  masks={beforePhotos(r, isGuest).wrongMasks}
-                />
+                <WrongPhotos photos={before.wrong} masks={before.wrongMasks} />
               </>
             ) : (
               <Empty text="등록한 사람이 링크에서 사진을 숨겼어요." />
@@ -285,10 +287,15 @@ export function RepairDetailPage({
                   <>
                     <PhotoGallery
                       title={`${r.title} · 수리 후`}
-                      photos={serverAfterPhotos.main}
+                      photos={serverAfterPhotos.main.map(({ src }) => src)}
+                      redacted={serverAfterPhotos.main.map(
+                        ({ redacted }) => redacted,
+                      )}
                       layout="strip"
                     />
-                    <WrongPhotos photos={serverAfterPhotos.wrong} />
+                    <WrongPhotos
+                      photos={serverAfterPhotos.wrong.map(({ src }) => src)}
+                    />
                   </>
                 )}
                 {!serverAfterPhotos && r.afterRecords?.length

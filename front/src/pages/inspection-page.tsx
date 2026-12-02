@@ -190,6 +190,12 @@ export function InspectionPage({
           description={i.description}
           photos={splitWrong(i.photos, i.wrongPhotos).main}
           masks={itemMasks(i, false)}
+          redacted={
+            splitWrong(
+              i.photos.map((_, index) => i.serverPhotos?.[index]?.redacted),
+              i.wrongPhotos,
+            ).main
+          }
           art={i.art}
           layout="compact"
         />

@@ -22,6 +22,7 @@ interface PhotoGalleryProps {
   description?: string
   // photos와 같은 순서. 값이 있으면 개인정보 이유로 가린 사진이라 흐리게 보여요.
   masks?: (PhotoMask | undefined)[]
+  redacted?: (boolean | undefined)[]
 }
 
 // 가린 사진: 원본 대신 흐리게 + "개인정보 이유로 가림" 표시
@@ -76,6 +77,7 @@ export function PhotoGallery({
   layout = "cover",
   description,
   masks: givenMasks,
+  redacted,
 }: PhotoGalleryProps) {
   const [selected, setSelected] = useState<number | null>(null)
   if (!given.length && !art)
@@ -116,7 +118,7 @@ export function PhotoGallery({
               key={index}
               variant="ghost"
               className={`photo-trigger ${index === 0 ? "photo-cover" : ""}`}
-              aria-label={`${title} · 사진 ${index + 1} 확대 보기`}
+              aria-label={`${title} · 사진 ${index + 1}${redacted?.[order[index]] ? " · 가린 사본" : ""} 확대 보기`}
               onClick={() => setSelected(index)}
             >
               <Shown
@@ -128,6 +130,11 @@ export function PhotoGallery({
               />
               {index === 0 && images.length > 1 && (
                 <span className="photo-count">사진 {images.length}장</span>
+              )}
+              {redacted?.[order[index]] && (
+                <span className="absolute top-1 left-1 rounded bg-ink px-1.5 py-0.5 text-[11px] text-white">
+                  가린 사본
+                </span>
               )}
             </Button>
           ),
@@ -181,6 +188,9 @@ export function PhotoGallery({
               art={art}
             />
           </div>
+          {redacted?.[order[current]] && (
+            <p className="photo-masked-note">가린 사본</p>
+          )}
           {currentMask && (
             <p className="photo-masked-note">
               <EyeOff size={14} aria-hidden />

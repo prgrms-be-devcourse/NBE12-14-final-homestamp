@@ -1,14 +1,11 @@
 import type { Ack, Inspection, InspectionSession, Role } from "@/data/demo"
-import type {
-  InspectionAction,
-  InspectionItemAction,
-  PhotoAction,
-} from "./actions"
+import type { InspectionAction, InspectionItemAction } from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import {
   bySort,
+  photoActionsOf,
   photoErased,
   photoSrc,
   type PhotoUrls,
@@ -129,14 +126,6 @@ export function moveInInspectionId(timeline: TimelineBody): string | null {
   return inspectionIdInTimeline(timeline, "MOVE_IN")
 }
 
-// 점검 항목 사진 행동(06 4-5). 개인정보 사진 지우기(erase, PHO-5)도 수리 건(#726)과 같이 꺼내요
-const PHOTO_ACTIONS: readonly PhotoAction[] = [
-  "hide-on-link",
-  "show-on-link",
-  "mark-wrong",
-  "unmark-wrong",
-  "erase",
-]
 // 항목 사진 카드 → 화면 사진(순번 키 "0"·"1"…)과 서버 값. 사진 행동은 서버 사진 ID로 보내고 버튼은 카드의 availableActions로만
 // 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시는 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 흔적만 그리고 행동이 없어 빼요(수리 건과 같음)
 function itemPhotosOf(
@@ -161,7 +150,8 @@ function itemPhotosOf(
         {
           id: c.id,
           mine: c.uploadedBy === mySide,
-          availableActions: only(PHOTO_ACTIONS, c.availableActions),
+          availableActions: photoActionsOf(c),
+          ...(c.redactedFromPhotoId ? { redacted: true } : {}),
         },
       ]),
     ),

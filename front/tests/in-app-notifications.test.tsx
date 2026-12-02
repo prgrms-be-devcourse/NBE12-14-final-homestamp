@@ -139,6 +139,19 @@ describe("서버 알림 → 화면 알림", () => {
       "상대가 개인정보 때문에 사진을 지웠어요",
     ])
   })
+  test("다른 사람의 사진 삭제 요청과 처리 결과를 각각 알린다", () => {
+    const photoNotice = (topic: string) =>
+      body({ kind: "INFO", topic, target: { kind: "PHOTO", id: "photo-1" } })
+    expect(
+      toNotices([
+        photoNotice("PHOTO_ERASE_REQUESTED"),
+        photoNotice("PHOTO_ERASED_ON_REQUEST"),
+      ]).map(({ title }) => title),
+    ).toEqual([
+      "다른 사람이 내가 올린 사진의 삭제를 요청했어요",
+      "다른 사람의 요청으로 내가 올린 사진이 지워졌어요",
+    ])
+  })
   test('공유 그만두기·다시 공유·탈퇴 "이제 보여요" 알림은 건수·이름 없이 보인다(#314)', () => {
     const info = (topic: string, createdAt = "2026-11-29T16:00:00Z") =>
       body({ kind: "INFO", topic, target: null, createdAt })

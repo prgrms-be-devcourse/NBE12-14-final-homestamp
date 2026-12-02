@@ -496,7 +496,12 @@ export function PhotoVisibility({
                 canErase: can(it.key, "erase"),
                 wrong,
                 masked: Boolean(maskOf(r, it.key)),
-                note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
+                note: [
+                  server?.[it.key]?.redacted && "가린 사본",
+                  isHidden(r, it.key) && "링크에서 숨김",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
                 extra:
                   maskOf(r, it.key) || !can(it.key, linkAction) ? undefined : (
                     <Button

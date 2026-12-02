@@ -18,6 +18,7 @@ export interface ServerPhotoCard {
   hiddenOnLink: boolean
   // 잘못 올린 사진으로 표시한 시각. 표시하지 않았으면 null
   markedWrongAt: string | null
+  redactedFromPhotoId?: string | null
   erased: { side: ServerSide | null; at: string; reason: string } | null
   // 지금 이 사람이 이 사진에 할 수 있는 행동(올린 사람에게만 와요, PHO-3·9)
   availableActions: string[]

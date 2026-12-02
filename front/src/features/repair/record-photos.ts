@@ -9,7 +9,7 @@ export const hasErasablePhoto = (r: Repair) =>
   )
 
 // 잘못 올린 사진(PHO-9): 지우지 않고 흐리게 맨 뒤에 보여요.
-export const splitWrong = (photos: string[], wrong?: number[]) => ({
+export const splitWrong = <T>(photos: T[], wrong?: number[]) => ({
   main: photos.filter((_, n) => !wrong?.includes(n)),
   wrong: photos.filter((_, n) => wrong?.includes(n)),
 })
@@ -21,12 +21,13 @@ export function beforePhotos(r: Repair, guest?: boolean) {
   const list = r.photos
     .map((src, n) => ({ src, n }))
     .filter((x) => !guest || !isHidden(r, `b:${x.n}`))
+  const main = list.filter(({ n }) => !r.wrongPhotos?.includes(n))
+  const wrong = list.filter(({ n }) => r.wrongPhotos?.includes(n))
   return {
-    main: list.filter((x) => !r.wrongPhotos?.includes(x.n)).map((x) => x.src),
-    wrong: list.filter((x) => r.wrongPhotos?.includes(x.n)).map((x) => x.src),
-    wrongMasks: list
-      .filter((x) => r.wrongPhotos?.includes(x.n))
-      .map((x) => maskOf(r, `b:${x.n}`)),
+    main: main.map(({ src }) => src),
+    wrong: wrong.map(({ src }) => src),
+    wrongMasks: wrong.map(({ n }) => maskOf(r, `b:${n}`)),
+    mainRedacted: main.map(({ n }) => r.serverPhotos?.[`b:${n}`]?.redacted),
   }
 }
 export const visibleAfter = (r: Repair, recordId: string, photos: string[]) =>

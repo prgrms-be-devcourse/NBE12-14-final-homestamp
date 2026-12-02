@@ -211,6 +211,7 @@ function photoStateOf(
         mine: c.uploadedBy === mySide,
         availableActions: photoActionsOf(c),
         ...(key.startsWith("a:") && c.markedWrongAt ? { wrong: true } : {}),
+        ...(c.redactedFromPhotoId ? { redacted: true } : {}),
       },
     ]),
   )
