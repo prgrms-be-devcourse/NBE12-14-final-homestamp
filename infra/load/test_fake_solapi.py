@@ -88,6 +88,22 @@ class FakeSolapiTest(unittest.TestCase):
             self.assertEqual(self.call("POST", "/__fake/config", bad)[0], 400)
         self.assertEqual(self.call("GET", "/__fake/stats")[1]["config"], {"default": "normal", "numbers": {}, "delaySeconds": 5.0})
 
+    def test_동시에_보내도_기록이_빠지거나_섞이지_않는다(self):
+        # #833: 잠금 없이 동시 50건에 23줄만 남았다. macOS·Linux 로컬 파일에서는 잠금 없이도 통과할 수 있어 Windows 공유 폴더 재현은 아니다
+        n = 50
+        start = threading.Barrier(n)
+        def one(i):
+            start.wait()
+            self.send("010900%05d" % i, batch="c%d" % i)
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+        for t in ts: t.start()
+        for t in ts: t.join()
+        with open(self.log) as f:
+            recs = [json.loads(l) for l in f]
+        self.assertEqual(len(recs), n)
+        self.assertEqual({r["customFields"]["batchLeadId"] for r in recs}, {"c%d" % i for i in range(n)})
+        self.assertEqual(self.call("GET", "/__fake/stats")[1]["accepted"], n)
+
     def test_루프백에만_묶인다(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
