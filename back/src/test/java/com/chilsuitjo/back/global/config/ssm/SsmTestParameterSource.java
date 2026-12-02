@@ -22,7 +22,32 @@ public final class SsmTestParameterSource implements SsmParameterSource {
     try {
       Path file = Files.createTempFile("homestamp-test-root", ".crt");
       file.toFile().deleteOnExit();
-      return file.toRealPath().toString();
+      return posixPath(file);
+    } catch (IOException exception) {
+      throw new UncheckedIOException(exception);
+    }
+  }
+
+  /**
+   * 테스트 파일의 경로를 운영 설정 검사가 받는 POSIX 절대 경로({@code /a/b.crt})로 준다. 운영은 Linux 컨테이너라 검사는 그대로 두고, Windows
+   * 개발 PC에서는 드라이브 글자를 뗀 모양으로 바꾼다: Windows는 {@code /}로 시작하는 경로를 지금 드라이브 기준으로 찾으므로 같은 파일을 가리킨다. 파일이
+   * 다른 드라이브에 있거나 경로에 검사가 받지 않는 글자(한글·공백 등)가 있으면 바꾼 경로가 검사에 걸린다(그때는 CI·WSL로 돌린다).
+   */
+  public static String posixPath(Path file) {
+    try {
+      Path real = file.toRealPath();
+      if (java.io.File.separatorChar == '/') {
+        return real.toString();
+      }
+      Path drive = real.getRoot();
+      if (!drive.equals(Path.of("").toAbsolutePath().getRoot())) {
+        throw new IllegalStateException("테스트 인증서는 작업 폴더와 같은 드라이브에 있어야 해요: " + drive);
+      }
+      String posix = "/" + drive.relativize(real).toString().replace('\\', '/');
+      if (!Files.isRegularFile(Path.of(posix))) {
+        throw new IllegalStateException("드라이브를 뗀 경로로 테스트 인증서를 찾지 못했어요: " + posix);
+      }
+      return posix;
     } catch (IOException exception) {
       throw new UncheckedIOException(exception);
     }
