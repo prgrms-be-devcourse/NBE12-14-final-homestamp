@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import type { AnswerCard } from "./answers"
+import { cardOrder } from "@/lib/answer-cards"
 import { useApi } from "./hooks"
 
 // 호실마다 내가 답할 요청(GET /api/me/home toAnswer, 06 4-2). toAnswer는 상한 없는 전체 목록이라 호실별로 세도 일부만 센 수가 아니에요.
@@ -11,14 +12,13 @@ export type HomeAnswers =
   | { status: "unavailable" }
   | { status: "ready"; byRoom: ReadonlyMap<string, readonly AnswerCard[]> }
 
-// 그 호실 요청을 열린 순서(가장 오래된 것부터)로 묶어요
+// 그 호실 요청을 홈 확인 카드가 넘기는 순서("먼저" 칸부터, 칸 안은 열린 순서, lib/answer-cards cardOrder)로 묶어요.
+// 그래서 호실 카드의 [확인하기]가 확인 카드의 그 호실 첫 장과 같은 요청을 열어요
 export function answersByRoom(
   cards: readonly AnswerCard[],
 ): ReadonlyMap<string, readonly AnswerCard[]> {
   const byRoom = new Map<string, AnswerCard[]>()
-  for (const c of [...cards].sort((a, b) =>
-    a.openedAt.localeCompare(b.openedAt),
-  )) {
+  for (const c of cardOrder(cards)) {
     const list = byRoom.get(c.roomId)
     if (list) list.push(c)
     else byRoom.set(c.roomId, [c])
@@ -60,8 +60,9 @@ export function useHomeAnswers(
       alive = false
     }
   }, [api, accountId, refresh, tick])
-  if (!accountId || loaded?.accountId !== accountId)
-    return { status: "loading" }
+  // 계정이 없으면(로그인 전) 읽지 않으니 셀 수 없어요. 예전 문구를 그대로 둬요
+  if (!accountId) return { status: "unavailable" }
+  if (loaded?.accountId !== accountId) return { status: "loading" }
   return loaded.value
 }
 
@@ -78,7 +79,7 @@ export function answerStepText(
   return n ? `확인할 일 ${n}건이 있어요` : undefined
 }
 
-// 그 호실에서 가장 먼저 열린 요청. 호실 카드 버튼이 이 요청을 답하는 화면으로 가요
+// 그 호실에서 확인 카드가 가장 먼저 넘기는 요청. 호실 카드 버튼이 이 요청을 답하는 화면으로 가요
 export function firstAnswerOf(
   answers: HomeAnswers,
   roomId: string,

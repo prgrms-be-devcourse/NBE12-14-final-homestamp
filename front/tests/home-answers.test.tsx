@@ -91,6 +91,37 @@ describe("firstAnswerOf", () => {
     expect(recordRoute(first)).toEqual({ page: "detail", repairId: "case-9" })
   })
 
+  it("확인 카드와 같은 순서예요: 먼저 칸이 앞이고, 같은 시각이면 종류·대상 순", () => {
+    const later = card({ requestId: "later", openedAt: "2026-12-02T01:00:00Z" })
+    const first = {
+      ...card({ requestId: "first", openedAt: "2026-12-02T05:00:00Z" }),
+      first: true,
+    }
+    expect(
+      firstAnswerOf(
+        { status: "ready", byRoom: answersByRoom([later, first]) },
+        "room-1",
+      )?.serverRequestId,
+    ).toBe("first")
+    // 같은 시각(표기만 다름)이면 종류 이름 순
+    const a = card({
+      requestId: "b-kind",
+      kind: "SITUATION_CHECK",
+      openedAt: "2026-12-02T01:00:00.000Z",
+    })
+    const b = card({
+      requestId: "a-kind",
+      kind: "AMOUNT_CONFIRM",
+      openedAt: "2026-12-02T01:00:00Z",
+    })
+    expect(
+      firstAnswerOf(
+        { status: "ready", byRoom: answersByRoom([a, b]) },
+        "room-1",
+      )?.serverRequestId,
+    ).toBe("a-kind")
+  })
+
   it("읽기 전이나 실패면 갈 곳이 없어요", () => {
     expect(firstAnswerOf({ status: "loading" }, "room-1")).toBeUndefined()
     expect(firstAnswerOf({ status: "failed" }, "room-1")).toBeUndefined()
@@ -176,6 +207,35 @@ describe("useHomeAnswers", () => {
     fail = true
     act(() => notify())
     await waitFor(() => expect(result.current.status).toBe("failed"))
+  })
+
+  it("계정이 없으면(로그인 전) 읽지 않고 예전 문구를 그대로 둬요", () => {
+    const { wrapper, answersList } = setup(async () => ({
+      cards: [card({})],
+      connected: true,
+    }))
+    const { result } = renderHook(() => useHomeAnswers(undefined, "0"), {
+      wrapper,
+    })
+    expect(result.current.status).toBe("unavailable")
+    expect(answersList).not.toHaveBeenCalled()
+  })
+
+  it("앞 계정의 늦은 응답이 새 계정의 수를 덮지 않아요", async () => {
+    const pending: Array<(v: unknown) => void> = []
+    const { wrapper } = setup(
+      () => new Promise((resolve) => pending.push(resolve)),
+    )
+    const { result, rerender } = renderHook(
+      ({ id }) => useHomeAnswers(id, "0"),
+      { wrapper, initialProps: { id: "acc-1" } },
+    )
+    rerender({ id: "acc-2" })
+    // acc-2 응답(0건)이 먼저 오고, acc-1 응답(1건)이 늦게 와요
+    await act(async () => pending[1]({ cards: [], connected: true }))
+    await act(async () => pending[0]({ cards: [card({})], connected: true }))
+    expect(result.current.status).toBe("ready")
+    expect(answerStepText(result.current, "room-1")).toBeUndefined()
   })
 
   it("계정이 바뀌면 앞 계정의 수를 쓰지 않아요", async () => {
