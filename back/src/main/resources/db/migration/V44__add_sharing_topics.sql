@@ -4,8 +4,8 @@
 --   COUNTERPART_SHARING_STOPPED: 연결된 상대에게 "상대가 공유를 그만뒀어요"
 --   COUNTERPART_SHARING_RESUMED: 연결된 상대에게 "상대가 다시 공유했어요"(하루 묶음, PHOTO_ERASED와 같은 방식)
 --   COUNTERPART_WITHDRAWN_REVEALED: 상대 탈퇴 알림 가운데, 내가 공유를 그만둔 동안 상대가 남긴 기록이 이제 보이는 경우(COUNTERPART_WITHDRAWN 대신)
--- V16 머리말대로 주제를 더할 때마다 ck_in_app_topic을 그때까지의 주제 전체로 다시 만든다. 기존 열두 값은 그대로 둔다(V32까지).
--- 번호는 병합 순서대로 정한다: 주제를 더하는 다른 V 파일(#763 V37 사진 주제 등)이 먼저 들어가면 그 값까지 담고 번호를 다시 정한다(05 in_app_notification).
+-- V16 머리말대로 주제를 더할 때마다 ck_in_app_topic을 그때까지의 주제 전체로 다시 만든다. 기존 열네 값은 그대로 둔다(V41 사진 주제 두 개까지).
+-- 번호는 병합 순서대로 정한다: 주제를 더하는 다른 V 파일(#811 V43 등)이 먼저 들어가면 그 값까지 담고 번호를 다시 정한다(05 in_app_notification).
 --
 -- 이전 앱과의 호환(04 8장 "저장하는 enum 값 추가", #609): 쓰기는 맞다(이전 앱은 기존 주제만 쓴다). 읽기는 #610 이후 판이 필요하다.
 -- 네 주제는 공유 그만두기·다시 공유 입구(CONS-3, #314)가 켜진 판에서만 생긴다. 입구가 없으면 공유 중단 자리가 생기지 않아 탈퇴의 REVEALED도 생기지 않는다.
@@ -15,5 +15,5 @@ ALTER TABLE state.in_app_notification
     ADD CONSTRAINT ck_in_app_topic CHECK (topic IS NULL OR topic IN (
         'PHONE_VERIFICATION_RELEASED', 'REPAIR_PHOTO_ADDED', 'PHOTO_MARKED_WRONG', 'REPAIR_TOTAL_CHANGED', 'COUNTERPART_OPTED_OUT',
         'REQUEST_UNCONFIRMED', 'SMS_DAILY_LIMIT_REACHED', 'PHOTO_ERASED', 'PRIVACY_POLICY_CHANGED', 'COUNTERPART_WITHDRAWN',
-        'COUNTERPART_CONNECTED', 'PASSWORD_CHANGED', 'SHARING_STOPPED', 'COUNTERPART_SHARING_STOPPED', 'COUNTERPART_SHARING_RESUMED',
-        'COUNTERPART_WITHDRAWN_REVEALED'));
+        'COUNTERPART_CONNECTED', 'PASSWORD_CHANGED', 'PHOTO_ERASE_REQUESTED', 'PHOTO_ERASED_ON_REQUEST', 'SHARING_STOPPED',
+        'COUNTERPART_SHARING_STOPPED', 'COUNTERPART_SHARING_RESUMED', 'COUNTERPART_WITHDRAWN_REVEALED'));

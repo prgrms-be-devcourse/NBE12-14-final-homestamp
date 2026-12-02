@@ -47,10 +47,14 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/rooms$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+$/ },
   // 받은 초대·연결·거절(06 4-3, ROOM-5, #429). 같은 집 기록 합류(ROOM-6)는 아직 보내지 않아요.
-  // 상대 초대(POST /api/rooms/{id}/invite, ROOM-4)는 요청 모양만 맞추고 아직 넣지 않아요: #370 "활성화 조건"(거절 때 초대 링크 무효,
-  // 링크 공개 조회 준비)이 남았고 서버도 호실 availableActions에 invite를 주지 않아요. 켤 때 이 줄 아래에 더해요
   { method: "GET", path: /^\/api\/invitations$/ },
   { method: "POST", path: /^\/api\/invitations\/[^/]+\/(connect|reject)$/ },
+  // 상대 초대·번호 고쳐 다시 초대(06 4-3, ROOM-4·LINK-4, #430). #370 "상대 초대 API" 활성화 조건 뒤에 켜요.
+  // 버튼은 서버 availableActions의 invite·counterpart-phone이 있을 때만 보여요
+  {
+    method: "POST",
+    path: /^\/api\/rooms\/[^/]+\/(invite|counterpart-phone)$/,
+  },
   // 거주 종료·거주 종료 요청과 답(06 4-3, ROOM-9, #445). 버튼은 서버 availableActions가 있을 때만 보여요
   {
     method: "POST",
@@ -71,7 +75,7 @@ export const CONNECTED_APIS: readonly {
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
   // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
   // 버튼은 사진 카드의 availableActions로만 그려요. [지우고 가린 사본 올리기](redactedUpload)는 아직 보내지 않아요.
-  // 점검 사진은 HTTP에서 아직 사진을 받지 않아 보내지 않아요
+  // 점검 항목 사진도 같은 주소로 서버 사진 ID를 보내요(링크 숨김·다시 공개·잘못 올림 표시·떼기, #733). 점검 사진 지우기 버튼은 아직 없어요
   {
     method: "POST",
     path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong|erase)$/,

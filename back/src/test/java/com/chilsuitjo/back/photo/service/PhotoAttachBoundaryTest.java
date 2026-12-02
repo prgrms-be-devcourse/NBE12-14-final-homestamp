@@ -125,6 +125,8 @@ class PhotoAttachBoundaryTest extends PhotoAttachTestSupport {
                   .with(loginAs(tenant))
                   .header("Idempotency-Key", "erase-winner"))
           .andExpect(status().isOk());
+      // 지우기는 앞 행동 + 1µs에 남고 그 시각으로 삭제를 예약한다(#799). 멈춘 시계를 옮겨야 작업자가 집는다
+      photoClock.advance(Duration.ofSeconds(1));
       assertThat(deleteWorker.runOnce().deleted()).isPositive();
       assertThat(store.keys()).doesNotContain(original, thumb);
     } finally {

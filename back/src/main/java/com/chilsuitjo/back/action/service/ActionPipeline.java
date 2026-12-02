@@ -184,9 +184,8 @@ public class ActionPipeline {
             : batch.actor();
     // 한 요청의 행동을 묶는 값(#66). 시간순으로 정렬되도록 UUID v7을 쓴다.
     UUID requestId = Uuids.v7();
-    // 한 요청의 서버 시각은 하나다. apply에 넘긴 값 그대로 저장·해시에 쓴다(05 2-3 「해시 입력 형식」 시각, 09 3-1 순서 8. DB 정밀도에 맞춰
-    // 마이크로초).
-    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    // 한 요청의 서버 시각은 하나다. apply에 넘긴 값 그대로 저장·해시에 쓴다(05 2-3 「해시 입력 형식」 시각, 09 3-1 순서 8).
+    Instant at = timeOf(batch);
     List<ActionResult> results = new ArrayList<>();
     Object lastState = null;
     int written = 0;
@@ -253,6 +252,24 @@ public class ActionPipeline {
       throw new IllegalStateException("초대 자리로 잠갔는데 RoomGate.invitee가 거짓이에요");
     }
     return gate;
+  }
+
+  /**
+   * 이 요청의 시각(09 3-1 순서 8). 벽시계를 DB 정밀도에 맞춰 마이크로초로 자르고, 그 호실 마지막 행동 시각 + 1µs보다 이르면 그 값으로 올린다(#799).
+   * 호실을 잠근 뒤(1) 부르므로 경합이 없고, 시각 순서가 {@code room_seq} 순서(커밋 순서)와 같아진다. 같은 마이크로초에 이어진 요청이나 뒤로 간
+   * 시계(블루/그린 두 앱, NTP)에서도 공유 중단·탈퇴 기준 시각 뒤에 커밋된 행동이 그 시각 이하를 받지 않는다(#314). 호실을 만드는 요청은 앞 행동이 없어
+   * 벽시계만 쓴다.
+   */
+  private Instant timeOf(ActionBatch batch) {
+    Instant wall = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    if (batch.isNewRoom()) {
+      return wall;
+    }
+    return actionWriter
+        .lastAt(batch.roomRecordId())
+        .map(last -> last.plus(1, ChronoUnit.MICROS))
+        .filter(next -> next.isAfter(wall))
+        .orElse(wall);
   }
 
   /** 5~9. {@code when}이 거짓이면 null. */

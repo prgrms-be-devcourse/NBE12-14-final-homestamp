@@ -84,22 +84,35 @@ public enum InAppTopic {
   PASSWORD_CHANGED(InAppKind.SERVICE, false),
 
   /**
+   * 사진 속 다른 사람이 권리 요청 창구로 내가 올린 사진을 지워 달라고 했다(06 PHO-7, 03 6-1 "다른 사람의 정보"). 올린 측에게만 가는 호실 알림이고 대상은
+   * 그 사진이다(누르면 사진으로 가서 [사진 파일만 지우기]). 운영 명령({@code --photo-third-party-request})이 따로 연 트랜잭션에서
+   * 저장한다(V41, #691).
+   */
+  PHOTO_ERASE_REQUESTED(InAppKind.INFO, true),
+
+  /**
+   * 기한({@code photo.third-party.deadline}) 안에 지우지 않아 운영 명령이 내가 올린 사진의 파일을 지웠다(06 PHO-7a). 올린 측에게만
+   * 가는 호실 알림이고 대상은 그 사진이다. 지우기 행동({@code ERASE_PHOTO}, {@code ops:<담당>})과 같은 트랜잭션에 저장한다(V41, #691).
+   */
+  PHOTO_ERASED_ON_REQUEST(InAppKind.INFO, true),
+
+  /**
    * 내가 이 호실 기록 공유를 그만뒀다(03 B "공유 그만두기" 결과 알림, 6-2 "누른 직후 알림함에 결과", 06 CONS-3). 그만둔 회원에게 가는 호실 알림이고
    * 대상 기록은 없다. 건수는 담지 않고(#116, #314 7308035785 1번) 화면이 알림 시각(= 그만둔 시각)을 기간으로 보여 준다. 그만두기 저장과 같은
-   * 트랜잭션에 저장한다({@code SharingNotices}, V40).
+   * 트랜잭션에 저장한다({@code SharingNotices}, V44).
    */
   SHARING_STOPPED(InAppKind.INFO, true),
 
   /**
    * 함께 쓰던 상대가 이 호실 기록 공유를 그만뒀다(03 B·6-2 "상대 알림"). 그 호실에 연결된 상대 회원(공유를 그만둔 회원 포함)에게 가는 호실 알림이고
-   * 대상·이름은 없다(#116). 그만두기 저장과 같은 트랜잭션에 저장한다({@code SharingNotices}, V40).
+   * 대상·이름은 없다(#116). 그만두기 저장과 같은 트랜잭션에 저장한다({@code SharingNotices}, V44).
    */
   COUNTERPART_SHARING_STOPPED(InAppKind.INFO, true),
 
   /**
    * 상대가 이 호실 기록을 다시 공유했다(03 B "다시 공유하기": 상대에게 하루 묶음). 연결된 상대 회원에게 가는 호실 알림이고 대상·이름은 없다. 같은 날 같은
    * 호실이면 개수만 늘린다({@code PHOTO_ERASED}와 같은 방식, 키는 받는 회원별). 다시 공유 저장과 같은 트랜잭션에 저장한다({@code
-   * SharingNotices}, V40).
+   * SharingNotices}, V44).
    */
   COUNTERPART_SHARING_RESUMED(InAppKind.INFO, true, true),
 
@@ -107,7 +120,7 @@ public enum InAppTopic {
    * 함께 쓰던 상대가 탈퇴했고, 내가 공유를 그만둔 동안 상대가 남긴 기록이 이제 보인다(03 6-4 "상대가 탈퇴한 뒤 남은 사람", #370 Q11, decisions
    * 2026-11-30 #314 선행 계약 4). {@link #COUNTERPART_WITHDRAWN} 대신 남기며 화면은 탈퇴 문구 뒤에 "공유를 그만뒀던 동안 남긴
    * 기록도 이제 보여요"를 붙인다. 건수·이름은 없다. 고르는 쪽은 room이다({@code CounterpartWithdrawalNotices}의 {@code
-   * revealed}, V40).
+   * revealed}, V44).
    */
   COUNTERPART_WITHDRAWN_REVEALED(InAppKind.INFO, true);
 

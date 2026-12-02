@@ -76,6 +76,7 @@ public class RepairService {
   private final RepairQueryService queries;
   private final PaymentService payments;
   private final PhotoService photos;
+  private final RepairMetrics metrics;
 
   /**
    * 하자 등록(06 REP-1). pipeline 전에 사진이 없으면 {@code PHOTO_REQUIRED}(REP-1d), 제목·설명에 주민등록번호 형태가 있으면
@@ -109,6 +110,9 @@ public class RepairService {
                 request.uploadTickets()),
             rules,
             () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
+    if (!result.action().replayed()) {
+      metrics.registered();
+    }
     return new RepairCaseCreated(result.action().target().id(), result.action().replayed());
   }
 

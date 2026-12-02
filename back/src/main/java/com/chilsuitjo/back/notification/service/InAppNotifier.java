@@ -7,5 +7,6 @@ import com.chilsuitjo.back.notification.dto.InfoCommand;
  */
 public interface InAppNotifier {
 
-  void notify(InfoCommand command);
+  /** 알림을 남기거나 하루 묶음에 더했으면 true, 받을 회원이 활동 중이 아니면 false. */
+  boolean notify(InfoCommand command);
 }

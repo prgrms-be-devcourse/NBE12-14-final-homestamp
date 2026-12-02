@@ -29,18 +29,27 @@ import com.chilsuitjo.back.payment.rule.PayerKind;
 import com.chilsuitjo.back.payment.service.PaymentService;
 import com.chilsuitjo.back.room.dto.ResumeSharingPreview;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -55,7 +64,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 공유 그만두기·다시 공유하기 저장 경로(06 CONS-3, #314 A, #370 ①②③)를 실제 DB 응답 요청({@code JpaWaitService})으로 띄운다.
  * HTTP 입구는 아직 없어 {@link SharingService}를 직접 부르고, 결과는 수리 건 상세 API로 본다.
  */
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, SharingStopFlowTest.TestClock.class})
 @SpringBootTest(
     properties = {
       "test.notification.wait-service=jpa",
@@ -76,6 +85,7 @@ class SharingStopFlowTest {
   @Autowired private com.chilsuitjo.back.room.service.RoomQueryService roomQueries;
   @Autowired private UnconfirmedWorker unconfirmedWorker;
   @MockitoSpyBean private InspectionsAwaitingReshare inspectionsAwaiting;
+  @Autowired private PinnableClock clock;
 
   @Value("${terms.version.share-consent}")
   private String shareConsent;
@@ -94,6 +104,94 @@ class SharingStopFlowTest {
     tenant = member();
     landlord = member();
     part = part();
+  }
+
+  @AfterEach
+  void releaseClock() {
+    clock.release();
+  }
+
+  /** 평소에는 서버 시계 그대로이고, 시험에서 멈출 수 있는 시계(#799). */
+  static final class PinnableClock extends Clock {
+    private final AtomicReference<Instant> pinned = new AtomicReference<>();
+
+    void pin(Instant instant) {
+      pinned.set(instant);
+    }
+
+    void release() {
+      pinned.set(null);
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.UTC;
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public Instant instant() {
+      Instant now = pinned.get();
+      return now == null ? Instant.now() : now;
+    }
+  }
+
+  @TestConfiguration(proxyBeanMethods = false)
+  static class TestClock {
+    @Bean
+    @Primary
+    PinnableClock pinnableClock() {
+      return new PinnableClock();
+    }
+  }
+
+  @Test
+  void 그만두기_직후_같은_벽시계_시각에_남긴_상대_행동은_그만둔_사람에게_보이지_않는다() throws Exception {
+    // #799·#314: 같은 마이크로초에 이어진 행동도 공유 중단 시각보다 늦게 남는다(09 3-1 순서 8)
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = register();
+    Instant wall = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+    clock.pin(wall);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    noteProgress(caseId, "물이 더 새요");
+
+    assertProgressHiddenFromStopped(caseId);
+  }
+
+  @Test
+  void 그만둔_뒤_시계가_뒤로_가도_상대_행동은_그만둔_사람에게_보이지_않는다() throws Exception {
+    // #799·#314: 다른 앱의 시계가 늦어도(블루/그린 두 앱, NTP) 시각 순서는 커밋 순서(room_seq)와 같다
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    UUID caseId = register();
+    Instant wall = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+    clock.pin(wall);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    clock.pin(wall.minusSeconds(5));
+    noteProgress(caseId, "물이 더 새요");
+
+    assertProgressHiddenFromStopped(caseId);
+  }
+
+  private void assertProgressHiddenFromStopped(UUID caseId) throws Exception {
+    Instant stoppedAt =
+        ((Timestamp) seat(PartySide.LANDLORD).get("sharing_stopped_at")).toInstant();
+    Instant noteAt = actionAt("NOTE_PROGRESS").toInstant();
+    assertThat(actionAt("STOP_SHARING").toInstant()).isEqualTo(stoppedAt);
+    assertThat(noteAt).isEqualTo(stoppedAt.plus(1, ChronoUnit.MICROS));
+    detail(caseId, landlord)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.progressNotes").isEmpty());
+    detail(caseId, tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.progressNotes.length()").value(1));
   }
 
   @Test

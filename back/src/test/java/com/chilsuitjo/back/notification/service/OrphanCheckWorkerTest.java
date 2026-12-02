@@ -161,7 +161,10 @@ class OrphanCheckWorkerTest {
     PhotoFiles stuck = files("stuck");
     PhotoFiles fresh = files("fresh");
     PhotoFiles broken = files("broken");
-    schedule(NOW, stuck, fresh, broken);
+    // 저장소가 실패하는 판은 한 줄만 잡는다. 꺼내는 순서(next_attempt_at, id)에서 ID는 같은 밀리초 안에서 무작위라, 잡힐 줄을 확인 시각으로
+    // 정해 둔다(같은 시각이면 broken이 잡혀 아래에서 FAILED로 바뀌고 오래 남은 줄이 0이 됨, #792)
+    schedule(NOW.minusSeconds(1), stuck);
+    schedule(NOW, fresh, broken);
     // 지표는 실제 시계로 센다. 만든 시각을 지금 기준으로 둔다(시험 시각 1990년이면 모두 밀린 것으로 셈)
     jdbc.update(
         "UPDATE state.outbox SET created_at = now() WHERE kind = 'ORPHAN_CHECK' AND dedupe_key LIKE ?",
@@ -172,12 +175,9 @@ class OrphanCheckWorkerTest {
           throw new IllegalStateException("S3 down");
         },
         () -> NOW);
-    String stuckKey =
-        jdbc.queryForObject(
-            "SELECT dedupe_key FROM state.outbox WHERE kind = 'ORPHAN_CHECK' AND status = 'SENDING'"
-                + " AND dedupe_key LIKE ?",
-            String.class,
-            "orphan-check:" + prefix + "%");
+    String stuckKey = "orphan-check:" + stuck.originalKey();
+    assertThat(own("status = 'SENDING'")).isEqualTo(1);
+    assertThat(status(stuck)).isEqualTo("SENDING");
     jdbc.update(
         "UPDATE state.outbox SET created_at = now() - interval '25 hours' WHERE dedupe_key = ?",
         stuckKey);

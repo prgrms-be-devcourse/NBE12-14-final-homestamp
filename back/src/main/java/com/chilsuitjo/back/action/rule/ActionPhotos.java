@@ -37,8 +37,10 @@ public final class ActionPhotos {
    *
    * @param side 지운 측. 다른 사람의 요청으로 운영이 지웠으면 null
    * @param at 지운 시각
+   * @param byOperator 운영 명령({@code ops:<담당>})으로 지웠나. 사진 속 다른 사람의 요청이다(06 PHO-7, 사유 {@code
+   *     THIRD_PARTY}). 사진 쪽이 사유를 정하는 판단({@code Actor.isOperator()})과 같다
    */
-  public record Erased(PartySide side, Instant at) {}
+  public record Erased(PartySide side, Instant at, boolean byOperator) {}
 
   /** 이 행동으로 붙인 사진. 표시 순서대로. 모양은 {@link PhotoDigest}가 정한다(세 키 모두 있음). 어긋나면 조용히 빼지 않고 실패한다. */
   public static List<PhotoDigest> attached(ActionEntry entry) {
@@ -68,7 +70,9 @@ public final class ActionPhotos {
       if (entry.type() == ActionType.ERASE_PHOTO
           && entry.target() != null
           && entry.target().kind() == TargetKind.PHOTO) {
-        erased.putIfAbsent(entry.target().id(), new Erased(entry.actorSide(), entry.createdAt()));
+        boolean byOperator = entry.actorKey() != null && entry.actorKey().startsWith("ops:");
+        erased.putIfAbsent(
+            entry.target().id(), new Erased(entry.actorSide(), entry.createdAt(), byOperator));
       }
     }
     return erased;

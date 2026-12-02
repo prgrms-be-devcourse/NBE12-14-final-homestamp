@@ -21,6 +21,7 @@ import com.chilsuitjo.back.room.repository.RoomRecordRepository;
 import com.chilsuitjo.back.room.rule.NextStep;
 import com.chilsuitjo.back.room.rule.PartyState;
 import com.chilsuitjo.back.room.rule.PartyTransitions;
+import com.chilsuitjo.back.room.rule.RoomStatus;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -48,9 +49,10 @@ public class RoomViewService {
   public static final int MAX_SIZE = 100;
 
   /**
-   * 호실 상세 {@code availableActions}에 넣는 행동과 이름(API 끝 단어, 06 4-0). 지금 API가 있는 행동만 둔다. 초대({@code
-   * invite}, #163) 등은 그 API를 만드는 PR에서 더한다(decisions 2026-11-24). 거주 종료({@code move-out}·{@code
-   * confirm}·{@code reject})는 측과 요청 상태로 갈려서 {@link RoomEndActions}가 따로 더한다(#445).
+   * 호실 상세 {@code availableActions}에 넣는 행동과 이름(API 끝 단어, 06 4-0). 지금 API가 있는 행동만 둔다(decisions
+   * 2026-11-24). 거주 종료({@code move-out}·{@code confirm}·{@code reject})는 측과 요청 상태로 갈려서 {@link
+   * RoomEndActions}가 따로 더한다(#445). 상대 초대·번호 고쳐 다시 초대는 만든 측과 상대 자리 상태로 갈려서 {@link #inviteActions}가
+   * 따로 더한다(#430).
    *
    * <p>{@code inspections}는 <b>입주 점검 시작만</b> 뜻한다(#357). 같은 주소({@code POST
    * /api/rooms/{id}/inspections}, 본문 {@code kind: MOVE_OUT})를 쓰는 퇴거 점검 시작은 이름 하나에 두 행동을 담을 수 없어
@@ -70,6 +72,14 @@ public class RoomViewService {
 
   /** 다시 공유하기 버튼의 이름({@code POST /api/rooms/{id}/resume-sharing}). {@link #sharingActions}가 더한다. */
   static final String RESUME_SHARING = "resume-sharing";
+
+  /** 상대 초대 버튼의 이름({@code POST /api/rooms/{id}/invite}, 06 4-3 ROOM-4, #430). */
+  static final String INVITE = "invite";
+
+  /**
+   * 번호 고쳐 다시 초대 버튼의 이름({@code POST /api/rooms/{id}/counterpart-phone}, 06 4-3 ROOM-4·LINK-4, #430).
+   */
+  static final String COUNTERPART_PHONE = "counterpart-phone";
 
   private final RoomRecordRepository rooms;
   private final PartyRepository parties;
@@ -143,11 +153,12 @@ public class RoomViewService {
       available.add(MOVE_OUT_INSPECTION);
     }
     available.addAll(endActions.actions(roomRecordId, mine.getSide(), gate));
-    available.addAll(sharingActions(gate, mine, seats.counterpartOf(mine)));
+    Party counterpart = seats.counterpartOf(mine);
+    available.addAll(inviteActions(room, mine, counterpart, gate));
+    available.addAll(sharingActions(gate, mine, counterpart));
     // 행동 기록은 필요한 칸(공유 중단 뒤 입주일, 답한 거주 종료 요청, 거주 종료 이유)이 있을 때만 한 번 읽는다
     Supplier<List<ActionEntry>> roomActions = once(() -> actions.findByRoom(roomRecordId));
     Instant cutoff = seats.visibleCutoffFor(mine);
-    Party counterpart = seats.counterpartOf(mine);
     // 상대 번호는 만든 측이 적은 값이라 그 측에만 가린 모양으로 준다(03 "가린 번호만", #407 리뷰)
     String maskedPhone =
         mine.getSide() == room.getCreatedBySide()
@@ -285,6 +296,26 @@ public class RoomViewService {
   }
 
   /** 호실 단위 거절 밖의 도메인 규칙. 실제 요청과 같은 판단이다(decisions 2026-11-24). 규칙이 없는 행동은 참이다. */
+  /**
+   * 상대 초대({@value #INVITE})와 번호 고쳐 다시 초대({@value #COUNTERPART_PHONE}, #430). 실제 요청과 같은 판단이다:
+   * pipeline 거절(정산 완료·합류 전 기록·공유 중단)이 없고, 호실을 만든 측이, 거주 중에, 대상 자리일 때({@link PartyTransitions}). 초대는
+   * 비어 있음·번호만 자리, 번호 고치기는 초대됨·거절됨 자리라 둘은 함께 나오지 않는다. 내 인증 번호·수신 거부는 넣은 번호를 봐야 해서 요청 때 본다.
+   */
+  static List<String> inviteActions(RoomRecord room, Party mine, Party counterpart, RoomGate gate) {
+    if (mine.getSide() != room.getCreatedBySide() || room.getStatus() != RoomStatus.LIVING) {
+      return List.of();
+    }
+    if (PartyTransitions.invitable(counterpart.getStatus())
+        && gate.rejection(ActionType.INVITE).isEmpty()) {
+      return List.of(INVITE);
+    }
+    if (PartyTransitions.reinvitable(counterpart.getStatus())
+        && gate.rejection(ActionType.CHANGE_INVITE_PHONE).isEmpty()) {
+      return List.of(COUNTERPART_PHONE);
+    }
+    return List.of();
+  }
+
   private boolean allowedByDomain(ActionType type, UUID roomRecordId, Party mine) {
     return type != ActionType.START_INSPECTION
         || inspectionStarts.canStartMoveIn(roomRecordId, mine.getSide());
