@@ -8,6 +8,7 @@ import {
 } from "../src/features/room/room-end-card"
 import {
   autocloseDueOf,
+  autocloseText,
   dayCount,
   moveOutEndsNow,
   roomEndView,
@@ -374,26 +375,52 @@ describe("정산 완료 뒤", () => {
 })
 
 describe("정산 자동 마감 예정일(06 4-3 autocloseDueAt, #537)", () => {
-  // 서버 값은 거주 종료 시각 + 90일로 저장돼요. 화면은 그 값을 한국 날짜로만 바꿔요(2026-03-01T15:00Z = 3월 2일)
+  // 서버 값은 거주 종료 시각 + 90일로 저장돼요. 화면은 그 값을 한국 날짜로만 바꿔요(2027-02-25T15:00Z = 2월 26일).
+  // 카드의 지금 시각은 NOW(2026-11-28T03:00Z)예요
   const ended = (patch: Partial<RoomDetailBody> = {}) =>
     body({
       status: "ENDED",
-      endedAt: "2025-12-01T15:00:00Z",
+      endedAt: "2026-11-27T15:00:00Z",
       availableActions: [],
-      autocloseDueAt: "2026-03-01T15:00:00Z",
+      autocloseDueAt: "2027-02-25T15:00:00Z",
       ...patch,
     })
 
-  test("거주 종료면 서버가 준 날짜를 거주 종료 카드에 보인다", () => {
+  test("기한 전이면 서버가 준 날짜로 마감 예정을 보인다", () => {
     card(ended(), "임차인")
     expect(
       screen.getByText(
-        "12월 2일 거주 종료 · 3월 2일에 정산이 지금 상태 그대로 마감돼요",
+        "11월 28일 거주 종료 · 2월 26일에 정산이 지금 상태 그대로 마감돼요",
       ),
     ).toBeTruthy()
   })
 
-  test("기한이 지났어도 아직 거주 종료면 저장된 날짜를 그대로 보인다(작업자가 돌기 전)", () => {
+  test("기한이 지났는데 아직 거주 종료면 지났다고만 보인다(곧 마감된다고 말하지 않음)", () => {
+    card(
+      ended({
+        endedAt: "2026-08-21T15:00:00Z",
+        autocloseDueAt: "2026-11-19T15:00:00Z",
+      }),
+      "임대인",
+    )
+    expect(
+      screen.getByText(
+        "8월 22일 거주 종료 · 자동 마감 예정일(11월 20일)이 지났어요. 아직 마감되지 않았어요",
+      ),
+    ).toBeTruthy()
+  })
+
+  test("경계는 작업자와 같다: 기한 시각과 지금이 같으면 지남, 1초 전이면 기한 전", () => {
+    const due = "2026-11-28T03:00:00Z"
+    expect(autocloseText(due, NOW)).toBe(
+      "자동 마감 예정일(11월 28일)이 지났어요. 아직 마감되지 않았어요",
+    )
+    expect(autocloseText(due, new Date("2026-11-28T02:59:59Z"))).toBe(
+      "11월 28일에 정산이 지금 상태 그대로 마감돼요",
+    )
+  })
+
+  test("기한 지남 판단과 상관없이 날짜는 서버 값 그대로다", () => {
     const room = roomFromDetail(
       ended({ autocloseDueAt: "2025-11-30T15:00:00Z" }),
       "me",
@@ -404,11 +431,13 @@ describe("정산 자동 마감 예정일(06 4-3 autocloseDueAt, #537)", () => {
   test("정산 완료·거주 중이면 날짜가 없다", () => {
     for (const status of ["SETTLED", "LIVING"] as const) {
       const room = roomFromDetail(
-        ended({ status, autocloseDueAt: "2026-03-01T15:00:00Z" }),
+        ended({ status, autocloseDueAt: "2026-11-19T15:00:00Z" }),
         "me",
       )
       expect(autocloseDueOf(room)).toBeUndefined()
     }
+    card(ended({ status: "SETTLED" }), "임차인")
+    expect(screen.getByText("11월 28일 거주 종료")).toBeTruthy()
   })
 
   test("옛 서버(칸 없음)나 null이면 날짜 없이 예전처럼 보인다", () => {
@@ -418,7 +447,7 @@ describe("정산 자동 마감 예정일(06 4-3 autocloseDueAt, #537)", () => {
       const room = roomFromDetail(b, "me")
       expect(autocloseDueOf(room)).toBeUndefined()
       const { unmount } = card(b, "임차인")
-      expect(screen.getByText("12월 2일 거주 종료")).toBeTruthy()
+      expect(screen.getByText("11월 28일 거주 종료")).toBeTruthy()
       unmount()
     }
   })
