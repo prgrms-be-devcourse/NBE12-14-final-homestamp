@@ -1,9 +1,9 @@
--- 탈퇴 부분 삭제 ②(#775 4번, 05 2-10 ②, 03 6-4, 06 KEEP-4g·4i·4j). V 번호는 임시다: 다른 Migration PR과 병합 순서에 맞춰 바꾼다.
+-- 탈퇴 부분 삭제 ②(#775 4번, 05 2-10 ②, 03 6-4, 06 KEEP-4g·4i·4j). (#790, dev V42 다음 번호)
 -- 탈퇴자 측이 자기의 지금 공유 중단(sharing_stopped_at) 뒤에 남긴, 상대가 본 적 없는 행동 하나와 그 행동이 만든 행을 지운다.
--- 대상은 행동 하나다: #314 판단 규칙 WithdrawalUnseen.partialItems()가 고른 단위와 같다(전에 보인 수리 건에 남긴 진행 상황·사진 추가).
+-- 대상은 행동 하나다: 탈퇴 저장(RoomWithdrawalService.addPurgeTargets)이 #314 판단 규칙 WithdrawalUnseen.partialItems()·livingConfirmations()로 고른 단위와 같다(전에 보인 수리 건에 남긴 진행 상황·사진 추가).
 --   NOTE_PROGRESS  그 진행 상황 행(같은 수리 건·시각·측, ProgressNoteRepository.findIdByAction)과 payload photos의 사진
 --   ADD_PHOTO      payload photos의 사진
---   CONFIRM_LIVING 행동만(대상 없음, 03 6-4 "나만 보는 기록 전부"). B 7330965917 동의, 상태 행에 남는 값이 없음. 목록에 넣는 쪽은 #314 판단 규칙 연결 뒤
+--   CONFIRM_LIVING 행동만(대상 없음, 03 6-4 "나만 보는 기록 전부"). B 7330965917 동의, 상태 행에 남는 값이 없음. 탈퇴 저장이 WithdrawalUnseen.livingConfirmations()로 목록에 넣는다
 -- 그만둔 뒤 새로 만든 수리 건은 ①(purge_withdrawal_draft)이 통째로 지운다. 그 건(공개 시각이 빈 수리 건)에 남긴 행동이 오면 지우지 않고 KEPT_REFERENCED로 돌려준다(①이 건째로 맡음, 삭제 기록은 ①이 남김).
 --
 -- 부르는 쪽: 삭제 작업 역할만(앱에는 EXECUTE 없음, db/grants/grants.sql). 목록(state.withdrawal_purge_target)의 ACTION 줄을 삭제 작업이 넘긴다.

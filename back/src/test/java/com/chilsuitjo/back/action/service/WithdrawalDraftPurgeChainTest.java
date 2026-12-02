@@ -119,7 +119,7 @@ class WithdrawalDraftPurgeChainTest {
   }
 
   /**
-   * ②(V39 {@code purge_withdrawal_stopped}): 자기 공유 중단 뒤에 보인 수리 건에 남긴 중간·마지막 행동을 지워도 체인이 맞고 다음 행동이
+   * ②(V43 {@code purge_withdrawal_stopped}): 자기 공유 중단 뒤에 보인 수리 건에 남긴 중간·마지막 행동을 지워도 체인이 맞고 다음 행동이
    * 이어진다.
    */
   @Test

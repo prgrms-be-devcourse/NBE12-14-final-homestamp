@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
 
 /**
- * 탈퇴 부분 삭제 ②(#775 4번, V39 {@code state.purge_withdrawal_stopped}). 탈퇴자 측이 자기 공유 중단 뒤에 남긴 행동 하나와 그
+ * 탈퇴 부분 삭제 ②(#775 4번, V43 {@code state.purge_withdrawal_stopped}). 탈퇴자 측이 자기 공유 중단 뒤에 남긴 행동 하나와 그
  * 행동이 만든 진행 상황·사진을 지운다. 단위와 남김 조건은 #314 판단 규칙 {@code WithdrawalUnseen.partialItems()}와 같다.
  */
 class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {

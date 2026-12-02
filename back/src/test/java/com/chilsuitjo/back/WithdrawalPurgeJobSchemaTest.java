@@ -124,7 +124,7 @@ class WithdrawalPurgeJobSchemaTest extends SchemaTestSupport {
     assertEquals(0L, count("SELECT count(*) FROM room_record WHERE id = ?", solo));
   }
 
-  /** ② 대상(행동 하나, V39): 탈퇴자 자기 공유 중단 뒤에 보인 수리 건에 남긴 사진 추가를 지운다(#775 4번). */
+  /** ② 대상(행동 하나, V43): 탈퇴자 자기 공유 중단 뒤에 보인 수리 건에 남긴 사진 추가를 지운다(#775 4번). */
   @Test
   void deletesActionLeftAfterOwnStop() {
     UUID member = UUID.randomUUID();
