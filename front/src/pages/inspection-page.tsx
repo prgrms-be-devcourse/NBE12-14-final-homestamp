@@ -111,7 +111,6 @@ export interface InspectionPageProps {
   open: (m: "repair" | "inspection" | "settlement") => void
   setKind: (k: "in" | "out") => void
   detail: (id: string) => void
-  copyShareLink: (kind: "inspection", id: string) => void
   requestMoveInCheck: () => void
   inspectionAct: (
     request: RecordRequest,
@@ -150,7 +149,6 @@ export function InspectionPage({
   open,
   setKind,
   detail,
-  copyShareLink,
   requestMoveInCheck,
   inspectionAct,
   itemMasks,
@@ -314,11 +312,6 @@ export function InspectionPage({
                 <SupplementNotes notes={i.supplements} by={i.author} />
               </>
             ) : undefined
-          }
-          onShare={
-            i.author === role && i.publication !== "draft"
-              ? () => copyShareLink("inspection", i.id)
-              : undefined
           }
         />
       </div>
