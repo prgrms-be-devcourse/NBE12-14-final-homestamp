@@ -57,8 +57,8 @@ import org.springframework.stereotype.Component;
  *   <li>양쪽 거주 종료 안내 알림({@code RoomEndNotices}, 03 A 204, #821). 받는 사람이 요청했다가 닫힌 건수는 알림 목록이 읽을 때 센다
  * </ol>
  *
- * <p><b>아직 하지 않는 것</b>(#415): 거주 종료 요청 문자(NOTI-1), 퇴거 점검 마침의 거주 종료(INSP-3), 닫힌 요청의 보내지 않은 문자
- * 취소(#100). 미확인 뒤 적용은 만들었지만 미확인 작업자의 켠 종류에 거주 종료 요청이 없어 운영에서는 돌지 않는다(#370 A-10 (4)).
+ * <p><b>아직 하지 않는 것</b>(#415): 거주 종료 요청 문자(NOTI-1), 닫힌 요청의 보내지 않은 문자 취소(#100). 미확인 뒤 적용은 만들었지만 미확인
+ * 작업자의 켠 종류에 거주 종료 요청이 없어 운영에서는 돌지 않는다(#370 A-10 (4)).
  */
 @Component
 public class RoomEndStateStore implements StateStore<RoomState> {
