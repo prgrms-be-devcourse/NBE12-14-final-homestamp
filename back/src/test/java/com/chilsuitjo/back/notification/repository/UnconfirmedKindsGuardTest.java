@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import java.util.EnumSet;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -27,6 +28,18 @@ class UnconfirmedKindsGuardTest {
     assertThat(store(List.of(RequestKind.END_REQUEST)).enabledKinds())
         .containsExactly(RequestKind.END_REQUEST);
     assertThat(store(List.of()).enabledKinds()).isEmpty();
+  }
+
+  @Test
+  @Tag("invariant-02")
+  void 돈의_합의를_묻는_요청은_미확인을_켤_수_있는_종류에_없다() {
+    // 합의(돈·정산 항목)는 미확인으로는 절대 생기지 않는다(03 5장 불변식 2)
+    List<RequestKind> money =
+        List.of(RequestKind.PROPOSAL, RequestKind.AMOUNT_CONFIRM, RequestKind.SETTLE_FINISH);
+    assertThat(UnconfirmedStateStore.FIRST_KINDS).doesNotContainAnyElementsOf(money);
+    for (RequestKind kind : money) {
+      assertThatThrownBy(() -> store(List.of(kind))).isInstanceOf(IllegalStateException.class);
+    }
   }
 
   @Test

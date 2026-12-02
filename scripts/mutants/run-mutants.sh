@@ -16,7 +16,7 @@ M=src/main/java/com/chilsuitjo/back
 
 # ID | 지키는 불변식 | 바꿀 파일(back 기준) | 바꿀 글 | 바꾼 글 | 돌릴 테스트(--tests, 공백으로 여럿)
 MUTANTS=(
-  "M1|1|src/main/resources/db/migration/V1__init_schema.sql|CREATE TRIGGER trg_action_append_only |-- CREATE TRIGGER trg_action_append_only |*ActionContentDigestSchemaTest *AppendOnlyTruncateSchemaTest"
+  "M1|1|src/main/resources/db/migration/V1__init_schema.sql|CREATE TRIGGER trg_action_append_only |-- CREATE TRIGGER trg_action_append_only |*ActionContentDigestSchemaTest *AppendOnlyTruncateSchemaTest *AppendOnlyRowSchemaTest"
   "M2|2|$M/proposal/rule/ProposalTransitions.java|if (!isCounterpart(waiting, action.actorSide())) {|if (false && !isCounterpart(waiting, action.actorSide())) {|*ProposalTransitionsTest *RepairProposalApiTest"
   "M3|3|$M/repair/rule/RepairTransitions.java|return now.withProgress(RepairStatus.CLOSE_WAIT, action.actorSide(), null);|return now.withProgress(RepairStatus.DONE, null, ClosedBy.BOTH);|*RepairTransitionsTest *RepairProgressApiTest"
   "M4|4|$M/notification/service/DeliveryResultPoller.java|if (outcome != null && outcome.failed()) {|if (outcome != null && outcome.failed()) { waitStart.reached(notice, observedAt);|*DeliveryResultPollerTest *SolapiConnectionTest *UnconfirmedWorkerTest"
