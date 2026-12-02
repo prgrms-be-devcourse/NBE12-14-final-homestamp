@@ -343,6 +343,8 @@ export function InspectionPage({
             : moveIn === "확인 요청"
               ? 2
               : 0
+        // 정산 자동 마감 예정일(서버 값, 거주 종료일 때만)
+        const autocloseDue = out ? autocloseDueOf(room) : undefined
         const steps = out
           ? ["퇴거 점검", "거주 종료", "정산 항목 · 보증금 확인", "정산 완료"]
           : ["부위별 기록 작성", "상대 확인 요청", "확인 · 이견 정리", "끝남"]
@@ -389,9 +391,9 @@ export function InspectionPage({
                   <StatusTag>{`입주 후 등록(${session.lateOn})`}</StatusTag>
                 )}
               </div>
-              {out && autocloseDueOf(room) && (
+              {out && autocloseDue && (
                 <p className="m-0 text-[13px] leading-[1.6] text-sub">
-                  {autocloseText(autocloseDueOf(room)!)}
+                  {autocloseText(autocloseDue)}
                 </p>
               )}
               {!out && session?.lateOn && (
