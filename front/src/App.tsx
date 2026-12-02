@@ -93,6 +93,11 @@ import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
 import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
 import { useRoomMoneyLeft } from "@/api/home-money"
+import {
+  answerStepText,
+  firstAnswerOf,
+  useHomeAnswers,
+} from "@/api/home-answers"
 import { RepairAfterForm } from "@/features/repair/repair-after-form"
 import { ReinviteForm } from "@/features/room/reinvite-form"
 import { ConnectForm } from "@/features/room/connect-form"
@@ -679,6 +684,11 @@ function HomeStampApp({
     // 홈·수리 목록에 들어올 때, 공용 입력 창이 수리 건을 바꿨을 때, 기록이 늘었을 때 다시 읽어요
     `${listing}:${repairTick}:${events.length}`,
   )
+  // 호실 카드의 다음 할 일이 맨 위 "내가 답할 것"과 어긋나지 않게 호실마다 답할 요청을 세요(GET /api/me/home toAnswer, #800)
+  const homeAnswers = useHomeAnswers(
+    accountId,
+    `${listing}:${repairTick}:${events.length}`,
+  )
   const moneyLineOf = new Map(
     (moneyLines ?? []).map((m) => [m.repairCaseId, m] as const),
   )
@@ -739,6 +749,20 @@ function HomeStampApp({
       return { label: "정산으로", onClick: () => go("checkout") }
     if (text.startsWith("진행 중인 수리"))
       return { label: "수리 보기", onClick: () => go("repairs") }
+    if (text.startsWith("확인할 일")) {
+      const card = firstAnswerOf(homeAnswers, r.id)
+      if (!card) return undefined
+      return {
+        label: "확인하기",
+        onClick: () => {
+          // 그 호실의 가장 먼저 열린 요청을 답하는 화면으로(홈 확인 카드와 같은 규칙, lib/answer-cards recordRoute)
+          setRoomId(r.id)
+          const to = recordRoute(card)
+          if (to.page === "detail") detail(to.repairId)
+          else go(to.page)
+        },
+      }
+    }
     return undefined
   }
   const nextStep = (r: Room) => {
@@ -751,7 +775,7 @@ function HomeStampApp({
           ? r.server?.joinedAway
             ? "합류 전 기록이에요 · 읽기 전용"
             : "정산이 끝난 기록이에요 · 읽기 전용"
-          : "새로 답할 일이 없어요"
+          : (answerStepText(homeAnswers, r.id) ?? "새로 답할 일이 없어요")
     const openRepairs = db.repairs.filter(
       (x) => x.roomId === r.id && x.status !== "처리 완료",
     ).length
@@ -765,7 +789,7 @@ function HomeStampApp({
             ? "퇴거 정산을 마무리해 주세요"
             : openRepairs
               ? `진행 중인 수리 ${openRepairs}건`
-              : "새로 답할 일이 없어요"
+              : (answerStepText(homeAnswers, r.id) ?? "새로 답할 일이 없어요")
   }
   // 하자·수리 / 수리비 목록의 탭별 건수
   const tabCount = (v: string) =>
