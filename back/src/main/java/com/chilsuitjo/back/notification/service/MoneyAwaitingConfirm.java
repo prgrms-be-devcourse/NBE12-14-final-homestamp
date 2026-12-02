@@ -23,11 +23,10 @@ public interface MoneyAwaitingConfirm {
    * @param roomRecordId 잠근 호실
    * @param recipientSide 답할 측. 연결이면 연결한 측이고, 다시 공유면 두 측 모두로 한 번씩 부른다(양쪽이 차례로 그만둔 경우, #471 A
    *     7297501920 1번)
-   * @param stoppedAt 다시 공유면 저장이 지우기 전의 그 측 공유 중단 시각, 연결이면 null. 지금 다시 공유는 금액 확인만 쓰므로 null로 부른다(제안
-   *     판정 기준은 #471 C 답 대기)
-   * @return 열 요청. 없으면 빈 목록. 이미 요청이 있었던 기록은 주지 않는다(닫힌 요청을 되살리지 않음, CONS-3j)
+   * @return 열 요청. 없으면 빈 목록. 이미 물었던 기록은 주지 않는다(닫힌 요청을 되살리지 않음, CONS-3j). 물었는지는 공유 중단 시각이 아니라 그 기록의
+   *     요청 이력으로 가른다(#471, #727 C 리뷰)
    */
-  List<MoneyAwaiting> of(UUID roomRecordId, PartySide recipientSide, Instant stoppedAt);
+  List<MoneyAwaiting> of(UUID roomRecordId, PartySide recipientSide);
 
   /**
    * 연결·다시 공유로 받는 측에게 보이게 된 기록의 공개 시각({@code first_shown_at})을 채운다(05 2-10). 요청을 여는 같은 트랜잭션에서 부른다.
