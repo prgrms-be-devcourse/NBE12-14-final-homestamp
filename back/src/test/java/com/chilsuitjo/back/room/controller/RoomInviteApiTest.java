@@ -280,6 +280,39 @@ class RoomInviteApiTest {
   }
 
   @Test
+  void 번호를_고쳐_다시_초대한_뒤_새_하자는_무효가_아닌_새_링크로_한_통만_통지한다() throws Exception {
+    UUID room = room("LIVING", "TENANT");
+    seat(room, "TENANT", me, "CONNECTED", null);
+    UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
+    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    mvc.perform(
+            post("/api/rooms/{id}/counterpart-phone", room)
+                .with(loginAs(me))
+                .header("Idempotency-Key", key())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"phone\":\"" + dashed(newPhone()) + "\",\"consentVersion\":\"v1\"}"))
+        .andExpect(status().isOk());
+
+    UUID caseId = registerDefect(room);
+
+    // 옛 초대 링크는 무효(REINVITED)이고 새 초대 링크가 유효하니 새 하자 통지가 들어간다
+    List<Map<String, Object>> requestNotices =
+        jdbc.queryForList(
+            "SELECT n.link_id, l.repair_case_id, l.invalidated_at, n.recipient_party_id"
+                + " FROM state.notice n JOIN state.response_request r ON r.id = n.response_request_id"
+                + " JOIN state.link l ON l.id = n.link_id"
+                + " WHERE r.repair_case_id = ? AND r.kind = 'DEFECT_CONFIRM'",
+            caseId);
+    assertThat(requestNotices)
+        .singleElement()
+        .satisfies(n -> {
+          assertThat(n.get("repair_case_id")).isEqualTo(caseId);
+          assertThat(n.get("invalidated_at")).isNull();
+          assertThat(n.get("recipient_party_id")).isEqualTo(counterpart);
+        });
+  }
+
+  @Test
   void 초대한_상대가_문자를_그만_받았거나_초대_링크가_무효면_새_하자에_통지를_넣지_않는다() throws Exception {
     UUID optedOut = room("LIVING", "TENANT");
     seat(optedOut, "TENANT", me, "CONNECTED", null);
