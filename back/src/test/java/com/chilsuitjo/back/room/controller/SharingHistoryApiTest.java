@@ -89,8 +89,8 @@ class SharingHistoryApiTest {
         .andExpect(
             jsonPath("$.items[0].history[0].at")
                 .value(actionAt(room, tenant, "SHARE_CONSENT").toInstant().toString()))
-        // 버튼·결과 알림은 공유 중단 입구를 켤 때(#314) 더한다
-        .andExpect(jsonPath("$.items[0].availableActions").doesNotExist());
+        // 연결된 두 사람이라 공유 그만두기만 누를 수 있다(호실 상세와 같은 판단, #314)
+        .andExpect(jsonPath("$.items[0].availableActions[0]").value("stop-sharing"));
 
     // 상대의 동의는 내 내역에 섞이지 않는다
     list(landlord, null, null)
@@ -153,12 +153,15 @@ class SharingHistoryApiTest {
         .andExpect(jsonPath("$.items[0].history[0].type").value("SHARE_CONSENT"))
         .andExpect(jsonPath("$.items[0].history[1].type").value("STOP_SHARING"))
         .andExpect(jsonPath("$.items[0].history[1].at").value(stoppedAt.toInstant().toString()))
-        .andExpect(jsonPath("$.items[0].history[1].consentVersion").doesNotExist());
+        .andExpect(jsonPath("$.items[0].history[1].consentVersion").doesNotExist())
+        .andExpect(jsonPath("$.items[0].availableActions.length()").value(1))
+        .andExpect(jsonPath("$.items[0].availableActions[0]").value("resume-sharing"));
     list(tenant, null, null)
         .andExpect(jsonPath("$.items[0].myStatus").value("CONNECTED"))
         .andExpect(jsonPath("$.items[0].counterpartStatus").value("SHARING_STOPPED"))
         .andExpect(jsonPath("$.items[0].sharingStoppedAt").doesNotExist())
-        .andExpect(jsonPath("$.items[0].history.length()").value(1));
+        .andExpect(jsonPath("$.items[0].history.length()").value(1))
+        .andExpect(jsonPath("$.items[0].availableActions[0]").value("stop-sharing"));
 
     sharing.resume(room, landlord, "resume-" + UUID.randomUUID(), shareConsent, 0);
 
@@ -168,7 +171,8 @@ class SharingHistoryApiTest {
         .andExpect(jsonPath("$.items[0].history.length()").value(4))
         .andExpect(jsonPath("$.items[0].history[2].type").value("RESUME_SHARING"))
         .andExpect(jsonPath("$.items[0].history[3].type").value("SHARE_CONSENT"))
-        .andExpect(jsonPath("$.items[0].history[3].consentVersion").value(shareConsent));
+        .andExpect(jsonPath("$.items[0].history[3].consentVersion").value(shareConsent))
+        .andExpect(jsonPath("$.items[0].availableActions[0]").value("stop-sharing"));
   }
 
   @Test

@@ -1,5 +1,9 @@
 package com.chilsuitjo.back.room.service;
 
+import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.service.ActionReader;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.room.dto.AutocloseDue;
@@ -12,6 +16,8 @@ import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
 import com.chilsuitjo.back.room.rule.RoomStatus;
+import com.chilsuitjo.back.room.rule.WithdrawalReveal;
+import com.chilsuitjo.back.room.rule.WithdrawalUnseen;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
@@ -46,12 +52,18 @@ public class JpaRoomQueryService implements RoomQueryService {
   private final RoomRecordRepository rooms;
   private final PartyRepository parties;
   private final WithdrawalRooms withdrawalRooms;
+  private final ActionReader actionReader;
+  private final List<WithdrawalDrafts> withdrawalDrafts;
 
   public JpaRoomQueryService(
       PartViews partViews,
       RoomRecordRepository rooms,
       PartyRepository parties,
-      WithdrawalRooms withdrawalRooms) {
+      WithdrawalRooms withdrawalRooms,
+      ActionReader actionReader,
+      List<WithdrawalDrafts> withdrawalDrafts) {
+    this.actionReader = actionReader;
+    this.withdrawalDrafts = withdrawalDrafts;
     this.partViews = partViews;
     this.rooms = rooms;
     this.parties = parties;
@@ -101,7 +113,9 @@ public class JpaRoomQueryService implements RoomQueryService {
 
   /**
    * 탈퇴 처리({@link RoomWithdrawalService})와 같은 범위·판단({@link WithdrawalRooms#fatesOf})으로 호실마다 한 칸에 센다.
-   * 상대 수는 공동 기록 호실의 상대 자리 회원을 겹치지 않게 센다.
+   * 상대 수는 공동 기록 호실의 상대 자리 회원을 겹치지 않게 센다. 공동 기록 호실의 두 기록 수는 탈퇴 저장·#775 ②와 같은 규칙({@link
+   * WithdrawalUnseen}·{@link WithdrawalReveal})으로 행동 기록에서 센다(KEEP-4e, #314 7311473259·7313832422).
+   * 공유를 그만둔 자리가 없는 호실은 행동을 읽지 않는다.
    */
   @Override
   @Transactional(readOnly = true)
@@ -111,6 +125,8 @@ public class JpaRoomQueryService implements RoomQueryService {
     Set<UUID> counterparts = new HashSet<>();
     int solo = 0;
     int bothWithdrawn = 0;
+    int unseen = 0;
+    int revealed = 0;
     for (WithdrawalRooms.Fated fated : withdrawalRooms.fatesOf(memberId)) {
       switch (fated.fate()) {
         case SOLO -> solo++;
@@ -124,10 +140,58 @@ public class JpaRoomQueryService implements RoomQueryService {
           if (fated.counterpart().getMemberId() != null) {
             counterparts.add(fated.counterpart().getMemberId());
           }
+          Party mine = fated.mine();
+          Instant counterpartStopped = fated.counterpart().getSharingStoppedAt();
+          if (mine.getSharingStoppedAt() != null || counterpartStopped != null) {
+            var actions = actionReader.findByRoom(room.getId());
+            unseen +=
+                WithdrawalUnseen.of(
+                        actions,
+                        mine.getSide(),
+                        mine.getSharingStoppedAt(),
+                        draftCases(room.getId(), mine, counterpartStopped, actions))
+                    .records();
+            revealed +=
+                WithdrawalReveal.count(
+                    actions, mine.getSide(), mine.getSharingStoppedAt(), counterpartStopped);
+          }
         }
       }
     }
-    return new WithdrawalImpact(shared, unsettledShared, counterparts.size(), solo, bothWithdrawn);
+    return new WithdrawalImpact(
+        shared, unsettledShared, counterparts.size(), solo, bothWithdrawn, unseen, revealed);
+  }
+
+  /**
+   * 탈퇴하면 #775 ①이 맡을 수리 건 머리(KEEP-4e, #314 7315331443). 탈퇴 저장과 같은 고르기({@link WithdrawalDrafts}의
+   * {@code REPAIR_CASE} 구현)를 쓰되, 탈퇴 저장은 그 전에 {@link ShownOnWithdrawal}로 상대가 그만둔 동안의 건을 보이게 채우므로
+   * 여기서도 그 건을 뺀다: 상대가 지금 공유를 그만둔 채면 내가 그만둔 시각까지(그만두지 않았으면 모두) 등록한 건은 ①이 아니다({@code
+   * RepairShownOnWithdrawal}과 같은 기준). 실제 삭제 목록은 탈퇴 저장(#775)이 넣고 여기서는 세기만 한다.
+   */
+  private Set<UUID> draftCases(
+      UUID roomId, Party mine, Instant counterpartStopped, List<ActionEntry> actions) {
+    Set<UUID> drafts = new HashSet<>();
+    for (WithdrawalDrafts each : withdrawalDrafts) {
+      if (each.kind() == TargetKind.REPAIR_CASE) {
+        drafts.addAll(each.draftsOf(roomId, mine.getSide()));
+      }
+    }
+    if (counterpartStopped == null) {
+      return drafts;
+    }
+    Instant myStop = mine.getSharingStoppedAt();
+    Set<UUID> revealed = new HashSet<>();
+    for (ActionEntry entry : actions) {
+      if (entry.type() == ActionType.REGISTER
+          && entry.actorSide() == mine.getSide()
+          && entry.target() != null
+          && entry.target().kind() == TargetKind.REPAIR_CASE
+          && (myStop == null || !entry.createdAt().isAfter(myStop))) {
+        revealed.add(entry.target().id());
+      }
+    }
+    drafts.removeAll(revealed);
+    return drafts;
   }
 
   private static MemberRoom memberRoom(RoomSeats seats, UUID memberId) {

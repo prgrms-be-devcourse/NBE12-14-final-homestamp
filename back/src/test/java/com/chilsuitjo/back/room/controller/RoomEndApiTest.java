@@ -240,6 +240,22 @@ class RoomEndApiTest {
   }
 
   @Test
+  void ROOM_9d_공유를_그만둔_집주인도_다시_공유하지_않고_거주_종료를_요청한다() throws Exception {
+    // 공통 함수에서 거주 종료 요청(END_REQUEST)만 공유 중단의 예외다(03 B, RequestReach.blockedBySharingStop, #314 선행 계약
+    // 1)
+    UUID room = room("LIVING");
+    seat(room, "TENANT", tenant, "CONNECTED");
+    seat(room, "LANDLORD", landlord, "SHARING_STOPPED");
+
+    moveOut(room, landlord, key())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("LIVING"))
+        .andExpect(jsonPath("$.endRequested").value(true));
+
+    assertThat(endRequest(room).get("status")).isEqualTo("WAITING");
+  }
+
+  @Test
   void 물을_세입자가_없으면_집주인_측도_바로_거주_종료이고_혼자_진행_이유를_남긴다() throws Exception {
     for (String seatStatus : new String[] {"EMPTY", "NUMBER_ONLY"}) {
       UUID room = room("LIVING");
