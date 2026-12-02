@@ -16,10 +16,10 @@ export interface InAppNotificationBody {
   read: boolean
   // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
   count?: number | null
-  // 거주 종료 안내(RESIDENCE_ENDED)에만: 정산 자동 마감 예정 시각(지금 값, 정산 완료 뒤 null)과
-  // 내가 요청했다가 거주 종료로 닫힌 확인 요청 수(#821). 다른 알림·이전 서버는 없어요
   // 거주 종료 시각(room_record.ended_at). 문장 날짜는 이 값으로, 없으면(이전 서버·지금 당사자가 아닌 호실) 알림 시각으로 써요
   endedAt?: string | null
+  // 거주 종료 안내(RESIDENCE_ENDED)에만: 정산 자동 마감 예정 시각(지금 값, 정산 완료 뒤 null)과
+  // 내가 요청했다가 거주 종료로 닫힌 확인 요청 수(#821). 다른 알림·이전 서버는 없어요
   autocloseDueAt?: string | null
   closedRequestCount?: number | null
 }
