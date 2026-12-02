@@ -114,6 +114,11 @@ export function autocloseDueOf(room: Room): string | undefined {
   return room.server?.autocloseDueAt ?? undefined
 }
 
-// "○월 ○일에 정산이 지금 상태 그대로 마감돼요"(08 S-06 거주 종료 안내·예고와 같은 말)
-export const autocloseText = (dueAt: string) =>
-  `${monthDay(dueAt)}에 정산이 지금 상태 그대로 마감돼요`
+// 기한 전: "○월 ○일에 정산이 지금 상태 그대로 마감돼요"(08 S-06 거주 종료 안내·예고와 같은 말).
+// 기한이 지났는데 아직 거주 종료: "자동 마감 예정일(○월 ○일)이 지났어요. 아직 마감되지 않았어요"(08 부록, #819 A).
+// 지금 시각과 비교는 문구를 고르는 데만 써요. 마감됐는지는 서버 상태(정산 완료)가 정하고, 작업자가 꺼져 있거나 늦을 수 있어
+// 곧 마감된다고 말하지 않아요. 경계는 작업자와 같아요(기한 <= 지금이면 마감 대상, AutocloseWorker)
+export const autocloseText = (dueAt: string, now: Date = new Date()) =>
+  Date.parse(dueAt) <= now.getTime()
+    ? `자동 마감 예정일(${monthDay(dueAt)})이 지났어요. 아직 마감되지 않았어요`
+    : `${monthDay(dueAt)}에 정산이 지금 상태 그대로 마감돼요`
