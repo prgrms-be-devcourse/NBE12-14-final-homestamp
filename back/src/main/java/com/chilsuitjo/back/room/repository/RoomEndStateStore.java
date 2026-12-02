@@ -194,7 +194,7 @@ public class RoomEndStateStore implements StateStore<RoomState> {
    *   <li>규칙({@link RoomTransitions}의 서버 {@code MOVE_OUT}): 거주 중이고 열린 거주 종료 요청이 있다
    * </ul>
    *
-   * <p>그 뒤 다른 거주 종료와 같은 일(클래스 설명의 1~4)을 하고, 딸린 서버 행동 {@code MOVE_OUT}(payload {@code solo_reason =
+   * <p>그 뒤 다른 거주 종료와 같은 일(클래스 설명의 1~5)을 하고, 딸린 서버 행동 {@code MOVE_OUT}(payload {@code solo_reason =
    * UNCONFIRMED}·{@code responseRequestId})을 남긴다. 거주 종료 시각은 작업자 처리 시각({@code at()})이고 저장된 미확인 기한과는
    * 다르다. 요청은 {@code ROOM_ENDED}로 닫힌다(A-10 (3): "확인 없이 적용"은 요청 상태가 아니라 이 payload로 읽는다).
    */
@@ -249,7 +249,7 @@ public class RoomEndStateStore implements StateStore<RoomState> {
         Actor.server(), ActionType.MOVE_OUT, ActionTarget.roomRecord(roomRecordId), payload);
   }
 
-  /** 거주 종료가 되는 트랜잭션에서 같이 하는 일(클래스 설명의 1~4). 시각은 행동 기록과 같은 {@code at()}이다. */
+  /** 거주 종료가 되는 트랜잭션에서 같이 하는 일(클래스 설명의 1~5). 시각은 행동 기록과 같은 {@code at()}이다. */
   private void end(UUID roomRecordId) {
     room(roomRecordId).end(requestContext.at(), autocloseAfter);
     rooms.flush();
