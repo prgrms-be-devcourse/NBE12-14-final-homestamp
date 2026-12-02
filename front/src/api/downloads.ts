@@ -7,7 +7,8 @@ interface Target {
   kind: string
   id: string
 }
-// 기록.json 안의 사진 한 장. 지운 사진은 file이 null이고 erased에 흔적이 있어요(불변식 16)
+// 기록.json 안의 사진 한 장. 지운 사진은 file이 null이고 erased에 흔적이 있어요(불변식 16).
+// 사유는 회원 화면·링크와 같은 값이고, 다른 사람의 요청(THIRD_PARTY)이면 side가 null이에요(#691)
 export interface RecordPhotoBody {
   photoId: string
   file: string | null
@@ -15,7 +16,11 @@ export interface RecordPhotoBody {
   uploadedBy: Side | null
   target: Target | null
   createdAt: string
-  erased: { side: Side | null; at: string } | null
+  erased: {
+    side: Side | null
+    at: string
+    reason: "PRIVACY" | "WITHDRAWAL" | "THIRD_PARTY"
+  } | null
 }
 // 기록.json의 행동 한 줄(RoomDownload.RecordAction). 사진 지문은 payload가 아니라 photos에 있어요
 export interface RecordActionBody {

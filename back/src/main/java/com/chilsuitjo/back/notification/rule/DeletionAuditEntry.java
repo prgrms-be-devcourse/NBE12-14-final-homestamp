@@ -63,7 +63,26 @@ public record DeletionAuditEntry(
     return PREFIX + LocalDate.ofInstant(createdAt, ZoneOffset.UTC) + "/" + id + ".json";
   }
 
-  /** 파일 내용(UTF-8). 같은 기록이면 늘 같은 바이트다. */
+  /**
+   * 이 기록으로 만들 수 있는 모양 번호마다 파일 내용의 SHA-256(base64, S3 {@code ChecksumSHA256}과 같은 인코딩). 412 운영 확인이
+   * 객체가 어느 판으로 쓰였든 맞춰 볼 수 있게 지원하는 모든 모양을 준다. <b>한 번 정한 모양 번호의 바이트는 바꾸지 않는다</b>: 바꿀 일이 생기면 새 번호를 더하고
+   * 옛 번호의 직렬화를 남긴다.
+   */
+  public Map<Integer, String> expectedChecksums() {
+    return Map.of(FORMAT, sha256Base64(fileBody()));
+  }
+
+  /** S3 {@code ChecksumSHA256}과 같은 인코딩(표준 base64)의 SHA-256. */
+  public static String sha256Base64(byte[] body) {
+    try {
+      return java.util.Base64.getEncoder()
+          .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(body));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** 파일 내용(UTF-8, 모양 번호 {@value #FORMAT}). 같은 기록이면 늘 같은 바이트다. */
   public byte[] fileBody() {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("format", FORMAT);

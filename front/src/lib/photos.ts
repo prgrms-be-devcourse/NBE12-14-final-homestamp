@@ -88,7 +88,7 @@ const placeholder = (text: string, sub?: string) => {
 export const UNAVAILABLE_PHOTO = placeholder("사진을 불러오지 못했어요")
 
 // 지운 사진의 흔적 문구(03 불변식 16, 08 5-4). 회원 화면·링크 화면·내려받기가 같은 말을 써요: "개인정보 때문에 지운 사진 · 측 · 시각".
-// 다른 사람의 요청으로 운영이 지웠으면(THIRD_PARTY) 측을 보이지 않아요(06 PHO-7a). 사유를 모르면(내려받기 기록.json은 측·시각만 줘요)
+// 다른 사람의 요청으로 운영이 지웠으면(THIRD_PARTY) 측을 보이지 않아요(06 PHO-7a). 사유를 모르면(경과는 측·시각만 줘요)
 // 측이 있으면 올린 사람이 지운 것(ERASE_PHOTO)이고, 측도 없으면 "지운 사진 · 시각"만 써요. at은 화면마다 정한 날짜 모양으로 받아요
 export type ErasedSide = "TENANT" | "LANDLORD"
 export interface ErasedTrace {

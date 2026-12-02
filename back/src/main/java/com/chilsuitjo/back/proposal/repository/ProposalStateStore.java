@@ -214,7 +214,8 @@ public class ProposalStateStore implements StateStore<ProposalState> {
    *   <li>규칙이 같은 측 안을 바꾸는 것으로 정했으면({@code replacesId}) 회차는 그대로이고 응답 요청은 {@code restart}로 같은 요청에
    *       묶는다(문자는 다시 가지 않음, 03 1-2 "바꾸기")
    *   <li>아니면 회차 + 1이고, 기다리던 안의 요청은 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫은 뒤 새로 연다
-   *   <li>상대에게 물을 수 없으면({@link #canAsk}) 요청을 열지 않는다
+   *   <li>상대에게 물을 수 없으면({@link #canAsk}) 요청을 열지 않는다. 상대가 공유를 그만둔 동안 같은 측 안을 바꿨으면 남은 요청(미확인 포함)을
+   *       {@code SHARING_STOPPED}로 닫는다(사람의 [바꾸기]와 같음, #471). 새 안은 다시 공유할 때 묻는다
    * </ul>
    *
    * @return 새 안 ID
@@ -269,6 +270,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       } else {
         waits.open(request);
       }
+    } else if (replacesId != null
+        && parties.read(roomRecordId, side).counterpartSharingStoppedApplies()) {
+      // 상대가 공유를 그만둔 동안 같은 측 안을 바꿨으면 바꾸기 전 안에 남은 요청(미확인 포함)을 닫는다. 새 안은 다시 공유할 때 묻는다
+      // (사람의 [바꾸기]와 같음, Proposing.save)
+      waits.close(target, RequestKind.PROPOSAL, ClosedReason.SHARING_STOPPED);
     }
     return proposalId;
   }
@@ -569,8 +575,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     return store;
   }
 
-  /** 제안 응답 요청은 제안이 아니라 안건을 가리킨다(05 {@code response_request} {@code PROPOSAL}). */
-  private static RequestTarget requestTarget(AgendaRef agenda) {
+  /**
+   * 제안 응답 요청은 제안이 아니라 안건을 가리킨다(05 {@code response_request} {@code PROPOSAL}). 연결·다시 공유 때 열 요청을 고르는
+   * {@code ProposalAwaitingConfirm}도 같은 대상을 쓴다.
+   */
+  public static RequestTarget requestTarget(AgendaRef agenda) {
     TargetKind kind =
         switch (agenda.kind()) {
           case REPAIR_BURDEN -> TargetKind.REPAIR_CASE;
