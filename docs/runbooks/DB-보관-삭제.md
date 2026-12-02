@@ -2,7 +2,7 @@
 
 ## 적용 범위
 
-V1은 호실 통째 삭제 함수 `state.purge_room_record(uuid)`와 보호 제약을 만든다. 실제 운영 계정·접속 설정은 바꾸지 않는다. 보관 기한 판단·S3 삭제 작업자·일부 비공개 초안 삭제 함수·해시 체인 검증 API는 후속 구현이다.
+V1은 호실 통째 삭제 함수 `state.purge_room_record(uuid)`와 보호 제약을 만든다. 실제 운영 계정·접속 설정은 바꾸지 않는다. 탈퇴 때 보인 적 없는 초안만 지우는 부분 삭제 함수 `state.purge_withdrawal_draft(uuid, text, uuid, timestamptz)`와 탈퇴로 통째 지울 호실 함수 `state.purge_withdrawn_room(uuid, timestamptz)`는 V37이 만든다(05 2-10, 06 KEEP-4a). 탈퇴 삭제 대상 목록 `state.withdrawal_purge_target`은 V38이 만들고(탈퇴 트랜잭션이 넣음), 그 목록을 보고 두 함수를 부르는 일회성 명령 `--purge-withdrawals`가 있다(아래 「탈퇴 삭제 작업」). 운영 타이머·Purge 비밀 파일 연결(#775 7번) 전이라 운영에서는 아직 돌지 않는다. 보관 기한 판단은 후속 구현이다.
 
 V1은 부모 삭제 보호·수신 거부 UPDATE 금지·회원 확인 기록 탈퇴 전용 함수를 포함한다. 앱의 가입·인증·탈퇴 서비스 연결과 실제 운영 역할·GRANT 적용은 배포 전에 완료한다.
 
@@ -10,7 +10,7 @@ V1은 부모 삭제 보호·수신 거부 UPDATE 금지·회원 확인 기록 �
 
 - 소유자 역할(Owner, NOLOGIN): 보호 테이블과 삭제 함수의 동일한 소유자. 마이그레이션 역할(Migration, LOGIN)은 객체를 직접 소유하지 않고 `SET ROLE`로 Owner가 되어 Flyway·GRANT를 실행한다(아래 역할 표). 앱·삭제 작업·Human에는 Owner 멤버십을 주지 않는다.
 - 앱 역할: superuser·소유권·관리 역할 멤버십·스키마 CREATE·TRUNCATE 없음. record의 A·B에는 SELECT·INSERT만, log의 삭제 감사에는 INSERT만 부여하고 직접 DELETE 및 `purge_room_record` EXECUTE는 주지 않는다. C의 DML과 신원 정보 삭제는 필요한 범위만 부여한다. 호실 밖 약관 확인 기록의 탈퇴 전용 함수만 아래 조건으로 EXECUTE를 허용한다.
-- 삭제 작업 역할: superuser·소유권·역할 관리 권한 없이, 승인된 작업을 준비할 조회·감사 기록·아웃박스 INSERT 권한과 `purge_room_record(uuid)` EXECUTE만 부여한다. A·B 직접 DELETE 권한은 없다.
+- 삭제 작업 역할: superuser·소유권·역할 관리 권한 없이, 승인된 작업을 준비할 조회·감사 기록·아웃박스 INSERT 권한과 `purge_room_record(uuid)`·`purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`purge_withdrawn_room(uuid, timestamptz)` EXECUTE만 부여한다. A·B 직접 DELETE 권한은 없다. 탈퇴 삭제 대상 목록은 SELECT와 `status`·`outcome`·`done_at` 칸 UPDATE만(표 DELETE 없음).
 
 ### 운영 Role Bootstrap
 
@@ -97,7 +97,7 @@ Migration이나 GRANT가 실패하면 Green을 시작하지 않고 Blue를 유�
 - 소유자 역할로 `ALTER DEFAULT PRIVILEGES FOR ROLE <소유자> IN SCHEMA record GRANT SELECT, INSERT ON TABLES TO <앱>`을 설정한다. 새 `state` 테이블에는 SELECT·INSERT만 기본 부여하고, UPDATE·DELETE는 분류된 기존 C 테이블에 명시적으로 부여한다. `log`에는 INSERT를 기본 부여한다. 이미 마이그레이션된 테이블에는 `GRANT ... ON ALL TABLES IN SCHEMA ...`와 객체별 C 권한을 함께 적용한다.
 - `state.part_template`·`state.region`은 고정 조회 데이터이므로 앱의 INSERT·UPDATE·DELETE를 회수하고 SELECT만 남긴다. `state.sms_opt_out`은 SELECT·INSERT·DELETE만 허용한다. 체인 머리 `state.action_chain_head`(V9)는 SELECT·INSERT·UPDATE만 허용하고 DELETE는 주지 않는다(지우면 다음 행동이 지운 번호를 다시 쓸 수 있음, 05 2-10). 호실 통째 삭제 때 CASCADE로만 지워진다.
 - 앱에 `record`, `state`, `log` USAGE를 주고, 스키마 CREATE·public 접근·소유자 멤버십은 주지 않는다. Flyway는 소유자로 실행하며 이력은 `public`, 관리 스키마는 `public,record,state,log`다.
-- 삭제 작업 역할은 필요한 `record`·`state`·`log` 조회, 감사·아웃박스 INSERT와 `state.purge_room_record(uuid)` EXECUTE만 받는다. 앱에는 이 함수 EXECUTE가 없다.
+- 삭제 작업 역할은 필요한 `record`·`state`·`log` 조회, 감사·아웃박스 INSERT와 `state.purge_room_record(uuid)`·`state.purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`state.purge_withdrawn_room(uuid, timestamptz)` EXECUTE만 받는다. 앱에는 세 함수 EXECUTE가 없다. `state.withdrawal_purge_target`은 앱이 INSERT(스키마 기본), 삭제 작업 역할이 SELECT와 상태 칸 UPDATE만 받는다.
 - 사람별 읽기 전용 역할(Human)은 장애 대응 조회에 필요한 범위만 읽는다. 쓰기·TRUNCATE·함수 실행·다른 역할 전환은 없다.
   - 테이블 단위 SELECT는 `grants.sql`의 명시 목록(기록·상태·감사 테이블 32개)에만 준다. 기본 권한(Default Privileges)으로는 주지 않으므로 새 테이블은 분류하기 전까지 읽을 수 없고, 분류되지 않은 테이블이 있으면 GRANT가 실패한다.
   - 민감 테이블 7개는 컬럼 단위 SELECT만 준다. 읽을 수 없는 컬럼: `member`의 `email`·`password_hash`·`display_name`·`phone`, `refresh_token`의 `token_hash`·`device_label`, `phone_verification`의 `phone`·`code_hash`, `link`의 `token_hash`, `party`의 `invite_phone`, `outbox`의 `payload`·`dedupe_key`, `cause_note`의 `expert_name`(제3자의 실제 이름). 이 컬럼은 SELECT 목록·WHERE·`SELECT *`·행 전체 참조 어디에 써도 권한 오류(SQLState `42501`)로 거부된다.
@@ -146,7 +146,16 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 2. 삭제 대상 행동마다 UUID를 발급해 `deletion_log`에 원본 ID·호실·번호·prev_hash·hash와 삭제 이유를 보존한다. 이 값 중 하나라도 원본과 다르면 함수가 거절한다. 탈퇴 때 초안만 지우는 부분 삭제(05 2-10)는 체인 머리 `action_chain_head`를 고치지 않는다(다음 행동이 지운 번호를 다시 쓰지 않게).
 3. 원본 키를 읽을 수 있을 때 S3_DELETE 작업과 삭제 감사 보관용 AUDIT_WRITE 작업을 아웃박스에 넣는다. 파일 삭제와 DB 삭제를 별개 트랜잭션으로 먼저 실행하지 않는다.
 4. 삭제 작업 역할로 `purge_room_record`를 호출하고 커밋한다. 함수는 호실을 잠그고 행동 감사 기록을 대조한 뒤 내부에서만 purge 플래그를 켠다. 종료 시 기존 플래그 값으로 되돌린다. 오류가 나면 전체 트랜잭션을 롤백한다.
+탈퇴로 통째 지울 호실(혼자 쓴 호실·양쪽 다 탈퇴)은 1~4를 `state.purge_withdrawn_room(uuid, timestamptz)` 하나로 한다(V37). 삭제 작업 역할은 `room_record`에 UPDATE가 없어 스스로 `FOR UPDATE`를 잡지 못하므로, 표 권한을 넓히지 않고 함수가 호실 행부터 잠근 뒤 자격(연결됨·공유 중단 자리 없음, 탈퇴한 자리 있음, 합류해 온 호실 없음)을 다시 보고 2~4를 한다.
 5. 아웃박스 작업자가 S3 파일 삭제와 감사 보관을 재시도한다. 함수는 아웃박스 생성 여부·삭제 기한을 검사하지 않으므로 이 단계까지 호출 서비스가 책임진다.
+
+### 탈퇴 삭제 작업 (`--purge-withdrawals`, #775)
+
+- 앱과 같은 이미지의 일회성 명령. 인자는 `--purge-withdrawals` 하나만 받고 다른 인자와 함께면 아무것도 하지 않고 종료 2다. Purge 역할 접속(Spring `spring.datasource.*`)으로 돌고 웹·작업자·JPA를 띄우지 않는다.
+- `withdrawal_purge_target`의 `PENDING` 줄을 ID 순으로 읽어 줄마다 트랜잭션 하나로 `purge_withdrawn_room`(`ROOM_RECORD`) 또는 `purge_withdrawal_draft`를 부르고, 돌려준 값으로 줄을 `DONE`으로 바꾼다. 호실 잠금(함수 안) → 목록 줄 순서라 탈퇴(호실 잠금 → 목록 INSERT)와 같은 방향이다. 함수가 거절하면 그 줄만 되돌려 `PENDING`으로 두고 다음 실행이 다시 한다. 기한 넘긴 줄도 지운다.
+- 기한: `withdrawn_at`을 Asia/Seoul 날짜로 바꿔 +5일 그날 끝까지(달력 기준, decisions 2026-11-15). V38 전에 탈퇴한 자리는 V38이 같은 기준으로 목록에 소급해 넣고, 기한은 회원의 실제 탈퇴 시각부터 센다.
+- 마지막 한 줄(수만): `purge-withdrawals deleted= not_found= kept_shown= kept_referenced= kept_occupied= kept_not_withdrawn= kept_joined= failed= remaining= due_soon= overdue=`(앞은 두 함수의 반환값별 개수, #775 D 7311073035). 종료 코드: 0 모두 처리(남은 대상 없음), 4 남은 대상 있음(실패했거나 실행 중에 새로 들어옴), 5 기한 초과 있음(4보다 먼저. `failed=`·`remaining=`도 함께 본다), 3 DB 연결 실패(타이머가 다시 시도), 2 인자 오류, 1 그 밖의 DB 오류(권한 포함).
+- 타이머(하루 2회)·비밀 파일 `/run/secrets/homestamp-purge/`·마지막 성공 시각 점검은 운영 연결(#775 7번, D)에서 정한다. 이 명령은 `AUDIT_WRITE` 작업자(#775 8번)를 기다리지 않는다. 작업자는 실제 삭제를 켜는 조건도 v0.2 릴리스의 선행 조건도 아니다(#775 Q4, decisions 2026-12-01).
 
 호실 직접 소유 FK는 CASCADE지만 `joined_into_id`는 NO ACTION이다. 다른 호실이 합치기 대상으로 참조하면 삭제를 거절하며 참조 정리 정책을 먼저 적용해야 한다. 삭제 감사·아웃박스·계정·지역·템플릿은 호실과 함께 지워지지 않는다.
 
@@ -251,3 +260,16 @@ FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
 - **종료 코드**: 0 모두 맞음, 3 깨졌거나 확인하지 못한 호실이 있음, 2 인자 오류, 1 DB 오류(권한 포함, 그때까지 본 호실의 줄은 나온다)
 - **깨졌을 때**: 고치지 않는다. 호실 ID·번호·종류만 이슈에 남기고 유출 대응 런북(`유출-대응.md`)의 판단 절차로 넘긴다. 같은 시각의 DB 접속 기록(04 「운영 접근」)을 먼저 본다
 - **한계**: DB 소유자 권한이 있는 사람이 체인 전체와 머리를 함께 다시 계산해 쓰면 서버 쪽 검증만으로는 잡지 못한다. 다음 단계는 마지막 해시를 당사자에게 주는 것이다(이번 범위 밖, 04 4-0)
+
+## 사진 속 다른 사람의 지우기 요청 (`--photo-third-party-*`, PHO-7, #691)
+
+사진에 찍힌 다른 사람(당사자가 아닌 사람)이 권리 요청 창구로 사진 삭제를 요청했을 때 쓰는 운영 명령이다. 앱과 같은 판 이미지·같은 설정(prod는 SSM)으로 `--sms-hold-status`처럼 `docker run --rm …`으로 돌린다. 관리자 화면·API는 없다. 운영에서 처음 실행하기 전에 `PHOTO_ERASE_REQUESTED`와 `PHOTO_ERASED_ON_REQUEST`의 화면 문구가 배포됐는지 확인한다.
+
+- **1. 요청을 받으면**: `--photo-third-party-request=<사진 ID>`를 돌리고 팀 작업 대장에 받은 날·사진 ID·담당·종료 코드·출력을 적는다. 종료 0은 올린 측에 서비스 안 알림(`PHOTO_ERASE_REQUESTED`, 대상 = 사진, 문구 03 6-1 "다른 사람의 정보")을 남겼다는 뜻이다. 읽음 여부는 이 명령으로 알 수 없다. 받은 날은 DB에 두지 않으므로 작업 대장이 기한의 기준이다. 종료 5로 알림을 남기지 못한 경우에는 지우기 명령을 보류하고 팀에 알린다
+- **2. 기한 안**: 올린 측이 [사진 파일만 지우기]를 하면 보통의 개인정보 지우기(`PRIVACY`)로 끝난다. 운영은 할 것이 없다
+- **3. 기한 뒤**: 같은 사진의 요청 명령이 종료 0으로 기록되어 있고, 받은 날 0시(`app.zone`)부터 `photo.third-party.deadline`(10일)이 지났으면 `--photo-third-party-erase=<사진 ID> --photo-third-party-operator=<GitHub 아이디> --photo-third-party-requested-on=<받은 날 YYYY-MM-DD>`를 돌린다. 개인정보 지우기와 같은 pipeline·아웃박스(`S3_DELETE`)를 지나 파일만 지우고(사진 카드·지문값·행동 기록은 남음), 행동 주체는 `ops:<담당>`, 사유는 `THIRD_PARTY`다. 흔적은 측 없이 "다른 사람의 요청으로 지운 사진 · 시각"이고 올린 측에만 `PHOTO_ERASED_ON_REQUEST`가 간다(상대에게 "상대가 지웠다" 알림 없음). 실제 파일은 위 "사진 파일 삭제" 작업자가 지운다
+- **띄우는 것**: 사진 지우기를 서비스 코드로 해야 해서(OPS-3a, SQL로 고치는 길 없음) 다른 운영 명령과 달리 앱 문맥(JPA)을 띄운다. 웹 서버와 예약 작업(`app.scheduling.enabled=false`)은 켜지 않으므로 아웃박스·타이머가 이 명령 안에서 돌지 않는다. DB 연결이 하나 더 생긴다
+- **인자**: 이 명령의 인자만 받는다. `--spring.datasource.url=…` 같은 다른 인자, 같은 인자 두 번, 요청·지우기 섞기, 날짜·담당 모양이 틀리면 앱을 띄우기 전에 종료 2다
+- **종료 코드**: 0 성공(같은 담당이 다시 돌린 지우기는 처음 결과를 다시 알림), 3 바꿀 것이 없음(기한 전이면 지울 수 있는 시각을 알림, 이미 지운 사진), 4 없는 사진, 5 요청 알림을 남길 수 없음, 2 인자 오류, 1 그 밖의 오류(바뀐 것 없음). 번호·이름은 출력하지 않는다
+- **작업 대장과 맞추기**: 지운 뒤 대장에 실행 시각·종료 코드를 적는다. 행동 기록 `record.action`의 `actor_key = 'ops:<담당>'` 줄과 하나씩 맞아야 한다(NFR-SEC-3)
+

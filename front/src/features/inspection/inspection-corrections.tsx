@@ -1,7 +1,6 @@
 import {
   inspectionIdIn,
   notInSpec,
-  photoIdOf,
   post,
   postWithPhotos,
   type RecordRequest,
@@ -49,6 +48,7 @@ import {
   hasAction,
   type CorrectionAction,
   type InspectionItemAction,
+  type PhotoAction,
 } from "@/api/actions"
 import {
   RespondButtons,
@@ -56,14 +56,8 @@ import {
 } from "@/components/common/respond-buttons"
 import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
-import { maskOf, maskPhoto, objectToMask } from "@/lib/photo-privacy"
-import {
-  Camera,
-  History,
-  Image as ImageIcon,
-  Link2,
-  Pencil,
-} from "lucide-react"
+import { maskOf, objectToMask } from "@/lib/photo-privacy"
+import { Camera, History, Image as ImageIcon, Pencil } from "lucide-react"
 import { MoreMenu } from "@/components/common/more-menu"
 import { PartField } from "@/components/common/part-field"
 import { ZONE_PART_ERROR } from "@/lib/record-commands"
@@ -98,7 +92,6 @@ export function InspectionItemCorrections({
   guest,
   onAct,
   history,
-  onShare,
   actions,
   correctionActionsOf,
 }: {
@@ -109,7 +102,6 @@ export function InspectionItemCorrections({
   guest?: boolean
   onAct: OnInspectionAct
   history?: ReactNode
-  onShare?: () => void
   // 이 항목에서 서버가 준 지금 누를 수 있는 행동(availableActions)
   actions: readonly InspectionItemAction[]
   // 고친 내용·빠뜨린 하자마다 서버가 준 지금 누를 수 있는 행동
@@ -171,6 +163,15 @@ export function InspectionItemCorrections({
               a === "NEED_MORE" ? "보류" : "이견",
             ),
         )
+  // 사진 관리: 서버가 준 사진 중 내가 올린 것만(06 4-5 PHO-3·9, #733). 버튼은 사진 카드의 availableActions로만 그리고,
+  // 행동은 서버 사진 ID로 보내요. 지운 사진·명세에 없는 [개인정보로 가리기]는 없어요(#726과 같은 정리)
+  const managed = i.photos
+    .map((src, n) => ({ key: String(n), src, label: `사진 ${n + 1}` }))
+    .filter(({ key }) => i.serverPhotos?.[key]?.mine)
+  const canPhoto = (key: string, ...names: PhotoAction[]) =>
+    names.some((a) => i.serverPhotos?.[key]?.availableActions.includes(a))
+  // managed는 서버 사진만 남겨서 키마다 서버 사진 ID가 있어요
+  const photoId = (key: string) => i.serverPhotos![key].id
   const canEdit = hasAction(actions, "corrections")
   const canAddPhotos = hasAction(actions, "photos")
   const draft = i.publication === "draft"
@@ -264,7 +265,7 @@ export function InspectionItemCorrections({
           )
         }
       />
-      {/* 보조 행동(고치기 · 사진 추가 · 공유 링크 복사)은 카드 오른쪽 위 ⋯ 메뉴로. 노출 조건은 그대로 */}
+      {/* 보조 행동(고치기 · 사진 추가)은 카드 오른쪽 위 ⋯ 메뉴로. 노출 조건은 그대로 */}
       <MoreMenu
         className="absolute top-2 right-2"
         items={[
@@ -305,16 +306,6 @@ export function InspectionItemCorrections({
                     setError("")
                     setMode("photos")
                   },
-                },
-              ]
-            : []),
-          ...(onShare
-            ? [
-                {
-                  key: "share",
-                  label: "공유 링크 복사",
-                  icon: Link2,
-                  onSelect: onShare,
                 },
               ]
             : []),
@@ -371,23 +362,49 @@ export function InspectionItemCorrections({
           )
         }
       />
-      {!readOnly && !guest && i.author === role && i.photos.length > 0 && (
+      {!readOnly && !guest && managed.length > 0 && (
         <Fold title="사진 관리" icon={<ImageIcon size={16} />}>
           <PhotoManageList
-            items={i.photos.map((src, n) => ({
-              key: String(n),
-              src,
-              label: `사진 ${n + 1}`,
-              wrong: Boolean(i.wrongPhotos?.includes(n)),
-              canWrong: true,
-              masked: Boolean(maskOf(i, String(n))),
-            }))}
+            items={managed.map(({ key, src, label }) => {
+              const hidden = Boolean(i.hiddenPhotos?.includes(key))
+              const linkAction = hidden ? "show-on-link" : "hide-on-link"
+              return {
+                key,
+                src,
+                label,
+                wrong: Boolean(i.wrongPhotos?.includes(Number(key))),
+                canWrong: canPhoto(key, "mark-wrong", "unmark-wrong"),
+                masked: Boolean(maskOf(i, key)),
+                note: hidden ? "링크에서 숨김" : undefined,
+                extra: canPhoto(key, linkAction) ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      run(
+                        post(endpoints.photoAction(photoId(key), linkAction)),
+                        `${i.title} · 사진 ${hidden ? "링크 공개" : "링크에서 숨김"} · ${label}`,
+                        (d) => {
+                          const x = d.inspections.find((v) => v.id === i.id)!
+                          x.hiddenPhotos = hidden
+                            ? (x.hiddenPhotos ?? []).filter((k) => k !== key)
+                            : [...(x.hiddenPhotos ?? []), key]
+                        },
+                      )
+                    }
+                  >
+                    {hidden ? "다시 공개" : "링크에서 숨김"}
+                  </Button>
+                ) : undefined,
+              }
+            })}
+            // 잘못 올린 사진 표시·떼기(06 4-5 PHO-9). 서버 사진 ID로 한 장씩 보내고, 다시 받은 상세의 markedWrongAt으로 그려요
             onWrong={(keys, mark) =>
               run(
                 keys.map((k) =>
                   post(
                     endpoints.photoAction(
-                      photoIdOf(i.id, k),
+                      photoId(k),
                       mark ? "mark-wrong" : "unmark-wrong",
                     ),
                   ),
@@ -397,18 +414,6 @@ export function InspectionItemCorrections({
                   keys.forEach((k) =>
                     toggleItemWrongPhoto(d, role, i.id, Number(k)),
                   ),
-              )
-            }
-            onMask={(keys) =>
-              run(
-                notInSpec(
-                  "개인정보 사진 가림(06은 지우기·가린 사본 올리기 PHO-5·7)",
-                ),
-                `${i.title} · 개인정보 이유로 사진 가림 · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
-                (d) => {
-                  const x = d.inspections.find((v) => v.id === i.id)!
-                  keys.forEach((k) => maskPhoto(x, k, role, x.author))
-                },
               )
             }
           />

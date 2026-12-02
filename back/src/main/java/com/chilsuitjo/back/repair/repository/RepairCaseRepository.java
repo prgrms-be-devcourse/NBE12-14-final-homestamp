@@ -33,6 +33,19 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
       @Param("notStarted") RepairStatus notStarted,
       @Param("needMore") AckState needMore);
 
+  /**
+   * 이 호실들 가운데 돈이 남았는지 볼 후보 상태(처리 완료·종료 확인 대기)의 수리 건이 있는 호실(홈 {@code moneyLeft}가 호실마다 읽기 전에 거른다,
+   * #369·#679). 후보 상태는 {@code RepairListService.moneyFacts}의 거르기(처리 완료·종료 확인 대기)와 같아야 한다. 하나를 바꾸면 둘
+   * 다 바꾼다.
+   */
+  @Query(
+      "select distinct c.roomRecordId from RepairCase c where c.roomRecordId in :rooms"
+          + " and c.status in (:done, :closeWait)")
+  List<UUID> findRoomsWithMoneyCandidates(
+      @Param("rooms") Collection<UUID> roomRecordIds,
+      @Param("done") RepairStatus done,
+      @Param("closeWait") RepairStatus closeWait);
+
   /** 이 측이 등록했고 아직 상대에게 보인 적 없는 수리 건(탈퇴 때 보인 시각 채우기, {@code RepairShownOnWithdrawal}). */
   List<RepairCase> findByRoomRecordIdAndCreatedBySideAndFirstShownAtIsNull(
       UUID roomRecordId, PartySide createdBySide);

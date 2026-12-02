@@ -23,7 +23,7 @@ export function ConnectionPage({
   readOnly: boolean
   sessionPhone: string
   roomHas: (a: RoomAction) => boolean
-  open: (m: "invite" | "phone" | "room") => void
+  open: (m: "invite" | "reinvite") => void
 }) {
   // 서버 호실은 상대 번호를 가린 모양으로만 줘요(06 4-3 counterpartMaskedPhone, 내가 만든 측일 때만)
   const masked = room.server?.counterpartMaskedPhone ?? undefined
@@ -66,22 +66,22 @@ export function ConnectionPage({
         <>
           <NotReady
             ready={READY.invite()}
-            note="상대 초대·번호 수정은 아직 준비 중이에요."
+            note="상대 초대·번호 고치기는 아직 준비 중이에요."
           >
             <div className="actions">
               {roomHas("invite") && (
                 <Button onClick={() => open("invite")}>
                   <Link2 />
-                  {room.connection === "거절됨"
-                    ? "번호 변경 후 다시 초대"
-                    : room.connection === "초대됨"
-                      ? "번호 확인 · 다시 초대"
-                      : "상대 초대하기"}
+                  상대 초대하기
                 </Button>
               )}
+              {/* 초대됨·거절됨 자리의 번호 고쳐 다시 초대(06 4-3 counterpart-phone, #430). 서버가 행동을 줄 때만 보여요 */}
               {roomHas("counterpart-phone") && (
-                <Button variant="outline" onClick={() => open("phone")}>
-                  상대 번호 수정 · 초대 전
+                <Button onClick={() => open("reinvite")}>
+                  <Link2 />
+                  {room.connection === "거절됨"
+                    ? "번호 고쳐 다시 초대"
+                    : "번호 고치기 · 다시 초대"}
                 </Button>
               )}
             </div>
@@ -89,8 +89,8 @@ export function ConnectionPage({
           <div className="actions">
             {room.connection === "거절됨" && room.creator === role && (
               <p className="muted">
-                상대가 ‘제 집이 아니에요’로 거절했어요. 다른 번호로 초대해
-                주세요.
+                상대가 ‘제 집이 아니에요’로 거절했어요. 같은 번호로는 다시
+                초대할 수 없으니 번호를 고친 뒤 초대해 주세요.
               </p>
             )}
             {(room.inviteLinks?.length ?? 0) > 0 && (

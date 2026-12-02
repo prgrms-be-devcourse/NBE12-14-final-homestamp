@@ -71,7 +71,10 @@ import { reaskWaitDays } from "@/lib/reask"
 import { hasAction, type InspectionAction } from "@/api/actions"
 import { useApi } from "@/api/hooks"
 import { RespondButtons } from "@/components/common/respond-buttons"
-import { SupplementRequest } from "@/components/common/supplement-request"
+import {
+  ReaskWait,
+  SupplementRequest,
+} from "@/components/common/supplement-request"
 import {
   isMobilePhone,
   MOBILE_PHONE_MESSAGE,
@@ -111,7 +114,6 @@ export interface InspectionPageProps {
   open: (m: "repair" | "inspection" | "settlement") => void
   setKind: (k: "in" | "out") => void
   detail: (id: string) => void
-  copyShareLink: (kind: "inspection", id: string) => void
   requestMoveInCheck: () => void
   inspectionAct: (
     request: RecordRequest,
@@ -150,7 +152,6 @@ export function InspectionPage({
   open,
   setKind,
   detail,
-  copyShareLink,
   requestMoveInCheck,
   inspectionAct,
   itemMasks,
@@ -277,7 +278,7 @@ export function InspectionPage({
             }
           />
         )}
-        {hasAction(itemActions(i), "supplement") && (
+        {hasAction(itemActions(i), "supplement") ? (
           <SupplementRequest
             waitDays={reaskWaitDays(i.reaskedAt)}
             onSupplement={(data) =>
@@ -295,6 +296,11 @@ export function InspectionPage({
               )
             }
           />
+        ) : (
+          // 내 항목이 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
+          i.author === role &&
+          (i.ack === "보충 요청" || i.ack === "이견") &&
+          !readOnly && <ReaskWait reaskedAt={i.reaskedAt} />
         )}
         <InspectionItemCorrections
           i={i}
@@ -314,11 +320,6 @@ export function InspectionPage({
                 <SupplementNotes notes={i.supplements} by={i.author} />
               </>
             ) : undefined
-          }
-          onShare={
-            i.author === role && i.publication !== "draft"
-              ? () => copyShareLink("inspection", i.id)
-              : undefined
           }
         />
       </div>

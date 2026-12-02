@@ -193,7 +193,9 @@ export interface Payment {
   disputes?: PaymentDispute[]
   // 금액(숫자)·낸 날짜(글자) 고친 내용. HTTP는 서버 값을 글자로 받아요
   corrections?: FactCorrection<string | number>[]
-  // 마지막 [보충하고 다시 확인 요청] 시각(ISO). 한 기록에 7일에 한 번이에요.
+  // HTTP: 상대가 한 번이라도 금액에 답했는지(서버 stamped, #709). 보충 뒤 응답이 확인 전이어도 true로 남아요
+  stamped?: boolean
+  // 마지막 [보충하고 다시 확인 요청] 시각(ISO). 한 기록에 7일에 한 번이에요. HTTP는 서버의 다음 가능 시각에서 7일을 빼서 채워요
   reaskedAt?: string
   // 보충하고 다시 요청할 때 더한 설명들(같은 설명을 다시 내는 반복 요청을 막는 데 써요)
   supplements?: { text: string; photos: number; at: string }[]
@@ -370,6 +372,10 @@ export interface Inspection {
   // 덧붙이기(사진 추가)와 잘못 올린 사진 표시(PHO-9)
   photoAdds?: { by: Role; at: string; count: number; afterConfirm: boolean }[]
   wrongPhotos?: number[]
+  // 사진별 '링크에서 숨김'(키: 사진 순번 글자 "0"·"1"…). 서버 사진 카드의 hiddenOnLink를 옮겨요(06 4-5, #733)
+  hiddenPhotos?: string[]
+  // HTTP: 서버가 준 항목 사진(06 4-5 PhotoCard)을 화면 키(사진 순번 글자)로 찾게 둔 값. 지운 사진은 없어요(#733)
+  serverPhotos?: Record<string, PhotoServerState>
   privacyMasks?: PhotoMask[]
   corrections?: FactCorrection<string>[]
   removed?: boolean
@@ -391,7 +397,6 @@ export interface InspectionItemServerState {
 // ERD photo.inspection_id + room_part_id + MOVE_IN/MOVE_OUT에 대응하는 목업.
 // 하자 항목과 달리 확인 상태를 갖지 않습니다. zone은 기존 화면의 부위 키입니다.
 export interface PartPhoto {
-  sharedOnLink?: boolean
   id: string
   roomId: string
   kind: "in" | "out"
