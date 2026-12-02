@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.util.Properties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
@@ -16,6 +18,12 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 class MigrationModeTest {
 
   static final String PASSWORD = "MIGRATION-TEST-FAKE-PASSWORD";
+
+  /**
+   * 설정 파일을 끝까지 읽는 두 시험은 Migration 설정 계약(파일 권한·POSIX 경로, {@code MigrationSettingsTest})을 거친다. 운영
+   * Migration은 Linux 컨테이너에서만 돌아 Windows에서는 건너뛴다(CI는 Linux에서 모두 돈다, #173 리뷰).
+   */
+  private static final String POSIX_ONLY = "운영 Migration 설정은 POSIX 경로·권한 계약이다(Linux 컨테이너 전용)";
 
   @TempDir Path root;
   Path dir;
@@ -83,6 +91,9 @@ class MigrationModeTest {
   }
 
   @Test
+  @EnabledOnOs(
+      value = {OS.LINUX, OS.MAC},
+      disabledReason = POSIX_ONLY)
   void 정상이면_Hikari_설정은_파일_값과_고정값만_가진다() {
     MigrationMode.Prepared prepared = prepare("--migrate");
     assertThat(prepared.hikari().getPoolName()).isEqualTo("homestamp-migration");
@@ -93,6 +104,9 @@ class MigrationModeTest {
   }
 
   @Test
+  @EnabledOnOs(
+      value = {OS.LINUX, OS.MAC},
+      disabledReason = POSIX_ONLY)
   void apply_grants_인자만으로_GRANT_모드로_가고_다른_인자와_섞으면_실패한다() {
     assertThat(MigrationMode.isRequested(new String[] {"--apply-grants"})).isTrue();
     assertThat(prepare("--apply-grants").operation())

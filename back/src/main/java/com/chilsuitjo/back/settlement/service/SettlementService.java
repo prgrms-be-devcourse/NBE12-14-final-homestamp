@@ -477,4 +477,22 @@ public class SettlementService {
     return ActionStep.creating(ActionType.OPEN_SETTLEMENT, store.opening(), rules)
         .when(now -> !now.opened());
   }
+
+  /**
+   * 자동 마감 단계(KEEP-2a, 03 A "(자동) 정산 자동 마감", #537). 예약 작업이 {@code Actor.server()}로 이 단계를 pipeline에
+   * 넘긴다. 서버 행동이라 공유 중단 중에도 마감되고, 그사이 정산이 끝났으면 행동 없이 {@code SettlementStateStore.AutocloseSkipped}로
+   * 건너뛴다(작업자는 "이미 끝남"으로 받음, #499와 같은 방식). 정산 완료 경로는 끝내기 확인과 같다(삭제 기한 저장, 남은 응답 요청은 {@code SETTLED}로
+   * 닫힘, 확인 대기·이견 항목은 그대로).
+   *
+   * <p>호실은 {@code ActionBatch}가 정한다. 정산을 연 적 없는 호실도 이 단계 하나로 마감한다: 잠근 뒤 정산을 만들어 바로 완료하고, 행동은 {@code
+   * AUTOCLOSE} 하나만 남는다({@code OPEN_SETTLEMENT} 없음, 대상은 그 정산, #537 C 답 (가)). 그래서 정산 유무와 관계없이 늘 같은
+   * 단계다.
+   *
+   * <p>대상(정산)은 묻지 않고 {@code save}가 정해 돌려주므로 {@code creating}으로 연다. 정산이 이미 있는 호실에서도 그 정산을 "만든 기록"
+   * 자리로 돌려준다(호실마다 정산 하나라 같은 키 재실행 비교는 종류만 봐도 맞음). 같은 키로 다시 돈 작업자가 재생 결과 대신 {@code
+   * AutocloseSkipped}를 받는 것은 이 단계를 혼자 넘길 때다(재생 때 상태를 다시 읽는 것은 단계 하나짜리 요청뿐).
+   */
+  public ActionStep<SettlementState> autocloseStep() {
+    return ActionStep.creating(ActionType.AUTOCLOSE, store.autoclosing(), rules);
+  }
 }

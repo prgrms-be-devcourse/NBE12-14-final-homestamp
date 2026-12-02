@@ -12,8 +12,8 @@ class SchemaRevisionTest extends SchemaTestSupport {
   @Test
   void tablesAndHistoryAreInTheirAssignedSchemas() {
     assertEquals(12L, tableCount("record")); // V8 record.supplement
-    assertEquals(27L, tableCount("state")); // V33 state.sms_send_hold
-    assertEquals(1L, tableCount("log"));
+    assertEquals(28L, tableCount("state")); // V38 state.withdrawal_purge_target
+    assertEquals(2L, tableCount("log")); // V42 log.audit_write_check
     assertEquals(1L, tableCount("public"));
     assertEquals(
         "public",
