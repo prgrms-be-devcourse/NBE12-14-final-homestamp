@@ -11,3 +11,10 @@ scrape_configs:
       - targets: ["host.docker.internal:9091"]
         labels:
           env: local
+
+  # 부하 시험 DB(#814, compose의 postgres-exporter)
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels:
+          env: local
