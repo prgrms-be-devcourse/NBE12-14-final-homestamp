@@ -626,3 +626,27 @@ describe("수리 상세 페이지는 읽기 전용 기록에서 사진 관리를
     expect(photoManagement()).toBeNull()
   })
 })
+
+// F-7: 수리비 제안 시각은 UTC 원문이 아니라 한국 날짜이고, 합의된 안(서버가 회차를 주지 않음)은 회차를 지어내지 않아요
+describe("수리비 제안 표시(F-7)", () => {
+  test("한국 자정을 넘긴 UTC 제안 시각은 한국 날짜로, 합의된 안에는 회차가 없어요", () => {
+    const { repair } = repairFromDetail(
+      {
+        ...body([]),
+        money: {
+          status: "AGREED",
+          availableActions: [],
+          agreed: {
+            proposalId: "p2",
+            proposedBySide: "TENANT",
+            proposedAt: "2026-12-02T17:46:03.932167Z",
+            lines: [{ kind: "LANDLORD", amount: 50000 }],
+          },
+        },
+      } as RepairCaseDetailBody,
+      new Map(),
+    )
+    expect(repair.proposal?.at).toBe("2026.12.03")
+    expect(repair.proposal?.round).toBeUndefined()
+  })
+})

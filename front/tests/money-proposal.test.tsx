@@ -9,8 +9,9 @@ import { proposalHead } from "../src/lib/words"
 
 describe("돈 안건 카드(09 5장 공통 부품)", () => {
   it("머리 줄은 회차·쪽·덧붙일 것을 가운데 점으로 이어요", () => {
+    // 회차를 모르면 "1회"로 지어내지 않아요(F-7: 합의된 안에는 서버가 회차를 주지 않음)
     expect(proposalHead("현재 제안", undefined, "세입자 쪽", undefined)).toBe(
-      "현재 제안 1회 · 세입자 쪽",
+      "현재 제안 · 세입자 쪽",
     )
     expect(proposalHead("이전 제안", 2, "집주인", "50,000원", "이견")).toBe(
       "이전 제안 2회 · 집주인 · 50,000원 · 이견",
