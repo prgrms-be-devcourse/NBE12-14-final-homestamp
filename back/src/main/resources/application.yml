@@ -132,7 +132,8 @@ app:
   room:
     end:
       # 호실 상세 availableActions에 거주 종료 행동(move-out·confirm·reject)을 넣을지(#445). 거주 종료 요청 문자·기다림 시작,
-      # 미확인 뒤 적용, 양쪽 거주 종료 안내가 연결되기 전에는 끈다(#421 D 리뷰). API는 그대로이고 켤 때는 이 값만 바꾼다
+      # 미확인 뒤 적용, 양쪽 거주 종료 안내가 연결되기 전에는 끈다(#421 D 리뷰). API는 그대로이고 켤 때는 이 값만 바꾼다.
+      # local은 화면 통합 시험용으로 켠다(아래 local 구역). test는 꺼진 기본값을 보는 시험(*DisabledApiTest)이 있어 그대로 둔다
       actions-enabled: false
   # 거주 종료 뒤 정산 자동 마감까지(06 0-1 settlement.autoclose-after). 거주 종료 때 room_record.autoclose_due_at으로 저장한다
   # 공유 그만두기·다시 공유 입구(CONS-3, #314 D 7333479951). 기본값과 prod는 꺼짐: 새 그만두기만 막고(버튼 없음, API 404) 이미 그만둔 자리의
@@ -402,6 +403,11 @@ spring:
 app:
   sms:
     log-code: true
+  # 거주 종료 버튼(위 기본값 설명). 화면에서 퇴거 → 정산 흐름을 끝까지 확인하려고 local에서만 켠다.
+  # 미확인 뒤 적용(unconfirmed-worker)과 양쪽 거주 종료 안내(#821)는 local에서도 아직 없다. prod는 그 연결 뒤 따로 켠다
+  room:
+    end:
+      actions-enabled: true
 
 ---
 # 로컬 모니터링(#488, docs/rules/04 11장 "수집 경로"): SPRING_PROFILES_ACTIVE=local,monitoring 일 때만 켠다.
