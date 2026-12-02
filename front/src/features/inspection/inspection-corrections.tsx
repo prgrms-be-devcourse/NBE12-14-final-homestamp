@@ -164,7 +164,7 @@ export function InspectionItemCorrections({
             ),
         )
   // 사진 관리: 서버가 준 사진 중 내가 올린 것만(06 4-5 PHO-3·9, #733). 버튼은 사진 카드의 availableActions로만 그리고,
-  // 행동은 서버 사진 ID로 보내요. 지운 사진·명세에 없는 [개인정보로 가리기]는 없어요(#726과 같은 정리)
+  // 행동은 서버 사진 ID로 보내요. [지우기]는 서버가 erase를 준 사진만이고, 지운 사진·명세에 없는 [개인정보로 가리기]는 없어요(#726과 같은 정리)
   const managed = i.photos
     .map((src, n) => ({ key: String(n), src, label: `사진 ${n + 1}` }))
     .filter(({ key }) => i.serverPhotos?.[key]?.mine)
@@ -374,6 +374,7 @@ export function InspectionItemCorrections({
                 label,
                 wrong: Boolean(i.wrongPhotos?.includes(Number(key))),
                 canWrong: canPhoto(key, "mark-wrong", "unmark-wrong"),
+                canErase: canPhoto(key, "erase"),
                 masked: Boolean(maskOf(i, key)),
                 note: hidden ? "링크에서 숨김" : undefined,
                 extra: canPhoto(key, linkAction) ? (
@@ -414,6 +415,17 @@ export function InspectionItemCorrections({
                   keys.forEach((k) =>
                     toggleItemWrongPhoto(d, role, i.id, Number(k)),
                   ),
+              )
+            }
+            // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
+            // 지운 뒤에는 상세를 다시 받아 서버의 흔적(측·시각)으로 그려요(수리 건 #726과 같음)
+            onErase={(keys) =>
+              run(
+                keys.map((k) =>
+                  post(endpoints.photoAction(photoId(k), "erase")),
+                ),
+                `${i.title} · 개인정보 사진 지우기 · ${keys.map((k) => `사진 ${Number(k) + 1}`).join(", ")}`,
+                () => {},
               )
             }
           />
