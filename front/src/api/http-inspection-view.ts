@@ -1,4 +1,10 @@
-import type { Ack, Inspection, InspectionSession, Role } from "@/data/demo"
+import type {
+  Ack,
+  Inspection,
+  InspectionSession,
+  PartPhoto,
+  Role,
+} from "@/data/demo"
 import type {
   InspectionAction,
   InspectionItemAction,
@@ -69,6 +75,17 @@ export interface InspectionDetailBody {
       moveOutItemIds: string[]
     }[]
   } | null
+  // 부위 사진 묶음(06 4-7 part-photos, 남긴 순서). 남길 때마다 한 묶음이고, 이 사람이 볼 사진이 없는 묶음은 오지 않아요
+  partPhotos?: PartPhotosBody[]
+}
+
+export interface PartPhotosBody {
+  roomPartId: string
+  partName: string
+  addedBy: ServerSide
+  createdAt: string
+  description: string | null
+  photos: ServerPhotoCard[]
 }
 
 // 호실 경과(GET /api/rooms/{id}/timeline, 06 4-3)에서 점검 ID를 찾는 데 쓰는 칸만
@@ -99,6 +116,7 @@ const STATUS: Record<InspectionStatus, InspectionSession["status"]> = {
 // 서버가 주는 행동 이름은 API 끝 단어와 같아요(06 4-0). 화면에 버튼이 있는 것만 남겨요.
 const INSPECTION_ACTIONS: readonly InspectionAction[] = [
   "items",
+  "part-photos",
   "request-confirm",
   "confirm-all",
   "lock-alone",
@@ -170,7 +188,9 @@ function itemPhotosOf(
 // 점검 상세에서 주소를 받을 사진 ID(지운 사진은 주소를 받지 않아요). view-urls는 같은 ID를 거절해 한 번씩만 보내요
 export const inspectionPhotoIdsOf = (b: InspectionDetailBody) => [
   ...new Set(
-    b.items.flatMap((i) => i.photos.filter((c) => !c.erased).map((c) => c.id)),
+    [...b.items, ...(b.partPhotos ?? [])].flatMap((i) =>
+      i.photos.filter((c) => !c.erased).map((c) => c.id),
+    ),
   ),
 ]
 
@@ -181,6 +201,7 @@ export function inspectionFromDetail(
 ): {
   session: InspectionSession
   items: Inspection[]
+  partPhotos: PartPhoto[]
 } {
   const kind = b.kind === "MOVE_IN" ? "in" : "out"
   // 하자 기록 없음: 확인 요청 뒤 기준 측이 쓴 항목이 하나도 없음. 확인하는 쪽(상대 측)이 답할 항목 수와 같고(06 4-7 confirm-all, #291),
@@ -243,7 +264,23 @@ export function inspectionFromDetail(
       addedAfterLock: i.addedAfterLock,
     },
   }))
-  return { session, items }
+  // 부위 사진에는 서버 ID가 없어 점검 ID와 순서로 화면 ID를 만들어요. 제목 칸이 없어 부위 이름으로 써요(03 H "부위 사진")
+  const partPhotos = (b.partPhotos ?? []).map((p, n): PartPhoto => ({
+    id: `${b.id}:part:${n}`,
+    roomId: b.roomRecordId,
+    kind,
+    zone: p.partName,
+    roomPartId: p.roomPartId,
+    title: `${p.partName} 부위 사진`,
+    description: p.description ?? "",
+    photos: [...p.photos]
+      .sort((x, y) => x.sortOrder - y.sortOrder)
+      .map((c) => photoSrc(c, urls)),
+    author: toRole(p.addedBy),
+    recordedAt: new Date(p.createdAt).toLocaleString("ko-KR"),
+    late: b.late,
+  }))
+  return { session, items, partPhotos }
 }
 
 // 점검 상세(GET /api/inspections/{id})
