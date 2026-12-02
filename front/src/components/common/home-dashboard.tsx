@@ -520,8 +520,8 @@ export function HomeDashboard(p: HomeDashboardProps) {
   )
 }
 
-// "새로 답할 일이 없어요"·읽기 전용이면 그리지 않아요(그때는 머리말 한 줄로 충분해요)
-const QUIET = ["새로 답할 일이 없어요", "읽기 전용"]
+// "새로 답할 일이 없어요"·읽기 전용·답할 일을 불러오는 중이면 그리지 않아요(그때는 머리말 한 줄로 충분해요)
+const QUIET = ["새로 답할 일이 없어요", "읽기 전용", "불러오는 중"]
 function NextStepCard({ p }: { p: HomeDashboardProps }) {
   if (!p.rooms.length) return null
   const text = p.nextStep(p.room)
