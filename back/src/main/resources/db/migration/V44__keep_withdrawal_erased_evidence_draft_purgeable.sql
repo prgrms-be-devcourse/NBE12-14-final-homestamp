@@ -1,5 +1,5 @@
 -- 탈퇴 부분 삭제 ①(V37 state.purge_withdrawal_draft)의 "지운 사진이면 남김" 조건에서 탈퇴로 지운 사진만 뺀다(#775 5번, A 7333316735,
--- B 7333470670·D 7333480565 동의). 함수 본문은 V37과 같고 아래 한 줄만 다르다.
+-- B 7333470670·C 7333807462·D 7333480565 동의). 함수 본문은 V37과 같고 아래 한 줄만 다르다.
 --   V37: photo_visibility.erased_at IS NOT NULL                                → KEPT_REFERENCED
 --   V44: photo_visibility.erased_at IS NOT NULL AND erase_reason <> 'WITHDRAWAL' → KEPT_REFERENCED
 -- 이유: 탈퇴 트랜잭션(RoomWithdrawalService.leave)이 공동 기록에서 탈퇴자의 지불 증빙 파일을 먼저 지우면(#789, erase_reason WITHDRAWAL)
