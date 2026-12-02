@@ -23,8 +23,8 @@ import org.springframework.stereotype.Component;
  *       다르면 {@code PHONE_MISMATCH}, 이 호실의 다른 자리에 이미 있는 회원이면 {@code INVALID_STATE}(한 호실에 한 회원은 한 자리,
  *       불변식 13. 초대한 사람이 나중에 번호를 바꿔 초대 번호와 같아진 경우 등), 보낸 초대 회차가 지금 회차와 다르면 {@code INVALID_STATE}(X →
  *       Y → X로 다시 초대했을 때 예전 초대 화면의 늦은 요청, #437·#370 ①. 자리 상태 다음, 번호보다 먼저 본다). 거주 종료는 보지 않는다: 거주 종료
- *       전에 초대받은 상대는 정산 완료 전까지 연결할 수 있다(정산 완료는 pipeline이 {@code SETTLED}로 막음). 팀 최종 합의 전 임시
- *       정책이다(#163 3-1). 받은 초대 목록({@code InvitationQueryService})도 같은 기준이다
+ *       전에 초대받은 상대는 정산 완료 전까지 연결할 수 있다(정산 완료는 pipeline이 {@code SETTLED}로 막음, decisions 2026-12-02,
+ *       #163 3-1). 받은 초대 목록({@code InvitationQueryService})도 같은 기준이다
  *   <li>{@code REJECT_INVITE}("제 집이 아니에요"): 초대됨 자리에 초대받은 사람이 → 거절됨. 03 3장 "제 집이 아니에요"는 초대받은
  *       사람만이라(권한 표 "△ 초대받은 사람") 연결과 같이 번호가 다르면 {@code PHONE_MISMATCH}, 초대됨이 아니거나 이 호실의 다른 자리에 이미 있는
  *       회원이면 {@code INVALID_STATE}다(06 4-3 {@code reject} 오류 칸, #252·#265 리뷰. 호실을 만든 사람의 번호가 나중에 초대

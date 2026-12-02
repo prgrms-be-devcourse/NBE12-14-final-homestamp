@@ -17,6 +17,8 @@ import com.chilsuitjo.back.notification.dto.RoomParties;
 import com.chilsuitjo.back.notification.rule.PartyPresence;
 import com.chilsuitjo.back.notification.rule.RoomPhase;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
+import com.chilsuitjo.back.photo.dto.ErasedPhoto;
+import com.chilsuitjo.back.photo.service.WithdrawalErasedPhotos;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.RoomStatus;
@@ -40,9 +42,14 @@ class TimelineServiceTest {
   private final RoomAccessService access = mock(RoomAccessService.class);
   private final CounterpartReader parties = mock(CounterpartReader.class);
   private final ActionReader actions = mock(ActionReader.class);
+  private final WithdrawalErasedPhotos withdrawalErased = mock(WithdrawalErasedPhotos.class);
   private final TimelineService service =
       new TimelineService(
-          access, parties, actions, new SupplementReader(mock(SupplementRepository.class)));
+          access,
+          parties,
+          actions,
+          new SupplementReader(mock(SupplementRepository.class)),
+          withdrawalErased);
   private final List<ActionEntry> log = new ArrayList<>();
 
   @BeforeEach
@@ -111,6 +118,38 @@ class TimelineServiceTest {
     assertThat(registered.photos().get(2).erased())
         .isEqualTo(
             new RoomTimeline.Erased(null, T0.plusSeconds(3), RoomTimeline.EraseReason.THIRD_PARTY));
+  }
+
+  @Test
+  void 탈퇴로_지운_지불_증빙은_행동이_없어도_탈퇴_사유와_올린_측으로_흔적을_남긴다() {
+    UUID kept = UUID.randomUUID();
+    UUID evidence = UUID.randomUUID();
+    UUID payment = UUID.randomUUID();
+    log.add(
+        entry(
+            1,
+            ActionType.REGISTER,
+            ActionTarget.payment(payment),
+            Map.of("photos", List.of(photo(kept, 0), photo(evidence, 1)))));
+    // 탈퇴는 ERASE_PHOTO를 남기지 않고 공개 상태만 바꾼다(KEEP-4b, #789)
+    when(withdrawalErased.of(room))
+        .thenReturn(
+            Map.of(
+                evidence,
+                new ErasedPhoto(
+                    PartySide.LANDLORD,
+                    T0.plusSeconds(30),
+                    com.chilsuitjo.back.photo.rule.EraseReason.WITHDRAWAL)));
+
+    RoomTimeline result = service.timeline(room, member);
+
+    List<RoomTimeline.Photo> photos = result.items().getFirst().photos();
+    assertThat(photos.get(0).erased()).isNull();
+    // 내려받기와 같은 흔적(#823)
+    assertThat(photos.get(1).erased())
+        .isEqualTo(
+            new RoomTimeline.Erased(
+                PartySide.LANDLORD, T0.plusSeconds(30), RoomTimeline.EraseReason.WITHDRAWAL));
   }
 
   @Test

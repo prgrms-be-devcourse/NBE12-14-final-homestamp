@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -315,6 +316,34 @@ class RepairRegisterApiTest {
             caseId);
     assertThat(cards)
         .allSatisfy(card -> assertThat(card.createdAt()).isEqualTo(actionAt.toInstant()));
+  }
+
+  @Test
+  @Tag("invariant-10")
+  void 화면이_보낸_시각은_기록_시각으로_쓰지_않고_서버가_정한다() throws Exception {
+    // 클라이언트가 보낸 시각을 기록 시각으로 쓰지 않는다(03 5장 불변식 10). 본문에 시각 칸을 일부러 넣어 보낸다
+    String past = "2020-01-01T00:00:00Z";
+    String json =
+        body(part, "천장 누수", null)
+            .replaceFirst(
+                "\\}$",
+                ",\"createdAt\":\"%s\",\"at\":\"%s\",\"occurredAt\":\"%s\"}"
+                    .formatted(past, past, past));
+    Instant before = Instant.now().minusSeconds(1);
+
+    UUID caseId = created(register("client-time", json));
+
+    Instant after = Instant.now().plusSeconds(1);
+    Timestamp actionAt =
+        jdbc.queryForObject(
+            "SELECT created_at FROM record.action WHERE repair_case_id = ?",
+            Timestamp.class,
+            caseId);
+    Timestamp caseAt =
+        jdbc.queryForObject(
+            "SELECT created_at FROM state.repair_case WHERE id = ?", Timestamp.class, caseId);
+    assertThat(actionAt.toInstant()).isBetween(before, after);
+    assertThat(caseAt.toInstant()).isEqualTo(actionAt.toInstant());
   }
 
   @Test
