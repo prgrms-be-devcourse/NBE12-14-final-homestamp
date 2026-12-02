@@ -1,5 +1,5 @@
 import type { Notice } from "@/data/demo"
-import { monthDay } from "@/lib/words"
+import { seoulDate } from "./http-rooms"
 
 // 서비스 안 알림(06 4-1 GET /api/me/notifications, NOTI-7, #473). 서버는 문구를 저장하지 않아요(#116):
 // 화면이 kind·topic·target으로 문구를 골라요(06 S-04 "답할 것"·"알려 드려요"·"서비스 안내").
@@ -57,6 +57,15 @@ const TOPIC_TITLE: Record<string, string> = {
   COUNTERPART_WITHDRAWN: "상대가 탈퇴했어요",
   // 이 계정의 비밀번호가 바뀌었어요(03 L, 06 ACC-4a·5b, #606). 내가 하지 않은 변경을 알아채게 하는 계정 알림이에요
   PASSWORD_CHANGED: "비밀번호가 바뀌었어요",
+  // 상대가 이 호실 기록 공유를 그만뒀어요(03 B·6-2 "상대 알림", CONS-3). 이름은 담지 않아요(#116)
+  COUNTERPART_SHARING_STOPPED:
+    "상대가 이 호실 기록 공유를 그만뒀어요 · 지금까지 함께 본 기록은 그대로 볼 수 있고, 지금부터 남기는 기록은 다시 공유되면 보여요",
+  // 상대가 다시 공유했어요(03 B "다시 공유하기", 하루 묶음). 같은 날 여러 번이어도 같은 문구예요
+  COUNTERPART_SHARING_RESUMED:
+    "상대가 이 호실 기록을 다시 공유했어요 · 그만둔 동안의 기록도 보여요",
+  // 상대 탈퇴 + 내가 그만둔 동안 상대가 남긴 기록이 이제 보여요(03 6-4, #370 Q11). 건수·이름은 담지 않아요
+  COUNTERPART_WITHDRAWN_REVEALED:
+    "상대가 탈퇴했어요 · 공유를 그만뒀던 동안 남긴 기록도 이제 보여요",
   // 정산 자동 마감 30일·7일 전 예고(06 KEEP-2b, 03 A, #537). 공유를 그만둔 사람도 받아요. 알림에 마감 날짜가 담기지 않아 날짜 없이 써요.
   // [다시 공유하기]는 공유 중단 입구를 켤 때(#314) 더해요
   AUTOCLOSE_SOON: "정산이 곧 지금 상태 그대로 마감돼요",
@@ -92,9 +101,21 @@ export function noticeTitle(b: InAppNotificationBody): string {
       : "상대가 개인정보 때문에 사진을 지웠어요"
   }
   if (b.topic === "RESIDENCE_ENDED") return residenceEndedText(b)
+  // 내가 공유를 그만둔 결과(03 B·6-2, CONS-3). 건수는 담지 않고 알림 시각(= 그만둔 날)을 기간으로 보여요(#116, #314 7308035785 1번)
+  if (b.topic === "SHARING_STOPPED") return sharingStoppedTitle(b.createdAt)
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined
   if (known) return known
   return b.kind === "INFO" ? "새 소식이 있어요" : "서비스 안내가 있어요"
+}
+
+// "11월 20일"처럼 한국 날짜로
+function monthDay(iso: string): string {
+  const [, month, day] = seoulDate(iso).split("-")
+  return `${Number(month)}월 ${Number(day)}일`
+}
+
+export function sharingStoppedTitle(createdAt: string): string {
+  return `이 호실 기록 공유를 그만뒀어요 · ${monthDay(createdAt)}까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · 다른 의견은 권리 요청 창구로 보내 주세요(10일 안에 답해요)`
 }
 
 export function toNotice(b: InAppNotificationBody): Notice {

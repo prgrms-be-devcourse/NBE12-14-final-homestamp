@@ -32,5 +32,14 @@ export function withdrawPreviewLines(p: WithdrawPreview): string[] {
   if (p.deletedOnBothWithdrawn > 0)
     lines.push(`상대도 탈퇴해 바로 숨겨지는 호실 ${p.deletedOnBothWithdrawn}개`)
   if (p.openRepairs > 0) lines.push(`진행 중인 수리 ${p.openRepairs}건`)
+  // 공유를 그만둔 동안의 기록(06 KEEP-4e, 03 6-4). 상대가 여럿일 수 있어 이름 없이 "상대"로 써요(#314 7311473259)
+  if ((p.unseenRecords ?? 0) > 0)
+    lines.push(
+      `공유를 그만둔 동안 남긴 기록 ${p.unseenRecords}건은 상대가 본 적이 없어 지워져요`,
+    )
+  if ((p.revealedRecords ?? 0) > 0)
+    lines.push(
+      `상대가 공유를 그만둔 동안 남긴 기록 ${p.revealedRecords}건은 함께 만든 기록으로 남고, 탈퇴하면 상대에게도 보여요`,
+    )
   return lines
 }
