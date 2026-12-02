@@ -63,7 +63,7 @@ public class NotificationListService {
             int closed =
                 closedCounts.computeIfAbsent(
                     room.roomRecordId(), id -> waits.closedByRoomEnd(id, room.mySide()));
-            return line.withResidenceEnded(room.autocloseDueAt(), closed);
+            return line.withResidenceEnded(room.endedAt(), room.autocloseDueAt(), closed);
           }
           return line;
         })

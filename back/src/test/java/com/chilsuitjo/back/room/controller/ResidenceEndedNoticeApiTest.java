@@ -83,6 +83,8 @@ class ResidenceEndedNoticeApiTest {
     assertThat(Instant.parse((String) mine.get("createdAt")))
         .isAfterOrEqualTo(endedAt)
         .isBefore(endedAt.plusSeconds(5));
+    // 문장 날짜는 알림 시각이 아니라 저장된 거주 종료 시각이다(#821)
+    assertThat(Instant.parse((String) mine.get("endedAt"))).isEqualTo(endedAt);
     assertThat(Instant.parse((String) mine.get("autocloseDueAt"))).isEqualTo(due);
     assertThat(mine.get("closedRequestCount")).isEqualTo(2);
     assertThat(mine.get("kind")).isEqualTo("SERVICE");
@@ -181,6 +183,7 @@ class ResidenceEndedNoticeApiTest {
     Map<String, Object> mine = residenceEnded(tenant);
     assertThat(mine.get("autocloseDueAt")).isNull();
     assertThat(mine.get("closedRequestCount")).isEqualTo(1);
+    assertThat(mine.get("endedAt")).isNotNull();
   }
 
   @Test
@@ -202,6 +205,7 @@ class ResidenceEndedNoticeApiTest {
     List<Map<String, Object>> lines = lines(tenant);
     Map<String, Object> password =
         lines.stream().filter(l -> "PASSWORD_CHANGED".equals(l.get("topic"))).findFirst().get();
+    assertThat(password.get("endedAt")).isNull();
     assertThat(password.get("autocloseDueAt")).isNull();
     assertThat(password.get("closedRequestCount")).isNull();
   }

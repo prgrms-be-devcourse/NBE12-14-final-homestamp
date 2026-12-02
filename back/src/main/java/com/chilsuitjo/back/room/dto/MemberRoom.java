@@ -18,6 +18,8 @@ import java.util.UUID;
  *     null. 상대가 탈퇴했으면 null이다(탈퇴 기준 시각을 담는 {@code RoomAccess.counterpartCutoff}와 다름)
  * @param autocloseDueAt 정산 자동 마감 예정 시각. 호실 상세 {@code autocloseDueAt}과 같은 규칙이다({@code
  *     room_record.autoclose_due_at} 그대로, 거주 종료일 때만, 거주 중·정산 완료면 null, #819·#821 A 7334773263)
+ * @param endedAt 거주 종료 시각({@code room_record.ended_at} 그대로, 호실 상세 {@code endedAt}과 같음). 거주 중이면
+ *     null, 정산 완료 뒤에도 남는다. 거주 종료 안내 문장의 날짜다(#821)
  */
 public record MemberRoom(
     UUID roomRecordId,
@@ -26,4 +28,5 @@ public record MemberRoom(
     boolean joinedAway,
     boolean sharingStopped,
     Instant asOf,
-    Instant autocloseDueAt) {}
+    Instant autocloseDueAt,
+    Instant endedAt) {}

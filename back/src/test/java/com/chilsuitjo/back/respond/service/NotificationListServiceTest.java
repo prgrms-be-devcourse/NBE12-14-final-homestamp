@@ -107,6 +107,7 @@ class NotificationListServiceTest {
             false,
             null,
             null,
+            null,
             null);
     when(notifications.list(me)).thenReturn(List.of(repairLine, account));
 
@@ -118,6 +119,7 @@ class NotificationListServiceTest {
   @Test
   void 거주_종료_안내에는_마감_예정일과_내_측의_닫힌_건수를_호실마다_한_번_세어_채운다() {
     Instant due = Instant.parse("2027-03-01T00:00:00Z");
+    Instant ended = Instant.parse("2026-12-01T14:59:59.999Z");
     InAppNotificationView first = residenceEnded(room);
     InAppNotificationView second = residenceEnded(room);
     InAppNotificationView elsewhere = residenceEnded(UUID.randomUUID());
@@ -125,11 +127,13 @@ class NotificationListServiceTest {
     when(roomQuery.roomsOf(me))
         .thenReturn(
             List.of(
-                new MemberRoom(room, PartySide.TENANT, RoomStatus.ENDED, false, false, null, due)));
+                new MemberRoom(
+                    room, PartySide.TENANT, RoomStatus.ENDED, false, false, null, due, ended)));
     when(waits.closedByRoomEnd(room, PartySide.TENANT)).thenReturn(2);
 
     List<InAppNotificationView> lines = service.list(me);
 
+    assertThat(lines.get(0).endedAt()).isEqualTo(ended);
     assertThat(lines.get(0).autocloseDueAt()).isEqualTo(due);
     assertThat(lines.get(0).closedRequestCount()).isEqualTo(2);
     assertThat(lines.get(1).closedRequestCount()).isEqualTo(2);
@@ -152,6 +156,7 @@ class NotificationListServiceTest {
         false,
         null,
         null,
+        null,
         null);
   }
 
@@ -167,6 +172,7 @@ class NotificationListServiceTest {
         false,
         null,
         null,
+        null,
         null);
   }
 
@@ -178,6 +184,7 @@ class NotificationListServiceTest {
         false,
         sharingStopped,
         sharingStopped ? Instant.EPOCH : null,
+        null,
         null);
   }
 }

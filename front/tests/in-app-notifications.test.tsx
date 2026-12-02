@@ -186,6 +186,15 @@ describe("거주 종료 안내(#821, 08 부록)", () => {
     expect(n.topic).toBe("RESIDENCE_ENDED")
   })
 
+  test("날짜는 알림 시각이 아니라 거주 종료 시각이에요(한국 자정을 사이에 둔 경우)", () => {
+    // 거주 종료 14:59:59.999Z = 12월 1일 23:59, 알림 15:00:00.010Z = 12월 2일
+    const n = ended({
+      endedAt: "2026-12-01T14:59:59.999Z",
+      createdAt: "2026-12-01T15:00:00.010Z",
+    })
+    expect(n.title.startsWith("12월 1일 거주 종료됐어요.")).toBe(true)
+  })
+
   test("닫힌 건수가 0이면 그 문장을 빼요", () => {
     expect(ended({ closedRequestCount: 0 }).title).toBe(
       "12월 2일 거주 종료됐어요. 이제 정산을 마무리해요. 돈 문제는 정산 항목으로 올려 주세요. 3월 2일에는 지금 상태 그대로 마감돼요.",

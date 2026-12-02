@@ -92,6 +92,7 @@ public class InAppNotificationService {
         n.isRead(),
         n.getGroupCount(),
         null,
+        null,
         null);
   }
 }
