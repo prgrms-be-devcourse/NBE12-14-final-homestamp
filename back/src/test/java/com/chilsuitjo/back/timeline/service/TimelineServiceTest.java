@@ -74,17 +74,23 @@ class TimelineServiceTest {
   }
 
   @Test
-  void 지운_사진은_지운_측과_시각을_흔적으로_남긴다() {
+  void 지운_사진은_사유와_지운_측과_시각을_흔적으로_남긴다() {
     UUID kept = UUID.randomUUID();
     UUID erased = UUID.randomUUID();
+    UUID byOps = UUID.randomUUID();
     UUID repair = UUID.randomUUID();
     log.add(
         entry(
             1,
             ActionType.REGISTER,
             ActionTarget.repairCase(repair),
-            Map.of("photos", List.of(photo(kept, 0), photo(erased, 1)), "answer", "ACK")));
+            Map.of(
+                "photos",
+                List.of(photo(kept, 0), photo(erased, 1), photo(byOps, 2)),
+                "answer",
+                "ACK")));
     log.add(entry(2, ActionType.ERASE_PHOTO, ActionTarget.photo(erased), Map.of()));
+    log.add(byOperator(3, ActionTarget.photo(byOps)));
 
     RoomTimeline result = service.timeline(room, member);
 
@@ -94,10 +100,17 @@ class TimelineServiceTest {
     assertThat(registered.payload()).containsOnlyKeys("answer");
     assertThat(registered.photos())
         .extracting(RoomTimeline.Photo::photoId)
-        .containsExactly(kept, erased);
+        .containsExactly(kept, erased, byOps);
     assertThat(registered.photos().get(0).erased()).isNull();
-    assertThat(registered.photos().get(1).erased().side()).isEqualTo(PartySide.TENANT);
-    assertThat(registered.photos().get(1).erased().at()).isEqualTo(T0.plusSeconds(2));
+    // 올린 측이 지웠으면 개인정보 사유와 그 측(회원 화면·내려받기와 같음, #691)
+    assertThat(registered.photos().get(1).erased())
+        .isEqualTo(
+            new RoomTimeline.Erased(
+                PartySide.TENANT, T0.plusSeconds(2), RoomTimeline.EraseReason.PRIVACY));
+    // 다른 사람의 요청으로 운영이 지웠으면 그 사유를 담고 측을 보이지 않는다(불변식 16, PHO-7)
+    assertThat(registered.photos().get(2).erased())
+        .isEqualTo(
+            new RoomTimeline.Erased(null, T0.plusSeconds(3), RoomTimeline.EraseReason.THIRD_PARTY));
   }
 
   @Test
@@ -132,6 +145,25 @@ class TimelineServiceTest {
         null,
         null,
         payload,
+        T0.plusSeconds(seq));
+  }
+
+  /** 운영 명령(PHO-7)의 사진 지우기. 측이 없고 주체 키가 {@code ops:<담당>}이다. */
+  private ActionEntry byOperator(long seq, ActionTarget target) {
+    return new ActionEntry(
+        UUID.randomUUID(),
+        room,
+        seq,
+        ActionType.ERASE_PHOTO,
+        null,
+        "ops:test",
+        "k" + seq,
+        UUID.randomUUID(),
+        target,
+        null,
+        null,
+        null,
+        Map.of(),
         T0.plusSeconds(seq));
   }
 }
