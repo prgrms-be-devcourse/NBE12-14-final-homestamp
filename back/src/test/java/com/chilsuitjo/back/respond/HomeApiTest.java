@@ -107,6 +107,10 @@ class HomeApiTest {
         // 처리 완료·종료 확인 대기 수리 건이 없으면 돈이 남은 건은 빈 배열이다
         .andExpect(jsonPath("$.moneyLeft", hasSize(0)));
     home(tenant).andExpect(jsonPath("$.toAnswer", hasSize(0)));
+    // 알림도 대상이 수리 건이면 상위 기록이 없다(지금처럼 대상 상세로, #801)
+    notifications(landlord)
+        .andExpect(jsonPath("$[0].target.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$[0].parent").value(nullValue()));
   }
 
   @Test
@@ -141,6 +145,14 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(note))
         .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
         .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
+    // 같은 요청의 응답 필요 알림도 같은 상위 수리 건을 준다(알림에서 눌러도 같은 상세로, #801)
+    notifications(landlord)
+        .andExpect(jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')]", hasSize(1)))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')].target.id").value(note))
+        .andExpect(
+            jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')].parent.kind").value("REPAIR_CASE"))
+        .andExpect(
+            jsonPath("$[?(@.target.kind == 'PROGRESS_NOTE')].parent.id").value(caseId.toString()));
   }
 
   @Test
@@ -176,6 +188,12 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(payment))
         .andExpect(jsonPath("$.toAnswer[0].parent.kind").value("REPAIR_CASE"))
         .andExpect(jsonPath("$.toAnswer[0].parent.id").value(caseId.toString()));
+    // 금액 확인 알림도 같은 상위 수리 건을 준다(#801)
+    notifications(landlord)
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')]", hasSize(1)))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')].target.id").value(payment))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')].parent.kind").value("REPAIR_CASE"))
+        .andExpect(jsonPath("$[?(@.target.kind == 'PAYMENT')].parent.id").value(caseId.toString()));
     // 다른 호실 ID로는 그 지불의 수리 건을 찾지 않는다(호실 안의 지불만)
     assertThat(payments.repairCaseOf(UUID.randomUUID(), UUID.fromString(payment))).isEmpty();
     assertThat(payments.repairCaseOf(room, UUID.fromString(payment))).contains(caseId);
@@ -459,6 +477,11 @@ class HomeApiTest {
         .andExpect(jsonPath("$.toAnswer[0].roomRecordId").value(owned.toString()))
         .andExpect(jsonPath("$.toAnswer[0].target.id").value(ownedCase.toString()));
     home(landlord).andExpect(jsonPath("$.toAnswer", hasSize(1)));
+  }
+
+  private ResultActions notifications(UUID member) throws Exception {
+    return mvc.perform(get("/api/me/notifications").with(loginAs(member)))
+        .andExpect(status().isOk());
   }
 
   private ResultActions home(UUID member) throws Exception {
