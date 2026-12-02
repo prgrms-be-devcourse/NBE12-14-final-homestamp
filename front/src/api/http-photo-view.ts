@@ -1,4 +1,5 @@
 import { erasedPhoto, UNAVAILABLE_PHOTO } from "@/lib/photos"
+import { rememberThumb } from "@/lib/photo-originals"
 import { monthDay } from "@/lib/words"
 import type { PhotoUrlBody } from "./downloads"
 import { endpoints } from "./endpoints"
@@ -70,7 +71,11 @@ export async function thumbUrls(
       })
       for (const it of items) {
         if (it.erased) urls.set(it.photoId, it.erased)
-        else if (it.url) urls.set(it.photoId, it.url)
+        else if (it.url) {
+          urls.set(it.photoId, it.url)
+          // 확대 보기에서 원본을 받을 때 쓸 사진 ID(F-9)
+          rememberThumb(it.url, it.photoId)
+        }
       }
     } catch (e) {
       // 로그인이 풀린 것(재발급까지 실패한 401)은 상세 오류로 알려요. 그 밖의 실패는 그 사진만 "불러오지 못함"으로 두고 다음 묶음을 받아요(#371 리뷰)
