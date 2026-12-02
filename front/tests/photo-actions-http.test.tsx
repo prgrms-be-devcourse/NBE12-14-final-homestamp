@@ -627,6 +627,60 @@ describe("수리 상세 페이지는 읽기 전용 기록에서 사진 관리를
   })
 })
 
+// F-12: "돈·정산 기록은 계속할 수 있어요"는 거주 종료(정산 전)에만 보이고, 정산 완료 뒤에는 읽기·내려받기만이라고 보여요(08 465)
+describe("수리 상세의 거주 종료·정산 완료 안내", () => {
+  const show = (status: "거주 중" | "거주 종료" | "정산 완료") => {
+    const { repair } = repairFromDetail(body([]), new Map())
+    const db = createDemo()
+    const room = { ...db.rooms[0], id: repair.roomId, status }
+    render(
+      <ApiProvider api={fakeApi()} accountId="dev-tenant">
+        <RepairDetailPage
+          r={repair}
+          onNotify={() => {}}
+          room={room as (typeof db.rooms)[0]}
+          role="임차인"
+          db={db}
+          readOnly={status === "정산 완료"}
+          onBack={() => {}}
+          onAction={vi.fn()}
+          onOpenModal={() => {}}
+          onRecur={() => {}}
+          onOpenRepair={() => {}}
+          onCopyShareLink={() => {}}
+          canAddRepair={false}
+          partPhotos={[]}
+          inspections={[]}
+          renderPartPhoto={() => null}
+          itemMasks={() => []}
+          onPrefillUsed={() => {}}
+        />
+      </ApiProvider>,
+    )
+  }
+  const keepGoing = () => screen.queryByText(/돈·정산 기록은 계속할 수 있어요/)
+  const readOnly = () =>
+    screen.queryByText("정산이 끝나 이 기록은 읽기와 내려받기만 돼요.")
+
+  test("거주 종료면 돈·정산 기록을 이어 갈 수 있다고 보여요", () => {
+    show("거주 종료")
+    expect(keepGoing()).toBeTruthy()
+    expect(readOnly()).toBeNull()
+  })
+
+  test("정산 완료면 이어 갈 수 있다는 말 대신 읽기·내려받기만이라고 보여요", () => {
+    show("정산 완료")
+    expect(keepGoing()).toBeNull()
+    expect(readOnly()).toBeTruthy()
+  })
+
+  test("거주 중이면 둘 다 없어요", () => {
+    show("거주 중")
+    expect(keepGoing()).toBeNull()
+    expect(readOnly()).toBeNull()
+  })
+})
+
 // F-7: 수리비 제안 시각은 UTC 원문이 아니라 한국 날짜이고, 합의된 안(서버가 회차를 주지 않음)은 회차를 지어내지 않아요
 describe("수리비 제안 표시(F-7)", () => {
   test("한국 자정을 넘긴 UTC 제안 시각은 한국 날짜로, 합의된 안에는 회차가 없어요", () => {
