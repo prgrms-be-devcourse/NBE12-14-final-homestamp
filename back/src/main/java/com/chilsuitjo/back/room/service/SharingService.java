@@ -52,9 +52,11 @@ public class SharingService {
   private final RoomGateReader gates;
   private final PartyRepository parties;
   private final ActionReader actions;
+  private final SharingEntry entry;
 
   /** 공유 그만두기. 같은 키로 다시 오면 처음 행동을 그대로 두고 지금 자리 상태를 돌려준다(pipeline 멱등). */
   public SharingChanged.Result stop(UUID roomRecordId, UUID memberId, String idempotencyKey) {
+    entry.require(ActionType.STOP_SHARING, null);
     BatchResult result =
         pipeline.executeAll(
             ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
@@ -72,6 +74,7 @@ public class SharingService {
   @Transactional(readOnly = true)
   public ResumeSharingPreview preview(UUID roomRecordId, UUID memberId) {
     RoomAccess room = access.require(roomRecordId, memberId);
+    entry.require(ActionType.RESUME_SHARING, room.myStatus());
     gates
         .read(roomRecordId, Actor.member(memberId))
         .rejection(ActionType.RESUME_SHARING)
@@ -106,6 +109,7 @@ public class SharingService {
       String idempotencyKey,
       String consentVersion,
       Integer seenRecordCount) {
+    entry.require(ActionType.RESUME_SHARING, access.require(roomRecordId, memberId).myStatus());
     String version = ConsentVersion.require(consentVersion);
     if (seenRecordCount == null || seenRecordCount < 0) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);

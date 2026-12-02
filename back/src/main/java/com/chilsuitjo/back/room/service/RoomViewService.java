@@ -88,6 +88,7 @@ public class RoomViewService {
   private final ActionReader actions;
   private final InspectionStartCheck inspectionStarts;
   private final RoomEndActions endActions;
+  private final SharingEntry sharingEntry;
 
   /**
    * 내가 당사자인 호실 기록, 새것부터 {@code size}개. 합류 전 기록도 쓴 사람에게는 보인다(03 3-1). {@code cursor}는 앞 쪽 응답의 {@code
@@ -155,7 +156,7 @@ public class RoomViewService {
     available.addAll(endActions.actions(roomRecordId, mine.getSide(), gate));
     Party counterpart = seats.counterpartOf(mine);
     available.addAll(inviteActions(room, mine, counterpart, gate));
-    available.addAll(sharingActions(gate, mine, counterpart));
+    available.addAll(sharingActions(gate, mine, counterpart, sharingEntry));
     // 행동 기록은 필요한 칸(공유 중단 뒤 입주일, 답한 거주 종료 요청, 거주 종료 이유)이 있을 때만 한 번 읽는다
     Supplier<List<ActionEntry>> roomActions = once(() -> actions.findByRoom(roomRecordId));
     Instant cutoff = seats.visibleCutoffFor(mine);
@@ -190,13 +191,18 @@ public class RoomViewService {
    * 호실 단위 거절({@link RoomGate#rejection})이 없고, 자리 규칙 {@link PartyTransitions#stoppable}·{@link
    * PartyTransitions#resumable}이 참일 때. 다시 공유는 미리보기 뒤 기록 비교({@code VERSION_CONFLICT})를 여기서 보지 않는다.
    */
-  static List<String> sharingActions(RoomGate gate, Party mine, Party counterpart) {
+  static List<String> sharingActions(
+      RoomGate gate, Party mine, Party counterpart, SharingEntry entry) {
     PartyState now = PartyState.ofSharing(mine.getStatus(), counterpart.getStatus());
     List<String> names = new ArrayList<>(1);
-    if (gate.rejection(ActionType.STOP_SHARING).isEmpty() && PartyTransitions.stoppable(now)) {
+    if (entry.opens(ActionType.STOP_SHARING, mine.getStatus())
+        && gate.rejection(ActionType.STOP_SHARING).isEmpty()
+        && PartyTransitions.stoppable(now)) {
       names.add(STOP_SHARING);
     }
-    if (gate.rejection(ActionType.RESUME_SHARING).isEmpty() && PartyTransitions.resumable(now)) {
+    if (entry.opens(ActionType.RESUME_SHARING, mine.getStatus())
+        && gate.rejection(ActionType.RESUME_SHARING).isEmpty()
+        && PartyTransitions.resumable(now)) {
       names.add(RESUME_SHARING);
     }
     return names;

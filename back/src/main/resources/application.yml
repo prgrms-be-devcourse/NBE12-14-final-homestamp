@@ -135,6 +135,11 @@ app:
       # 미확인 뒤 적용, 양쪽 거주 종료 안내가 연결되기 전에는 끈다(#421 D 리뷰). API는 그대로이고 켤 때는 이 값만 바꾼다
       actions-enabled: false
   # 거주 종료 뒤 정산 자동 마감까지(06 0-1 settlement.autoclose-after). 거주 종료 때 room_record.autoclose_due_at으로 저장한다
+  # 공유 그만두기·다시 공유 입구(CONS-3, #314 D 7333479951). 기본값과 prod는 꺼짐: 새 그만두기만 막고(버튼 없음, API 404) 이미 그만둔 자리의
+  # 미리보기·다시 공유는 열어 둔다. prod에서 켜는 것은 #314 활성화 조건(D 7316791941)이 모두 끝난 뒤 별도 승인으로 한다. local·test는 켠다(아래)
+  sharing:
+    entry:
+      enabled: false
   settlement:
     autoclose-after: 90d
   # 정산 완료 뒤 삭제까지(06 0-1 retention.after-settled 1y). 정산 완료 때 room_record.delete_due_at으로 저장한다
@@ -335,6 +340,10 @@ app:
     solapi:
       connect-timeout: 2s
       response-timeout: 3s
+  # 공유 그만두기·다시 공유 입구는 local·test에서 켠다(위 기본값 설명)
+  sharing:
+    entry:
+      enabled: true
   # Vite 개발 서버
   origin: http://localhost:5173
 
