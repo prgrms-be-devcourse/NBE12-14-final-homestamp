@@ -36,6 +36,15 @@ class JpaPhotoServiceAttachTest extends PhotoAttachTestSupport {
 
   @Autowired private MeterRegistry meters;
 
+  @Test
+  void 앱이_켜지면_거절_이유별_카운터가_모두_0부터_있다() {
+    for (String reason : List.of("file", "content", "changed")) {
+      assertThat(meters.find(JpaPhotoService.CHECK_REJECTED).tag("reason", reason).counter())
+          .as(reason)
+          .isNotNull();
+    }
+  }
+
   private double rejected(String reason) {
     var counter = meters.find(JpaPhotoService.CHECK_REJECTED).tag("reason", reason).counter();
     return counter == null ? 0 : counter.count();
@@ -175,7 +184,10 @@ class JpaPhotoServiceAttachTest extends PhotoAttachTestSupport {
         }
       });
 
+      double before = rejected("changed");
+
       assertRejected(() -> attach(swapped), ErrorCode.PHOTO_CHECK_FAILED, 0);
+      assertThat(rejected("changed")).isEqualTo(before + 1);
       assertThat(store.exists(swapped.pendingOriginal())).isFalse();
       assertThat(store.exists(swapped.pendingThumb())).isFalse();
       assertThat(photoCount()).isZero();

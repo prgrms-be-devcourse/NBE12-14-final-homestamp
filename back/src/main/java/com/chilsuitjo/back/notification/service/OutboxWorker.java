@@ -12,15 +12,18 @@ import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
 import com.chilsuitjo.back.notification.rule.NoticeText;
 import com.chilsuitjo.back.notification.rule.OutboxStatus;
 import com.chilsuitjo.back.notification.rule.SmsMode;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -111,8 +114,15 @@ public class OutboxWorker {
    */
   public static final String SEND_RESULT = "homestamp.sms.send.result";
 
-  /** 직접 만든 테스트 작업자에서는 없고, 그때는 세지 않는다. */
-  private final MeterRegistry meters;
+  /**
+   * {@link #SEND_RESULT}의 {@code result} 값 전부. 앱이 켜질 때 모두 0으로 만들어 둔다: 처음 생긴 카운터의 첫 표본이 이미 1이면
+   * Prometheus의 {@code increase}가 그 한 건을 놓친다(#808 리뷰).
+   */
+  static final List<String> SEND_RESULTS =
+      List.of("sent", "unknown", "rejected", "held", "retry", "not_sent", "gave_up");
+
+  /** 결과별 카운터. 직접 만든 테스트 작업자에서는 비어 있고, 그때는 세지 않는다. */
+  private final Map<String, Counter> sendResults;
 
   /** 운영 문자 범위 없이(모두 보냄) 만든다. 범위를 보지 않는 테스트가 쓴다. 앱은 범위를 받는 생성자로 만든다. */
   public OutboxWorker(
@@ -360,7 +370,18 @@ public class OutboxWorker {
     this.gate = gate;
     this.sendHold = sendHold;
     this.withoutPhone = withoutPhone;
-    this.meters = meters;
+    this.sendResults =
+        meters == null
+            ? Map.of()
+            : SEND_RESULTS.stream()
+                .collect(
+                    Collectors.toUnmodifiableMap(
+                        r -> r,
+                        r ->
+                            Counter.builder(SEND_RESULT)
+                                .tag("result", r)
+                                .description("문자 줄의 보낸 결과를 적은 수(커밋 뒤)")
+                                .register(meters)));
     this.scope = Objects.requireNonNull(scope, "scope");
     // 값 검사·조합 거절은 SmsModeGuard가 기동 전에 한다. 여기서는 모르는 값을 조용히 다른 방식으로 읽지 않게만 막는다
     this.sendingDisabled =
@@ -886,11 +907,12 @@ public class OutboxWorker {
 
   /** 결과를 적는 트랜잭션이 커밋된 뒤에 부른다({@link #SEND_RESULT}). */
   private void count(String result) {
-    if (meters == null || result == null) {
+    Counter counter = result == null ? null : sendResults.get(result);
+    if (counter == null) {
       return;
     }
     try {
-      meters.counter(SEND_RESULT, "result", result).increment();
+      counter.increment();
     } catch (RuntimeException e) {
       log.warn("문자 발송 결과 지표를 남기지 못함: result={}, error={}", result, e.getClass().getSimpleName());
     }

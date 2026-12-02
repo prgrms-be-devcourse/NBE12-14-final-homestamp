@@ -47,7 +47,6 @@ import com.chilsuitjo.back.repair.repository.RepairCaseRepository;
 import com.chilsuitjo.back.repair.repository.RepairStateStore;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.RepairTransitions;
-import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -67,12 +66,6 @@ public class RepairService {
   /** 한 번에 붙이는 사진(업로드 표 1~10개, 06 4-0 업로드). 하자 등록은 요청 본문의 검증 표시가 같은 값으로 막는다. */
   static final int MAX_PHOTOS = 10;
 
-  /**
-   * 새로 등록된 하자 수(04 11장 "서비스 숫자" 하자 등록 수). 태그·ID 없음. pipeline이 커밋한 뒤에 세고, 같은 키로 다시 온 요청(replay)은 세지
-   * 않는다.
-   */
-  static final String REGISTERED = "homestamp.repair.registered";
-
   private final ActionPipeline pipeline;
   private final RepairStateStore store;
   private final RepairTransitions rules;
@@ -83,7 +76,7 @@ public class RepairService {
   private final RepairQueryService queries;
   private final PaymentService payments;
   private final PhotoService photos;
-  private final MeterRegistry meters;
+  private final RepairMetrics metrics;
 
   /**
    * 하자 등록(06 REP-1). pipeline 전에 사진이 없으면 {@code PHOTO_REQUIRED}(REP-1d), 제목·설명에 주민등록번호 형태가 있으면
@@ -118,7 +111,7 @@ public class RepairService {
             rules,
             () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     if (!result.action().replayed()) {
-      meters.counter(REGISTERED).increment();
+      metrics.registered();
     }
     return new RepairCaseCreated(result.action().target().id(), result.action().replayed());
   }

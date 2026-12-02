@@ -36,6 +36,7 @@ import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
 import com.chilsuitjo.back.notification.service.SmsSendHold;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -1256,6 +1257,59 @@ class OutboxWorkerTest {
     jdbc.update(
         "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP " + offset + " WHERE dedupe_key = ?",
         "sms:" + noticeId);
+  }
+
+  @Test
+  void 앱이_켜지면_결과별_카운터가_모두_0부터_있다() {
+    // 처음 생긴 카운터의 첫 표본이 이미 1이면 Prometheus increase가 그 한 건을 놓친다(#808 리뷰)
+    for (String result :
+        List.of("sent", "unknown", "rejected", "held", "retry", "not_sent", "gave_up")) {
+      assertThat(meters.find(OutboxWorker.SEND_RESULT).tag("result", result).counter())
+          .as(result)
+          .isNotNull();
+    }
+  }
+
+  @Test
+  void 결과_저장이_롤백되면_결과를_세지_않는다() {
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    RecipientDirectory failingRecipients = mock(RecipientDirectory.class);
+    when(failingRecipients.resolve(party)).thenThrow(new IllegalStateException("조회 실패"));
+    var meters = new SimpleMeterRegistry();
+    jdbc.execute(
+        "ALTER TABLE state.notice ADD CONSTRAINT test_reject_failed CHECK (status <> 'FAILED') NOT VALID");
+    try {
+      new OutboxWorker(
+              outboxRepository,
+              noticeRepository,
+              inviteLinks,
+              linkAddresses,
+              failingRecipients,
+              smsOptOuts,
+              gateway,
+              clock,
+              transactionManager,
+              50,
+              List.of(Duration.ofMinutes(1)),
+              Duration.ofDays(3),
+              deliveryPollSchedule,
+              sendGate,
+              "fake",
+              phone -> true,
+              sendHold,
+              null,
+              meters)
+          .runOnce();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("SENDING");
+      assertThat(meters.find(OutboxWorker.SEND_RESULT).counters())
+          .allSatisfy(counter -> assertThat(counter.count()).isZero());
+    } finally {
+      jdbc.execute("ALTER TABLE state.notice DROP CONSTRAINT test_reject_failed");
+    }
   }
 
   private double sendResult(String result) {

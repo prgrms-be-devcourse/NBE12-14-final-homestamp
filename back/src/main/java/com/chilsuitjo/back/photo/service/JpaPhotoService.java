@@ -119,7 +119,7 @@ public class JpaPhotoService implements PhotoService {
   private final Duration linkUrlTtl;
   private final PreparedPhotoFiles prepared;
   private final Counter preparedInTransaction;
-  private final MeterRegistry meters;
+  private final Map<String, Counter> rejections;
 
   /**
    * 사진 검사에서 거절한 파일 수(04 11장 "장애 알림" ② 사진 거절 급증, 06 PHO-1a). 태그 {@code reason} 하나, 키·ID 없음: {@code
@@ -127,6 +127,12 @@ public class JpaPhotoService implements PhotoService {
    * changed}(검사·복사 사이에 파일이 바뀜). 사진 한 장의 원본·썸네일 가운데 먼저 걸린 하나만 센다.
    */
   static final String CHECK_REJECTED = "homestamp.photo.check.rejected";
+
+  /**
+   * {@link #CHECK_REJECTED}의 {@code reason} 값 전부. 켜질 때 0으로 만들어 첫 거절도 {@code increase}에 잡히게 한다(#808
+   * 리뷰).
+   */
+  static final List<String> REJECT_REASONS = List.of("file", "content", "changed");
 
   /** 트랜잭션 전 준비 없이 잠금을 쥔 채 S3를 부른 붙이기 수(#275). 0이 아니면 준비를 빠뜨린 부르는 쪽이 있다. */
   static final String PREPARED_IN_TRANSACTION = "homestamp.photo.attach.prepared.in.transaction";
@@ -163,7 +169,16 @@ public class JpaPhotoService implements PhotoService {
     this.checkAfter = checkAfter;
     this.linkUrlTtl = linkUrlTtl;
     this.prepared = prepared;
-    this.meters = meters;
+    this.rejections =
+        REJECT_REASONS.stream()
+            .collect(
+                Collectors.toUnmodifiableMap(
+                    r -> r,
+                    r ->
+                        Counter.builder(CHECK_REJECTED)
+                            .tag("reason", r)
+                            .description("사진 검사에서 거절한 파일 수(이유별)")
+                            .register(meters)));
     this.preparedInTransaction =
         Counter.builder(PREPARED_IN_TRANSACTION)
             .description("트랜잭션 전 준비 없이 잠금을 쥔 채 S3를 부른 사진 붙이기 수(#275)")
@@ -466,7 +481,7 @@ public class JpaPhotoService implements PhotoService {
 
   private void rejected(String reason) {
     try {
-      meters.counter(CHECK_REJECTED, "reason", reason).increment();
+      rejections.get(reason).increment();
     } catch (RuntimeException e) {
       log.warn("사진 거절 지표를 남기지 못함: reason={}, error={}", reason, e.getClass().getSimpleName());
     }
