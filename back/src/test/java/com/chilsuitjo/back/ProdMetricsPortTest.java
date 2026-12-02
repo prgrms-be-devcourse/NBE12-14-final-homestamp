@@ -1,0 +1,120 @@
+package com.chilsuitjo.back;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.chilsuitjo.back.global.config.ssm.SsmTestParameterSource;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.web.server.LocalManagementPort;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+
+/**
+ * 운영 지표 수집 경로(04 11장 "수집 경로"). prod는 Actuator를 앱 포트와 떨어진 관리 포트로 열고, 그 포트에서 health·prometheus만 준다.
+ * 모니터링 EC2가 로그인 없이 지표를 가져가고, 배포 스크립트의 헬스 체크는 앱 포트의 {@code /healthz}로 된다(deploy.sh가 이전 이미지의 {@code
+ * /actuator/health}와 함께 봄). 앱 포트에서는 지표를 주지 않는다(nginx도 /actuator를 막지만 앱이 한 번 더 막는다). 실제 포트 두 개를 띄워
+ * 보안 필터가 두 서버에서 어떻게 도는지 본다.
+ */
+@Import(ProdTestSchema.MigratedDatabase.class)
+@SpringBootTest(
+    webEnvironment = WebEnvironment.RANDOM_PORT,
+    properties = {
+      "management.server.port=0",
+      "app.sms.mode=disabled",
+      "app.delivery.poller.enabled=false",
+      "app.outbox.worker.enabled=false",
+      "app.photo-erase.worker.enabled=true",
+      "app.photo-erase.worker.interval-ms=86400000"
+    })
+// 테스트는 기본으로 지표 내보내기(Prometheus 레지스트리)를 끈다. 운영 jar에는 이 끄기가 없어 여기서만 다시 켠다
+@AutoConfigureMetrics
+@ActiveProfiles("prod")
+class ProdMetricsPortTest {
+
+  @BeforeAll
+  static void provideFakeSsmSettings() {
+    SsmTestParameterSource.setParameters(SsmTestParameterSource.validParameters());
+  }
+
+  @AfterAll
+  static void resetFakeSsmSettings() {
+    SsmTestParameterSource.reset();
+  }
+
+  @LocalServerPort private int appPort;
+  @LocalManagementPort private int managementPort;
+
+  private final HttpClient http = HttpClient.newHttpClient();
+
+  private HttpResponse<String> get(int port, String path) throws Exception {
+    return http.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build(),
+        HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test
+  void 관리_포트는_앱_포트와_다르다() {
+    assertThat(managementPort).isPositive().isNotEqualTo(appPort);
+  }
+
+  @Test
+  void 관리_포트의_prometheus는_로그인_없이_지표를_준다() throws Exception {
+    get(appPort, "/api/me"); // 요청 지표가 하나는 생기게
+    HttpResponse<String> res = get(managementPort, "/actuator/prometheus");
+    assertThat(res.statusCode()).isEqualTo(200);
+    assertThat(res.body())
+        .contains("jvm_memory_used_bytes")
+        .contains("hikaricp_connections_max")
+        .contains("application=\"homestamp\"");
+  }
+
+  @Test
+  void 지표에는_주소_틀만_있고_번호나_ID가_없다() throws Exception {
+    get(appPort, "/api/rooms/01a23800-0000-7000-8000-000000000000"); // 401이어도 지표는 남는다
+    String body = get(managementPort, "/actuator/prometheus").body();
+    assertThat(body)
+        .doesNotContain("01a23800-0000-7000-8000-000000000000")
+        .doesNotContainPattern("01[016789][0-9]{7,8}\\b(?![.0-9])")
+        .doesNotContain("Bearer ");
+  }
+
+  @Test
+  void 관리_포트는_health와_prometheus_말고는_열지_않는다() throws Exception {
+    assertThat(get(managementPort, "/actuator/health").statusCode()).isEqualTo(200);
+    for (String path :
+        new String[] {
+          "/actuator/env", "/actuator/beans", "/actuator/configprops", "/actuator/heapdump"
+        }) {
+      assertThat(get(managementPort, path).statusCode()).as(path).isIn(401, 404);
+    }
+  }
+
+  @Test
+  void 앱_포트는_지표를_주지_않는다() throws Exception {
+    HttpResponse<String> res = get(appPort, "/actuator/prometheus");
+    assertThat(res.statusCode()).isIn(401, 404);
+    assertThat(res.body()).doesNotContain("jvm_memory_used_bytes");
+  }
+
+  @Test
+  void 배포_헬스_체크는_앱_포트의_healthz에서_UP이다() throws Exception {
+    HttpResponse<String> res = get(appPort, "/healthz");
+    assertThat(res.statusCode()).isEqualTo(200);
+    assertThat(res.body()).contains("\"status\":\"UP\"");
+  }
+
+  @Test
+  void 사용자_API는_그대로_로그인이_필요하다() throws Exception {
+    assertThat(get(appPort, "/api/me").statusCode()).isEqualTo(401);
+    assertThat(get(managementPort, "/api/me").statusCode()).isIn(401, 404);
+  }
+}

@@ -16,6 +16,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
@@ -49,13 +50,23 @@ public class SecurityConfig {
   private static final String PUBLIC_LINKS = "/api/public/**";
 
   /** 배포 스크립트가 앱이 떴는지 확인한다(04 블루/그린 전환). */
-  private static final String[] HEALTH = {"/actuator/health", "/actuator/health/**"};
+  // /healthz: prod에서 관리 포트를 뗀 뒤 앱 포트에 남기는 배포 헬스 체크 주소(application.yml prod). nginx는 이 주소를 앱에 넘기지
+  // 않는다
+  private static final String[] HEALTH = {"/actuator/health", "/actuator/health/**", "/healthz"};
 
-  /** 로컬 모니터링에서 Prometheus가 지표를 가져가는 프로필(#488). {@code prod}가 함께 켜지면 열지 않는다. */
-  static final String MONITORING_PROFILES = "monitoring & !prod";
+  /**
+   * Prometheus가 지표를 가져가는 프로필. 로컬 모니터링(#488)과 운영(04 11장 "수집 경로", 모니터링 EC2가 앱 EC2 사설 IP의 관리 포트를
+   * 수집)이다. 어느 쪽이든 관리 포트로 온 요청만 연다({@link #onManagementPort}).
+   */
+  static final String MONITORING_PROFILES = "monitoring | prod";
 
-  /** Prometheus 수집 주소. 관리 포트(127.0.0.1:9091)에서만 노출된다(application.yml monitoring 프로필). */
+  /**
+   * Prometheus 수집 주소. 관리 포트에서만 노출된다(application.yml monitoring·prod 프로필의 management.server.port).
+   */
   private static final String PROMETHEUS = "/actuator/prometheus";
+
+  /** 서버가 뜬 뒤 Spring Boot가 채우는 실제 관리 포트. 관리 포트를 따로 두지 않으면 없다. */
+  private static final String LOCAL_MANAGEMENT_PORT = "local.management.port";
 
   /** springdoc 주소(04 API 문서). springdoc 자체도 local·test에서만 켜진다. */
   private static final String[] API_DOCS = {
@@ -96,11 +107,27 @@ public class SecurityConfig {
             auth.requestMatchers(HttpMethod.GET, API_DOCS).permitAll();
           }
           if (monitoringProfile) {
-            auth.requestMatchers(HttpMethod.GET, PROMETHEUS).permitAll();
+            auth.requestMatchers(onManagementPort(environment)).permitAll();
           }
           auth.anyRequest().authenticated();
         });
     return http.build();
+  }
+
+  /**
+   * 관리 포트로 온 {@code GET /actuator/prometheus}만. 앱 포트로 온 같은 주소는 열지 않는다(앱 포트에는 지표가 없지만, 관리 포트를 잘못 설정해
+   * 같은 포트가 되어도 로그인 없이 지표가 나가지 않게). 포트는 요청마다 읽는다(서버가 뜬 뒤에 정해짐).
+   */
+  static RequestMatcher onManagementPort(Environment environment) {
+    return request -> {
+      Integer managementPort = environment.getProperty(LOCAL_MANAGEMENT_PORT, Integer.class);
+      Integer serverPort = environment.getProperty("local.server.port", Integer.class);
+      return managementPort != null
+          && !managementPort.equals(serverPort)
+          && request.getLocalPort() == managementPort
+          && HttpMethod.GET.matches(request.getMethod())
+          && PROMETHEUS.equals(request.getRequestURI());
+    };
   }
 
   /** 401 본문도 {@code GlobalExceptionHandler}가 만들게 넘겨, 다른 오류와 모양이 같다. */
