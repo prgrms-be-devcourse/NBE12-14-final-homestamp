@@ -23,7 +23,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>지금은 입주·퇴거 점검 시작(INSP-1a·2·3), 확인 요청(INSP-1f), 미확인 처리({@code MARK_UNCONFIRMED}, 서버), 서버
  * 잠금({@code LOCK}, INSP-1b·1c·1d), 회원의 혼자 잠그기({@code LOCK}, INSP-1g, 서버 잠금과 함께 퇴거 점검도 같은 규칙
- * INSP-3a), 퇴거 점검 마침({@code FINISH_INSPECTION}, INSP-3)이 있다. 다른 행동은 {@code INVALID_STATE}다.
+ * INSP-3a), 퇴거 점검 마침({@code FINISH_INSPECTION}, INSP-3), 부위 사진 더하기({@code ADD_PART_PHOTO}, 상태 그대로)가
+ * 있다. 다른 행동은 {@code INVALID_STATE}다.
  */
 @Component
 public class InspectionTransitions implements Transitions<InspectionState> {
@@ -64,6 +65,7 @@ public class InspectionTransitions implements Transitions<InspectionState> {
       // 있어 측으로 나눈 것과 "solo_reason이 있으면 SOLO"는 같은 구분이다. 회원 LOCK 경로를 새로 더하면 여기서 나눈다
       case LOCK -> action.actorSide() == null ? lock(now) : lockAlone(now);
       case FINISH_INSPECTION -> finish(now, action);
+      case ADD_PART_PHOTO -> addPartPhoto(now);
       default -> throw new BusinessException(ErrorCode.INVALID_STATE);
     };
   }
@@ -251,6 +253,26 @@ public class InspectionTransitions implements Transitions<InspectionState> {
    *
    * <p>작성 중(상대가 더한 항목의 방향)·확인 요청·잠김(잠긴 뒤 더한 항목의 방향) 어느 때나 생길 수 있어 점검이 있기만 하면 받는다.
    */
+  /**
+   * 부위 사진 더하기(06 4-7 {@code part-photos}, 03 H "부위 사진"): 점검이 있는 동안 누구든(작성 중·확인 요청·잠김) 상태를 바꾸지 않고
+   * 사진만 남긴다. 하자 주장이 아니라 확인 요청을 열지 않는다. 정산 완료·공유 중단은 pipeline이 먼저 막는다.
+   */
+  private static InspectionState addPartPhoto(InspectionState now) {
+    if (!canAddPartPhoto(now)) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    return now;
+  }
+
+  /**
+   * 지금 부위 사진을 더할 수 있나(상세 조회의 {@code availableActions} {@code part-photos}, 06 4-0 "버튼과 실제 요청은 서버의
+   * 같은 함수"). {@link #apply}의 부위 사진 더하기와 같은 판단이다: 있는 점검이면 상태와 상관없이 받는다. 호실 단위 거절(정산 완료·공유 중단 등)은 여기서
+   * 보지 않는다({@code RoomGate.rejection}).
+   */
+  public static boolean canAddPartPhoto(InspectionState now) {
+    return now.exists();
+  }
+
   private static InspectionState markUnconfirmed(InspectionState now) {
     if (!now.exists()) {
       throw new BusinessException(ErrorCode.INVALID_STATE);

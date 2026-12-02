@@ -130,7 +130,14 @@ public enum InAppTopic {
    * 기록도 이제 보여요"를 붙인다. 건수·이름은 없다. 고르는 쪽은 room이다({@code CounterpartWithdrawalNotices}의 {@code
    * revealed}, V46).
    */
-  COUNTERPART_WITHDRAWN_REVEALED(InAppKind.INFO, true);
+  COUNTERPART_WITHDRAWN_REVEALED(InAppKind.INFO, true),
+
+  /**
+   * 거주 종료 안내(03 A 204 "(자동) 거주 종료 안내", 08 부록 "거주 종료 안내", #821). 거주 종료가 되는 트랜잭션에서 그 호실에 연결된 양쪽
+   * 회원(공유를 그만둔 회원 포함, 탈퇴·연결 전 자리는 빼고)에게 한 번 남기는 호실 알림이고 대상 기록은 없다. 서비스 안내라 문자는 없다. 문장은 저장하지 않고 알림
+   * 목록이 자동 마감 예정일·내가 요청했다가 거주 종료로 닫힌 확인 요청 수를 채워 준다({@code RoomEndNotices}).
+   */
+  RESIDENCE_ENDED(InAppKind.SERVICE, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;

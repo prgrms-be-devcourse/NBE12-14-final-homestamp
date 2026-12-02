@@ -70,10 +70,14 @@ class Fake:
 
 
 def handler(fake, log):
+    # 요청마다 스레드가 따로 돌아 같은 파일에 동시에 덧붙인다. 잠그지 않으면 Docker 공유 폴더(Windows)에서 줄이 사라졌다(#833: 동시 50건에 23줄).
+    # 횟수(fake.lock)와 따로 둔다: 기록 쓰기가 느려도 접수·조회 판정을 막지 않게
+    log_lock = threading.Lock()
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def _w(self, rec):
-            with open(log, "a") as f: f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            with log_lock, open(log, "a") as f: f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         def _reply(self, obj, code=200):
             b = json.dumps(obj).encode(); self.send_response(code)
             self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b)))

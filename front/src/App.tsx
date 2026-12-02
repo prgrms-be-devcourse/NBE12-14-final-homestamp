@@ -37,6 +37,7 @@ import {
   NotFoundState,
 } from "@/components/common/states"
 import { NotificationsPage } from "@/pages/notifications-page"
+import { noticeDestination } from "@/lib/notice-destination"
 import { RepairDetailPage } from "@/pages/repair-detail-page"
 import { InspectionPage } from "@/pages/inspection-page"
 import { SentRequestsProvider } from "@/components/common/sent-line"
@@ -872,13 +873,14 @@ function HomeStampApp({
   }
   // 알림에서 그 기록으로 가요. 계정 알림은 내 계정, 수리 건이면 상세, 그 밖은 호실 경과에서 찾아요
   function openNotice(n: InAppNotice) {
-    if (!n.roomId) {
+    const to = noticeDestination(n)
+    if (to.page === "account") {
       open("account")
       return
     }
-    setRoomId(n.roomId)
-    if (n.repairId) detail(n.repairId)
-    else go("timeline")
+    setRoomId(to.roomId)
+    if (to.page === "detail") detail(to.repairId)
+    else go(to.page)
   }
   // 입력 창 열기. 창마다 칸 상태를 따로 가져서, 열 때마다 처음 값으로 시작해요.
   function open(m: Modal) {
@@ -1795,6 +1797,17 @@ function HomeStampApp({
                           .catch(() => {})
                       }
                       onOpen={openNotice}
+                      resume={{
+                        // 같은 함수를 넘겨 다시 그려져도 알림이 바뀔 때만 다시 받아요
+                        load: auth.sharingHistory,
+                        actions: {
+                          loadPreview: api.sharing
+                            ? (id) => api.sharing!.preview(id)
+                            : undefined,
+                          stop: stopSharing,
+                          resume: resumeSharing,
+                        },
+                      }}
                     />
                   )}
                   <footer className="main-footer">

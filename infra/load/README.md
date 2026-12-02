@@ -249,3 +249,221 @@ $K6 -e SIZE=2000 -e VUS=10 /s/room-read.js
 - 타임라인·내려받기는 06 NFR-PERF-1의 대상(홈·호실·수리 건 상세)이 아니어서 기준 판정은 하지 않았다
 
 **재지 않은 것**: 운영 서버(t3.small)·RDS 왕복, 사진 5장 등록(local은 가짜 사진), 정정 요청(correction) 겨룸, 몰림 중 읽기 지연, 행동 10,000개 이상 읽기
+
+## 로그인·재발급과 인증 한도 동시 검증 (#833)
+
+로그인(`POST /api/auth/login`)·재발급(`POST /api/auth/refresh`)을 단계적으로 높여 처리 한계와 병목을 찾고, 인증 횟수 한도가 실제 HTTP 동시 요청에서도 넘지 않는지 DB·가짜 솔라피 기록과 맞춘다. **사진·S3는 이 시험 범위 밖이다**(로그인·인증은 사진을 쓰지 않는다).
+
+| 파일 | 하는 일 |
+|---|---|
+| `auth-seed.mjs` | 가짜 솔라피로 기준 회원 한 명만 가입하고, 앱이 만든 그 비밀번호 해시(BCrypt)를 시험 DB에서 회원 `ACCOUNTS`명(기본 2,000)과 같은 계정 몰림용 1명에게 복사 → `auth-seed.json` |
+| `auth-load.js` | k6. `MODE`=`cost`(한 번의 비용)·`ramp`(동시 사용자 단계)·`rate`(초당 요청 단계)·`spike`(순간 몰림)·`soak`(지속)·`steady`(`ACCOUNT=many`·`hot` 비교)·`mix`(로그인 20%·재발급 60%·`GET /api/me` 20%)·`burst`(같은 쿠키 동시 재발급) |
+| `auth-limits.mjs` | 인증 한도 동시 검증. `default`: 다시 받기 간격·틀린 인증번호 횟수·비밀번호 확인 하루 한도·같은 쿠키 동시 재발급·전체 문자 한도. `nointerval`: 한 번호 하루 인증 문자 수 |
+
+로그인 제한은 nginx IP별 `limit_req`뿐이다(앱 안에는 없음, 04 3-2, `LoginService`). 한 IP에서 보내는 부하는 nginx를 통과하지 못하므로 **처리 한계는 앱에 직접** 잰다. 여러 사람이 각자 IP에서 동시에 로그인하는 경우가 앱에 그대로 닿는 부하다.
+
+### 결과 나누기
+
+| 분류 | 뜻 | 예 |
+|---|---|---|
+| `ok` | 기대한 성공 | 맞는 비밀번호 200, 재발급 200 |
+| `expected_reject` | 시나리오가 일부러 만든 거절, 규칙대로의 한도 거절 | 틀린 비밀번호 401 `LOGIN_FAILED`, 만료된 액세스 토큰 401 `LOGIN_REQUIRED`, 한도 넘은 429 `DAILY_LIMIT`·`RATE_LIMITED` |
+| `violation` | **인증 규칙·한도 위반**: 받아 주면 안 되는 것을 받아 줌 | 틀린 비밀번호가 200, 같은 쿠키 동시 재발급이 서로 다른 토큰, 한도보다 많은 성공·문자·DB 횟수 |
+| `unexpected` | **예상하지 못한 서버 오류** | 5xx, `TRY_AGAIN`(503), 시간 초과(`TIMEOUT`, k6 `TIMEOUT` 기본 10s), 연결 실패(`NETWORK`), 기대와 다른 4xx. 로컬은 nginx가 없어 429도 여기 든다 |
+
+k6는 `auth_outcome` 카운터(`outcome`·`code`·`name`·`step` 이름표)로 센다. 처리 한계를 넘었을 때 나온 `unexpected`도 결과로 적는다.
+
+### 실행 전 확인(실제 문자·운영 데이터에 닿지 않는지)
+
+- [ ] 시험 DB는 새 컨테이너 `hs-load-pg`이고 `docker port hs-load-pg 5432`가 `127.0.0.1:55434`만 보인다(스크립트도 아니면 멈춘다)
+- [ ] 앱 인자에 `prod` 프로필이 없고, 문자는 `--app.sms.mode=solapi --app.sms.solapi.base-url=http://127.0.0.1:18998`(가짜 솔라피) 또는 local 기본 `fake`다. 키는 아무 글자(`load-test-key`)
+- [ ] 셸에 운영 값이 없다: `env | grep -i -E 'solapi|spring_profiles|spring_datasource|aws_'`가 비어 있다
+- [ ] 가짜 솔라피가 `127.0.0.1:18998`에서 받고 `fake.jsonl`이 생긴다(시드가 인증번호를 여기서 못 읽으면 멈춘다)
+- [ ] k6 `BASE`·Node 스크립트 주소는 로컬만(스크립트가 막는다). Prometheus·Grafana는 `127.0.0.1`에만 열림
+- [ ] 다른 무거운 작업(전체 빌드 등)이 돌고 있지 않다: 같은 PC 자원을 나눠 쓰면 수치가 흔들린다
+
+### 띄우기
+
+위 "띄우기"·#814와 같은 DB·모니터링을 쓴다. Windows Git Bash는 `docker run` 앞에 `MSYS_NO_PATHCONV=1`, 볼륨 경로는 `$(cygpath -w ...)`.
+
+- PC에 Python이 없으면 가짜 솔라피를 컨테이너로 띄운다(파일은 그대로, 컨테이너 안에서만 0.0.0.0으로 받고 밖에는 127.0.0.1만 엶):
+  `docker run -d --name hs-load-fake-solapi -p 127.0.0.1:18998:18998 -v <infra/load>:/s:ro -v <작업 폴더>:/w python:3.13-slim python -I -c "import sys; sys.argv=['fake_solapi.py','18998','/w/fake.jsonl']; src=open('/s/fake_solapi.py').read().replace('(\"127.0.0.1\", int(sys.argv[1]))','(\"0.0.0.0\", int(sys.argv[1]))'); exec(compile(src,'fake_solapi.py','exec'))"`
+- `eclipse-temurin:25-jre-noble`에는 `jcmd`가 없어 ③ 컨테이너의 스레드 덤프는 지표(`hikaricp_*`·`process_cpu_usage`)로 대신했다
+
+```sh
+W=$(mktemp -d)
+docker run -d --name hs-load-pg -e POSTGRES_USER=homestamp -e POSTGRES_PASSWORD=homestamp -e POSTGRES_DB=homestamp \
+  -p 127.0.0.1:55434:5432 postgres:18.6 -c shared_preload_libraries=pg_stat_statements
+docker exec hs-load-pg psql -U homestamp -d homestamp -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+python3 -I infra/load/fake_solapi.py 18998 "$W/fake.jsonl" &
+(cd back && ./gradlew bootJar -x test)
+DB="--spring.datasource.username=homestamp --spring.datasource.password=homestamp --spring.docker.compose.enabled=false"
+FAKE_SMS="--app.sms.mode=solapi --app.sms.solapi.base-url=http://127.0.0.1:18998 --app.sms.solapi.api-key=load-test-key \
+  --app.sms.solapi.api-secret=load-test-secret --app.sms.solapi.sender=0200000000 --app.sms.solapi.recipients=all"
+
+# ① 앱(호스트, CPU 제한 없음): 시드·한도 검증·부하 "host" 조건
+java -Xms768m -Xmx768m -jar back/build/libs/back-0.0.1-SNAPSHOT.jar --spring.profiles.active=local,monitoring $DB \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55434/homestamp $FAKE_SMS --server.port=18300 &
+docker compose -f infra/monitoring/local/compose.yaml up -d
+node infra/load/auth-seed.mjs 18300 "$W"                       # 기준 회원 가입(인증 문자 1통) + 2,001명 복사
+node infra/load/auth-limits.mjs 18300 "$W" default             # 한도 검증(그날 전체 문자 한도를 다 씀, 맨 끝 total)
+
+K6="docker run --rm -v $PWD/infra/load:/s:ro -v $W:/w -e K6_PROMETHEUS_RW_SERVER_URL=http://host.docker.internal:9090/api/v1/write \
+  -e K6_PROMETHEUS_RW_TREND_STATS=p(95),p(99),avg grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e run -o experimental-prometheus-rw"
+$K6 -e MODE=cost --summary-export /w/cost.json /s/auth-load.js
+$K6 -e MODE=ramp -e LABEL=host --summary-export /w/ramp-host.json /s/auth-load.js     # 회차마다 summary 파일 이름을 바꾼다
+
+# ② 한 번호 하루 인증 문자 수: 앱을 간격 0으로 다시 띄운다
+java -Xms768m -Xmx768m -jar back/build/libs/back-0.0.1-SNAPSHOT.jar --spring.profiles.active=local,monitoring $DB \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55434/homestamp $FAKE_SMS --server.port=18300 \
+  --verify.resend.interval=0s --sms.daily.total=100000 &
+node infra/load/auth-limits.mjs 18300 "$W" nointerval
+
+# ③ 앱(컨테이너, 운영 근사: t3.small 2 vCPU·컨테이너 메모리 800m, 04·06 NFR-PERF-4): 부하 "cpu2" 조건
+#    문자는 local 기본 fake(밖으로 나가지 않음). JVM 인자는 back/Dockerfile ENTRYPOINT와 같다
+docker run -d --name hs-load-app --cpus=2 --memory=800m -p 127.0.0.1:18300:18300 -p 127.0.0.1:9091:9091 \
+  -v "$PWD/back/build/libs:/app:ro" eclipse-temurin:25-jre-noble \
+  java -XX:MaxRAMPercentage=60 -Duser.timezone=UTC -XX:+ExitOnOutOfMemoryError -jar /app/back-0.0.1-SNAPSHOT.jar \
+  --spring.profiles.active=local,monitoring $DB --spring.datasource.url=jdbc:postgresql://host.docker.internal:55434/homestamp \
+  --server.port=18300 --management.server.address=0.0.0.0
+$K6 -e MODE=ramp -e LABEL=cpu2 -e STAGES=5,10,20,40,80,160 --summary-export /w/ramp-cpu2.json /s/auth-load.js
+```
+
+### 회차 (순서대로, 회차 사이 30초 쉼)
+
+| 회 | 명령(`-e`) | 보는 것 | 대략 시간 |
+|---|---|---|---|
+| 1 | `MODE=cost` | 맞는 비밀번호·틀린 비밀번호·없는 이메일 한 번의 비용(중앙값), 요청당 SQL 수 | 1분 |
+| 2 | `MODE=ramp`(10→25→50→100→200→400 VUs, 단계마다 1분) | 처리량이 멈추는 지점, p95가 꺾이는 지점, 한계에서 나오는 오류 | 7분 |
+| 3 | `MODE=rate`(20→40→…→200 요청/초) | 열린 모델에서 한계를 넘었을 때 시간 초과·오류율 | 8분 |
+| 4 | `MODE=spike SPIKE=<한계의 2배>` | 몰림 중 오류, 평소로 돌아간 뒤 회복 시간 | 2.5분 |
+| 5 | `MODE=steady RATE=<한계의 70%> ACCOUNT=many` ↔ `ACCOUNT=hot` | 같은 계정 몰림(회원 행 `FOR SHARE`)의 차이 | 2 × 1분 |
+| 6 | `MODE=mix RATE=<한계의 70%>` | 로그인·재발급·읽기 섞임. 로그인 몰림이 다른 요청을 막는지 | 2분 |
+| 7 | `MODE=burst` | 같은 묶음 재발급 동시(묶음 잠금) 지연, 유예 위반 0 | 1분 |
+| 8 | `MODE=soak RATE=<한계의 70%>` | 15분 동안 힙·GC·연결 풀, `refresh_token` 행 증가 | 15분 |
+| 9 | ③ 컨테이너로 2·4·6 다시(`LABEL=cpu2`) | 운영 근사 CPU에서의 한계 | 15분 |
+
+회차마다 `SELECT pg_stat_statements_reset()`로 SQL 통계를 비우고, 끝나면 아래를 남긴다.
+
+### 지표
+
+- 지연·처리량·오류: k6 요약(`--summary-export`)의 `http_req_duration{name,step}` p50·p95·p99, `http_reqs{name,step}`, `auth_outcome{outcome}`, `dropped_iterations`. 단계 값은 유지 구간만 센다(올리는 10초는 `step=ramp`)
+- Grafana "HomeStamp 로컬 앱": **로그인·인증(#833)** 줄(결과 분류, 예상 밖 오류·위반 코드, k6 p95·p99, 앱 히스토그램 p95, **커넥션 받기까지·쥔 시간**), 위쪽 CPU·JVM 힙·GC·Hikari·스레드, #814 줄의 DB 연결 상태·잠금
+- Prometheus: `max_over_time(hikaricp_connections_active[1m])`·`hikaricp_connections_pending`, `process_cpu_usage`, `jvm_memory_used_bytes{area="heap"}`, `rate(hikaricp_connections_usage_seconds_sum[1m]) / rate(hikaricp_connections_usage_seconds_count[1m])`
+- DB: `SELECT calls, round(mean_exec_time::numeric,2), query FROM pg_stat_statements ORDER BY calls DESC LIMIT 15`, `SELECT count(*) FROM state.refresh_token`, 컨테이너는 `docker stats hs-load-app --no-stream`
+- 어디서 기다리는지: 부하 중 `jcmd <pid> Thread.print`(컨테이너는 `docker exec hs-load-app jcmd 1 Thread.print`)에서 `HikariPool.getConnection` 대기 스레드 수와 `BCrypt` 계산 중 스레드 수
+
+### 미리 본 가설(측정으로 확인)
+
+- 비밀번호 확인(BCrypt, 기본 강도 10)이 `MemberLoginService.authenticate`의 읽기 전용 트랜잭션 안에서 돌아 그동안 커넥션을 쥔다. 그러면 CPU보다 커넥션 풀(10)이 먼저 막히고, 로그인이 몰리면 다른 API도 커넥션을 기다린다(#814의 "한 호실 몰림이 다른 호실을 막는다"와 같은 모양)
+- 로그인 한 번에 트랜잭션 3개(확인 읽기, 발급, 처리방침 알림 `REQUIRES_NEW`)라 커넥션을 세 번 받는다
+- 운영(2 vCPU)에서는 BCrypt CPU가 한계를 정한다. 호스트 결과를 운영 수치로 쓰지 않는다
+
+### 결과 2026-12-02 (개선 전 기준)
+
+이 절의 수치는 **로그인 개선 전 기준선**이다. 개선(BCrypt를 트랜잭션 밖으로, 별도 이슈) 뒤 측정은 이 절을 고치지 않고 아래에 새 절로 더해 비교한다.
+
+**조건**: 이 브랜치(dev `fce7018b` + 시험 스크립트, 서비스 코드는 dev 그대로), Windows 11 데스크톱 한 대(논리 코어 24)에 앱·PostgreSQL 18.6(Docker, 새 DB)·k6 v2.4.0(Docker, 위 digest)·가짜 솔라피를 함께 띄움. 앱은 JDK 25, Hikari 기본 10, Tomcat 기본(스레드 200), BCrypt 기본 강도 10
+- **host**: 앱을 호스트에서 `-Xms768m -Xmx768m`, CPU 제한 없음
+- **cpu2**: 앱을 컨테이너(`eclipse-temurin:25-jre-noble`, `--cpus=2 --memory=800m`, `back/Dockerfile`과 같은 JVM 인자 → JVM이 CPU 2개·힙 480MB로 인식)에서. 운영 t3.small(2 vCPU)·컨테이너 메모리 800m의 **근사**다(RDS 왕복·EBS·버스트 크레딧은 없음)
+- 데이터: 로그인 계정 2,001명(기준 회원 해시 복사), 틀린 비밀번호 10% 섞음(같은 BCrypt 비용, 401이 정상). 처리방침 알림은 모두 이미 알린 상태(알림 행을 만들지 않음)
+- 가짜 솔라피는 PC에 Python이 없어 `python:3.13-slim` 컨테이너에서 같은 파일을 실행했다(컨테이너 안에서 0.0.0.0, 밖에는 `127.0.0.1:18998`만 엶)
+- 지표는 k6 요약 + Prometheus(회차 시작·끝 구간). 커넥션 "쥔 시간"은 `hikaricp_connections_usage_seconds` 평균, "받기까지"는 `hikaricp_connections_acquire_seconds` 평균
+
+#### 인증 한도 동시 검증(`auth-limits.mjs`, N=30): 위반 0 · 예상 밖 0
+
+| 검증 | 보낸 것 | 응답 | DB·가짜 솔라피 대조 |
+|---|---|---|---|
+| 다시 받기 간격(60s) | 같은 번호·목적 30 동시 | 201 ×1, 429 `RATE_LIMITED` ×29 | 문자 1통 |
+| 틀린 인증번호(5번) | 한 인증번호에 틀린 번호 30 동시 | 400 `CODE_INVALID` ×5, 400 `CODE_EXPIRED` ×25 | `attempt_count` 5, 그 뒤 맞는 번호도 `CODE_EXPIRED` |
+| 비밀번호 확인(하루 10번) | 틀린 현재 비밀번호로 변경 30 동시 | 400 `PASSWORD_MISMATCH` ×10, 429 `RATE_LIMITED` ×20 | `pw-check` 10, 옛 비밀번호로 여전히 로그인 |
+| 같은 쿠키 재발급(유예 10s) | 같은 리프레시 쿠키 30 동시 | 200 ×30, 모두 같은 다음 토큰 | 토큰 행 2개, 11초 뒤 옛 쿠키 401 `REFRESH_REUSED`, 묶음 살아 있는 토큰 0 |
+| 전체 문자 한도(40) | 서로 다른 번호 58 동시(이미 2 사용) | 201 ×38, 429 `DAILY_LIMIT` ×20 | `sms-total` 40, 문자 38통 |
+| 한 번호 하루(5번) | 간격 0으로 띄우고 같은 번호 30 동시 | 201 ×5, 429 `DAILY_LIMIT` ×25 | 문자 5통 |
+
+- 첫 회에는 "전체 문자 한도"에서 성공 37건 중 가짜 솔라피 기록이 27통뿐이었다. 앱 로그·DB(인증 행 40)는 정상이었고, 가짜 솔라피에 직접 50건을 동시에 보내도 응답은 50인데 줄은 23뿐이었다: **여러 스레드가 같은 파일에 덧붙이는 쓰기가 Windows의 Docker 공유 폴더에서 사라졌다**. `fake_solapi.py` 기록에 잠금을 넣은 뒤 동시 100건 ×2가 모두 남았고, 위 표는 잠금 뒤 다시 잰 것이다(시험 DB의 오늘 `sms-total` 줄만 지우고 다시)
+
+#### 로그인 한 번의 비용(`MODE=cost`, 부하 없이 20번씩)
+
+| | host p50 · p95 | cpu2 p50 · p95 | SQL |
+|---|---|---|---|
+| 맞는 비밀번호 | 60 · 69ms | 64 · 78ms | 트랜잭션 3개(읽기 전용 확인, 발급, 처리방침 `REQUIRES_NEW`)에 문장 4개(회원 조회, 회원 행 `FOR SHARE`, 토큰 INSERT, 처리방침 UPDATE 0줄) |
+| 틀린 비밀번호 | 52 · 54ms | 55 · 56ms | 회원 조회 1 |
+| 없는 이메일 | 52 · 56ms | 54 · 58ms | 회원 조회 1(가짜 해시와 비교해 시간이 같음, ACC-2d 의도대로) |
+
+BCrypt 한 번이 약 52ms이고 로그인 시간의 대부분이다.
+
+#### 동시 사용자 단계(`MODE=ramp`, 단계마다 1분 유지, 값은 유지 구간)
+
+| host VUs | 요청/초 | p50 | p95 | p99 | 예상 밖 | | cpu2 VUs | 요청/초 | p50 | p95 | p99 | 예상 밖 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 162.5 | 62 | 64 | 67 | 0 | | 5 | 38.5 | 115 | 177 | 186 | 0 |
+| 25 | 167.4 | 122 | 289 | 407 | 4 | | 10 | 37.7 | 288 | 303 | 373 | 0 |
+| 50 | 167.1 | 237 | 668 | 990 | 0 | | 20 | 38.0 | 492 | 990 | 1,311 | 0 |
+| 100 | 169.8 | 447 | 1,413 | 2,065 | 0 | | 40 | 39.0 | 803 | 2,413 | 3,495 | 0 |
+| 200 | 167.2 | 877 | 2,936 | 4,520 | 1 | | 80 | 39.4 | 1,592 | 4,905 | 7,240 | 3 |
+| 400 | 165.9 | 2,095 | 4,164 | 5,571 | 1 | | 160 | 39.2 | 3,207 | 10,000 | 10,001 | 186 |
+
+| | 연결 사용·대기 최대 | 연결 쥔 시간 | 받기까지 | 앱 CPU 최대 | 힙 최대 | 앱 5xx |
+|---|---|---|---|---|---|---|
+| host ramp | 10 · 191 | 20.8ms | 178ms | **39%**(24코어 중 약 9.4) | 561MB | 0 |
+| cpu2 ramp | 10 · 30 | 80.9ms | 394ms | **100%**(2코어) | 134MB | 2(아래) |
+
+- **로그인 처리 한계: host 초당 약 165~180, cpu2 초당 약 38~39**. 동시 사용자를 늘려도 처리량은 그대로이고 지연만 VUs에 비례해 는다. 단계 사이 `rate`(열린 모델)에서는 host 초당 150까지 p95 62ms, 200을 보내면 실제 182.5에서 멈추고 p95 7,009ms·시간 초과 20·시작 못 한 반복 1,054
+- 예상 밖은 모두 k6 시간 초과(10s)였다. 앱 히스토그램에서 10초를 넘은 로그인은 0건이라, host 25 VUs의 4건은 #814에서 본 k6 컨테이너 → 호스트 연결 문제로 추정하고, 200·400 VUs는 Tomcat 스레드(200) 밖에서 기다린 시간이 더해진 것으로 본다(앱이 재지 않는 구간)
+- cpu2 160 VUs·몰림에서 커넥션을 30초 동안 받지 못한 요청 2건이 `CannotCreateTransactionException` → 500(`처리하지 못한 예외`)이 됐다(`hikaricp_connections_timeout_total` 2, 대기 192). 클라이언트는 이미 10초에 끊어 k6에는 시간 초과로 보였다
+
+#### 순간 몰림·회복(`MODE=spike`, 평소 5/초 → 10초 만에 한계의 약 2배 → 30초 유지 → 평소)
+
+| | 몰림 | 몰림 30초 요청 | 몰림 p50 · p95 | 예상 밖(전체) | 시작 못 한 반복 | 회복 |
+|---|---|---|---|---|---|---|
+| host | 330/초 | 6,958 | 8,555 · 10,001ms | 4,143(모두 TIMEOUT) | 3,427 | 몰림이 끝나고 약 30초 뒤 앱 p95 56ms로 돌아옴 |
+| cpu2 | 80/초 | 1,855 | 9,999 · 10,001ms | 1,568 | 564 | 회복 구간 p50 57ms, 첫머리 밀린 요청이 p95 9,999ms |
+
+#### 계정 나눔·한 계정 몰림(`MODE=steady`, 115/초 = host 한계의 약 70%, 1분)
+
+| | p50 | p95 | p99 | 예상 밖 | 연결 대기 최대 |
+|---|---|---|---|---|---|
+| 계정 2,000개 | 60 | 68 | 74 | 0 | 0 |
+| 한 계정 | 60 | 63 | 67 | 0 | 0 |
+
+한 계정에 몰려도(회원 행 `FOR SHARE`·처리방침 UPDATE 0줄이 겹침) 차이가 없다.
+
+#### 로그인·재발급·읽기 혼합, 로그인 과부하와 함께(`MODE=mix`, 1분)
+
+| | 로그인 p50 · p95 | 재발급 p50 · p95 | `GET /api/me` p50 · p95 | 예상 밖 | 연결 사용·대기 |
+|---|---|---|---|---|---|
+| host mix 115/초만 | 54 · 63 | 7 · 9 | 3 · 4 | 0 | 2 · 0 |
+| host mix 115/초 + 로그인 200/초 동시 | 9,998 · 10,000 | **7,161** · 10,001 | **9,366** · 10,001 | 3,126 | 10 · 191 |
+| cpu2 mix 27/초만 | 57 · 67 | 11 · 13 | 5 · 6 | 0 | 1 · 0 |
+| cpu2 mix 27/초 + 로그인 60/초 동시 | 9,999 · 10,000 | **9,299** · 10,001 | **9,999** · 10,001 | 1,118 | (수집 실패) |
+
+같은 쿠키로 5건씩 동시 재발급(`MODE=burst`, 초당 10묶음, host)은 p50 13ms·p95 19ms, 모두 같은 다음 토큰(위반 0). 묶음 잠금으로 한 줄로 서서 단건(7ms)보다 조금 길다.
+
+#### 지속(`MODE=soak`, host 115/초, 15분)
+
+- 요청 103,450건, p50 60 · p95 96 · p99 1,775 · 최대 8,501ms, 예상 밖 3(TIMEOUT), 앱 5xx 0
+- p99는 한 구간 때문이다: 06:19:30~06:20:20에 **앱 CPU는 26% 그대로인데 PC 전체 CPU가 38% → 86%**로 올랐다(같은 PC의 다른 작업). BCrypt가 느려진 만큼 커넥션을 오래 쥐어 대기가 50까지 올랐다. 그 구간 밖은 대기 0
+- 힙은 GC 뒤 바닥 114MB·최대 588MB로 늘어나는 모양이 없었다. `refresh_token`은 15분에 93,106줄·35MB 늘었다(로그인마다 묶음 한 줄, 만료 14일 전에는 지우지 않음)
+
+### 병목과 발견
+
+1. **비밀번호 확인(BCrypt)이 커넥션을 쥔 채 돈다 → 로그인 한계가 커넥션 풀로 정해진다(host)**. `MemberLoginService.authenticate`가 `@Transactional(readOnly = true)` 안에서 `passwordEncoder.matches`를 부른다. 로그인 한 번이 커넥션을 쥔 시간 합은 약 59ms(확인 52 + 발급·처리방침 약 7)이고, 10 ÷ 0.059 ≈ 초당 170이 측정값(165~182)과 맞는다. 이때 BCrypt를 계산 중인 스레드는 스레드 덤프에서 늘 8~10개, 커넥션을 기다리는 스레드는 최대 384개였고 앱 CPU는 39%였다(CPU는 남음)
+2. **로그인이 몰리면 커넥션이 필요한 다른 API가 모두 막힌다**. 위 혼합 표처럼 평소 7ms인 재발급과 3ms인 `GET /api/me`가 7~10초가 되고 시간 초과가 난다. #814의 "한 호실 몰림이 다른 호실 쓰기를 막는다"와 같은 원인(한 종류 요청이 풀을 다 쥠)이다
+3. **운영 근사(2 vCPU)에서는 CPU가 한계다(초당 약 38)**. 2코어 ÷ 52ms ≈ 38. 그런데 BCrypt 스레드 10개가 코어 2개를 나눠 쓰는 동안 커넥션을 쥐어(쥔 시간 평균 21 → 81ms) 2번이 그대로 일어난다. 운영에서 초당 40 이상 로그인이 몰리면(여러 IP에서) 로그인뿐 아니라 서비스 전체가 느려진다. nginx 로그인 제한은 IP별(분당 10, burst 5)이라 여러 IP의 합은 막지 않는다
+4. **과부하 중에는 지표 수집이 멈춘다**. 서비스 숫자 게이지(`SmsOutboxBacklog`·`AuditWriteBacklog`·`DeliveryPollBacklog` 등)가 수집 때 DB를 읽어 커넥션을 기다린다. host 몰림에서 Prometheus 수집이 30~40초 실패(`up=0`, 수집 10초 초과)했고, 호스트에서 관리 포트를 직접 불러도 8번 중 3번이 10초를 넘었다. cpu2 과부하 혼합에서는 그 1분의 앱 지표가 통째로 비었다. 운영 경보에서는 "앱 꺼짐"으로 보일 수 있다
+5. 오래 기다린 요청은 30초 뒤 500이 된다(Hikari `connectionTimeout` 기본 30s). 클라이언트 쪽에서는 그 전에 끊긴다
+
+### 고칠 방향(결정 전, 원인과 선택지만)
+
+| | 무엇 | 기대 효과 | 비용·주의 |
+|---|---|---|---|
+| A | 해시는 짧은 읽기 트랜잭션으로 읽고 `matches`는 트랜잭션 밖에서. 발급 트랜잭션의 `confirmUnchanged`가 이미 해시가 그대로인지 다시 보므로 #262 보장은 그대로 | 로그인이 커넥션을 쥐는 시간 59 → 약 7ms. host 한계가 CPU 쪽(이론상 24 ÷ 0.052 ≈ 초당 460)으로 올라가고, 로그인이 몰려도 다른 API의 커넥션이 남는다(발견 1·2) | `MemberLoginService`·`LoginService` 작은 수정 + 테스트. cpu2에서는 CPU가 한계라 로그인 처리량은 그대로(약 38)다 |
+| B | 로그인 동시 처리 수 제한(세마포어 등, 코어 수 정도). 넘으면 짧게 기다린 뒤 429·503 | 2 vCPU에서 BCrypt가 CPU를 다 먹어 다른 요청이 느려지는 것을 막음(발견 3) | 몰릴 때 로그인은 빨리 거절된다(정상 거절로 셈). 값은 운영에서 다시 잼 |
+| C | nginx에 로그인 서버 전체 한도(키를 고정한 `limit_req` 영역) 더하기 | 여러 IP의 합을 앱 앞에서 자름(발견 3) | 설정만. 값(예: 초당 30)은 cpu2 한계 38 아래로, 운영 담당과 정함 |
+| D | 서비스 숫자 게이지를 주기적으로 계산해 두고 수집 때는 그 값만 읽기, 또는 게이지 조회에 짧은 시간 제한 | 과부하 중에도 지표가 남음(발견 4) | notification 쪽 게이지 몇 개 |
+| E | BCrypt 강도 낮추기 | 처리량 증가 | **권하지 않음**(보안 수준 저하) |
+
+A와 C가 작고 효과가 크다. B·D는 A 뒤에 다시 재서 정한다.
+
+**재지 않은 것**: 운영 서버(t3.small)·RDS 왕복(cpu2는 근사), nginx를 거친 로그인(IP별 제한 429는 운영 스모크에서 몇 번만), cpu2 지속 부하, 사진·S3(로그인·인증은 쓰지 않음), 실제 솔라피, 처리방침 판이 바뀐 직후의 첫 로그인(알림 행 INSERT)
