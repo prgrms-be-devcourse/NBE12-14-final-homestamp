@@ -694,26 +694,44 @@ METRICS_GREEN_PORT=9091'; do
   expect "지표 주소·포트 거절($(tr '\n' ' ' <<<"$bad"))" "$(deploy "$IMG_hz1")" 2
 done
 mv "$W/deploy.env.bak" "$W/deploy.env"
-# 사설 IP 흉내: Docker 다리 네트워크(10.250.77.0/24)를 만들면 Docker 호스트에 10.250.77.1이 생긴다. 그 주소에만 연결되는지 본다
+# 사설 IP 흉내: Docker 다리 네트워크(10.250.77.0/24)를 만들면 Linux Docker 호스트에 10.250.77.1이 생긴다(앱 EC2의 사설 IP 자리).
+# Docker Desktop(macOS·Windows)은 공개 포트를 VM이 아니라 바깥 OS에서 열어 그 주소에 묶지 못한다. 그때는 넘긴 인자와 안전한 실패만 본다
 docker network create --subnet 10.250.77.0/24 --gateway 10.250.77.1 $T-metrics >/dev/null
-{ cat "$W/deploy.env"; printf 'METRICS_ADDRESS=10.250.77.1\nMETRICS_BLUE_PORT=19091\nMETRICS_GREEN_PORT=19092\n'; } >"$W/deploy.env.m"
-mv "$W/deploy.env" "$W/deploy.env.bak"; mv "$W/deploy.env.m" "$W/deploy.env"
 mport() { if [ "$(active)" = 127.0.0.1:18081 ]; then echo 19091; else echo 19092; fi; }
 oport() { if [ "$(active)" = 127.0.0.1:18081 ]; then echo 19092; else echo 19091; fi; }
 scrape() { runner curl -s --max-time 3 "http://$1/actuator/prometheus" 2>/dev/null | grep -oE 'version="[a-z0-9]+"' || echo none; }
+if docker run --rm -d --name $T-bindprobe -p 10.250.77.1:19099:80 "$NGINX_IMAGE" >/dev/null 2>&1; then
+  docker rm -f $T-bindprobe >/dev/null 2>&1
+  bindable=yes
+else
+  docker rm -f $T-bindprobe >/dev/null 2>&1
+  bindable=no
+fi
+{ cat "$W/deploy.env"; printf 'METRICS_ADDRESS=10.250.77.1\nMETRICS_BLUE_PORT=19091\nMETRICS_GREEN_PORT=19092\n'; } >"$W/deploy.env.m"
+mv "$W/deploy.env" "$W/deploy.env.bak"; mv "$W/deploy.env.m" "$W/deploy.env"
 before="$(active)"
-expect "/healthz만 주는 이미지 배포 → 0" "$(deploy "$IMG_hz1")" 0
-expect "전환됨(활성 슬롯 바뀜)" "$([ "$(active)" != "$before" ] && echo yes || echo no)" yes
-expect "nginx 경유 응답=hz1" "$(edge_version)" hz1
-expect "활성 슬롯의 지표 포트(사설 주소)=hz1" "$(scrape 10.250.77.1:$(mport))" 'version="hz1"'
-expect "지표 포트는 127.0.0.1에 열리지 않음" "$(scrape 127.0.0.1:$(mport))" none
-expect "/healthz 이미지 → /healthz 이미지 배포 → 0" "$(deploy "$IMG_hz2")" 0
-expect "새 활성 슬롯 지표=hz2" "$(scrape 10.250.77.1:$(mport))" 'version="hz2"'
-expect "이전 슬롯 지표 포트는 닫힘(이전 앱 멈춤)" "$(scrape 10.250.77.1:$(oport))" none
+if [ $bindable = yes ]; then
+  expect "/healthz만 주는 이미지 배포 → 0" "$(deploy "$IMG_hz1")" 0
+  expect "전환됨(활성 슬롯 바뀜)" "$([ "$(active)" != "$before" ] && echo yes || echo no)" yes
+  expect "nginx 경유 응답=hz1" "$(edge_version)" hz1
+  expect "활성 슬롯의 지표 포트(사설 주소)=hz1" "$(scrape 10.250.77.1:$(mport))" 'version="hz1"'
+  expect "지표 포트는 127.0.0.1에 열리지 않음" "$(scrape 127.0.0.1:$(mport))" none
+  expect "/healthz 이미지 → /healthz 이미지 배포 → 0" "$(deploy "$IMG_hz2")" 0
+  expect "새 활성 슬롯 지표=hz2" "$(scrape 10.250.77.1:$(mport))" 'version="hz2"'
+  expect "이전 슬롯 지표 포트는 닫힘(이전 앱 멈춤)" "$(scrape 10.250.77.1:$(oport))" none
+else
+  echo "skip 사설 주소 연결(이 Docker Desktop은 10.250.77.1에 공개 포트를 묶지 못함, Linux에서 확인)"
+  want="$( [ "$before" = 127.0.0.1:18081 ] && echo 19092 || echo 19091)"
+  : >"$W/calls.log"
+  expect "묶지 못하면 13, 이전 앱 그대로" "$(deploy "$IMG_hz1") $(active)" "13 $before"
+  expect "새 슬롯에 넘긴 지표 연결 인자(사설 주소:슬롯 포트:9091)" "$(grep -c -- "-p 10.250.77.1:$want:9091" "$W/calls.log")" 1
+fi
 mv "$W/deploy.env.bak" "$W/deploy.env"
+expect "/healthz만 주는 이미지(지표 연결 없음) 배포 → 0" "$(deploy "$IMG_hz2")" 0
+expect "nginx 경유 응답=hz2" "$(edge_version)" hz2
 expect "/actuator/health 이미지로 다시 배포(되돌리기 대상 계약) → 0" "$(deploy "$IMG_v3")" 0
 expect "nginx 경유 응답=v3" "$(edge_version)" v3
-expect "METRICS_ADDRESS가 없으면 지표 포트를 내보내지 않음" "$(scrape 10.250.77.1:$(mport))" none
+expect "METRICS_ADDRESS가 없으면 지표 포트를 내보내지 않음" "$(docker container inspect -f '{{json .HostConfig.PortBindings}}' "$T-app-$( [ "$(active)" = 127.0.0.1:18081 ] && echo blue || echo green)" | grep -c '9091/tcp')" 0
 docker network rm $T-metrics >/dev/null
 
 echo "== 기록 형식"
