@@ -5,7 +5,7 @@ import {
   resumePreviewLine,
   type ResumeSharingPreview,
 } from "../src/api/sharing"
-import { SharingCard } from "../src/features/room/sharing-card"
+import { RESUME_FAILED, SharingCard } from "../src/features/room/sharing-card"
 
 // 공유 그만두기·다시 공유하기(06 4-3 stop-sharing·resume-sharing, CONS-3·3h, #314)
 const preview = (
@@ -122,7 +122,35 @@ describe("SharingCard", () => {
     expect(
       await screen.findByText("그만둔 동안 남긴 사진 2장이 보여요."),
     ).toBeTruthy()
-    expect(screen.getByText(RESUME_PREVIEW_CHANGED)).toBeTruthy()
+    expect(await screen.findByText(RESUME_PREVIEW_CHANGED)).toBeTruthy()
+    // 기록 수가 바뀐 경우에는 "잠시 뒤 다시" 안내를 함께 띄우지 않아요(#826 B 리뷰)
+    expect(screen.queryByText(RESUME_FAILED)).toBeNull()
     expect(onResume).toHaveBeenCalledWith(1)
+  })
+
+  test("거절됐는데 기록 수가 그대로면 잠시 뒤 다시 하라고만 알려요", async () => {
+    const loadPreview = vi.fn(async () =>
+      preview({ photos: 1, recordCount: 1 }),
+    )
+    const onResume = vi.fn(async () => false)
+    render(
+      <SharingCard
+        canStop={false}
+        canResume
+        counterpartName="집주인"
+        loadPreview={loadPreview}
+        onStop={vi.fn()}
+        onResume={onResume}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "다시 공유하기" }))
+    await screen.findByText("그만둔 동안 남긴 사진 1장이 보여요.")
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "동의하고 다시 공유하기" }),
+    )
+    expect(await screen.findByText(RESUME_FAILED)).toBeTruthy()
+    expect(screen.queryByText(RESUME_PREVIEW_CHANGED)).toBeNull()
+    expect(loadPreview).toHaveBeenCalledTimes(2)
   })
 })

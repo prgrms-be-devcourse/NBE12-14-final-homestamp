@@ -20,7 +20,7 @@ export const STOP_FAILED =
 
 type Preview =
   | { state: "loading" }
-  | { state: "ready"; preview: ResumeSharingPreview; changed: boolean }
+  | { state: "ready"; preview: ResumeSharingPreview }
   | { state: "failed"; message: string }
 
 // S-09 공유 그만두기·다시 공유하기(06 4-3 stop-sharing·resume-sharing, CONS-3, 03 B·6-2, #314).
@@ -134,9 +134,7 @@ function ResumeDialog({
   // 부르는 쪽이 그릴 때마다 새 함수를 넘겨도 창을 연 동안은 처음 받은 함수만 써요(다시 받기는 attempt로만)
   const [load] = useState(() => loadPreview)
   const [preview, setPreview] = useState<Preview>(() =>
-    load
-      ? { state: "loading" }
-      : { state: "ready", preview: EMPTY_PREVIEW, changed: false },
+    load ? { state: "loading" } : { state: "ready", preview: EMPTY_PREVIEW },
   )
   const [attempt, setAttempt] = useState(0)
 
@@ -144,16 +142,7 @@ function ResumeDialog({
     if (!load) return
     let alive = true
     load().then(
-      (p) =>
-        alive &&
-        setPreview((before) => ({
-          state: "ready",
-          preview: p,
-          // 다시 받은 미리보기의 기록 수가 앞과 다르면 바뀐 것을 알려요
-          changed:
-            before.state === "ready" &&
-            before.preview.recordCount !== p.recordCount,
-        })),
+      (p) => alive && setPreview({ state: "ready", preview: p }),
       (e) => alive && setPreview({ state: "failed", message: errorMessage(e) }),
     )
     return () => {
@@ -171,9 +160,18 @@ function ResumeDialog({
       onSubmit={async () => {
         if (!ready) return "미리보기를 불러온 뒤에 다시 공유할 수 있어요."
         if (await onResume(ready.preview.recordCount)) return
-        // 거절 이유를 몰라도 미리보기를 다시 받아요. 기록 수가 바뀌었으면(VERSION_CONFLICT) 새 수를 보여 줘요
-        setAttempt((n) => n + 1)
-        return RESUME_FAILED
+        if (!load) return RESUME_FAILED
+        // 거절 이유를 몰라도 미리보기를 다시 받아요. 기록 수가 바뀌었으면(VERSION_CONFLICT) 새 수와 함께 그 안내만 보여 줘요(#826 B 리뷰)
+        try {
+          const next = await load()
+          setPreview({ state: "ready", preview: next })
+          return next.recordCount !== ready.preview.recordCount
+            ? RESUME_PREVIEW_CHANGED
+            : RESUME_FAILED
+        } catch (e) {
+          setPreview({ state: "failed", message: errorMessage(e) })
+          return RESUME_FAILED
+        }
       }}
     >
       {preview.state === "loading" && (
@@ -202,11 +200,6 @@ function ResumeDialog({
       )}
       {ready && (
         <>
-          {ready.changed && (
-            <p role="alert" className="form-error">
-              {RESUME_PREVIEW_CHANGED}
-            </p>
-          )}
           <p>{resumePreviewLine(ready.preview)}</p>
           {ready.preview.settled && (
             <p className="muted">{RESUME_SETTLED_TEXT}</p>

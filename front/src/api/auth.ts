@@ -151,7 +151,7 @@ export interface WithdrawPreview {
 }
 // 설정 공유 내역(06 4-2 GET /api/me/sharing, S-18, CONS-2·3, #747). 내가 공유 동의를 남긴 호실마다
 // 내가 남긴 동의·그만두기·다시 공유 이력이에요. 상대가 공유를 그만둔 것은 counterpartStatus로만 와요.
-// [공유 그만두기]·[다시 공유하기]는 availableActions로 그려요(#314). 그만둔 결과 알림은 아직 없어요
+// [공유 그만두기]·[다시 공유하기]는 availableActions로 그려요(#314). 그만둔 결과는 알림함의 결과 알림(SHARING_STOPPED)이 보여 줘요
 export type SharingEventType =
   "SHARE_CONSENT" | "STOP_SHARING" | "RESUME_SHARING"
 export interface SharingEvent {
