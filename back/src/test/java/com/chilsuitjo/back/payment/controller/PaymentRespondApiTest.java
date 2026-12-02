@@ -24,6 +24,7 @@ import com.jayway.jsonpath.JsonPath;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -379,6 +380,26 @@ class PaymentRespondApiTest {
     respond(landlord, "r2", "{\"answer\":\"DISPUTE\",\"reason\":\"다시 보니 달라요\",\"seenVersionNo\":1}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("ACK_FINAL"));
+  }
+
+  @Test
+  @Tag("invariant-15")
+  void 맞아요_뒤에_고치면_상대가_확인할_때까지_확인한_금액이_그대로고_거절하면_계속_그대로다() throws Exception {
+    // 양 측이 확인한 사실은 상대 측의 확인 없이 바뀌지 않는다. 고친 내용은 나란히 남는다(03 5장 불변식 15)
+    respond(landlord, "r1", "{\"answer\":\"ACK\",\"seenVersionNo\":1}").andExpect(status().isOk());
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(82_000);
+
+    UUID correction = requestAmountCorrection();
+
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(82_000);
+    detail(landlord)
+        .andExpect(jsonPath("$.money.payments[0].amount").value(82000))
+        .andExpect(jsonPath("$.money.payments[0].corrections[0].status").value("WAITING"));
+
+    rejectCorrection(correction);
+
+    assertThat(payments.confirmedTotal(room, repair)).isEqualTo(82_000);
+    detail(tenant).andExpect(jsonPath("$.money.payments[0].amount").value(82000));
   }
 
   @Test
