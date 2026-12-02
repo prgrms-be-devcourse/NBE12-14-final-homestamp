@@ -79,7 +79,6 @@ test("사진 관리: 체크박스로 여러 장을 골라 잘못 올린 사진 �
       onWrong={(keys, mark) => {
         got = [keys, mark]
       }}
-      onMask={() => {}}
     />,
   )
   fireEvent.click(screen.getByRole("checkbox", { name: "사진 1 선택" }))

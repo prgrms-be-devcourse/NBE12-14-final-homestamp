@@ -310,24 +310,6 @@ export function issueInvite(
     ]
 }
 
-// 번호만 저장된 상태(NUMBER_ONLY, 연결 전 + 번호 있음): 초대 전이라 번호만 고치고 링크·초대는 만들지 않습니다.
-export function canEditNumberOnlyPhone(room: Room, role: Role) {
-  return (
-    room.creator === role &&
-    room.status === "거주 중" &&
-    room.connection === "연결 전" &&
-    Boolean(normalizePhone(room.phone))
-  )
-}
-export function updateNumberOnlyPhone(room: Room, role: Role, phone: string) {
-  const next = normalizePhone(phone)
-  if (!canEditNumberOnlyPhone(room, role))
-    throw new Error("초대 전, 번호만 저장된 호실에서만 수정할 수 있어요.")
-  if (next === normalizePhone(room.phone))
-    throw new Error("기존 번호와 같아요.")
-  room.phone = next
-}
-
 // 통지 상태(시나리오 5): 문자 발송을 요청한 사실만 남깁니다. 발송 성공·전달됨은 서버의 문자 업체 결과로만 붙어요.
 export function logRepairNotice(
   repair: Repair,

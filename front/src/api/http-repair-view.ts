@@ -26,6 +26,7 @@ import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
 import { erasedPhoto, UNAVAILABLE_PHOTO } from "@/lib/photos"
 import { monthDay } from "@/lib/words"
+import { reaskedAtOf } from "@/lib/reask"
 import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
 
 // 수리 건 상세(GET /api/repair-cases/{id}, 06 4-6)의 서버 모양. 칸 이름은 백엔드 RepairCaseDetail과 같아요.
@@ -107,6 +108,10 @@ export interface ServerPayment {
   responseReason?: string | null
   respondedAt?: string | null
   createdAt: string
+  // 상대가 한 번이라도 금액에 답했는지(도장, #709). 보충으로 응답이 PENDING이 돼도 true로 남아요. true면 고치기가 확인 요청이 돼요
+  stamped?: boolean
+  // 다음에 보충·다시 요청을 할 수 있는 시각. 한 번도 안 했으면 null(#709)
+  nextRerequestAt?: string | null
   // 증빙 사진(단계 EVIDENCE)
   photos?: ServerPhotoCard[]
   // 지불의 고친 내용(수리 건 corrections와 같은 모양, #668). 칸은 amount·paidOn
@@ -347,6 +352,10 @@ function paymentsOf(
         urls,
       ),
       supplements: supplementsOf(p.supplements),
+      ...(p.stamped === undefined ? {} : { stamped: p.stamped }),
+      ...(p.nextRerequestAt
+        ? { reaskedAt: reaskedAtOf(p.nextRerequestAt) }
+        : {}),
       availableActions: only<PaymentAction>(
         ["respond", "supplement", "corrections"],
         p.availableActions,
@@ -791,6 +800,9 @@ export function repairFromDetail(
     zone,
     description: b.content.description ?? "",
     supplements: supplementsOf(b.defect.supplements),
+    ...(b.defect.nextRerequestAt
+      ? { reaskedAt: reaskedAtOf(b.defect.nextRerequestAt) }
+      : {}),
     causes: causesOf(b.causeNotes, urls),
     corrections: fixesOf(
       b.corrections ?? [],

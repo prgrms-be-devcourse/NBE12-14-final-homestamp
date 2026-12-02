@@ -59,6 +59,15 @@ app:
       enabled: true
       interval-ms: 5000
       batch-size: 50
+  # 수신 거부한 번호로 초대된 다른 호실 자리 비우기(#754, outbox OPT_OUT_SEAT). 기본은 꺼 둔다(local·test). prod는 아래 prod 구역에서 켠다
+  opt-out-seat:
+    worker:
+      enabled: false
+      interval-ms: 30000
+      batch-size: 50
+      # 다시 시도 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지. 포기하지 않는다
+      retry: 1m
+      retry-max: 1h
   # 개인정보로 지운 사진의 파일 삭제(06 PHO-5b, outbox S3_DELETE). 기본은 꺼 둔다(local·test). prod는 아래 prod 구역에서 켠다. 사진 버킷이 없으면 켜도 아무것도 하지 않는다
   photo-erase:
     worker:
@@ -84,6 +93,19 @@ app:
       run-budget: 10s
     # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.photo.orphan.check.overdue로 센다(제안값, #699). 계속 실패해도 줄은 끝내지 않는다
     overdue-after: 24h
+  # 삭제 기록을 운영 버킷 audit/deletions/에 옮겨 쓰기(#775 8번, outbox AUDIT_WRITE). 기본은 꺼 둔다. prod도 아직 켜지 않는다(덮어쓰기 거부 버킷 정책과
+  # 412 확인 절차가 정해진 뒤 따로 켬). 운영 버킷 이름 app.audit-write.bucket이 없으면 켜도 아무것도 하지 않는다. 실제 탈퇴 파기를 켜는 조건이 아니다
+  audit-write:
+    worker:
+      enabled: false
+      interval-ms: 60000
+      batch-size: 50
+      # 다시 시도 간격: 처음 retry, 그 뒤 두 배씩 retry-max까지(제안값). 포기하지 않는다
+      retry: 1m
+      retry-max: 1h
+      run-budget: 10s
+    # 생긴 지 이만큼 지나도 끝나지 않은 줄을 지표 homestamp.audit.write.overdue로 센다(제안값)
+    overdue-after: 1h
   # 06 0-1 설정값
   # 서비스 안 알림 보관(06 0-1 notification.ttl). 만들 때 만료 시각으로 저장해서 값을 바꿔도 이미 만든 알림은 그대로다
   notification:
@@ -237,6 +259,9 @@ notice:
 photo:
   max:
     repair: 30
+  # 사진 속 다른 사람의 요청을 올린 측이 처리할 기한(06 0-1 photo.third-party.deadline, PHO-7). 받은 날 0시(app.zone)부터 센다
+  third-party:
+    deadline: 10d
   # 사진 주소(06 0-1 photo.url.*): 회원 썸네일은 정각부터 member, 원본은 short. 둘 다 자격 증명 만료 − 10분을 넘지 않는다
   url:
     member: 2h
@@ -330,6 +355,10 @@ app:
     worker:
       enabled: true
       paused: false
+  # 다른 호실 자리 비우기(#754): DB만 쓰는 작업이라 prod에서 켠다
+  opt-out-seat:
+    worker:
+      enabled: true
   sms:
     mode: solapi
     # solapi로 바꿀 때 쓰는 공식 주소(SmsModeGuard가 prod에서 이 주소만 받음). API Key·Secret·발신번호는 SSM

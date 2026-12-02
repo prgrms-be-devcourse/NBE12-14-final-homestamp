@@ -8,6 +8,7 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.download.dto.RoomDownload;
 import com.chilsuitjo.back.download.dto.RoomDownload.ActionPhoto;
+import com.chilsuitjo.back.download.dto.RoomDownload.EraseReason;
 import com.chilsuitjo.back.download.dto.RoomDownload.Erased;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordAction;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordFile;
@@ -129,7 +130,12 @@ public class DownloadService {
   }
 
   private static Erased trace(ActionPhotos.Erased erased) {
-    return erased == null ? null : new Erased(erased.side(), erased.at());
+    if (erased == null) {
+      return null;
+    }
+    // 사유는 ERASE_PHOTO 행동 주체로 정한다: 운영이면 다른 사람의 요청, 아니면 올린 측의 개인정보(회원 화면과 같음, #691)
+    EraseReason reason = erased.byOperator() ? EraseReason.THIRD_PARTY : EraseReason.PRIVACY;
+    return new Erased(erased.side(), erased.at(), reason);
   }
 
   private static Target target(ActionEntry entry) {

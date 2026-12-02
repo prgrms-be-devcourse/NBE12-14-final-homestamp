@@ -4,6 +4,7 @@ import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -23,8 +24,11 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  *
  * <p>로그인 없이 여는 것은 06 4장에서 "누가"가 회원이 아닌 API와 아래 운영 확인 주소뿐이다. 나머지는 모두 로그인이 필요하고, 없거나 틀린 토큰은 {@code
  * LOGIN_REQUIRED}(401)로 다른 오류와 같은 모양(06 4-10)으로 돌려준다.
+ *
+ * <p>웹 서버가 있을 때만 켠다. 웹 없이 앱 문맥을 띄우는 일회성 운영 명령({@code PhotoThirdPartyCommand})에는 받을 요청이 없다.
  */
 @Configuration
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
 
   /** API 문서를 여는 프로필. {@code prod}가 함께 켜지면 열지 않는다. */

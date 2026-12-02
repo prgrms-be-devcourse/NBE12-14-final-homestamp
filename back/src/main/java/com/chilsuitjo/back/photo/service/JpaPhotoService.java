@@ -119,6 +119,20 @@ public class JpaPhotoService implements PhotoService {
   private final Duration linkUrlTtl;
   private final PreparedPhotoFiles prepared;
   private final Counter preparedInTransaction;
+  private final Map<String, Counter> rejections;
+
+  /**
+   * 사진 검사에서 거절한 파일 수(04 11장 "장애 알림" ② 사진 거절 급증, 06 PHO-1a). 태그 {@code reason} 하나, 키·ID 없음: {@code
+   * file}(없음·크기·형식·체크섬이 표와 다름), {@code content}(JPEG가 아니거나 위치 정보가 있음. 브라우저 다시 그리기가 고장 난 신호), {@code
+   * changed}(검사·복사 사이에 파일이 바뀜). 사진 한 장의 원본·썸네일 가운데 먼저 걸린 하나만 센다.
+   */
+  static final String CHECK_REJECTED = "homestamp.photo.check.rejected";
+
+  /**
+   * {@link #CHECK_REJECTED}의 {@code reason} 값 전부. 켜질 때 0으로 만들어 첫 거절도 {@code increase}에 잡히게 한다(#808
+   * 리뷰).
+   */
+  static final List<String> REJECT_REASONS = List.of("file", "content", "changed");
 
   /** 트랜잭션 전 준비 없이 잠금을 쥔 채 S3를 부른 붙이기 수(#275). 0이 아니면 준비를 빠뜨린 부르는 쪽이 있다. */
   static final String PREPARED_IN_TRANSACTION = "homestamp.photo.attach.prepared.in.transaction";
@@ -155,6 +169,16 @@ public class JpaPhotoService implements PhotoService {
     this.checkAfter = checkAfter;
     this.linkUrlTtl = linkUrlTtl;
     this.prepared = prepared;
+    this.rejections =
+        REJECT_REASONS.stream()
+            .collect(
+                Collectors.toUnmodifiableMap(
+                    r -> r,
+                    r ->
+                        Counter.builder(CHECK_REJECTED)
+                            .tag("reason", r)
+                            .description("사진 검사에서 거절한 파일 수(이유별)")
+                            .register(meters)));
     this.preparedInTransaction =
         Counter.builder(PREPARED_IN_TRANSACTION)
             .description("트랜잭션 전 준비 없이 잠금을 쥔 채 S3를 부른 사진 붙이기 수(#275)")
@@ -420,16 +444,16 @@ public class JpaPhotoService implements PhotoService {
         || head.sizeBytes() <= 0
         || !JPEG.equals(head.contentType())
         || !expectedSha256.equals(head.sha256Base64())) {
-      throw rejectFiles(photo);
+      throw rejectFiles(photo, "file");
     }
     byte[] start;
     try {
       start = files.readStart(key, head.eTag(), PhotoContentRules.CHECK_BYTES);
     } catch (ObjectChangedException e) {
-      throw rejectFiles(photo);
+      throw rejectFiles(photo, "changed");
     }
     if (!PhotoContentRules.isJpegWithoutLocation(start)) {
-      throw rejectFiles(photo);
+      throw rejectFiles(photo, "content");
     }
     return head;
   }
@@ -444,14 +468,23 @@ public class JpaPhotoService implements PhotoService {
       files.copy(
           photo.pending().claims().thumbKey(), photo.pending().photosThumb(), photo.thumb().eTag());
     } catch (ObjectChangedException e) {
-      throw rejectFiles(photo.pending());
+      throw rejectFiles(photo.pending(), "changed");
     }
   }
 
   /** 두 파일을 지우고 그 사진 번호로 거절한다("다시 올려 주세요"). 이미 복사한 정식 파일은 확인 줄이 지운다. */
-  private BusinessException rejectFiles(Pending photo) {
+  private BusinessException rejectFiles(Pending photo, String reason) {
+    rejected(reason);
     deleteQuietly(List.of(photo.claims().originalKey(), photo.claims().thumbKey()));
     return new BusinessException(ErrorCode.PHOTO_CHECK_FAILED, photo.index());
+  }
+
+  private void rejected(String reason) {
+    try {
+      rejections.get(reason).increment();
+    } catch (RuntimeException e) {
+      log.warn("사진 거절 지표를 남기지 못함: reason={}, error={}", reason, e.getClass().getSimpleName());
+    }
   }
 
   // ---- 저장: 카드 + 확인 줄 삭제, 커밋 뒤 pending/ 삭제 ----

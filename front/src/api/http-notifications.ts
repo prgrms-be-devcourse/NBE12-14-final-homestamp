@@ -9,6 +9,8 @@ export interface InAppNotificationBody {
   topic: string | null
   roomRecordId: string | null
   target: { kind: string; id: string } | null
+  // 대상이 속한 상위 기록(진행 기록·지불이면 그 수리 건, 그 밖에는 null, #801). 홈 toAnswer의 parent와 같은 규칙이에요. 이전 서버는 보내지 않아요
+  parent?: { kind: string; id: string } | null
   createdAt: string
   read: boolean
   // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
@@ -80,7 +82,13 @@ export function toNotice(b: InAppNotificationBody): Notice {
     topic: b.topic ?? undefined,
     createdAt: b.createdAt,
     target,
-    repairId: target?.kind === "REPAIR_CASE" ? target.id : undefined,
+    // 누르면 열 수리 상세: 대상이 수리 건이면 그 건, 진행 기록·지불이면 상위 수리 건(홈과 같은 곳, #801). 답은 그 상세에서 대상으로 해요
+    repairId:
+      target?.kind === "REPAIR_CASE"
+        ? target.id
+        : b.parent?.kind === "REPAIR_CASE"
+          ? b.parent.id
+          : undefined,
   }
 }
 
