@@ -210,6 +210,40 @@ psqla -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIK
 expect "R3 잠금 풀린 뒤 다시 돌리면 0" "$(wrap r3)" 0
 expect "R3 남은 PENDING 0" "$(pending)" 0
 
+echo "== I. 컨테이너 조회가 실패해도 멈춤을 확인할 때까지 배포 잠금을 쥔다(#791 리뷰 P1)"
+# runner 안에서만 docker를 감싸 flag 파일이 있으면 'container inspect'만 실패시킨다(데몬 응답 없음 흉내). 실제 docker는 그대로
+mkdir -p "$W/shim" "$W/flag"
+cat >"$W/shim/docker" <<'SHIM'
+#!/bin/sh
+if [ -e /flag/on ] && [ "$1" = container ] && [ "$2" = inspect ]; then
+  echo "Cannot connect to the Docker daemon (test)" >&2
+  exit 1
+fi
+exec /usr/local/bin/docker "$@"
+SHIM
+chmod 755 "$W/shim/docker"
+lock_free() { docker run --rm -v "$W/lock:/run/lock" $T-runner:local flock -n /run/lock/homestamp-deploy.lock true >/dev/null 2>&1; }
+target '1 day' >/dev/null
+lock_table 60
+docker run -d --name $T-wrapi -v /var/run/docker.sock:/var/run/docker.sock -v "$SRC:$SRC:ro" -v "$SEC_BASE:$SEC_BASE" \
+  -v "$W/varlib:/var/lib/homestamp" -v "$W/lock:/run/lock" -v "$W/shim:/shim:ro" -v "$W/flag:/flag" \
+  -e PURGE_SECRETS_DIR="$SECP" -e PURGE_TIMEOUT=8 \
+  -e PATH=/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  $T-runner:local bash -c "bash $SRC/infra/deploy/purge-withdrawals.sh >/dev/null 2>&1; echo \$? >/flag/rc; sleep 120" >/dev/null
+for _ in $(seq 1 60); do [ -n "$(docker ps -q --filter "name=^$PURGE_C\$")" ] && break; sleep 1; done
+touch "$W/flag/on"
+for _ in $(seq 1 60); do [ -s "$W/flag/rc" ] && break; sleep 1; done
+expect "I1 조회 실패 중 제한 시간 → 68" "$(cat "$W/flag/rc" 2>/dev/null)" 68
+[ -z "$(docker ps -q --filter "name=^$PURGE_C\$")" ] && ok "I1 컨테이너는 실제로 멈춤(stop·kill 진행)" || bad "I1 컨테이너가 돌고 있음"
+lock_free && bad "I1 조회 실패 동안 배포 잠금이 풀림" || ok "I1 멈춤을 확인할 때까지 배포 잠금을 쥠"
+rm -f "$W/flag/on"
+freed=no
+for _ in $(seq 1 20); do lock_free && { freed=yes; break; }; sleep 1; done
+expect "I2 조회가 돌아와 멈춤이 확인되면 잠금을 놓음" "$freed" yes
+docker rm -f $T-wrapi >/dev/null 2>&1
+psqla -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'BEGIN; LOCK TABLE%'" >/dev/null
+expect "I3 잠금이 풀린 뒤 다시 돌리면 0" "$(wrap i3)" 0
+
 echo "== U. 한 대상만 실패(시험 DB 전용 트리거가 그 줄의 완료 표시를 거절)"
 cp "$W/varlib/purge/last-success" "$W/out/ls.before"
 t8=$(target '1 day')
