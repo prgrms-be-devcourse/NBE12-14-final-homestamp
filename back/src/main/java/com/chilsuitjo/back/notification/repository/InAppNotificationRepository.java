@@ -40,6 +40,33 @@ public interface InAppNotificationRepository extends JpaRepository<InAppNotifica
       @Param("now") Instant now,
       @Param("expiresAt") Instant expiresAt);
 
+  /**
+   * 한 번만 남기는 알림 한 줄({@code InAppNotifier.notifyOnce}, #537). 같은 회원·같은 키가 있으면 아무것도 하지 않는다. 동시에 와도
+   * {@code ux_in_app_group}(V1)이 한 줄만 남긴다. 원인 업무의 트랜잭션 안에서만 부른다.
+   *
+   * @return 새로 넣었으면 1, 이미 있었으면 0
+   */
+  @Modifying
+  @Query(
+      value =
+          """
+          INSERT INTO state.in_app_notification
+            (id, room_record_id, member_id, kind, topic, group_key, group_count,
+             expires_at, created_at, version)
+          VALUES (:id, :room, :memberId, :kind, :topic, :onceKey, 1, :expiresAt, :now, 0)
+          ON CONFLICT (member_id, group_key) WHERE group_key IS NOT NULL DO NOTHING
+          """,
+      nativeQuery = true)
+  int insertOnce(
+      @Param("id") UUID id,
+      @Param("room") UUID roomRecordId,
+      @Param("memberId") UUID memberId,
+      @Param("kind") String kind,
+      @Param("topic") String topic,
+      @Param("onceKey") String onceKey,
+      @Param("now") Instant now,
+      @Param("expiresAt") Instant expiresAt);
+
   /** 회원의 만료 전 알림. 응답 필요가 먼저, 같은 종류 안에서는 새것부터(같으면 ID, 06 4-2 "응답 필요 먼저"). */
   @Query(
       """

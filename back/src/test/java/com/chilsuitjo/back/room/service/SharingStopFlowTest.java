@@ -81,6 +81,8 @@ class SharingStopFlowTest {
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private PaymentService payments;
   @Autowired private RoomAccessService access;
+  @Autowired private RoomWithdrawalService withdrawals;
+  @Autowired private com.chilsuitjo.back.room.service.RoomQueryService roomQueries;
   @Autowired private UnconfirmedWorker unconfirmedWorker;
   @MockitoSpyBean private InspectionsAwaitingReshare inspectionsAwaiting;
   @Autowired private PinnableClock clock;
@@ -226,6 +228,10 @@ class SharingStopFlowTest {
           .andExpect(jsonPath("$.closeRequest.closedReason").value("SHARING_STOPPED"))
           .andExpect(jsonPath("$.closeRequest.closedAt").value(at));
     }
+
+    // 결과 알림은 그만둔 사람에게, 상대 알림은 연결된 상대에게(03 B·6-2, #314 7308035785)
+    assertThat(topics(landlord)).containsExactly("SHARING_STOPPED");
+    assertThat(topics(tenant)).containsExactly("COUNTERPART_SHARING_STOPPED");
   }
 
   @Test
@@ -450,6 +456,10 @@ class SharingStopFlowTest {
             jdbc.queryForObject(
                 "SELECT status FROM state.correction_request WHERE id = ?", String.class, waiting))
         .isEqualTo("CLOSED");
+    // 다시 공유는 상대에게만 하루 묶음 알림(03 B "다시 공유하기")
+    assertThat(topics(landlord))
+        .containsExactlyInAnyOrder("COUNTERPART_SHARING_STOPPED", "COUNTERPART_SHARING_RESUMED");
+    assertThat(topics(tenant)).containsExactly("SHARING_STOPPED");
   }
 
   @Test
@@ -1348,6 +1358,107 @@ class SharingStopFlowTest {
     return id;
   }
 
+  // ---- 공유를 그만둔 적 있는 호실의 탈퇴(#314 (라), #432 임시 막음을 지움) ----
+
+  @Test
+  void 그만둔_사람이_그만둔_뒤_남긴_새_하자는_탈퇴해도_남은_사람에게_계속_보이지_않는다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    UUID mine = register(); // 그만둔 사람의 나만 보는 새 하자(CONS-3o)
+
+    withdraw(tenant);
+
+    assertThat(seat(PartySide.TENANT))
+        .containsEntry("status", "WITHDRAWN")
+        .containsEntry("sharing_stopped_at", actionAt("STOP_SHARING"));
+    detail(mine, landlord).andExpect(status().isNotFound());
+    assertThat(caseFirstShownAt(mine)).isNull(); // 초안으로 남아 탈퇴 삭제 ①의 대상
+    // 남은 사람은 공유 중이라 "이제 보여요"가 없다
+    assertThat(topics(landlord))
+        .contains("COUNTERPART_WITHDRAWN")
+        .doesNotContain("COUNTERPART_WITHDRAWN_REVEALED");
+  }
+
+  @Test
+  void 상대가_그만둔_동안_남긴_하자는_탈퇴하면_공동_기록으로_남고_그_시각에_보인다() throws Exception {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID kept = register(); // 남은 사람(세입자)이 상대 중단 동안 남긴 기록
+    detail(kept, landlord).andExpect(status().isNotFound()); // 그만둔 사람에게는 아직 안 보임
+    assertThat(caseFirstShownAt(kept)).isNull();
+
+    Instant at = withdraw(tenant);
+
+    // 상대 탈퇴로 그만둔 사람의 보기 고정이 풀리고(CONS-3p), 그 기록은 탈퇴 시각에 공개된다(#580)
+    detail(kept, landlord).andExpect(status().isOk());
+    assertThat(caseFirstShownAt(kept)).isEqualTo(Timestamp.from(at));
+    assertThat(seat(PartySide.LANDLORD)).containsEntry("status", "SHARING_STOPPED");
+    // 그 기록이 이제 보이므로 상대 탈퇴 알림이 "이제 보여요" 주제다(03 6-4, #370 Q11)
+    assertThat(topics(landlord))
+        .contains("COUNTERPART_WITHDRAWN_REVEALED")
+        .doesNotContain("COUNTERPART_WITHDRAWN");
+  }
+
+  @Test
+  void 상대가_그만둔_동안_남긴_기록이_없으면_탈퇴_알림에_이제_보여요가_없다() {
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+
+    withdraw(tenant);
+
+    assertThat(topics(landlord))
+        .contains("COUNTERPART_WITHDRAWN")
+        .doesNotContain("COUNTERPART_WITHDRAWN_REVEALED");
+  }
+
+  @Test
+  void 탈퇴_전_안내는_지워질_기록과_상대에게_보일_기록을_센다() throws Exception {
+    // KEEP-4e(#314 7311473259·7313832422): 그만둔 사람(집주인)의 새 하자는 지워지고, 세입자가 그동안 남긴 하자는 남아 보인다
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    // 상대가 연결된 적 있는 호실이라야 공동 기록(sharedRooms)이다
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    register(); // 세입자: 상대가 그만둔 동안
+    registerAs(landlord); // 집주인: 그만둔 뒤 나만 보는 새 하자
+
+    assertThat(roomQueries.withdrawalImpact(landlord))
+        .satisfies(impact -> {
+          assertThat(impact.unseenRecords()).isEqualTo(1);
+          assertThat(impact.revealedRecords()).isZero();
+        });
+    assertThat(roomQueries.withdrawalImpact(tenant))
+        .satisfies(impact -> {
+          assertThat(impact.unseenRecords()).isZero();
+          assertThat(impact.revealedRecords()).isEqualTo(1);
+        });
+  }
+
+  @Test
+  void 상대가_그만둔_동안_만든_건은_탈퇴하면_보이므로_그_뒤_내가_남긴_진행_상황은_삭제2로_센다() throws Exception {
+    // 그 건은 탈퇴 저장의 공개 시각 채우기(#580)로 ① 대상이 아니게 된다. 미리보기도 같은 기준으로 뺀다(#314 7315331443)
+    jdbc.update(
+        "UPDATE state.room_record SET counterpart_first_connected_at = CURRENT_TIMESTAMP WHERE id = ?",
+        room);
+    connected(PartySide.TENANT, tenant);
+    connected(PartySide.LANDLORD, landlord);
+    sharing.stop(room, landlord, "stop-" + UUID.randomUUID());
+    UUID caseId = register(); // 세입자: 상대가 그만둔 동안이라 아직 보인 적 없음
+    sharing.stop(room, tenant, "stop-" + UUID.randomUUID());
+    noteProgress(caseId, "그만둔 뒤 남긴 진행 상황");
+
+    assertThat(roomQueries.withdrawalImpact(tenant))
+        .satisfies(impact -> {
+          assertThat(impact.unseenRecords()).isEqualTo(1);
+          assertThat(impact.revealedRecords()).isEqualTo(1);
+        });
+  }
+
   /** 세입자가 요청한, 이 호실 입주일 기록의 기다리는 고친 내용 확인 요청(이미 전달됨). */
   private UUID correctionRequest() {
     UUID id = UUID.randomUUID();
@@ -1362,6 +1473,40 @@ class SharingStopFlowTest {
         id,
         room);
     return id;
+  }
+
+  /**
+   * 탈퇴의 호실 쪽 일({@link RoomWithdrawalService})을 auth 탈퇴와 같은 순서로 한 트랜잭션에서 부른다: 호실 잠금 → 회원 가림 → 자리
+   * 바꾸기. 회원 행 가림은 이 테스트의 관심이 아니라 상태만 바꾼다.
+   *
+   * @return 탈퇴 시각(마이크로초)
+   */
+  private Instant withdraw(UUID memberId) {
+    Instant at = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status -> {
+          List<UUID> locked = withdrawals.lockRoomsOf(memberId);
+          jdbc.update(
+              "UPDATE state.member SET status = 'WITHDRAWN', withdrawn_at = ? WHERE id = ?",
+              Timestamp.from(at),
+              memberId);
+          assertThat(withdrawals.leave(memberId, locked, at)).isTrue();
+        });
+    return at;
+  }
+
+  private List<String> topics(UUID memberId) {
+    return jdbc.queryForList(
+        "SELECT topic FROM state.in_app_notification"
+            + " WHERE member_id = ? AND room_record_id = ? AND topic IS NOT NULL",
+        String.class,
+        memberId,
+        room);
+  }
+
+  private Timestamp caseFirstShownAt(UUID caseId) {
+    return jdbc.queryForObject(
+        "SELECT first_shown_at FROM state.repair_case WHERE id = ?", Timestamp.class, caseId);
   }
 
   private Timestamp actionAt(String type) {
@@ -1391,10 +1536,14 @@ class SharingStopFlowTest {
   }
 
   private UUID register() throws Exception {
+    return registerAs(tenant);
+  }
+
+  private UUID registerAs(UUID member) throws Exception {
     String body =
         mvc.perform(
                 post("/api/rooms/{id}/repair-cases", room)
-                    .with(loginAs(tenant))
+                    .with(loginAs(member))
                     .header("Idempotency-Key", "reg-" + UUID.randomUUID())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(

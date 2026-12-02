@@ -12,13 +12,19 @@ import java.util.UUID;
  * @param counterparts {@code sharedRoomIds}의 상대 회원 수. 같은 사람이 여러 호실에 있으면 한 번만 센다
  * @param soloRooms 혼자 쓴 기록이라 바로 지워지는 호실 수(KEEP-4a, 합류 전 기록 포함)
  * @param deletedOnBothWithdrawn 상대가 이미 탈퇴해 바로 지워지는 호실 수(03 6-4 "양쪽 다 탈퇴")
+ * @param unseenRecords {@code sharedRoomIds}에서 내가 지금 공유를 그만둔 뒤 남겨 탈퇴하면 지워지는 기록 수({@code
+ *     WithdrawalUnseen}, KEEP-4e·4g)
+ * @param revealedRecords {@code sharedRoomIds}에서 상대가 지금 공유를 그만둔 동안 내가 남겨 탈퇴하면 함께 만든 기록으로 남고 상대에게
+ *     보이는 기록 수({@code WithdrawalReveal}, KEEP-4e·4h)
  */
 public record WithdrawalImpact(
     List<UUID> sharedRoomIds,
     List<UUID> unsettledSharedRoomIds,
     int counterparts,
     int soloRooms,
-    int deletedOnBothWithdrawn) {
+    int deletedOnBothWithdrawn,
+    int unseenRecords,
+    int revealedRecords) {
 
   public WithdrawalImpact {
     sharedRoomIds = List.copyOf(sharedRoomIds);

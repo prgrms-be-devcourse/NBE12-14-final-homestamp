@@ -15,8 +15,8 @@ class InAppTopicTest {
   }
 
   @Test
-  void NOTI_7b_사진_지우기만_하루치를_묶는다() {
+  void NOTI_7b_사진_지우기와_상대_다시_공유만_하루치를_묶는다() {
     assertThat(Arrays.stream(InAppTopic.values()).filter(InAppTopic::dailyDigest))
-        .containsExactly(InAppTopic.PHOTO_ERASED);
+        .containsExactly(InAppTopic.PHOTO_ERASED, InAppTopic.COUNTERPART_SHARING_RESUMED);
   }
 }

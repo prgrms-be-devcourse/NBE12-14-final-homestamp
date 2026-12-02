@@ -102,7 +102,7 @@ class JpaRoomWithdrawalImpactTest extends RoomReadersTestSupport {
   @Test
   void 당사자인_호실이_없으면_모두_0() {
     assertThat(service.withdrawalImpact(member(true)))
-        .isEqualTo(new WithdrawalImpact(java.util.List.of(), java.util.List.of(), 0, 0, 0));
+        .isEqualTo(new WithdrawalImpact(java.util.List.of(), java.util.List.of(), 0, 0, 0, 0, 0));
   }
 
   /** 내가 집주인으로 만들고 세입자가 연결된 적 있는 호실. 세입자 자리는 지금 {@code tenantStatus}다. */

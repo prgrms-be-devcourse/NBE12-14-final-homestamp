@@ -44,7 +44,9 @@ public class WithdrawPreviewService {
         impact.counterparts(),
         impact.soloRooms(),
         impact.deletedOnBothWithdrawn(),
-        openRepairs(impact, memberId));
+        openRepairs(impact, memberId),
+        impact.unseenRecords(),
+        impact.revealedRecords());
   }
 
   private int openRepairs(WithdrawalImpact impact, UUID memberId) {

@@ -20,6 +20,11 @@ import {
 import type { Repair } from "../src/data/demo"
 import { erasedPhotoText } from "../src/lib/photos"
 import { PhotoVisibility } from "../src/features/repair/repair-records"
+import { hasErasablePhoto } from "../src/features/repair/record-photos"
+import { ApiProvider } from "../src/api"
+import { RepairDetailPage } from "../src/pages/repair-detail-page"
+import { createDemo } from "./support/demo"
+import { fakeApi } from "./support/fake-server"
 
 // 수리 건 사진의 링크 숨김·잘못 올림 표시(06 4-5 PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5)를 서버에 연결
 const card = (patch: Partial<ServerPhotoCard>): ServerPhotoCard => ({
@@ -388,5 +393,177 @@ describe("지운 사진의 흔적 문구는 회원 화면·링크 화면·내려
     expect(erasedPhotoText({ side: null }, "12월 1일")).toBe(
       "지운 사진 · 12월 1일",
     )
+  })
+})
+
+// 정산 완료·합류 전 기록에서도 개인정보 사진 지우기는 돼요(06 PHO-5c, #779). 다른 사진 행동은 그리지 않아요
+describe("읽기 전용 기록의 내 사진 관리는 지우기만 보여요", () => {
+  const show = (photos: ServerPhotoCard[], hidden = false) => {
+    const onAction = vi.fn<(request: RecordRequest) => void>()
+    const { repair } = repairFromDetail(body(photos), new Map())
+    render(
+      <PhotoVisibility
+        r={{ ...repair, hidden }}
+        role="임차인"
+        onAction={onAction}
+        eraseOnly
+      />,
+    )
+    fireEvent.click(screen.getByText("내 사진 관리"))
+    return onAction
+  }
+
+  test("서버가 erase를 준 내 사진만 나오고, [지우기]로 서버 사진 ID를 보내요", () => {
+    const onAction = show(
+      [
+        card({
+          id: "p-1",
+          hiddenOnLink: true,
+          availableActions: ["show-on-link", "mark-wrong", "erase"],
+        }),
+        card({ id: "p-2", sortOrder: 1, availableActions: ["mark-wrong"] }),
+      ],
+      true,
+    )
+    // 다른 사진 행동과 예전 전체 숨김 해제는 그리지 않아요
+    expect(screen.queryByRole("button", { name: "다시 공개" })).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "잘못 올린 사진 표시" }),
+    ).toBeNull()
+    expect(screen.queryByRole("button", { name: "전체 숨김 해제" })).toBeNull()
+    expect(
+      screen.getAllByRole("checkbox", { name: /수리 전 \d 선택/ }),
+    ).toHaveLength(1)
+    fireEvent.click(screen.getByRole("checkbox", { name: "전체 선택" }))
+    fireEvent.click(screen.getByRole("button", { name: "지우기" }))
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "지우기",
+      }),
+    )
+    expect(onAction.mock.calls[0][0]).toEqual([
+      post(endpoints.photoAction("p-1", "erase")),
+    ])
+  })
+
+  test("erase를 준 내 사진이 있을 때만 사진 관리를 열어요", () => {
+    const of = (photos: ServerPhotoCard[]) =>
+      hasErasablePhoto(repairFromDetail(body(photos), new Map()).repair)
+    expect(of([card({ id: "p-1", availableActions: ["erase"] })])).toBe(true)
+    expect(of([card({ id: "p-1", availableActions: ["mark-wrong"] })])).toBe(
+      false,
+    )
+    // 상대가 올린 사진은 서버가 erase를 주지 않지만, 줘도 내 사진이 아니면 열지 않아요
+    expect(
+      of([
+        card({
+          id: "p-1",
+          uploadedBy: "LANDLORD",
+          availableActions: ["erase"],
+        }),
+      ]),
+    ).toBe(false)
+  })
+})
+
+// 수리 상세 페이지: 정산 완료·합류 전 기록(readOnly)이면 [내 사진 관리]를 지우기 모드로 열어요(06 PHO-5c, #779).
+// accountId를 넘기지 않아 서버를 부르지 않고 넘긴 수리 건(서버 사진 카드를 옮긴 값)을 그대로 그려요
+describe("수리 상세 페이지는 읽기 전용 기록에서 사진 관리를 지우기 모드로 열어요", () => {
+  const page = (
+    photos: ServerPhotoCard[],
+    o: { readOnly: boolean; isGuest?: boolean },
+  ) => {
+    const onAction = vi.fn<(request: RecordRequest) => void>()
+    const { repair } = repairFromDetail(body(photos), new Map())
+    const db = createDemo()
+    const room = { ...db.rooms[0], id: repair.roomId, status: "정산 완료" }
+    render(
+      <ApiProvider api={fakeApi()} accountId="dev-tenant">
+        <RepairDetailPage
+          r={repair}
+          onNotify={() => {}}
+          room={room as (typeof db.rooms)[0]}
+          role="임차인"
+          db={db}
+          isGuest={o.isGuest}
+          readOnly={o.readOnly}
+          onBack={() => {}}
+          onAction={onAction}
+          onOpenModal={() => {}}
+          onRecur={() => {}}
+          onOpenRepair={() => {}}
+          onCopyShareLink={() => {}}
+          canAddRepair={false}
+          partPhotos={[]}
+          inspections={[]}
+          renderPartPhoto={() => null}
+          itemMasks={() => []}
+          onPrefillUsed={() => {}}
+        />
+      </ApiProvider>,
+    )
+    return onAction
+  }
+  const photoMenu = () =>
+    screen.queryByRole("menuitem", {
+      name: "링크로 보이는 범위 · 내 사진 관리",
+    })
+  const openMenu = () => {
+    const more = screen.queryByRole("button", { name: "더 보기" })
+    if (more) fireEvent.click(more)
+  }
+
+  test("erase를 받은 내 사진이 있으면 지우기만 보이고, 서버 사진 ID로 지워요", () => {
+    const onAction = page(
+      [
+        card({
+          id: "p-1",
+          hiddenOnLink: true,
+          availableActions: ["show-on-link", "mark-wrong", "erase"],
+        }),
+        card({ id: "p-2", sortOrder: 1, availableActions: ["mark-wrong"] }),
+      ],
+      { readOnly: true },
+    )
+    openMenu()
+    fireEvent.click(photoMenu()!)
+    fireEvent.click(screen.getByText("내 사진 관리"))
+    expect(screen.queryByRole("button", { name: "다시 공개" })).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "잘못 올린 사진 표시" }),
+    ).toBeNull()
+    expect(
+      screen.getByRole("checkbox", { name: "수리 전 1 선택" }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole("checkbox", { name: "수리 전 2 선택" }),
+    ).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "수리 전 1 선택" }))
+    fireEvent.click(screen.getByRole("button", { name: "지우기" }))
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "지우기",
+      }),
+    )
+    expect(onAction.mock.calls[0][0]).toEqual([
+      post(endpoints.photoAction("p-1", "erase")),
+    ])
+  })
+
+  test("erase를 받은 내 사진이 없으면 사진 관리 메뉴를 두지 않아요", () => {
+    page([card({ id: "p-1", availableActions: ["mark-wrong"] })], {
+      readOnly: true,
+    })
+    openMenu()
+    expect(photoMenu()).toBeNull()
+  })
+
+  test("링크로 본 사람(손님)에게는 지우기 모드를 열지 않아요", () => {
+    page([card({ id: "p-1", availableActions: ["erase"] })], {
+      readOnly: true,
+      isGuest: true,
+    })
+    openMenu()
+    expect(photoMenu()).toBeNull()
   })
 })
