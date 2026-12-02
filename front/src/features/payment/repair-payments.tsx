@@ -18,7 +18,10 @@ import {
 } from "@/components/common/correction-box"
 import { MoneyInput } from "@/components/common/money-input"
 import { RespondButtons } from "@/components/common/respond-buttons"
-import { SupplementRequest } from "@/components/common/supplement-request"
+import {
+  ReaskWait,
+  SupplementRequest,
+} from "@/components/common/supplement-request"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { MoneyLeftNotice } from "@/features/payment/money-left"
 import {
@@ -161,13 +164,12 @@ export function RepairPayments({
   const pay = (x: Repair, id: string) => x.payments!.find((v) => v.id === id)!
   const list = r.payments || []
   // 고치려는 지불이 이미 상대 도장(확인·보류·이견)을 받았는지(상태와 규칙 G).
-  // 서버 값이면 결과(바로 바뀜·확인 요청)는 서버가 정해요. 보충하고 다시 요청한 뒤에는 응답이 확인 전이어도 도장이 남는데
-  // 상세에 그 칸이 없어, 도장이 확실할 때만 사유를 필수로 받고 나머지는 서버 판단(REASON_REQUIRED)에 맡겨요.
-  // 서버는 도장 뒤에 고친 것만 고친 내용 행으로 줘요(도장 전은 바로 바뀌어 행이 없음). 그래서 행이 있으면 도장이 있어요
+  // 서버 값이면 상세의 stamped(#709)를 그대로 써요. 보충하고 다시 요청해 응답이 확인 전이 돼도 도장은 남아요.
+  // 도장이 있으면 고치기는 확인 요청이 되어 사유가 필수예요(결과는 서버가 정해요). 서버 칸이 없으면 화면 규칙으로 봐요
   const fixTarget = list.find((p) => p.id === target)
   const fixList = fixTarget?.corrections || []
   const fixStamped = fixTarget
-    ? paymentStamped(fixTarget) || Boolean(server && fixList.length)
+    ? (fixTarget.stamped ?? paymentStamped(fixTarget))
     : true
   // 고치기 창에 채울 값: 확인 전 고친 내용이 있으면 그 값
   const fixAmount = fixTarget
@@ -509,7 +511,7 @@ export function RepairPayments({
                       }
                     />
                   )}
-                  {hasAction(acts, "supplement") && (
+                  {hasAction(acts, "supplement") ? (
                     <SupplementRequest
                       waitDays={reaskWaitDays(p.reaskedAt)}
                       onSupplement={(data) =>
@@ -523,6 +525,11 @@ export function RepairPayments({
                         )
                       }
                     />
+                  ) : (
+                    // 내 기록이 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
+                    p.by === role &&
+                    open &&
+                    !readOnly && <ReaskWait reaskedAt={p.reaskedAt} />
                   )}
                   {hasAction(acts, "corrections") && (
                     <div className="actions">
@@ -807,7 +814,7 @@ export function RepairPayments({
             왜 바꾸나요
             {fixStamped
               ? " · 필수"
-              : server
+              : server && fixTarget?.stamped === undefined
                 ? " · 상대가 확인한 뒤면 필수"
                 : " · 선택"}
           </label>
