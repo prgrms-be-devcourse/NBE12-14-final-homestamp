@@ -38,6 +38,9 @@ public interface CorrectionRequestRepository extends JpaRepository<CorrectionReq
   /** 그 기록에서 이 상태인 고친 내용 모두(처리 완료 등으로 닫을 때). */
   List<CorrectionRequest> findByTargetKeyAndStatus(String targetKey, CorrectionStatus status);
 
+  /** 이 호실의 고친 내용 모두(만든 순서, 같은 시각이면 ID 순). 기록마다 읽지 않을 때(#836). */
+  List<CorrectionRequest> findByRoomRecordIdOrderByCreatedAtAscIdAsc(UUID roomRecordId);
+
   /** 그 기록의 고친 내용 모두(만든 순서, 같은 시각이면 ID 순). */
   List<CorrectionRequest> findByTargetKeyOrderByCreatedAtAscIdAsc(String targetKey);
 

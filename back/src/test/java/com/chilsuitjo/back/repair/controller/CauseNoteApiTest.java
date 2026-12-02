@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.chilsuitjo.back.StatementCounter;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.action.dto.DigestField;
 import com.chilsuitjo.back.action.dto.DigestInput;
@@ -28,6 +29,7 @@ import com.chilsuitjo.back.photo.dto.PhotoAttachCommand;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
 import com.chilsuitjo.back.photo.rule.PhotoTargetType;
 import com.chilsuitjo.back.photo.service.PhotoService;
+import jakarta.persistence.EntityManagerFactory;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -61,6 +63,7 @@ class CauseNoteApiTest {
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private EntityManagerFactory emf;
   @Autowired private FakeWaitService waits;
   @MockitoSpyBean private PhotoService photoService;
 
@@ -459,6 +462,46 @@ class CauseNoteApiTest {
   }
 
   // ---- 준비물 ----
+
+  /** 원인 설명을 고쳐 판이 늘어도 상세의 조회 수는 그대로다(#836: 설명 판마다 응답 행동을 따로 읽었다). */
+  @Test
+  void 원인_설명을_고쳐_판이_늘어도_상세의_조회_수는_늘지_않는다() throws Exception {
+    UUID first = created(note(tenant, "n0", "{\"text\":\"윗집 배관\",\"basis\":\"GUESS\"}"));
+    respond(first, landlord, "r0", "NEED_MORE", "사진이 더 필요해요").andExpect(status().isOk());
+    UUID last =
+        created(
+            note(
+                    tenant,
+                    "n1",
+                    "{\"text\":\"판 1\",\"basis\":\"GUESS\",\"previousId\":\"" + first + "\"}")
+                .andExpect(status().isCreated()));
+    long two = StatementCounter.count(emf, () -> detail(landlord));
+
+    for (int i = 2; i <= 5; i++) {
+      last =
+          created(
+              note(
+                      tenant,
+                      "n" + i,
+                      "{\"text\":\"판 "
+                          + i
+                          + "\",\"basis\":\"GUESS\",\"previousId\":\""
+                          + last
+                          + "\"}")
+                  .andExpect(status().isCreated()));
+    }
+    long six = StatementCounter.count(emf, () -> detail(landlord));
+
+    assertThat(six).isEqualTo(two);
+    detail(landlord)
+        .andExpect(jsonPath("$.causeNotes", hasSize(1)))
+        .andExpect(jsonPath("$.causeNotes[0].id").value(last.toString()))
+        .andExpect(jsonPath("$.causeNotes[0].canRespond").value(true))
+        .andExpect(jsonPath("$.causeNotes[0].previous", hasSize(5)))
+        .andExpect(jsonPath("$.causeNotes[0].previous[4].id").value(first.toString()))
+        .andExpect(jsonPath("$.causeNotes[0].previous[4].response.answer").value("NEED_MORE"));
+    detail(tenant).andExpect(jsonPath("$.causeNotes[0].canRespond").value(false));
+  }
 
   private ResultActions ask(UUID memberId) throws Exception {
     return mvc.perform(

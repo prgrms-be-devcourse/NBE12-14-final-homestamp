@@ -286,6 +286,18 @@ public class FakeWaitService implements WaitService, WaitQuery {
         .map(Request::view);
   }
 
+  @Override
+  public int closedByRoomEnd(UUID roomRecordId, PartySide requestedBySide) {
+    // 운영과 같은 조건. 키마다 가장 최근 요청만 남아, 같은 키를 닫고 다시 연 요청은 셀 수 없다(가짜의 한계)
+    return (int)
+        requests.values().stream()
+            .filter(r -> r.roomRecordId().equals(roomRecordId))
+            .filter(r -> r.closedReason() == ClosedReason.ROOM_ENDED)
+            .filter(r -> r.requestedBySide() == requestedBySide)
+            .filter(r -> ROOM_ENDED_NOTICE_KINDS.contains(r.kind()))
+            .count();
+  }
+
   // ---- 테스트·로컬에서 상황을 만드는 도구 ----
   // 점검 확인은 방향이 둘이라 요청한 측을 받는 쪽을 쓴다. 방향 없이 물으면 어느 쪽인지 정할 수 없어 거절한다
 

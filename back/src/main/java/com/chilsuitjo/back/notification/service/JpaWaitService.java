@@ -434,6 +434,14 @@ public class JpaWaitService implements WaitService, WaitQuery {
         .map(JpaWaitService::view);
   }
 
+  @Override
+  @Transactional(readOnly = true)
+  public int closedByRoomEnd(UUID roomRecordId, PartySide requestedBySide) {
+    return Math.toIntExact(
+        requests.countByRoomRecordIdAndClosedReasonAndRequestedBySideAndKindIn(
+            roomRecordId, ClosedReason.ROOM_ENDED, requestedBySide, ROOM_ENDED_NOTICE_KINDS));
+  }
+
   /** 대상·종류의 열린 요청. 점검 확인은 두 방향이 있을 수 있다. */
   private List<ResponseRequest> openRequests(RequestKind kind, RequestTarget target) {
     return requests.findByStatusIn(kind, target, OPEN);

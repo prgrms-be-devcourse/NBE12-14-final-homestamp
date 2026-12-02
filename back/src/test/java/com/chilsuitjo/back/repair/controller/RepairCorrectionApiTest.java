@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.chilsuitjo.back.StatementCounter;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.action.dto.DigestField;
 import com.chilsuitjo.back.action.dto.DigestInput;
@@ -23,6 +24,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.FakeWaitService;
+import jakarta.persistence.EntityManagerFactory;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -51,6 +53,7 @@ class RepairCorrectionApiTest {
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private EntityManagerFactory emf;
   @Autowired private FakeWaitService waits;
 
   private UUID room;
@@ -782,6 +785,37 @@ class RepairCorrectionApiTest {
 
     assertThat(again).isEqualTo(id);
     assertThat(count("state.correction_request")).isEqualTo(1);
+  }
+
+  /** 고친 내용이 늘어도 상세의 조회 수는 그대로다(#836: 고친 내용마다 응답 행동을 여러 번 따로 읽었다). */
+  @Test
+  void 고친_내용이_늘어도_상세의_조회_수는_늘지_않는다() throws Exception {
+    stamp();
+    // 거절된 고친 내용이 있을 때만 다시 요청 버튼을 따로 묻는다. 처음부터 하나 두어 고친 내용 수만 다르게 한다
+    UUID rejected =
+        firstId(correct(tenant, "c0", "{\"field\":\"description\",\"newValue\":\"물이 새요\"}", "자세히"));
+    respond(rejected, landlord, "r0", "DISPUTE", "아니에요", 1).andExpect(status().isOk());
+    UUID first =
+        firstId(correct(tenant, "c1", "{\"field\":\"title\",\"newValue\":\"제목 1\"}", "다듬기"));
+    respond(first, landlord, "r1", "ACK", null, 1).andExpect(status().isOk());
+    long two = StatementCounter.count(emf, () -> detail(landlord).andExpect(status().isOk()));
+
+    for (int i = 2; i <= 5; i++) {
+      UUID id =
+          firstId(
+              correct(
+                  tenant, "c" + i, "{\"field\":\"title\",\"newValue\":\"제목 " + i + "\"}", "다듬기"));
+      respond(id, landlord, "r" + i, "ACK", null, i).andExpect(status().isOk());
+    }
+    long six = StatementCounter.count(emf, () -> detail(landlord).andExpect(status().isOk()));
+
+    assertThat(six).isEqualTo(two);
+    detail(tenant)
+        .andExpect(jsonPath("$.corrections", hasSize(6)))
+        .andExpect(jsonPath("$.corrections[0].answer").value("DISPUTE"))
+        .andExpect(jsonPath("$.corrections[0].answerReason").value("아니에요"))
+        .andExpect(jsonPath("$.corrections[5].answer").value("ACK"))
+        .andExpect(jsonPath("$.content.title").value("제목 5"));
   }
 
   // ---- 도우미 ----

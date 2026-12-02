@@ -766,7 +766,7 @@ test("항목 더하기는 사진을 먼저 올리고 받은 업로드 표를 본
   ])
 })
 
-test("사진이 없으면 빈 업로드 표를 보내고, 연결 전 주소면 사진을 올리지 않는다", async () => {
+test("사진이 없으면 빈 업로드 표를 보내고, 부위 사진도 사진을 먼저 올린다(#857)", async () => {
   const { calls, request } = fakeServer({ started: true })
   const upload = vi.fn(async (_roomId: string, photos: readonly string[]) =>
     photos.map(() => "ticket"),
@@ -791,8 +791,7 @@ test("사진이 없으면 빈 업로드 표를 보내고, 연결 전 주소면 �
     uploadTickets: [],
   })
 
-  // 부위 사진은 아직 연결 전이라 사진을 올리지 않아요(쓰이지 않을 업로드 표를 받지 않게).
-  // "연결 전" 안내는 http-client가 해요(이 가짜 서버는 그 앞 단계라 본문만 봐요)
+  // 부위 사진도 항목처럼 업로드 표로 보내요(06 4-7 part-photos)
   upload.mockClear()
   await records.send(
     s,
@@ -804,11 +803,11 @@ test("사진이 없으면 빈 업로드 표를 보내고, 연결 전 주소면 �
       ),
     ),
   )
-  expect(upload).not.toHaveBeenCalled()
+  expect(upload).toHaveBeenCalledTimes(1)
   expect(calls.filter((c) => c.method === "POST").at(-1)).toEqual({
     method: "POST",
     path: `/api/inspections/${INSPECTION}/part-photos`,
-    body: { roomPartId: "part-1" },
+    body: { roomPartId: "part-1", uploadTickets: ["ticket"] },
   })
 })
 
@@ -870,12 +869,13 @@ test("작성 중 상대에게도 서버가 준 items 버튼이 그대로 보인�
   ).toEqual(["items"])
 })
 
-test("연결한 점검 API만 서버로 보낸다(부위 사진은 연결 전)", () => {
+test("연결한 점검 API만 서버로 보낸다(부위 사진 포함, #857)", () => {
   expect(isConnected("GET", endpoints.timeline(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.inspection(INSPECTION))).toBe(true)
   expect(isConnected("POST", endpoints.inspections(ROOM))).toBe(true)
   for (const a of [
     "items",
+    "part-photos",
     "request-confirm",
     "confirm-all",
     "lock-alone",
@@ -888,9 +888,51 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진은 연결 전)",
     expect(isConnected("POST", endpoints.inspectionItemAction("i", a))).toBe(
       true,
     )
-  expect(
-    isConnected("POST", endpoints.inspectionAction(INSPECTION, "part-photos")),
-  ).toBe(false)
+})
+
+test("서버 부위 사진 묶음을 화면의 부위 사진으로 바꾸고, 사진 주소도 함께 받는다(06 4-7 partPhotos, #857)", () => {
+  const card = (id: string, sortOrder: number) =>
+    ({
+      id,
+      uploadedBy: "TENANT",
+      sortOrder,
+      hiddenOnLink: false,
+      markedWrongAt: null,
+      erased: null,
+      availableActions: [],
+    }) as unknown as InspectionItemBody["photos"][number]
+  const body = inspection({
+    items: [],
+    partPhotos: [
+      {
+        roomPartId: "part-1",
+        partName: "거실 바닥",
+        addedBy: "LANDLORD",
+        createdAt: "2026-03-02T01:00:00Z",
+        description: null,
+        photos: [card("p2", 1), card("p1", 0)],
+      },
+    ],
+  })
+  expect(inspectionPhotoIdsOf(body)).toEqual(["p2", "p1"])
+  const { partPhotos } = inspectionFromDetail(
+    body,
+    new Map([
+      ["p1", "https://img/p1"],
+      ["p2", "https://img/p2"],
+    ]),
+  )
+  expect(partPhotos).toHaveLength(1)
+  expect(partPhotos[0]).toMatchObject({
+    roomId: body.roomRecordId,
+    kind: "in",
+    roomPartId: "part-1",
+    zone: "거실 바닥",
+    title: "거실 바닥 부위 사진",
+    description: "",
+    author: "임대인",
+    photos: ["https://img/p1", "https://img/p2"],
+  })
 })
 
 test("모두 확인 자리의 버튼은 기준 측과 상대 측에 맞게 나온다(#417 리뷰)", () => {

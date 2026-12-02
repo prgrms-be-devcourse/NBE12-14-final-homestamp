@@ -1,5 +1,7 @@
 package com.chilsuitjo.back.notification.repository;
 
+import com.chilsuitjo.back.global.common.ClosedReason;
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.RequestKind;
@@ -54,6 +56,16 @@ public interface ResponseRequestRepository
       @Param("renotify") NoticeKind renotify,
       @Param("evidence") Collection<NoticeKind> evidence,
       Limit limit);
+
+  /**
+   * 한 호실에서 한 측이 요청했다가 {@code reason}으로 닫힌 요청 가운데 {@code kinds} 종류의 수(거주 종료 안내의 닫힌 건수, #821). 인덱스는
+   * V1 호실 범위 인덱스를 쓴다(한 호실의 요청 수만큼 읽음).
+   */
+  long countByRoomRecordIdAndClosedReasonAndRequestedBySideAndKindIn(
+      UUID roomRecordId,
+      ClosedReason reason,
+      PartySide requestedBySide,
+      Collection<RequestKind> kinds);
 
   /**
    * 미확인 작업자(K-11)가 볼 후보: 기다림이고 미확인 기한이 지났고 켠 종류인 요청. 잠그지 않는다(작업자가 호실을 잠근 뒤 다시 본다). 기한·ID 순서이고

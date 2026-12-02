@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -53,8 +54,11 @@ class PendingCorrections {
       UUID roomRecordId, List<ActionEntry> all, PartySide viewer, ActionVisibility.Cutoff cutoff) {
     Instant limit = earliest(cutoff.shared(), cutoff.departed());
     List<PendingCorrection> result = new ArrayList<>();
+    // 기록마다 읽지 않고 호실의 고친 내용을 한 번에 읽어 나눈다(#836)
+    Map<String, List<CorrectionView>> byRecord = corrections.findByRoom(roomRecordId);
     for (Record record : records(roomRecordId, all)) {
-      for (CorrectionView view : corrections.findByRecord(record.kind(), record.id())) {
+      for (CorrectionView view :
+          byRecord.getOrDefault(record.kind().targetKey(record.id()), List.of())) {
         if (hidden(view.requestedBySide(), view.createdAt(), viewer, limit)) {
           continue;
         }

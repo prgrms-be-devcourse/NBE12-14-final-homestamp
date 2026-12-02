@@ -531,26 +531,28 @@ export function InspectionPage({
             : "퇴거 점검 · 같은 부위 비교"
         }
         action={
-          has("items") &&
-          (inspectionLocked || addsMissing ? (
-            <Button variant="outline" onClick={() => setMissingOpen(true)}>
-              <Plus />
-              빠뜨린 하자 더하기
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              onClick={() => {
-                setKind(page === "inspection" ? "in" : "out")
-                open("inspection")
-              }}
-            >
-              <Plus />
-              {page === "inspection"
-                ? "입주 점검 기록 추가"
-                : "퇴거 점검 기록 추가"}
-            </Button>
-          ))
+          inspectionLocked || addsMissing
+            ? has("items") && (
+                <Button variant="outline" onClick={() => setMissingOpen(true)}>
+                  <Plus />
+                  빠뜨린 하자 더하기
+                </Button>
+              )
+            : // 기록 창은 하자 항목(items)과 부위 사진(part-photos)을 함께 받아요. 서버가 둘 중 하나라도 주면 열어요
+              (has("items") || has("part-photos")) && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setKind(page === "inspection" ? "in" : "out")
+                    open("inspection")
+                  }}
+                >
+                  <Plus />
+                  {page === "inspection"
+                    ? "입주 당시 기록 남기기"
+                    : "점검 기록 추가"}
+                </Button>
+              )
         }
       >
         {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 핵심 안내만 */}

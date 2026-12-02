@@ -5,17 +5,11 @@ import { Notice } from "@/components/common/notice"
 import { FormDialog } from "@/components/common/form-dialog"
 import { PartField } from "@/components/common/part-field"
 import { PhotoField } from "@/components/common/photo-field"
-import {
-  inspectionIdIn,
-  inspectionIdOf,
-  post,
-  postWithPhotos,
-} from "@/api/records"
+import { inspectionIdIn, postWithPhotos } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
 import { uid, type Role, type Room } from "@/data/demo"
 import { ensureAuthor } from "@/lib/inspection-rules"
 import { isLateMoveInInspection } from "@/lib/workflows"
-import { sideText } from "@/lib/words"
 import { ZONE_PART_ERROR, type Commit } from "@/lib/record-commands"
 import { partLabel, type RoomPart } from "@/lib/room-parts"
 
@@ -94,24 +88,12 @@ export function InspectionItemForm({
         return
       }
       const title = text("title") || where + " 입주 부위 사진"
-      if (room.moveIn && room.moveIn.author !== role) {
-        setError(
-          `입주 점검은 호실에 하나예요. ${sideText(room.moveIn.author)}이 기준 기록을 쓰고 있어요.`,
-        )
-        return
-      }
+      // 서버 본문은 {roomPartId, description(메모, 선택), uploadTickets 1~10}(06 4-7 part-photos). 누구든 점검이 있는 동안 남겨요
       send(
-        post(
-          endpoints.inspectionAction(
-            inspectionIdOf(roomId, "in"),
-            "part-photos",
-          ),
-          {
-            roomPartId,
-            title,
-            description: text("photoMemo"),
-            photos,
-          },
+        postWithPhotos(
+          endpoints.inspectionAction(inspectionIdIn(room, "in"), "part-photos"),
+          { roomPartId, description: text("photoMemo") || undefined },
+          photos,
         ),
         "입주 부위 사진 · " + title + " 등록",
         (d) => {

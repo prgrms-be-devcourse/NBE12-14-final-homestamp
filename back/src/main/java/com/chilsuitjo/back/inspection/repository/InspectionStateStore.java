@@ -32,7 +32,9 @@ import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.service.CounterpartReader;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.notification.service.WaitService;
+import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.service.RoomMoveInDates;
+import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -69,6 +71,7 @@ public class InspectionStateStore {
   private final WaitQuery waitQuery;
   private final InspectionPhotos photos;
   private final InspectionItemStateStore itemStore;
+  private final RoomQueryService rooms;
 
   /** 점검 시작(06 INSP-1a·2b)의 저장 방법. 종류와 채울 입주일은 payload에 있다. */
   public StateStore<InspectionState> starting() {
@@ -137,6 +140,11 @@ public class InspectionStateStore {
    * 퇴거 점검 마침(06 4-7 {@code finish}, INSP-3)의 저장 방법. 점검 행은 바꾸지 않는다(점검은 거주 종료와 따로 잠김, 03 H). 행동 기록
    * {@code FINISH_INSPECTION}만 남고, 거주 종료·거주 종료 요청은 같은 요청의 다음 단계가 남긴다.
    */
+  /** 부위 사진 더하기(06 4-7 {@code part-photos}, 03 H "부위 사진")의 저장 방법. 요청마다 새로 만든다(부위·업로드 표를 담음). */
+  public StateStore<InspectionState> addingPartPhotos(UUID roomPartId, List<String> uploadTickets) {
+    return new AddingPartPhotos(roomPartId, uploadTickets);
+  }
+
   public StateStore<InspectionState> finishing() {
     return new Finishing();
   }
@@ -397,6 +405,48 @@ public class InspectionStateStore {
                 command.roomRecordId(), RequestKind.INSPECTION_CONFIRM, target, author));
       }
       return SavedState.unchanged();
+    }
+  }
+
+  /**
+   * 부위 사진 더하기. 점검 행·상태는 그대로이고 사진만 붙인다. 하자 주장이 없어 확인 요청을 열지 않는다(03 H "부위 사진": 상대 확인 없이 등록 시각만 남음).
+   * 부위는 항목 더하기와 같은 기준으로 받는다: 남의 부위·없는 부위는 {@code NOT_FOUND}, 숨긴 부위·꺼 둔 설비·가전은 {@code
+   * VALIDATION_FAILED}(공유를 그만둔 뒤에는 더하는 사람에게 보이는 부위 상태, 06 4-7).
+   *
+   * <p>기준 측이 작성 중 점검에 남긴 사진은 항목처럼 확인 요청 때부터 상대에게 보인다(03 3-1 "작성 중 점검", {@code
+   * InspectionPhotos.release}). 부위는 행동 payload {@code roomPartId}에 남아 상세가 부위 사진을 모을 때 쓴다.
+   */
+  private final class AddingPartPhotos implements StateStore<InspectionState> {
+
+    private final UUID roomPartId;
+    private final List<String> uploadTickets;
+
+    private AddingPartPhotos(UUID roomPartId, List<String> uploadTickets) {
+      this.roomPartId = roomPartId;
+      this.uploadTickets = uploadTickets;
+    }
+
+    @Override
+    public InspectionState load(ActionCommand command) {
+      return current(row(command));
+    }
+
+    @Override
+    public SavedState save(ActionCommand command, InspectionState next) {
+      RoomPartSummary seenPart =
+          rooms.findPartAsSeenBy(command.roomRecordId(), roomPartId, command.actor().memberId());
+      if (seenPart.hidden() || !seenPart.enabled()) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+      Inspection row = row(command);
+      boolean authorDraft =
+          row.getStatus() == InspectionStatus.DRAFT
+              && command.actor().side() == row.getAuthorSide();
+      return SavedState.unchanged()
+          .withPayload(InspectionPhotos.ROOM_PART_ID, roomPartId.toString())
+          .withPhotos(
+              photos.attachPart(
+                  command, row.getId(), row.getKind(), roomPartId, uploadTickets, !authorDraft));
     }
   }
 
