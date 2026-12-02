@@ -41,8 +41,10 @@ aws ssm start-session --target <monitoring_instance_id> --document-name AWS-Star
 - 재시작: `sudo reboot` 뒤 세 컨테이너가 다시 뜨고 이전 지표가 남는지
 - small로 키우는 기준(04 11장 제안값): 메모리 80% 이상이 이어지거나 강제 종료. 그 전에 수집 간격·보관 기간·시계열 수부터 줄여요. 키우기는 따로 정해요
 
-## 5. 운영 수집 빈틈 (이 PR 밖)
-지금 운영 앱(prod 프로필)은 관리 포트(9091)와 `/actuator/prometheus`를 열지 않아요(`application.yml`의 관리 포트는 `monitoring & !prod`에서만, `SecurityConfig`도 같은 조건). `deploy.sh`도 관리 포트를 연결하지 않아요(04 11장 "후속"). 그래서 이 서버를 만들어도 운영 `env=prod`는 `up=0`이에요. 운영 수집을 켜려면 앱 설정·보안 규칙·`deploy.sh`를 바꾸는 별도 PR과 운영 배포가 필요해요.
+## 5. 운영 수집 켜기 (별도 PR·운영 배포 뒤)
+운영 앱의 관리 포트 9091(prod 프로필, health·prometheus만)과 `deploy.sh`의 `METRICS_ADDRESS`(앱 EC2 사설 IP, blue 9091·green 9092로 내보냄)는 지표 수집 PR에서 더해요. 그 이미지가 배포되고 앱 EC2의 배포 설정에 `METRICS_ADDRESS`를 넣기 전까지 운영 `env=prod`는 `up=0`이에요.
+- 꺼진 슬롯은 늘 `up=0`이에요(`slot` 이름표로 구분)
+- 배포 전환 중 두 슬롯이 잠깐 함께 떠요. 카운터는 슬롯별로 세어 더해도 맞고, DB 전체를 세는 값(아웃박스 대기·밀린 뒷일)은 대시보드가 `max`로 봐요
 
 ## 6. 정리
 `terraform destroy`에 같은 7개 target을 줘요(별도 승인). 데이터 EBS도 함께 지워지니 남길 지표는 먼저 내보내요.

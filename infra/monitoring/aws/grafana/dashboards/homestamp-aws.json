@@ -513,14 +513,15 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(homestamp_sms_outbox_due{job=\"homestamp-app\",env=\"$env\"})",
+          "expr": "max(homestamp_sms_outbox_due{job=\"homestamp-app\",env=\"$env\"})",
           "legendFormat": "대기 줄",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           }
         }
-      ]
+      ],
+      "description": "DB 전체 줄 수라 슬롯마다 같은 값이다. 배포 전환 중 두 슬롯이 함께 떠도 두 번 더하지 않게 max로 본다."
     },
     {
       "id": 13,
@@ -768,7 +769,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(homestamp_delivery_poll_overdue{job=\"homestamp-app\",env=\"$env\"})",
+          "expr": "max(homestamp_delivery_poll_overdue{job=\"homestamp-app\",env=\"$env\"})",
           "legendFormat": "전달 결과 조회 밀림",
           "datasource": {
             "type": "prometheus",
@@ -777,7 +778,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(homestamp_photo_erase_overdue{job=\"homestamp-app\",env=\"$env\"})",
+          "expr": "max(homestamp_photo_erase_overdue{job=\"homestamp-app\",env=\"$env\"})",
           "legendFormat": "사진 파일 삭제 밀림",
           "datasource": {
             "type": "prometheus",
@@ -786,14 +787,15 @@
         },
         {
           "refId": "C",
-          "expr": "sum(homestamp_audit_write_overdue{job=\"homestamp-app\",env=\"$env\"})",
+          "expr": "max(homestamp_audit_write_overdue{job=\"homestamp-app\",env=\"$env\"})",
           "legendFormat": "삭제 기록 옮겨 쓰기 밀림",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           }
         }
-      ]
+      ],
+      "description": "DB 전체 줄 수라 슬롯마다 같은 값이다. 배포 전환 중 두 슬롯이 함께 떠도 두 번 더하지 않게 max로 본다."
     },
     {
       "id": 19,
