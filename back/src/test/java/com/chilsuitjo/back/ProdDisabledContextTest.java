@@ -1,6 +1,7 @@
 package com.chilsuitjo.back;
 
 import static com.chilsuitjo.back.global.security.ProdLoginTestSupport.prodLoginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -233,7 +234,10 @@ class ProdDisabledContextTest {
                 .with(prodLoginAs(me))
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"01055550002\",\"consentVersion\":\"v1\",\"record\":null}"))
+                .content(
+                    "{\"phone\":\"01055550002\",\"consentVersion\":\""
+                        + CURRENT
+                        + "\",\"record\":null}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("INVITED"));
     // 실제 번호 조회가 disabled에서도 켜져 초대 번호를 읽는다
@@ -244,7 +248,7 @@ class ProdDisabledContextTest {
                 .with(prodLoginAs(me))
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"01055550003\",\"consentVersion\":\"v1\"}"))
+                .content("{\"phone\":\"01055550003\",\"consentVersion\":\"" + CURRENT + "\"}"))
         .andExpect(status().isOk());
     assertThat(recipients.resolve(counterpart)).isEqualTo(new Recipient.Invitee("01055550003"));
 

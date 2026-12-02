@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.auth.service;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -256,7 +257,8 @@ class WithdrawRaceTest {
             .with(loginAs(me))
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"consentVersion\":\"v1\",\"inviteId\":\"%s\"}".formatted(party)));
+            .content(
+                "{\"consentVersion\":\"" + CURRENT + "\",\"inviteId\":\"%s\"}".formatted(party)));
   }
 
   private static void await(CountDownLatch latch) {
