@@ -329,7 +329,7 @@ main {
 }
 .repair-summary > small {
   display: block;
-  color: #94a1b3;
+  color: var(--color-sub);
   margin: 5px 0 8px;
 }
 .repair-summary > small span {
@@ -440,7 +440,7 @@ main {
   font-weight: 650;
 }
 .task small {
-  color: #a0adbf;
+  color: var(--color-sub);
   display: block;
   margin-top: 2px;
 }
@@ -486,7 +486,7 @@ main {
 }
 .event small {
   display: block;
-  color: #a2aec0;
+  color: var(--color-sub);
   margin-top: 4px;
 }
 .event small span {
@@ -495,25 +495,25 @@ main {
 .info-box {
   display: flex;
   gap: 11px;
-  background: #eef1f5;
-  border: 1px solid #eef1f5;
+  background: var(--color-brand-soft);
+  border: 1px solid var(--color-line);
   border-radius: 10px;
-  color: #8095b3;
+  color: var(--color-body);
 }
 .info-box svg {
   flex-shrink: 0;
-  color: #6f7a85;
+  color: var(--color-sub);
   margin-top: 2px;
 }
 .info-box strong {
-  color: #627da4;
+  color: var(--color-ink);
   font-weight: 650;
 }
 .info-box p {
   margin-top: 3px;
 }
 .muted {
-  color: #6f7a85;
+  color: var(--color-sub);
 }
 .empty {
   display: flex;
@@ -521,20 +521,20 @@ main {
   justify-content: center;
   text-align: center;
   flex-direction: column;
-  color: #a0aec0;
+  color: var(--color-sub);
   padding: 32px 15px;
   gap: 12px;
   font-size: 14px;
 }
 .empty svg {
-  color: #cbd2d8;
+  color: var(--color-faint);
 }
 .main-footer {
   display: flex;
   justify-content: space-between;
   gap: 15px;
   padding: 28px 0 22px;
-  color: #a5b1c2;
+  color: var(--color-sub);
   margin-top: 20px;
 }
 .main-footer span span {
@@ -553,7 +553,7 @@ main {
   flex-basis: 100%;
 }
 .description {
-  color: #6d7c93;
+  color: var(--color-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -567,7 +567,7 @@ main {
 }
 .note strong {
   font-size: 14px;
-  color: #7c91b1;
+  color: var(--color-ink);
 }
 .note p {
   overflow-wrap: anywhere;
@@ -581,7 +581,7 @@ main {
   border-radius: 10px;
 }
 .proposal small {
-  color: #99a8bd;
+  color: var(--color-sub);
   font-size: 14px;
 }
 .proposal strong {
@@ -591,7 +591,7 @@ main {
 }
 .proposal span {
   font-size: 14px;
-  color: #7185a2;
+  color: var(--color-sub);
 }
 .payment {
   padding: 15px;
@@ -603,7 +603,7 @@ main {
   gap: 7px;
 }
 .payment small {
-  color: #91a0b7;
+  color: var(--color-sub);
   font-size: 14px;
 }
 .comparison-record {
@@ -688,10 +688,10 @@ main {
 }
 .app-dialog [data-slot="dialog-title"] {
   font-weight: 750;
-  color: #2a4264;
+  color: var(--color-ink);
 }
 .app-dialog [data-slot="dialog-description"] {
-  color: #8a9bb4;
+  color: var(--color-sub);
 }
 .modal-form {
   display: flex;
@@ -706,11 +706,11 @@ main {
 }
 .field > label {
   font-weight: 650;
-  color: #647c9b;
+  color: var(--color-ink);
 }
 .field > label > span {
   font-weight: 400;
-  color: #a0afc3;
+  color: var(--color-sub);
   margin-left: 7px;
 }
 .field input,
@@ -729,10 +729,10 @@ main {
   flex-direction: column;
   padding: 22px;
   gap: 10px;
-  background: #eef1f5;
-  border: 1px dashed #cbd2d8;
+  background: var(--color-brand-soft);
+  border: 1px dashed var(--color-line-strong);
   border-radius: 10px;
-  color: #6f7a85;
+  color: var(--color-body);
   cursor: pointer;
 }
 .upload-zone strong {
@@ -740,7 +740,7 @@ main {
 }
 .upload-zone small {
   font-weight: 400;
-  color: #a1b0c6;
+  color: var(--color-sub);
 }
 .upload-zone input {
   width: 100%;
@@ -777,15 +777,16 @@ main {
   font-size: 14px;
 }
 .form-error {
-  background: #fff0ed;
-  color: #c56c5f;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-ink);
+  border: 1px solid var(--color-danger-line);
   padding: 12px;
   border-radius: 8px;
 }
 .consent {
   display: flex;
   gap: 10px;
-  color: #7e94b2;
+  color: var(--color-body);
   align-items: flex-start;
 }
 .consent [data-slot="checkbox"] {

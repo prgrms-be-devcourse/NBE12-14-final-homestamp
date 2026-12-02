@@ -467,9 +467,9 @@
   font-weight: 650;
 }
 .dispute-callout {
-  background: #fff0ed;
-  color: #a85f52;
-  border: 1px solid #f1d8d1;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-ink);
+  border: 1px solid var(--color-danger-line);
   border-radius: 8px;
   padding: 14px;
   line-height: 1.8;

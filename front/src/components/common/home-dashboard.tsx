@@ -212,9 +212,7 @@ export function RepairListItem({
             <small className="truncate text-[13px] text-sub">
               {r.zone.replace(" · ", " › ")}
             </small>
-            {ago && (
-              <small className="flex-none text-xs text-faint">{ago}</small>
-            )}
+            {ago && <small className="flex-none text-xs text-sub">{ago}</small>}
           </span>
         )}
         <strong className="text-base leading-snug font-bold text-ink [overflow-wrap:anywhere]">

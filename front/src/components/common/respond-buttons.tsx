@@ -34,15 +34,16 @@ export function RespondButtons({
   ackLabel?: string
 }) {
   const [open, setOpen] = useState(false)
+  const [ackOpen, setAckOpen] = useState(false)
   const [answer, setAnswer] = useState<"NEED_MORE" | "DISPUTE" | "">("")
   const [error, setError] = useState("")
   const [confirming, setConfirming] = useState(false)
-  const ack = async () => setError((await onRespond("ACK", "")) || "")
   // 보류·이견을 [맞아요]로 바꾸면 되돌릴 수 없어서(03 "나중에 답 바꾸기", 06 REP-2f) 누르기 전에 한 번 더 물어요
   if (answered)
     return (
       <div className="space-y-1">
         <Button
+          type="button"
           variant="link"
           size="sm"
           className="px-0"
@@ -75,10 +76,18 @@ export function RespondButtons({
   return (
     <div className="space-y-1.5">
       <div className="actions">
-        <Button size={size} onClick={ack}>
+        <Button
+          type="button"
+          size={size}
+          onClick={() => {
+            setError("")
+            setAckOpen(true)
+          }}
+        >
           {ackLabel}
         </Button>
         <Button
+          type="button"
           size={size}
           variant="outline"
           onClick={() => {
@@ -91,11 +100,23 @@ export function RespondButtons({
         </Button>
       </div>
       {note && <p className="muted text-sm">{note}</p>}
-      {error && !open && (
+      {error && !open && !ackOpen && (
         <p role="alert" className="form-error">
           {error}
         </p>
       )}
+      <ActionDialog
+        open={ackOpen}
+        title={`${ackLabel}로 확인할까요?`}
+        description={`${note ? `${note} ` : ""}확인한 뒤에는 되돌릴 수 없어요.`}
+        submitLabel={`${ackLabel} 확인`}
+        onClose={() => setAckOpen(false)}
+        onSubmit={() =>
+          Promise.resolve(onRespond("ACK", "")).then((r) => r || undefined)
+        }
+      >
+        {null}
+      </ActionDialog>
       <ActionDialog
         open={open}
         title="어떤 건가요?"

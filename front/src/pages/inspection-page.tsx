@@ -160,6 +160,9 @@ export function InspectionPage({
 }: InspectionPageProps) {
   const [missingOpen, setMissingOpen] = useState(false)
   const [finishing, setFinishing] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<
+    "request" | "finish-alone" | "lock-alone" | "no-defects" | null
+  >(null)
   // 버튼은 서버가 준 availableActions로만 그려요(08 0장 원칙 6). 값은 api.actions가 줘요(GET /api/inspections/{id}).
   const { actions: available } = useApi()
   const actions = available.inspection(db, room, sessKind, role, {
@@ -440,7 +443,7 @@ export function InspectionPage({
                           ? "truncate text-xs font-bold text-brand"
                           : n < cur
                             ? "truncate text-xs text-ink"
-                            : "truncate text-xs text-faint"
+                            : "truncate text-xs text-sub"
                       }
                     >
                       {x}
@@ -561,18 +564,15 @@ export function InspectionPage({
             {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
             <InspectionSentLine session={session} className="basis-full" />
             {has("request-confirm") && (
-              <Button onClick={requestMoveInCheck}>점검 확인 요청</Button>
+              <Button type="button" onClick={() => setConfirmAction("request")}>
+                점검 확인 요청
+              </Button>
             )}
             {has("finish-alone") && (
               <Button
+                type="button"
                 variant="outline"
-                onClick={() =>
-                  commit(
-                    notInSpec("점검 혼자 마치기"),
-                    `${kindLabel(sessKind)} 점검 혼자 마치기 · 혼자 남긴 기록(상대 없음)`,
-                    (d) => finishSoloInspection(d, roomId, sessKind, role),
-                  )
-                }
+                onClick={() => setConfirmAction("finish-alone")}
               >
                 혼자 점검 완료
               </Button>
@@ -581,19 +581,9 @@ export function InspectionPage({
             {has("lock-alone") && (
               <>
                 <Button
+                  type="button"
                   variant="outline"
-                  onClick={() =>
-                    commit(
-                      post(
-                        endpoints.inspectionAction(
-                          inspectionIdIn(room, sessKind),
-                          "lock-alone",
-                        ),
-                      ),
-                      `${kindLabel(sessKind)} 점검 혼자 잠그기 · 단독 기록`,
-                      (d) => lockInspectionAlone(d, roomId, role),
-                    )
-                  }
+                  onClick={() => setConfirmAction("lock-alone")}
                 >
                   혼자 점검 잠그기
                 </Button>
@@ -606,20 +596,8 @@ export function InspectionPage({
             {confirmAllButtons(session, moveInMine, has("confirm-all"))
               .noDefects && (
               <Button
-                onClick={() =>
-                  commit(
-                    post(
-                      endpoints.inspectionAction(
-                        inspectionIdIn(room, sessKind),
-                        "confirm-all",
-                      ),
-                      // 하자 기록 없음은 본 항목이 없는 확인이에요(06 4-7 confirm-all 빈 목록)
-                      { items: [] },
-                    ),
-                    `${kindLabel(sessKind)} 점검 · 하자 기록 없음 확인`,
-                    (d) => confirmNoDefects(d, roomId, sessKind, role),
-                  )
-                }
+                type="button"
+                onClick={() => setConfirmAction("no-defects")}
               >
                 하자 기록 없음 확인
               </Button>
@@ -705,7 +683,7 @@ export function InspectionPage({
                 </div>
               ))}
             {/* 적지 않은 부위는 '기록 없음'(문서 9장 [반드시]) — 목록 끝 얇은 한 줄 */}
-            <div className="col-span-full flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[12px] border border-dashed border-[#e3e7eb] px-4 py-3 text-sm text-[#91a6c3]">
+            <div className="col-span-full flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[12px] border border-dashed border-line px-4 py-3 text-sm text-sub">
               <Camera size={16} aria-hidden />
               <strong className="font-semibold">그 밖의 부위</strong>
               <span>입주 점검에 기록 없음</span>
@@ -972,6 +950,80 @@ export function InspectionPage({
           }
         />
       )}
+      <ActionDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction === "request"
+            ? `${kindLabel(sessKind)} 점검 확인을 요청할까요?`
+            : confirmAction === "finish-alone"
+              ? `${kindLabel(sessKind)} 점검을 혼자 마칠까요?`
+              : confirmAction === "lock-alone"
+                ? `${kindLabel(sessKind)} 점검을 혼자 잠글까요?`
+                : "하자 기록 없음으로 확인할까요?"
+        }
+        description={
+          confirmAction === "request"
+            ? "상대에게 확인 요청이 가요. 요청한 뒤에는 상대가 항목마다 확인하거나 이견을 남길 수 있어요."
+            : confirmAction === "finish-alone"
+              ? "상대 없이 혼자 남긴 기록으로 잠가요. 잠근 뒤 내용은 고치기로만 바로잡을 수 있어요."
+              : confirmAction === "lock-alone"
+                ? "기다리지 않고 점검을 잠가요. 상대가 답하지 않은 항목은 확인 없음으로 남아요."
+                : "남긴 하자가 없음을 확인하고 점검을 잠가요. 확인한 뒤에는 되돌릴 수 없어요."
+        }
+        submitLabel={
+          confirmAction === "request"
+            ? "확인 요청"
+            : confirmAction === "finish-alone"
+              ? "혼자 점검 완료"
+              : confirmAction === "lock-alone"
+                ? "혼자 점검 잠그기"
+                : "하자 기록 없음 확인"
+        }
+        onClose={() => setConfirmAction(null)}
+        onSubmit={async () => {
+          if (confirmAction === "request") {
+            requestMoveInCheck()
+            return
+          }
+          if (confirmAction === "finish-alone") {
+            await commit(
+              notInSpec("점검 혼자 마치기"),
+              `${kindLabel(sessKind)} 점검 혼자 마치기 · 혼자 남긴 기록(상대 없음)`,
+              (d) => finishSoloInspection(d, roomId, sessKind, role),
+            )
+            return
+          }
+          if (confirmAction === "lock-alone") {
+            await commit(
+              post(
+                endpoints.inspectionAction(
+                  inspectionIdIn(room, sessKind),
+                  "lock-alone",
+                ),
+              ),
+              `${kindLabel(sessKind)} 점검 혼자 잠그기 · 단독 기록`,
+              (d) => lockInspectionAlone(d, roomId, role),
+            )
+            return
+          }
+          if (confirmAction === "no-defects") {
+            await commit(
+              post(
+                endpoints.inspectionAction(
+                  inspectionIdIn(room, sessKind),
+                  "confirm-all",
+                ),
+                // 하자 기록 없음은 본 항목이 없는 확인이에요(06 4-7 confirm-all 빈 목록)
+                { items: [] },
+              ),
+              `${kindLabel(sessKind)} 점검 · 하자 기록 없음 확인`,
+              (d) => confirmNoDefects(d, roomId, sessKind, role),
+            )
+          }
+        }}
+      >
+        {null}
+      </ActionDialog>
     </>
   )
 }

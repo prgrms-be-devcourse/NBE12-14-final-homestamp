@@ -17,11 +17,13 @@ export function HomeActionRow({
   opensDialog?: boolean
   onClick: () => void
 }) {
+  const baseLabel = count === undefined ? label : `${label} ${count}건`
   return (
     <Button
+      type="button"
       variant="ghost"
       className="h-auto min-h-12 w-full justify-between gap-3 rounded-none px-3.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
-      aria-label={count === undefined ? label : `${label} ${count}건`}
+      aria-label={hint ? `${baseLabel} · ${hint}` : baseLabel}
       aria-haspopup={opensDialog ? "dialog" : undefined}
       onClick={onClick}
     >

@@ -61,6 +61,7 @@ interface Props {
   onOpenNotice?: (n: Notice) => void
   title?: string
   compact?: boolean
+  inlineDialog?: boolean
   onCardShown?: (card: AnswerCard) => void
 }
 
@@ -346,6 +347,7 @@ export function HomeConfirmCard({
         onOpenNotice={onOpenNotice}
         title={title}
         compact={compact && !embedded}
+        inlineDialog={embedded}
         onCardShown={collapsed ? (card) => markCardsShown([card]) : undefined}
         onSend={async (choices) => {
           const session = { accountId }
@@ -390,6 +392,7 @@ export function ConfirmCard({
   onOpenNotice,
   title = "확인할 일",
   compact = false,
+  inlineDialog = false,
   onCardShown,
 }: Props) {
   const ordered = useMemo(() => cardOrder(cards), [cards])
@@ -549,96 +552,114 @@ export function ConfirmCard({
       </Shell>
     )
 
+  const dialogTitle =
+    step === "cards"
+      ? "다 고른 뒤 한 번에 보내요"
+      : step === "summary"
+        ? "이렇게 보낼게요"
+        : "보냈어요"
+  const dialogDesc =
+    step === "cards" && current
+      ? `${index + 1}/${ordered.length} · 보내기 전에는 답이 아니에요`
+      : step === "summary"
+        ? "[맞아요]는 보낸 뒤 되돌릴 수 없어요. 보내기 전에 다시 볼 수 있어요."
+        : "기록마다 따로 처리했어요."
+  const dialogBody = leaving ? (
+    <div className="flex flex-col gap-3">
+      <p className="m-0">고른 {chosen.length}건을 보낼까요?</p>
+      <div className="modal-footer">
+        <Button variant="outline" onClick={discardAll}>
+          버리기
+        </Button>
+        <Button variant="outline" onClick={() => setLeaving(false)}>
+          계속 고르기
+        </Button>
+        <Button onClick={send} disabled={busy}>
+          보내기
+        </Button>
+      </div>
+    </div>
+  ) : step === "cards" && current ? (
+    <CardStep
+      card={current}
+      choice={choices.get(current.requestId)}
+      onChoose={(a) => choose(current, a)}
+      onUnchoose={() => unchoose(current)}
+      onReason={(r) => setReason(current, r)}
+      onOpenRecord={() => {
+        setOpen(false)
+        onOpenRecord(current)
+      }}
+      onNext={goNext}
+      onSkip={goNext}
+      onSummary={() => setStep("summary")}
+    />
+  ) : step === "summary" ? (
+    <div className="flex flex-col gap-3">
+      {chosen.length ? (
+        <p className="m-0 text-[15px]">
+          맞아요 {counts.ack} · 더 필요해요 {counts.needMore} · 이견{" "}
+          {counts.dispute}
+        </p>
+      ) : (
+        <p className="m-0 text-sub">아직 고른 것이 없어요.</p>
+      )}
+      {missingReason.length > 0 && (
+        <p className="m-0 text-sm text-sub">
+          사유를 적지 않은 답 {missingReason.length}건
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <div className="modal-footer">
+        <Button variant="outline" onClick={() => start(0)}>
+          하나씩 다시 보기
+        </Button>
+        <Button onClick={send} disabled={busy || !chosen.length}>
+          보내기 ({chosen.length}건)
+        </Button>
+      </div>
+    </div>
+  ) : (
+    <ResultStep
+      results={results}
+      cards={cards}
+      onReview={(id) => {
+        const at = ordered.findIndex((c) => c.requestId === id)
+        start(at < 0 ? 0 : at)
+      }}
+      onClose={() => setOpen(false)}
+    />
+  )
+
+  if (inlineDialog && open) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="m-0 text-lg font-bold text-ink">{dialogTitle}</h2>
+            <p className="m-0 text-sm text-sub">{dialogDesc}</p>
+          </div>
+          <Button type="button" size="sm" variant="ghost" onClick={close}>
+            목록으로
+          </Button>
+        </div>
+        {dialogBody}
+      </div>
+    )
+  }
+
   const dialog = (
     <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
       <DialogContent className="app-dialog">
         <DialogHeader>
-          <DialogTitle>
-            {step === "cards"
-              ? "다 고른 뒤 한 번에 보내요"
-              : step === "summary"
-                ? "이렇게 보낼게요"
-                : "보냈어요"}
-          </DialogTitle>
-          <DialogDescription>
-            {step === "cards" && current
-              ? `${index + 1}/${ordered.length} · 보내기 전에는 답이 아니에요`
-              : step === "summary"
-                ? "[맞아요]는 보낸 뒤 되돌릴 수 없어요. 보내기 전에 다시 볼 수 있어요."
-                : "기록마다 따로 처리했어요."}
-          </DialogDescription>
+          <DialogTitle>{dialogTitle}</DialogTitle>
+          <DialogDescription>{dialogDesc}</DialogDescription>
         </DialogHeader>
-
-        {leaving ? (
-          <div className="flex flex-col gap-3">
-            <p className="m-0">고른 {chosen.length}건을 보낼까요?</p>
-            <div className="modal-footer">
-              <Button variant="outline" onClick={discardAll}>
-                버리기
-              </Button>
-              <Button variant="outline" onClick={() => setLeaving(false)}>
-                계속 고르기
-              </Button>
-              <Button onClick={send} disabled={busy}>
-                보내기
-              </Button>
-            </div>
-          </div>
-        ) : step === "cards" && current ? (
-          <CardStep
-            card={current}
-            choice={choices.get(current.requestId)}
-            onChoose={(a) => choose(current, a)}
-            onUnchoose={() => unchoose(current)}
-            onReason={(r) => setReason(current, r)}
-            onOpenRecord={() => {
-              setOpen(false)
-              onOpenRecord(current)
-            }}
-            onNext={goNext}
-            onSkip={goNext}
-            onSummary={() => setStep("summary")}
-          />
-        ) : step === "summary" ? (
-          <div className="flex flex-col gap-3">
-            {chosen.length ? (
-              <p className="m-0 text-[15px]">
-                맞아요 {counts.ack} · 더 필요해요 {counts.needMore} · 이견{" "}
-                {counts.dispute}
-              </p>
-            ) : (
-              <p className="m-0 text-sub">아직 고른 것이 없어요.</p>
-            )}
-            {missingReason.length > 0 && (
-              <p className="m-0 text-sm text-sub">
-                사유를 적지 않은 답 {missingReason.length}건
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="form-error">
-                {error}
-              </p>
-            )}
-            <div className="modal-footer">
-              <Button variant="outline" onClick={() => start(0)}>
-                하나씩 다시 보기
-              </Button>
-              <Button onClick={send} disabled={busy || !chosen.length}>
-                보내기 ({chosen.length}건)
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <ResultStep
-            results={results}
-            cards={cards}
-            onReview={(id) => {
-              const at = ordered.findIndex((c) => c.requestId === id)
-              start(at < 0 ? 0 : at)
-            }}
-            onClose={() => setOpen(false)}
-          />
-        )}
+        {dialogBody}
       </DialogContent>
     </Dialog>
   )

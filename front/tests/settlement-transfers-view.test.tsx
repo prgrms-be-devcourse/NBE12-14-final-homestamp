@@ -195,7 +195,7 @@ test("서버 정산의 송금 기록 창은 금액을 미리 채우지 않고 �
   expect(screen.getByRole("combobox").textContent).toContain("반환")
 })
 
-test("보낸 쪽 기록에는 받은 쪽이 [받았어요]로 답하고, 본 판 번호를 보내요", () => {
+test("보낸 쪽 기록에는 받은 쪽이 [받았어요]로 답하고, 본 판 번호를 보내요", async () => {
   const onAction = view(
     "임차인",
     serverOf([
@@ -211,10 +211,13 @@ test("보낸 쪽 기록에는 받은 쪽이 [받았어요]로 답하고, 본 판
   // 합계 칸의 "받았는지 확인 중"과 송금 줄의 상태 두 곳
   expect(screen.getAllByText("받았는지 확인 중")).toHaveLength(2)
   fireEvent.click(screen.getByRole("button", { name: "받았어요" }))
-  expect(onAction.mock.calls[0][0]).toEqual({
-    path: "/api/settlement-transfers/t-1/respond",
-    body: { answer: "ACK", seenVersionNo: 4 },
-  })
+  fireEvent.click(screen.getByRole("button", { name: "받았어요 확인" }))
+  await waitFor(() =>
+    expect(onAction.mock.calls[0][0]).toEqual({
+      path: "/api/settlement-transfers/t-1/respond",
+      body: { answer: "ACK", seenVersionNo: 4 },
+    }),
+  )
 })
 
 test("금액이 달라요로 답한 받은 쪽은 [받았어요(혼자)]로 받은 금액을 묶어 적어요(SET-4e)", () => {
@@ -370,7 +373,7 @@ test("송금의 고친 내용은 확인 기다림으로 보이고, 서버가 행
 })
 
 // 서버가 고친 내용마다 행동을 주면(#738) 정산 화면에서 답해요. 응답에는 송금의 지금 판 번호를 함께 보내요
-test("송금 고친 내용에 서버가 respond를 주면 [맞아요]로 답하고, 송금 판 번호를 함께 보내요", () => {
+test("송금 고친 내용에 서버가 respond를 주면 [맞아요]로 답하고, 송금 판 번호를 함께 보내요", async () => {
   const server = serverOf([
     {
       ...base,
@@ -417,10 +420,13 @@ test("송금 고친 내용에 서버가 respond를 주면 [맞아요]로 답하�
   expect(screen.getByText("내 확인 필요")).toBeTruthy()
   fireEvent.click(screen.getByText("고치기 요청"))
   fireEvent.click(screen.getByRole("button", { name: "맞아요" }))
-  expect(onAction.mock.calls[0][0]).toMatchObject({
-    path: "/api/corrections/c-1/respond",
-    body: { answer: "ACK", seenVersionNo: 4 },
-  })
+  fireEvent.click(screen.getByRole("button", { name: "맞아요 확인" }))
+  await waitFor(() =>
+    expect(onAction.mock.calls[0][0]).toMatchObject({
+      path: "/api/corrections/c-1/respond",
+      body: { answer: "ACK", seenVersionNo: 4 },
+    }),
+  )
 })
 
 // 송금은 사진을 받지 않아요(서버 VALIDATION_FAILED). [다시 요청] 창은 처음부터 사진 칸 없이 설명만 받아요(#744 리뷰)

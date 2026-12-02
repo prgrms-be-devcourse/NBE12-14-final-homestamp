@@ -39,3 +39,27 @@ describe("(맞아요로 답 바꾸기)", () => {
     ).toBeTruthy()
   })
 })
+
+describe("최초 [맞아요] 확인창", () => {
+  test("누르면 바로 보내지 않고 확인창을 띄운다", () => {
+    const onRespond = vi.fn()
+    render(
+      <RespondButtons
+        onRespond={onRespond}
+        note="하자가 있다는 확인이에요. 수리비는 따로 정해요."
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "맞아요" }))
+    expect(onRespond).not.toHaveBeenCalled()
+    expect(screen.getByText("맞아요로 확인할까요?")).toBeTruthy()
+    expect(screen.getByText(/확인한 뒤에는 되돌릴 수 없어요/)).toBeTruthy()
+  })
+
+  test("확인창에서 확인을 누르면 ACK를 보낸다", async () => {
+    const onRespond = vi.fn()
+    render(<RespondButtons onRespond={onRespond} />)
+    fireEvent.click(screen.getByRole("button", { name: "맞아요" }))
+    fireEvent.click(screen.getByRole("button", { name: "맞아요 확인" }))
+    await waitFor(() => expect(onRespond).toHaveBeenCalledWith("ACK", ""))
+  })
+})

@@ -93,7 +93,7 @@ export function ComparisonRow({
               key={c.key}
               className={cn(
                 "inline-flex h-6 items-center rounded-full px-[9px] text-xs leading-[inherit] font-bold whitespace-nowrap tabular-nums",
-                c.items.length ? tone[c.key]?.chip : "bg-[#f5f6f8] text-faint",
+                c.items.length ? tone[c.key]?.chip : "bg-[#f5f6f8] text-sub",
               )}
             >
               {c.label} {c.items.length}
