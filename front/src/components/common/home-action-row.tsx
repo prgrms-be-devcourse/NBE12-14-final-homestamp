@@ -4,12 +4,14 @@ import { cn } from "cn"
 
 export function HomeActionRow({
   label,
+  hint,
   count,
   attention = false,
   opensDialog = false,
   onClick,
 }: {
   label: string
+  hint?: string
   count?: number
   attention?: boolean
   opensDialog?: boolean
@@ -23,8 +25,13 @@ export function HomeActionRow({
       aria-haspopup={opensDialog ? "dialog" : undefined}
       onClick={onClick}
     >
-      <span className="min-w-0 font-semibold text-ink [overflow-wrap:anywhere]">
-        {label}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="font-semibold text-ink [overflow-wrap:anywhere]">
+          {label}
+        </span>
+        {hint && (
+          <span className="text-xs font-medium text-turn-ink">{hint}</span>
+        )}
       </span>
       <span className="flex shrink-0 items-center gap-2 text-sub">
         {count !== undefined && (

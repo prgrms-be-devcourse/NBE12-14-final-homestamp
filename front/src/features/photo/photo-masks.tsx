@@ -45,6 +45,7 @@ export function PhotoManageList({
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
+  const [hasRedacted, setHasRedacted] = useState(false)
   const [error, setError] = useState("")
   const eraseHintId = useId()
   const sel = items.filter((it) => picked.includes(it.key) && !it.masked)
@@ -189,10 +190,17 @@ export function PhotoManageList({
           }
           description="사진 파일만 지워요. 되돌릴 수 없어요."
           submitLabel={
-            erasable.length > 1 ? `${erasable.length}장 지우기` : "지우기"
+            erasable.length > 1
+              ? `${erasable.length}장 지우기`
+              : hasRedacted
+                ? "지우고 가린 사본 올리기"
+                : "지우기"
           }
           submitVariant="destructive"
-          onClose={() => setConfirm(false)}
+          onClose={() => {
+            setConfirm(false)
+            setHasRedacted(false)
+          }}
           onSubmit={async (form) => {
             const keys = erasable.map((it) => it.key)
             if (!keys.length) return "지울 사진을 다시 골라 주세요."
@@ -227,6 +235,9 @@ export function PhotoManageList({
                 type="file"
                 name="redacted"
                 accept="image/jpeg,image/png,image/webp"
+                onChange={(e) =>
+                  setHasRedacted(Boolean(e.target.files?.length))
+                }
               />
               <small className="muted">
                 가린 사본을 선택하면 사본으로 바꾸고 원본을 지워요.

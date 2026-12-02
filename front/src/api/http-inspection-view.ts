@@ -5,11 +5,7 @@ import type {
   PartPhoto,
   Role,
 } from "@/data/demo"
-import type {
-  InspectionAction,
-  InspectionItemAction,
-  PhotoAction,
-} from "./actions"
+import type { InspectionAction, InspectionItemAction } from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"

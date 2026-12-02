@@ -142,7 +142,7 @@ import { nextForMe, serverMoneyView } from "@/lib/repair-stage"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
-import { sideName, sideText, withObject } from "@/lib/words"
+import { sideName, sideText, withObject, withSubject } from "@/lib/words"
 import { statusText } from "@/lib/plain-words"
 import { connectionText } from "@/lib/workflows"
 
@@ -1356,7 +1356,7 @@ function HomeStampApp({
       >
         <DialogContent className="app-dialog max-w-[420px]">
           <DialogHeader>
-            <DialogTitle>{`${sideName(other(role))}을 호실에 초대할까요?`}</DialogTitle>
+            <DialogTitle>{`${withObject(sideName(other(role)))} 호실에 초대할까요?`}</DialogTitle>
             <DialogDescription>
               초대를 수락하면 상대가 이 호실 기록을 함께 볼 수 있어요.
             </DialogDescription>
@@ -1396,7 +1396,7 @@ function HomeStampApp({
             <DialogDescription>
               {room.phone
                 ? `호실을 만들 때 넣은 번호는 저장만 했어요. 초대하면 ${room.phone}로 문자가 가요.`
-                : `초대하면 ${subjectOf(sideName(other(role)))} 이 호실 기록을 함께 보고 답할 수 있어요.`}
+                : `초대하면 ${withSubject(sideName(other(role)))} 이 호실 기록을 함께 보고 답할 수 있어요.`}
               {" 나중에 [상대 연결]에서 초대해도 돼요."}
             </DialogDescription>
           </DialogHeader>

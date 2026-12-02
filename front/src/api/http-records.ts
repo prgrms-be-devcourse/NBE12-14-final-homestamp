@@ -335,7 +335,7 @@ export function createHttpRecords(
     // 수리 건 목록·경과·입주 점검도 호실마다 상세와 함께 받아요(detailOf). 정산은 받지 않아요(퇴거·정산 화면에 들어갈 때 받아요, #509).
     // 받은 초대(GET /api/invitations, ROOM-5)도 함께 받아요. 초대만 실패하면 앞서 받은 초대를 두고 호실은 반영한 뒤 알려요
     const invited = fetchInvitations()
-    const [summaries, notices, unread] = await Promise.all([
+    const [summaries, notices] = await Promise.all([
       listAllRooms(request),
       request<unknown>("GET", endpoints.notifications)
         .then(toNotices)
@@ -345,9 +345,6 @@ export function createHttpRecords(
             ? ([] as Notice[])
             : state.notices,
         ),
-      request<{ count: number }>("GET", endpoints.unreadCount)
-        .then((body) => body?.count)
-        .catch(() => undefined),
     ])
     const invitations = await invited
     const before = new Map(state.rooms.map((r) => [r.id, r]))
@@ -396,7 +393,7 @@ export function createHttpRecords(
       ...withInspections(rooms, freshInspections, freshPartPhotos),
       ...withSettlements(rooms),
       notices,
-      unreadNoticeCount: unread,
+      unreadNoticeCount: undefined,
       invitations: takeInvitations ? invitations.list : state.invitations,
     }
     emit()

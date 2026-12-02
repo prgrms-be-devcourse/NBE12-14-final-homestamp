@@ -412,7 +412,15 @@ function moneyOf(
     : undefined
   const proposal = agreed ?? waiting ?? dispute ?? lastShown
   const proposalHistory = [
-    ...(m.previousAgreed ? [proposalOf(m.previousAgreed, "합의됨")] : []),
+    ...(m.previousAgreed
+      ? [
+          {
+            ...proposalOf(m.previousAgreed, "합의됨"),
+            closed: true,
+            closedReason: "전체 금액이 바뀌어 합의가 풀렸어요",
+          },
+        ]
+      : []),
     ...(dispute && proposal !== dispute ? [dispute] : []),
     ...(last && !lastShown && !dispute ? [{ ...last, closed: true }] : []),
   ]
@@ -772,7 +780,7 @@ export function repairFromListItem(
   const cover = b.coverPhotoId ? urls.get(b.coverPhotoId) : undefined
   return {
     ...repairBase(b, roomId),
-    photos: cover ? [cover] : [],
+    photos: typeof cover === "string" ? [cover] : [],
     lastActionAt: b.lastActionAt,
     waiting: (b.waiting ?? []).map(waitOf),
   }

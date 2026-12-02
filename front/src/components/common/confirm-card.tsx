@@ -29,6 +29,7 @@ import type {
 import {
   answerLabel,
   firstText,
+  hoursLeft,
   cardOrder,
   failureText,
   needsReason,
@@ -160,9 +161,24 @@ export function HomeConfirmCard({
   )
   const recordList =
     visibleCards.length > 0 && visibleCards.every((card) => card.openInRecord)
+  const collapsed = embedded || compact
+  const urgentHours = useMemo(
+    () =>
+      visibleCards
+        .filter((c) => c.first)
+        .map((c) => hoursLeft(c.dueAt))
+        .filter((h): h is number => h !== undefined)
+        .reduce<number | undefined>(
+          (min, h) => (min === undefined || h < min ? h : min),
+          undefined,
+        ),
+    [visibleCards],
+  )
+  const urgentHint =
+    urgentHours !== undefined ? `먼저 볼 것 ${urgentHours}시간 남음` : undefined
   useEffect(() => {
-    if (!embedded || (listOpen && recordList)) markCardsShown(visibleCards)
-  }, [embedded, listOpen, markCardsShown, recordList, visibleCards])
+    if (!collapsed || (listOpen && recordList)) markCardsShown(visibleCards)
+  }, [collapsed, listOpen, markCardsShown, recordList, visibleCards])
   const openRecord = (card: AnswerCard) => {
     if (embedded) setListOpen(false)
     onOpenRecord(card)
@@ -201,6 +217,7 @@ export function HomeConfirmCard({
         visibleCards.length === 1
           ? firstLabel
           : `${firstLabel} 외 ${visibleCards.length - 1}건`
+      const summaryText = urgentHint ? `${summary} · ${urgentHint}` : summary
       return (
         <>
           <section
@@ -218,17 +235,20 @@ export function HomeConfirmCard({
                 >
                   {title}
                 </h2>
-                <span className="truncate text-sm text-sub">{summary}</span>
+                <span className="truncate text-sm text-sub">{summaryText}</span>
               </div>
             </div>
             <Button
               size="sm"
               className="shrink-0"
-              onClick={() =>
-                visibleCards.length === 1
-                  ? onOpenRecord(firstCard)
-                  : setListOpen(true)
-              }
+              onClick={() => {
+                if (visibleCards.length === 1) {
+                  markCardsShown([firstCard])
+                  onOpenRecord(firstCard)
+                } else {
+                  setListOpen(true)
+                }
+              }}
             >
               {visibleCards.length === 1 ? "바로 보기" : "목록 보기"}
               <ChevronRight />
@@ -326,7 +346,7 @@ export function HomeConfirmCard({
         onOpenNotice={onOpenNotice}
         title={title}
         compact={compact && !embedded}
-        onCardShown={embedded ? (card) => markCardsShown([card]) : undefined}
+        onCardShown={collapsed ? (card) => markCardsShown([card]) : undefined}
         onSend={async (choices) => {
           const session = { accountId }
           const results = await api.answers.send(session, visibleCards, choices)
@@ -341,6 +361,7 @@ export function HomeConfirmCard({
     <>
       <HomeActionRow
         label={title}
+        hint={urgentHint}
         count={state.connected ? visibleCards.length : undefined}
         attention
         opensDialog
