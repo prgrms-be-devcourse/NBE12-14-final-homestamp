@@ -76,7 +76,7 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
       ApplicationEventPublisher events,
       ActionRequestContext requestContext,
       Clock clock,
-      @Value("${app.wait.unconfirmed-worker.kinds:DEFECT_CONFIRM,CLOSE_CONFIRM}")
+      @Value("${app.wait.unconfirmed-worker.kinds:DEFECT_CONFIRM,CLOSE_CONFIRM,END_REQUEST}")
           List<RequestKind> enabledKinds) {
     this.requests = requests;
     this.counterparts = counterparts;
@@ -98,9 +98,9 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
   /**
    * 지금 켤 수 있는 종류(#370 K-11 1차 + 점검 확인 #460 + 거주 종료 요청 A-10). 점검 확인은 inspection 리스너({@code
    * InspectionUnconfirmedListener})가 항목 표시와 자동 잠금을, 거주 종료 요청은 room 리스너({@code
-   * RoomEndUnconfirmedListener})가 거주 종료 적용을 맡는다. 둘 다 기본값({@code
-   * app.wait.unconfirmed-worker.kinds})에는 넣지 않았다. 거주 종료 요청은 실제 알림(#341)과 요청 문자·기다림 시작이 연결된 뒤
-   * 켠다(A-10 (4)). 다른 종류는 화면·도메인 후속이 생긴 뒤 하나씩 더한다.
+   * RoomEndUnconfirmedListener})가 거주 종료 적용을 맡는다. 기본값({@code app.wait.unconfirmed-worker.kinds})에는
+   * 거주 종료 요청만 넣었다(v0.3 통합 QA N7 길3, A-10 (4) 조건 확인 뒤). 점검 확인은 넣지 않았다. 다른 종류는 화면·도메인 후속이 생긴 뒤 하나씩
+   * 더한다.
    */
   public static final Set<RequestKind> FIRST_KINDS =
       Collections.unmodifiableSet(
