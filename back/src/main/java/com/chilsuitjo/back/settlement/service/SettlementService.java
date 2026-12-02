@@ -487,6 +487,10 @@ public class SettlementService {
    * <p>호실은 {@code ActionBatch}가 정한다. 정산을 연 적 없는 호실도 이 단계 하나로 마감한다: 잠근 뒤 정산을 만들어 바로 완료하고, 행동은 {@code
    * AUTOCLOSE} 하나만 남는다({@code OPEN_SETTLEMENT} 없음, 대상은 그 정산, #537 C 답 (가)). 그래서 정산 유무와 관계없이 늘 같은
    * 단계다.
+   *
+   * <p>대상(정산)은 묻지 않고 {@code save}가 정해 돌려주므로 {@code creating}으로 연다. 정산이 이미 있는 호실에서도 그 정산을 "만든 기록"
+   * 자리로 돌려준다(호실마다 정산 하나라 같은 키 재실행 비교는 종류만 봐도 맞음). 같은 키로 다시 돈 작업자가 재생 결과 대신 {@code
+   * AutocloseSkipped}를 받는 것은 이 단계를 혼자 넘길 때다(재생 때 상태를 다시 읽는 것은 단계 하나짜리 요청뿐).
    */
   public ActionStep<SettlementState> autocloseStep() {
     return ActionStep.creating(ActionType.AUTOCLOSE, store.autoclosing(), rules);
