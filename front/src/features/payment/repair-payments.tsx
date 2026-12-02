@@ -72,6 +72,7 @@ import {
 } from "@/lib/repair-rules"
 import { sideText } from "@/lib/words"
 import { todayKey } from "@/lib/workflows"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -711,6 +712,7 @@ export function RepairPayments({
           <small className="muted">
             계약서·신분증·통장 사진은 올리지 마세요.
           </small>
+          <PhotoPrivacyCheck photos={photos} />
         </div>
         <div className="flex flex-wrap items-center gap-1.5 rounded-[12px] bg-brand-soft px-3 py-2.5 text-sm font-[650] text-brand-ink">
           <span>{who(payer)}</span>

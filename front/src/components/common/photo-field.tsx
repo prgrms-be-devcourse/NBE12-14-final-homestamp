@@ -2,6 +2,7 @@ import { Camera, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { readPhotos } from "@/lib/photos"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 // 사진 칸(하자 등록 · 점검 · 수리 후 기록). 사진 읽기는 lib/photos(수리 건 사진 추가와 같은 규칙).
 // 서버가 생기면 업로드 표(PHO-1)로 바뀌는 곳이에요.
@@ -71,6 +72,7 @@ export function PhotoField({
           </div>
         ))}
       </div>
+      <PhotoPrivacyCheck photos={photos} preview={false} />
     </div>
   )
 }

@@ -13,6 +13,7 @@ import { Fold } from "@/components/common/fold"
 import { History, Pencil, Plus } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 // 원인 설명(REP-8, 08 5-3). 고치면 언제나 새 설명으로 남아요(decisions 2026-11-13)
 // 누구에게 들었는지는 06 4-6 원인 설명 본문에 칸이 없어 서버에 남지 않아요. 저장된 것처럼 보였다 사라지지 않게
@@ -254,6 +255,7 @@ export function CauseNotes({
           {photos.length > 0 && (
             <small className="muted">새 사진 {photos.length}장 선택됨</small>
           )}
+          <PhotoPrivacyCheck photos={photos} />
         </div>
       </ActionDialog>
       <ActionDialog

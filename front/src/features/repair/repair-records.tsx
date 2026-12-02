@@ -52,6 +52,7 @@ import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
 import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -296,6 +297,7 @@ export function RepairCorrections({
           {photos.length > 0 && (
             <small className="muted">{photos.length}장 선택됨</small>
           )}
+          <PhotoPrivacyCheck photos={photos} />
         </div>
         {afterConfirm && (
           <p className="fix-notice">
