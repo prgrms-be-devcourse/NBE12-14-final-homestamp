@@ -259,6 +259,27 @@ class RoomInviteApiTest {
   }
 
   @Test
+  void 초대_전에_등록한_하자는_초대할_때_요청_통지가_한_번만_들어간다() throws Exception {
+    UUID room = room("LIVING", "TENANT");
+    seat(room, "TENANT", me, "CONNECTED", null);
+    seat(room, "LANDLORD", null, "EMPTY", null);
+    UUID caseId = registerDefect(room);
+
+    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+
+    // 초대 경로(InviteRequestLinker)만 통지하고 새 기록 경로가 같은 요청에 문자를 더 넣지 않는다
+    List<Map<String, Object>> requestNotices =
+        jdbc.queryForList(
+            "SELECT n.id FROM state.notice n JOIN state.response_request r"
+                + " ON r.id = n.response_request_id"
+                + " WHERE r.repair_case_id = ? AND r.kind = 'DEFECT_CONFIRM'",
+            caseId);
+    assertThat(requestNotices).hasSize(1);
+    assertThat(notices(room)).extracting(n -> n.get("kind")).containsOnly("INVITE", "REQUEST");
+    assertThat(notices(room)).filteredOn(n -> "INVITE".equals(n.get("kind"))).hasSize(1);
+  }
+
+  @Test
   void 초대한_상대가_문자를_그만_받았거나_초대_링크가_무효면_새_하자에_통지를_넣지_않는다() throws Exception {
     UUID optedOut = room("LIVING", "TENANT");
     seat(optedOut, "TENANT", me, "CONNECTED", null);
