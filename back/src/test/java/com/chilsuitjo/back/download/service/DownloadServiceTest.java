@@ -13,6 +13,8 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.SupplementReader;
 import com.chilsuitjo.back.correction.service.CorrectionReader;
 import com.chilsuitjo.back.download.dto.RoomDownload;
+import com.chilsuitjo.back.download.dto.RoomDownload.EraseReason;
+import com.chilsuitjo.back.download.dto.RoomDownload.Erased;
 import com.chilsuitjo.back.download.dto.RoomDownload.RecordPhoto;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.PartyFacts;
@@ -108,10 +110,12 @@ class DownloadServiceTest {
     assertThat(photos.get(0).file()).isEqualTo("사진/" + kept + ".jpg");
     assertThat(photos.get(0).erased()).isNull();
     assertThat(photos.get(1).file()).isNull();
-    assertThat(photos.get(1).erased().side()).isEqualTo(PartySide.TENANT);
-    assertThat(photos.get(1).erased().at()).isEqualTo(T0.plusSeconds(1));
-    // 다른 사람의 요청으로 운영이 지웠으면 측을 보이지 않는다(불변식 16)
-    assertThat(photos.get(2).erased().side()).isNull();
+    // 올린 측이 지웠으면 개인정보 사유와 그 측(회원 화면 ErasedPhoto와 같음, #691)
+    assertThat(photos.get(1).erased())
+        .isEqualTo(new Erased(PartySide.TENANT, T0.plusSeconds(1), EraseReason.PRIVACY));
+    // 다른 사람의 요청으로 운영이 지웠으면 그 사유를 담고 측을 보이지 않는다(불변식 16, PHO-7)
+    assertThat(photos.get(2).erased())
+        .isEqualTo(new Erased(null, T0.plusSeconds(2), EraseReason.THIRD_PARTY));
     assertThat(result.record().actions().getFirst().photos().get(1).file()).isNull();
   }
 
@@ -144,6 +148,7 @@ class DownloadServiceTest {
     assertThat(trace.file()).isNull();
     assertThat(trace.erased().at()).isEqualTo(T0.plusSeconds(20));
     assertThat(trace.erased().side()).isNull();
+    assertThat(trace.erased().reason()).isEqualTo(EraseReason.THIRD_PARTY);
   }
 
   @Test
