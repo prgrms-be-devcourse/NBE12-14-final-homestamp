@@ -51,15 +51,18 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
       @Param("now") Instant now);
 
   /**
-   * 만료된 토큰 행을 만료가 이른 것부터 {@code limit}줄까지 잠그고 ID를 돌려준다(정리, 05 {@code refresh_token}). 다른 작업자나 같은
-   * 토큰으로 온 재발급이 잠근 줄은 건너뛴다({@code SKIP LOCKED}). 폐기만 되고 만료 전인 행은 재사용 감지가 읽으므로 고르지 않는다.
+   * 지울 토큰 행을 만료가 이른 것부터 {@code limit}줄까지 잠그고 ID를 돌려준다(정리, 05 {@code refresh_token}). 다른 작업자나 같은
+   * 토큰으로 온 재발급이 잠근 줄은 건너뛴다({@code SKIP LOCKED}). 지울 행: 만료된 행, 그리고 탈퇴한 회원의 행(만료 전이어도). 탈퇴는 그 회원의 행을
+   * 바로 지우지만(#775), 그 전 판에 탈퇴했거나 배포 전환 중 이전 판 앱이 처리한 탈퇴는 폐기만 해서 남으므로 여기서 따라잡는다. 그 밖에 폐기만 되고 만료 전인 행은
+   * 재사용 감지가 읽으므로 고르지 않는다.
    */
   @Query(
       value =
           """
-          SELECT id FROM state.refresh_token
-          WHERE expires_at <= :now
-          ORDER BY expires_at, id
+          SELECT t.id FROM state.refresh_token t
+          WHERE t.expires_at <= :now
+             OR EXISTS (SELECT 1 FROM state.member m WHERE m.id = t.member_id AND m.status = 'WITHDRAWN')
+          ORDER BY t.expires_at, t.id
           LIMIT :limit
           FOR UPDATE SKIP LOCKED
           """,
@@ -74,6 +77,22 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
       value = "SELECT id, replaced_by_id FROM state.refresh_token WHERE replaced_by_id IN (:ids)",
       nativeQuery = true)
   List<Object[]> findReferrers(@Param("ids") Collection<UUID> ids);
+
+  /**
+   * 그 회원의 모든 묶음(폐기된 것 포함, ID 순). 행은 잠그지 않는다. 탈퇴 삭제({@link #deleteAllOfMember}) 전에 묶음 잠금을 잡는 데 쓴다.
+   */
+  @Query(
+      "SELECT DISTINCT t.familyId FROM RefreshToken t WHERE t.memberId = :memberId"
+          + " ORDER BY t.familyId")
+  List<UUID> findFamilyIds(@Param("memberId") UUID memberId);
+
+  /**
+   * 그 회원의 리프레시 토큰 행을 모두 지운다(탈퇴, #775). 한 문장이라 같은 회원 안의 {@code replaced_by_id} 자기 참조는 문장 끝에 함께 맞는다.
+   * 지운 줄 수.
+   */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(value = "DELETE FROM state.refresh_token WHERE member_id = :memberId", nativeQuery = true)
+  int deleteAllOfMember(@Param("memberId") UUID memberId);
 
   /** 이 ID의 행을 지운다. 지운 줄 수. */
   @Modifying

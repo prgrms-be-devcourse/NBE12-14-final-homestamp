@@ -188,17 +188,16 @@ class WithdrawApiTest {
   }
 
   @Test
-  void 모든_기기의_리프레시_토큰을_폐기한다() throws Exception {
+  void 모든_기기의_리프레시_토큰_행을_지운다() throws Exception {
     tokens.issue(me);
-    tokens.issue(me);
+    tokens.refresh(tokens.issue(me).refreshToken()); // 폐기된 앞 토큰과 사슬(replaced_by_id)도 남김
 
     withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
 
+    // 폐기만 하면 만료(14일)까지 남아 탈퇴 파기 5일보다 길다(#775). 폐기된 행까지 모두 지운다
     assertThat(
             jdbc.queryForObject(
-                "SELECT count(*) FROM state.refresh_token WHERE member_id = ? AND revoked_at IS NULL",
-                Integer.class,
-                me))
+                "SELECT count(*) FROM state.refresh_token WHERE member_id = ?", Integer.class, me))
         .isZero();
   }
 

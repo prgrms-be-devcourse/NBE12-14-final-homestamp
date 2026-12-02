@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 //   /rooms/:roomId            호실 기록 요약(S-06)
 //   /rooms/:roomId/repairs    하자·수리 목록, /rooms/:roomId/repairs/:repairId 수리 건 상세(S-12)
 //   /rooms/:roomId/inspection · checkout · connection · money · timeline
-// 가입 전 링크 화면(?share= 등)은 기존 주소 형식을 그대로 씁니다.
+// 가입 전 링크 화면은 /l·/r/ 주소(LinkViewPage)를 써요. 예전 ?share= 데모 주소는 지웠어요(#225).
 export type Page =
   | "home"
   | "rooms"

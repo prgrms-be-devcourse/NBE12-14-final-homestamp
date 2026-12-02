@@ -171,7 +171,8 @@ class DatabaseGrantsIntegrationTest {
           "state.settlement_item",
           "state.settlement_transfer",
           "state.sms_opt_out",
-          "state.sms_send_hold");
+          "state.sms_send_hold",
+          "state.withdrawal_purge_target");
 
   private static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse("postgres:18.6"));
@@ -471,6 +472,17 @@ class DatabaseGrantsIntegrationTest {
               + "SELECT '00000000-0000-0000-0000-000000000001'::uuid, "
               + "'00000000-0000-0000-0000-000000000002'::uuid, "
               + "'00000000-0000-0000-0000-000000000003'::uuid, 'TENANT', now() WHERE false");
+      // 탈퇴 삭제 대상 목록(V38, #775 Q1): 앱은 넣기만 한다. 같은 대상을 다시 넣어도(ON CONFLICT DO NOTHING) SELECT 없이 된다
+      String target =
+          "INSERT INTO state.withdrawal_purge_target (id, member_id, room_record_id, target_kind,"
+              + " target_id, withdrawn_at, created_at) VALUES (uuidv7(), '"
+              + withdrawnMember
+              + "', '00000000-0000-0000-0000-0000000000a1', 'ROOM_RECORD',"
+              + " '00000000-0000-0000-0000-0000000000a1', now(), now()) ON CONFLICT DO NOTHING";
+      statement.execute(target);
+      statement.execute(target);
+      assertPermissionDenied(statement, "SELECT count(*) FROM state.withdrawal_purge_target");
+      assertPermissionDenied(statement, "UPDATE state.withdrawal_purge_target SET status = 'DONE'");
       assertEquals(
           "1",
           scalar(
@@ -528,9 +540,77 @@ class DatabaseGrantsIntegrationTest {
                 + " AND NOT EXISTS (SELECT 1 FROM state.sms_opt_out WHERE phone_hmac = '"
                 + hmac
                 + "')"));
+    assertAuditEntryFunctionRunsAsApp(statement, hmac);
     statement.execute(
         "DELETE FROM state.outbox WHERE kind = 'AUDIT_WRITE'"
             + " AND created_at = '2026-11-28T03:00:00Z'::timestamptz");
+  }
+
+  /**
+   * 삭제 기록 옮겨 쓰기(#775 8번): 앱은 {@code log.deletion_log}를 직접 읽지 못하고, 함수 {@code
+   * log.deletion_audit_entry}로 자기 AUDIT_WRITE 줄이 쓰는 중({@code SENDING})일 때 그 줄의 기록 한 줄만 읽는다. 번호
+   * HMAC은 수신 거부 해제일 때만 나온다.
+   */
+  private static void assertAuditEntryFunctionRunsAsApp(Statement statement, String hmac)
+      throws SQLException {
+    Connection connection = statement.getConnection();
+    String write =
+        scalar(
+            connection,
+            "SELECT id::text FROM state.outbox WHERE kind = 'AUDIT_WRITE'"
+                + " AND created_at = '2026-11-28T03:00:00Z'::timestamptz");
+    String entry = "SELECT count(*)::text FROM log.deletion_audit_entry('%s')";
+    assertPermissionDenied(statement, "SELECT count(*) FROM log.deletion_log");
+    assertEquals("0", scalar(connection, entry.formatted(write)), "대기 줄로는 읽지 못함");
+
+    statement.execute("UPDATE state.outbox SET status = 'SENDING' WHERE id = '" + write + "'");
+    assertEquals(
+        "SMS_OPT_OUT|OWNER_VERIFIED|" + hmac,
+        scalar(
+            connection,
+            "SELECT target_kind || '|' || reason || '|' || phone_hmac"
+                + " FROM log.deletion_audit_entry('"
+                + write
+                + "')"));
+    assertEquals("0", scalar(connection, entry.formatted(UUID.randomUUID())), "없는 줄");
+
+    // 키가 다른 줄은 같은 기록을 가리켜도 읽지 못함
+    String forged = UUID.randomUUID().toString();
+    statement.execute(
+        "INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version)"
+            + " SELECT '"
+            + forged
+            + "', 'AUDIT_WRITE', 'audit:other', payload, 'SENDING', 1,"
+            + " '2026-11-28T03:00:00Z', '2026-11-28T03:00:00Z', 0 FROM state.outbox WHERE id = '"
+            + write
+            + "'");
+    assertEquals("0", scalar(connection, entry.formatted(forged)), "키가 다른 줄");
+
+    // 다른 종류의 기록에 HMAC이 있어도 돌려주지 않음
+    String other = UUID.randomUUID().toString();
+    String otherWrite = UUID.randomUUID().toString();
+    statement.execute(
+        "INSERT INTO log.deletion_log (id, target_kind, target_id, reason, phone_hmac, created_at) VALUES ('"
+            + other
+            + "', 'MEMBER_ACKNOWLEDGEMENT', uuidv7(), 'WITHDRAWAL', 'must-not-leak',"
+            + " '2026-11-28T03:00:00Z')");
+    statement.execute(
+        "INSERT INTO state.outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at, created_at, version)"
+            + " VALUES ('"
+            + otherWrite
+            + "', 'AUDIT_WRITE', 'audit:"
+            + other
+            + "', jsonb_build_object('deletionLogId', '"
+            + other
+            + "'), 'SENDING', 1, '2026-11-28T03:00:00Z', '2026-11-28T03:00:00Z', 0)");
+    assertEquals(
+        "MEMBER_ACKNOWLEDGEMENT|true",
+        scalar(
+            connection,
+            "SELECT target_kind || '|' || (phone_hmac IS NULL)::text"
+                + " FROM log.deletion_audit_entry('"
+                + otherWrite
+                + "')"));
   }
 
   private static String repositorySql(String method, String hmac) {
@@ -564,11 +644,44 @@ class DatabaseGrantsIntegrationTest {
               || table.equals("state.sms_send_hold");
       // 전체 문자 보류는 released_at 칸만 고친다(칸 단위 UPDATE라 표 단위 UPDATE는 없음)
       boolean hold = table.equals("state.sms_send_hold");
+      // 탈퇴 삭제 대상 목록(V38): 앱은 넣기만 하고(SELECT도 없음), 삭제 작업은 상태 칸만 칸 단위로 고친다(#775 Q1, C 6132480824)
+      boolean purgeTargets = table.equals("state.withdrawal_purge_target");
       assertRolePrivileges(
-          APP, table, true, !lookup, !lookup && !optOut && !hold, !lookup && !noDelete);
+          APP,
+          table,
+          !purgeTargets,
+          !lookup,
+          !lookup && !optOut && !hold && !purgeTargets,
+          !lookup && !noDelete && !purgeTargets);
       assertRolePrivileges(PURGE, table, true, table.equals("state.outbox"), false, false);
       assertRolePrivileges(
           HUMAN, table, !HUMAN_COLUMN_ONLY.containsKey(table), false, false, false);
+    }
+    try (Connection connection = adminConnection()) {
+      for (String column : List.of("status", "outcome", "done_at")) {
+        assertEquals(
+            "true",
+            scalar(
+                connection,
+                "SELECT has_column_privilege('"
+                    + PURGE
+                    + "', 'state.withdrawal_purge_target', '"
+                    + column
+                    + "', 'UPDATE')::text"),
+            PURGE + " UPDATE withdrawal_purge_target." + column);
+      }
+      for (String column : List.of("target_id", "target_kind", "withdrawn_at")) {
+        assertEquals(
+            "false",
+            scalar(
+                connection,
+                "SELECT has_column_privilege('"
+                    + PURGE
+                    + "', 'state.withdrawal_purge_target', '"
+                    + column
+                    + "', 'UPDATE')::text"),
+            PURGE + " UPDATE withdrawal_purge_target." + column);
+      }
     }
     assertRolePrivileges(APP, "log.deletion_log", false, true, false, false);
     assertRolePrivileges(PURGE, "log.deletion_log", true, true, false, false);
@@ -629,6 +742,7 @@ class DatabaseGrantsIntegrationTest {
   }
 
   private static void assertExistingFunctionPermissions() throws SQLException {
+    assertFunctionPermissions("log.deletion_audit_entry(uuid)", true, false, false);
     assertFunctionPermissions("record.forbid_change()", false, false, false);
     assertFunctionPermissions(
         "record.purge_member_acknowledgements(uuid, timestamp with time zone)", true, false, false);
@@ -636,6 +750,13 @@ class DatabaseGrantsIntegrationTest {
     assertFunctionPermissions("state.forbid_link_revalidate()", false, false, false);
     assertFunctionPermissions("state.guard_room_delete()", false, false, false);
     assertFunctionPermissions("state.purge_room_record(uuid)", false, true, false);
+    assertFunctionPermissions(
+        "state.purge_withdrawal_draft(uuid, text, uuid, timestamp with time zone)",
+        false,
+        true,
+        false);
+    assertFunctionPermissions(
+        "state.purge_withdrawn_room(uuid, timestamp with time zone)", false, true, false);
   }
 
   private static void assertFunctionPermissions(
