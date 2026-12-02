@@ -1752,6 +1752,17 @@ function HomeStampApp({
                           .catch(() => {})
                       }
                       onOpen={openNotice}
+                      resume={{
+                        // 같은 함수를 넘겨 다시 그려져도 알림이 바뀔 때만 다시 받아요
+                        load: auth.sharingHistory,
+                        actions: {
+                          loadPreview: api.sharing
+                            ? (id) => api.sharing!.preview(id)
+                            : undefined,
+                          stop: stopSharing,
+                          resume: resumeSharing,
+                        },
+                      }}
                     />
                   )}
                   <footer className="main-footer">

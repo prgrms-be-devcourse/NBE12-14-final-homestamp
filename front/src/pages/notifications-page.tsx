@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Bell, CheckCheck, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/common/blocks"
@@ -10,6 +10,10 @@ import {
 import { useApi, useApiQuery } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
 import type { Notice, Room } from "@/data/demo"
+import type { SharingRoom } from "@/api/auth"
+import { SharingButtons } from "@/features/room/sharing-card"
+import type { SharingRoomActions } from "@/features/member/sharing-section"
+import { resumableRooms } from "@/lib/resumable-rooms"
 
 // 알림 목록(S-04, GET /api/me/notifications). 읽음은 응답·동의가 아니에요.
 export function NotificationsPage({
@@ -19,6 +23,7 @@ export function NotificationsPage({
   visible = () => true,
   onRead = () => {},
   onOpen,
+  resume,
 }: {
   accountId: string
   rooms: Room[]
@@ -28,6 +33,11 @@ export function NotificationsPage({
   // 읽음을 보낸 뒤(성공·실패 모두) 앱 상태를 맞춰요
   onRead?: () => void
   onOpen: (n: Notice) => void
+  // 자동 마감 예고의 [다시 공유하기]. 없으면 그리지 않아요
+  resume?: {
+    load: () => Promise<SharingRoom[]>
+    actions: SharingRoomActions
+  }
 }) {
   const api = useApi()
   const q = useApiQuery(
@@ -35,6 +45,25 @@ export function NotificationsPage({
     [accountId, version],
   )
   const [busy, setBusy] = useState(false)
+  // 다시 공유할 수 있는 호실(자동 마감 예고가 있을 때만 받아요). 받는 중·실패면 버튼을 그리지 않아요
+  const [resumable, setResumable] = useState<Set<string>>(new Set())
+  const [resumeTick, setResumeTick] = useState(0)
+  const autocloseRooms = (q.data || [])
+    .filter((n) => n.topic === "AUTOCLOSE_SOON" && n.roomId)
+    .map((n) => n.roomId)
+    .join(",")
+  const loadSharing = resume?.load
+  useEffect(() => {
+    if (!loadSharing || !autocloseRooms) return
+    let alive = true
+    loadSharing().then(
+      (rooms) => alive && setResumable(resumableRooms(rooms)),
+      () => alive && setResumable(new Set()),
+    )
+    return () => {
+      alive = false
+    }
+  }, [loadSharing, autocloseRooms, resumeTick])
   const [error, setError] = useState("")
   async function readAll() {
     setBusy(true)
@@ -97,6 +126,27 @@ export function NotificationsPage({
                   : "내 계정"}{" "}
                 · {n.read ? "읽음" : "새 알림"}
               </small>
+              {resume &&
+                n.topic === "AUTOCLOSE_SOON" &&
+                resumable.has(n.roomId) && (
+                  <SharingButtons
+                    canStop={false}
+                    canResume
+                    counterpartName={counterpartOf(rooms, n.roomId)}
+                    loadPreview={
+                      resume.actions.loadPreview
+                        ? () => resume.actions.loadPreview!(n.roomId)
+                        : undefined
+                    }
+                    // 성공·실패 모두 지금 서버 판단을 다시 받아요(이미 다시 공유했으면 버튼이 사라져요)
+                    onResume={(seen) =>
+                      resume.actions
+                        .resume(n.roomId, seen)
+                        .finally(() => setResumeTick((t) => t + 1))
+                    }
+                    onStop={() => Promise.resolve(false)}
+                  />
+                )}
             </div>
             <Button
               variant="outline"
@@ -116,4 +166,15 @@ export function NotificationsPage({
       )}
     </Panel>
   )
+}
+
+// 동의 창의 "함께 볼 사람". 내 측을 모르면 "상대"
+function counterpartOf(rooms: Room[], roomId: string): string {
+  const room = rooms.find((r) => r.id === roomId)
+  const mySide = room?.server?.mySide
+  return mySide === "TENANT"
+    ? "집주인"
+    : mySide === "LANDLORD"
+      ? "세입자"
+      : "상대"
 }
