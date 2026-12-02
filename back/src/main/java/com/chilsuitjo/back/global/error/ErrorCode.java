@@ -65,6 +65,8 @@ public enum ErrorCode {
   // DB 잠금 대기(lock_timeout)·문장 실행(statement_timeout) 제한에 걸림(#570). 트랜잭션은 통째로 되돌아가 같은 키로 다시 보내면 처음처럼
   // 된다
   TRY_AGAIN(HttpStatus.SERVICE_UNAVAILABLE, "지금 같은 기록을 처리하고 있어요. 잠시 뒤 다시 해 주세요"),
+  // 서버가 감당할 수 있는 동시 처리 수를 넘어 기다리지 않고 거절함(로그인 동시 처리 제한, #833). Retry-After를 함께 준다
+  SERVER_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "지금 요청이 몰려 있어요. 잠시 뒤 다시 해 주세요"),
   INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "문제가 생겨 처리하지 못했어요. 잠시 뒤에 다시 해 주세요"),
   // Spring이 처리하는 405·406·413·415에 쓴다. 응답 상태는 Spring이 정한 값을 그대로 둔다(06 4-10).
   UNSUPPORTED_REQUEST(HttpStatus.METHOD_NOT_ALLOWED, "화면을 새로 불러온 뒤 다시 해 주세요");

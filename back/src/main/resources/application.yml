@@ -238,6 +238,15 @@ password:
     daily:
       member: 10
 
+# 로그인 동시 처리 제한(06 0-1 login.concurrency.*, #833 B). 비밀번호 확인(BCrypt)을 동시에 max개까지만 하고, 자리를 기다리는 요청은
+# queue개·wait까지. 넘으면 503 SERVER_BUSY + Retry-After. 기다리는 동안 DB 커넥션을 쥐지 않는다. 값은 2 vCPU 측정(max 1·2·4·8, 대기 0.5·1·2초)으로
+# 정함(infra/load/login-overload-2026-12-02.md). 운영 서버에서 다시 잰다
+login:
+  concurrency:
+    max: 2
+    queue: 40
+    wait: 1s
+
 # 지금 유효한 문구 판(06 0-1 terms.version.*, CONS-4). 정식 약관 전문이 준비되기 전까지는 v1, 실제 문구가 바뀌면 새 판(YYYY-MM-DD)으로 바꾼다.
 # 판을 바꾸면 그 판으로 확인하지 않은 회원은 다시 확인하기 전까지 보기만 한다(03 6-2). 화면의 정적 페이지와 같은 배포에서 바꾼다
 terms:

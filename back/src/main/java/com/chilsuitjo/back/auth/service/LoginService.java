@@ -29,17 +29,19 @@ public class LoginService {
   private final AuthTokenService tokens;
   private final TransactionTemplate transaction;
   private final PrivacyPolicyNotices privacyPolicyNotices;
+  private final LoginGate gate;
 
   /**
    * 맞는 회원이면 새 묶음의 토큰을 준다(ACC-2a). 토큰을 준 트랜잭션이 커밋된 뒤 처리방침 변경 알림을 확인한다(CONS-4c, 실패해도 로그인은 성공).
    *
+   * <p>비밀번호 확인은 동시 처리 제한({@link LoginGate}) 안에서 한다. 자리를 기다리는 동안과 확인하는 동안 DB 커넥션을 쥐지 않는다(#833).
+   *
    * @throws BusinessException {@code LOGIN_FAILED}(없는 이메일·틀린 비밀번호·탈퇴한 회원, 확인 뒤 비밀번호가 바뀜 모두 같음,
-   *     ACC-2d)
+   *     ACC-2d), {@code SERVER_BUSY}(로그인이 몰려 기다리지 않고 거절, 503 + {@code Retry-After})
    */
   public IssuedTokens login(LoginRequest request) {
     LoginCheck check =
-        members
-            .authenticate(request.email(), request.password())
+        gate.run(() -> members.authenticate(request.email(), request.password()))
             .orElseThrow(() -> new BusinessException(ErrorCode.LOGIN_FAILED));
     IssuedTokens issued = issue(check);
     privacyPolicyNotices.notifyIfChanged(check.memberId());
