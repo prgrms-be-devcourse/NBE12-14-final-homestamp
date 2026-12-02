@@ -32,6 +32,14 @@ public interface SmsOptOuts {
   boolean isOptedOut(String phone);
 
   /**
+   * {@link #isOptedOut}과 같지만 이미 계산한 {@link PhoneHmacs} 값으로 본다. 다른 호실 자리 비우기 작업자가 비우기 직전, 그 번호의 수신
+   * 거부가 아직 남았는지 본다(#754: 그사이 번호 주인이 가입해 거부가 풀렸으면 비우지 않음).
+   *
+   * @param phoneHmac 소문자 hex 64자. 아니면 {@code IllegalArgumentException}(서버 버그)
+   */
+  boolean isOptedOutHmac(String phoneHmac);
+
+  /**
    * 그 번호를 수신 거부 목록에 넣는다(06 NOTI-8a의 저장 한 부분). 부르는 쪽 트랜잭션 안에서만 부른다({@code MANDATORY}). 그만 받기의 {@code
    * OPT_OUT} 행동·자리 처리와 함께 커밋되거나 함께 되돌아가야 하기 때문이다.
    *
