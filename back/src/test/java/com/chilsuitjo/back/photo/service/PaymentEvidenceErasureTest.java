@@ -22,7 +22,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.IllegalTransactionStateException;
 
-/** KEEP-4b 탈퇴 포트의 공개 상태·파일 삭제 줄을 실제 DB에서 확인한다. */
+/** KEEP-4b 탈퇴 포트의 공개 상태·파일 삭제·삭제 감사 줄을 실제 DB에서 확인한다. */
 @AutoConfigureMockMvc
 class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
 
@@ -32,7 +32,7 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
   @Autowired private MockMvc mvc;
 
   @Test
-  void 탈퇴한_측의_지불_증빙만_가리고_파일_삭제를_한_번_예약한다() throws Exception {
+  void 탈퇴한_측의_지불_증빙만_가리고_파일_삭제와_삭제_감사를_한_번_남긴다() throws Exception {
     UUID payment = recordPayment(tenant, PartySide.TENANT, 82_000, 2);
     List<UUID> evidence = evidenceOf(payment);
     UUID alreadyErased = evidence.getFirst();
@@ -50,6 +50,7 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
     Map<String, Object> photo = photoRow(target);
     Map<String, Object> paymentBefore = paymentFacts(payment);
     long actionCount = actionCount();
+    long auditWriteCountBefore = auditWriteCount();
 
     transaction.executeWithoutResult(status -> {
       lockRoom();
@@ -86,6 +87,13 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
     assertThat(fileDeletes(counterpart)).isEmpty();
     assertThat(fileDeletes(repairPhoto)).isEmpty();
 
+    assertPhotoFileAudit(target, WITHDRAWN_AT);
+    assertPhotoFileAudit(correctionPhoto, WITHDRAWN_AT);
+    assertThat(deletionLogs(alreadyErased)).isEmpty();
+    assertThat(deletionLogs(counterpart)).isEmpty();
+    assertThat(deletionLogs(repairPhoto)).isEmpty();
+    assertThat(auditWriteCount()).isEqualTo(auditWriteCountBefore + 2);
+
     mvc.perform(
             post("/api/photos/view-urls")
                 .with(loginAs(landlord))
@@ -103,9 +111,10 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
   }
 
   @Test
-  void 탈퇴가_롤백되면_공개_상태와_파일_삭제_예약도_되돌아간다() throws Exception {
+  void 탈퇴가_롤백되면_공개_상태와_파일_삭제_예약과_삭제_감사도_되돌아간다() throws Exception {
     UUID payment = recordPayment(tenant, PartySide.TENANT, 82_000, 1);
     UUID photo = evidenceOf(payment).getFirst();
+    long auditWriteCountBefore = auditWriteCount();
 
     assertThatThrownBy(() -> erasure.eraseOnWithdrawal(room, PartySide.TENANT, WITHDRAWN_AT))
         .isInstanceOf(IllegalTransactionStateException.class);
@@ -119,6 +128,8 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
         .containsEntry("erase_reason", null)
         .containsEntry("erased_at", null);
     assertThat(fileDeletes(photo)).isEmpty();
+    assertThat(deletionLogs(photo)).isEmpty();
+    assertThat(auditWriteCount()).isEqualTo(auditWriteCountBefore);
   }
 
   private UUID recordPayment(UUID memberId, PartySide side, int amount, int photoCount)
@@ -245,6 +256,62 @@ class PaymentEvidenceErasureTest extends PhotoAttachTestSupport {
         WHERE p.id = ?
         """,
         photo);
+  }
+
+  private void assertPhotoFileAudit(UUID photoId, Instant at) {
+    Map<String, Object> audit =
+        assertThat(deletionLogs(photoId))
+            .singleElement()
+            .satisfies(row -> {
+              assertThat(row)
+                  .containsEntry("target_kind", "PHOTO_FILE")
+                  .containsEntry("target_id", photoId)
+                  .containsEntry("reason", "WITHDRAWAL")
+                  .containsEntry("phone_hmac", null)
+                  .containsEntry("chain_room_id", null)
+                  .containsEntry("room_seq", null)
+                  .containsEntry("prev_hash", null)
+                  .containsEntry("action_hash", null);
+              assertThat(instant(row.get("created_at"))).isEqualTo(at);
+            })
+            .actual();
+    UUID auditId = (UUID) audit.get("id");
+    List<Map<String, Object>> outboxes =
+        jdbc.queryForList(
+            """
+            SELECT kind, status, attempts, payload->>'deletionLogId' AS deletion_log_id,
+                   next_attempt_at, created_at
+            FROM state.outbox
+            WHERE dedupe_key = ?
+            """,
+            "audit:" + auditId);
+    assertThat(outboxes)
+        .singleElement()
+        .satisfies(row -> {
+          assertThat(row)
+              .containsEntry("kind", "AUDIT_WRITE")
+              .containsEntry("status", "PENDING")
+              .containsEntry("attempts", 0)
+              .containsEntry("deletion_log_id", auditId.toString());
+          assertThat(instant(row.get("next_attempt_at"))).isEqualTo(at);
+          assertThat(instant(row.get("created_at"))).isEqualTo(at);
+        });
+  }
+
+  private List<Map<String, Object>> deletionLogs(UUID photoId) {
+    return jdbc.queryForList(
+        """
+        SELECT id, target_kind, target_id, reason, phone_hmac,
+               chain_room_id, room_seq, prev_hash, action_hash, created_at
+        FROM log.deletion_log
+        WHERE target_id = ?
+        """,
+        photoId);
+  }
+
+  private long auditWriteCount() {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM state.outbox WHERE kind = 'AUDIT_WRITE'", Long.class);
   }
 
   private long actionCount() {

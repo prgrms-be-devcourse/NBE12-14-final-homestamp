@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 탈퇴 시각으로 증빙 사진을 가리고, 같은 트랜잭션에서 파일 삭제를 예약한다(06 KEEP-4b). */
+/** 탈퇴 시각으로 증빙 사진을 가리고, 같은 트랜잭션에서 파일 삭제와 삭제 감사를 남긴다(06 KEEP-4b, 03 6-4). */
 @Service
 @RequiredArgsConstructor
 class PaymentEvidenceErasure implements WithdrawalPaymentEvidence {
@@ -48,6 +48,7 @@ class PaymentEvidenceErasure implements WithdrawalPaymentEvidence {
       if (state.getErasedAt() == null) {
         state.erase(at, EraseReason.WITHDRAWAL);
         fileDeletes.schedule(photo.getOriginalKey(), photo.getThumbKey(), at);
+        visibilities.insertWithdrawalAudit(photo.getId(), at);
       }
     }
   }
