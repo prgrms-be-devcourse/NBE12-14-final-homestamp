@@ -85,9 +85,9 @@ export function RepairsPage({
                   {v}
                   <span
                     className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${warnChip ? "bg-wait-soft text-wait-ink" : count ? "bg-chip text-sub" : "bg-soft text-sub"}`}
-                    aria-hidden
                   >
                     {count}
+                    <span className="sr-only">건</span>
                   </span>
                 </TabsTrigger>
               )

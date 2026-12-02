@@ -26,22 +26,42 @@ export function MoreMenu({
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpen(false)
         triggerRef.current?.focus()
+        return
       }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return
+      const buttons = Array.from(
+        menuRef.current?.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]',
+        ) ?? [],
+      )
+      if (!buttons.length) return
+      e.preventDefault()
+      const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      const next =
+        e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? buttons.length - 1
+            : e.key === "ArrowDown"
+              ? (idx + 1) % buttons.length
+              : (idx - 1 + buttons.length) % buttons.length
+      buttons[next]?.focus()
     }
     document.addEventListener("pointerdown", away)
-    document.addEventListener("keydown", esc)
+    document.addEventListener("keydown", onKey)
     return () => {
       document.removeEventListener("pointerdown", away)
-      document.removeEventListener("keydown", esc)
+      document.removeEventListener("keydown", onKey)
     }
   }, [open])
   if (!items.length) return null
@@ -84,6 +104,7 @@ export function MoreMenu({
       )}
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           className="absolute top-full right-0 z-20 mt-1 flex w-max min-w-40 max-w-[min(15rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[12px] border border-line bg-white shadow-[0_8px_24px_#1f2a3314]"
         >

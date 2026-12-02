@@ -558,11 +558,9 @@ export function InspectionPage({
               )
         }
       >
-        {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 핵심 안내만 */}
-        {
-          <div className="mb-4 flex flex-wrap items-center gap-2 empty:hidden [&>small]:basis-full [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
-            {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
-            <InspectionSentLine session={session} className="basis-full" />
+        {/* 상태 글은 위 점검 머리에 있어요. 여기에는 행동 버튼 줄과 핵심 안내를 분리해 배치해요 */}
+        <div className="mb-5 space-y-2.5 empty:hidden">
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {has("request-confirm") && (
               <Button type="button" onClick={() => setConfirmAction("request")}>
                 점검 확인 요청
@@ -577,21 +575,15 @@ export function InspectionPage({
                 혼자 점검 완료
               </Button>
             )}
-            {/* 상대 사정으로 혼자 진행할 수 있을 때만 서버가 줘요(06 4-7 lock-alone). 버튼과 안내 한 줄(08 8장 "혼자 진행 가능") */}
+            {/* 상대 사정으로 혼자 진행할 수 있을 때만 서버가 줘요(06 4-7 lock-alone) */}
             {has("lock-alone") && (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setConfirmAction("lock-alone")}
-                >
-                  혼자 점검 잠그기
-                </Button>
-                <small className="muted">
-                  기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로
-                  남아요.
-                </small>
-              </>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setConfirmAction("lock-alone")}
+              >
+                혼자 점검 잠그기
+              </Button>
             )}
             {confirmAllButtons(session, moveInMine, has("confirm-all"))
               .noDefects && (
@@ -616,7 +608,18 @@ export function InspectionPage({
             {/* 퇴거 점검 마침(06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청.
                 점검 전체 행동 버튼(확인 요청·혼자 완료·모두 확인·퇴거 완료)을 패널 상단 한 자리에 고정해요. */}
             {page === "checkout" && has("finish") && (
-              <Button onClick={() => setFinishing(true)}>퇴거 점검 완료</Button>
+              <Button type="button" onClick={() => setFinishing(true)}>
+                퇴거 점검 완료
+              </Button>
+            )}
+          </div>
+          <div className="space-y-1.5 empty:hidden [&>small]:block [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
+            {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
+            <InspectionSentLine session={session} />
+            {has("lock-alone") && (
+              <small className="muted">
+                기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로 남아요.
+              </small>
             )}
             {session?.soloLocked && (
               <small className="muted">
@@ -660,7 +663,7 @@ export function InspectionPage({
               </small>
             )}
           </div>
-        }
+        </div>
         {page === "checkout" && (
           <p className="muted mb-4 text-sm">
             적지 않은 부위는 ‘기록 없음’으로 남아요.

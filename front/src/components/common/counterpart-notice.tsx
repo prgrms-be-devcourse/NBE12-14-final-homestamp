@@ -30,7 +30,7 @@ export function CounterpartNotice({
     className,
   )
   const actionLink =
-    "-my-1 inline-flex min-h-8 cursor-pointer items-center border-0 bg-transparent px-1.5 text-xs leading-normal font-bold text-brand underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+    "-my-1 inline-flex min-h-8 cursor-pointer items-center border-0 bg-transparent px-1.5 text-xs leading-normal font-bold text-brand underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-md:min-h-10"
 
   let message: string | undefined
   let actionLabel: string | undefined

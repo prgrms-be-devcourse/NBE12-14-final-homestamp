@@ -809,7 +809,7 @@ export function RoomFinancials({
     return acts
   }
   const amount =
-    "text-[30px] leading-[1.4] font-extrabold tracking-[-1px] [overflow-wrap:anywhere] max-md:text-[26px]"
+    "text-[30px] leading-[1.4] font-extrabold tracking-[-1px] tabular-nums [overflow-wrap:anywhere] max-md:text-[26px]"
   const subHead = "mt-[22px] mb-2.5 text-lg font-bold"
   const COLS = ["합의됨", "확인 대기", "이견"] as const
   const colOf = (s: Settlement) =>
@@ -822,7 +822,7 @@ export function RoomFinancials({
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
             {/* 서버 정산: 둘 다 확인한 금액(없으면 답 기다리는 금액)과 확인 상태(06 4-8 deposit, SET-1) */}
             {server ? (
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-1.5">
                 <div className={cn(amount, "text-ink")}>
                   {server.depositAgreed != null
                     ? won(server.depositAgreed)
