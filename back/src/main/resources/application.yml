@@ -137,6 +137,13 @@ app:
   # 거주 종료 뒤 정산 자동 마감까지(06 0-1 settlement.autoclose-after). 거주 종료 때 room_record.autoclose_due_at으로 저장한다
   settlement:
     autoclose-after: 90d
+    # 자동 마감 작업자(06 KEEP-2a·2b, #537): 기한이 지난 호실을 서버 행동 AUTOCLOSE로 마감하고, 30일·7일 전에 양쪽에 서비스 안 알림 예고를 보낸다.
+    # 기본은 꺼 둔다. 켜는 판은 V43(AUTOCLOSE_SOON 주제)이 들어간 판이어야 하고, 켜는 시점은 운영이 정한다(v0.2 범위 아님)
+    autoclose-worker:
+      enabled: false
+      page-size: 100
+      initial-delay-ms: 5000
+      interval-ms: 3600000
   # 정산 완료 뒤 삭제까지(06 0-1 retention.after-settled 1y). 정산 완료 때 room_record.delete_due_at으로 저장한다
   retention:
     after-settled: 365d
