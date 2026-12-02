@@ -118,6 +118,55 @@ class WithdrawalDraftPurgeChainTest {
     assertThat(afterNext.checked()).isEqualTo(5);
   }
 
+  /**
+   * ②(V43 {@code purge_withdrawal_stopped}): 자기 공유 중단 뒤에 보인 수리 건에 남긴 중간·마지막 행동을 지워도 체인이 맞고 다음 행동이
+   * 이어진다.
+   */
+  @Test
+  void 공유_중단_뒤_남긴_중간_행동과_마지막_행동을_지워도_체인이_맞고_다음_행동이_이어진다() {
+    UUID shown = repairCase(at);
+    jdbc.update(
+        "UPDATE party SET sharing_stopped_at = ? WHERE room_record_id = ? AND side = 'TENANT'",
+        java.sql.Timestamp.from(at.plusSeconds(2)),
+        room);
+    write(tenant, ActionType.CREATE_ROOM, "s1", null, 1);
+    ActionEntry note = write(tenant, ActionType.NOTE_PROGRESS, "s2", shown, 3);
+    jdbc.update(
+        "INSERT INTO progress_note (id, room_record_id, repair_case_id, side, text, created_at)"
+            + " VALUES (gen_random_uuid(), ?, ?, 'TENANT', '부품 기다리는 중', ?)",
+        room,
+        shown,
+        java.sql.Timestamp.from(at.plusSeconds(3)));
+    write(landlord, ActionType.RESPOND_DEFECT, "s3", shown, 4);
+    ActionEntry last = write(tenant, ActionType.ADD_PHOTO, "s4", shown, 5);
+    byte[] lastHash = hashOf(last.roomSeq());
+    entityManager.flush();
+    entityManager.clear();
+
+    jdbc.execute("SET LOCAL app.purge = 'off'");
+    for (ActionEntry entry : List.of(note, last)) {
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT purge_withdrawal_stopped(?, ?, CURRENT_TIMESTAMP)",
+                  String.class,
+                  room,
+                  entry.id()))
+          .isEqualTo("DELETED");
+    }
+
+    Result afterPurge = verifier.verify(room);
+    assertThat(afterPurge.ok()).as("%s", afterPurge).isTrue();
+    assertThat(afterPurge.checked()).isEqualTo(4);
+    ActionEntry next = write(landlord, ActionType.RESPOND_DEFECT, "s5", shown, 6);
+    entityManager.flush();
+    assertThat(next.roomSeq()).isEqualTo(last.roomSeq() + 1);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT prev_hash FROM action WHERE id = ?", byte[].class, next.id()))
+        .isEqualTo(lastHash);
+    assertThat(verifier.verify(room).ok()).isTrue();
+  }
+
   private ActionEntry write(Actor actor, ActionType type, String key, UUID repair, int second) {
     ActionTarget target = repair == null ? null : ActionTarget.repairCase(repair);
     return writer.write(

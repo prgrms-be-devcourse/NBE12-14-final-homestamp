@@ -20,7 +20,7 @@ import lombok.NoArgsConstructor;
  * 담는다. 사진 카드({@link Photo})는 고칠 수 없어서 바뀌는 칸을 여기에 둔다.
  *
  * <p>새 행은 숨기지 않고 표시·지움도 없는 상태로 시작한다. 링크 공개·잘못 올림 표시·지움은 {@code PhotoVisibilityStateStore}가
- * PHO-3·5·9 행동을 남길 때 바꾼다.
+ * PHO-3·5·9 행동을 남길 때 바꾼다. 탈퇴 때는 {@code PaymentEvidenceErasure}가 지불 증빙에 지운 시각과 이유를 남긴다(KEEP-4b).
  *
  * <p>{@code released_at}만 예외다. 점검 확인 요청({@code REQUEST_INSPECTION_CONFIRM})이 그 점검의 사진을 한꺼번에 채우므로
  * 엔티티 메서드 없이 {@code PhotoTargetRepository.releaseByTargets}(네이티브 일괄 UPDATE)가 바꾼다. "한 번 채우면 바꾸지 않음"은
@@ -110,8 +110,8 @@ public class PhotoVisibility {
    * 쪽({@code JpaPhotoService}·{@code PhotoViewService})이 이 칸으로 지킨다. 이미 지운 사진을 다시 지우려는 요청은 전이 규칙이
    * {@code ALREADY_ERASED}로 먼저 막으므로, 여기까지 오면 부르는 쪽 버그다.
    *
-   * @param at 행동 시각({@code ActionRequestContext.at()})
-   * @param reason 지운 이유. 올린 사람이 지우면 {@link EraseReason#PRIVACY}
+   * @param at 지우기 행동 또는 탈퇴 시각
+   * @param reason 지운 이유
    */
   public void erase(Instant at, EraseReason reason) {
     if (at == null || reason == null) {

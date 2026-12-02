@@ -2,6 +2,7 @@ package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.room.dto.AutocloseDue;
 import com.chilsuitjo.back.room.dto.MemberRoom;
 import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.dto.RoomPartView;
@@ -10,6 +11,7 @@ import com.chilsuitjo.back.room.entity.Party;
 import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
+import com.chilsuitjo.back.room.rule.RoomStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
@@ -19,11 +21,13 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -72,6 +76,27 @@ public class JpaRoomQueryService implements RoomQueryService {
     return mine.stream()
         .map(room -> memberRoom(new RoomSeats(room, seatsByRoom.get(room.getId())), memberId))
         .toList();
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<AutocloseDue> autocloseDue(Instant until, Instant afterDue, UUID afterId, int limit) {
+    if (limit < 1) {
+      throw new IllegalArgumentException("limit은 1 이상이어야 해요");
+    }
+    return rooms.findAutocloseDue(until, afterDue, afterId, Limit.of(limit)).stream()
+        .map(room -> new AutocloseDue(room.getId(), room.getAutocloseDueAt()))
+        .toList();
+  }
+
+  /** 거주 종료일 때만 기한을 준다. 정산 완료 호실도 기한 칸은 남아 있어({@code RoomSettlement.settle}) 상태로 거른다. */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<Instant> autocloseDueAt(UUID roomRecordId) {
+    return rooms
+        .findById(roomRecordId)
+        .filter(room -> room.getStatus() == RoomStatus.ENDED)
+        .map(RoomRecord::getAutocloseDueAt);
   }
 
   /**

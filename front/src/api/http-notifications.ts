@@ -9,6 +9,8 @@ export interface InAppNotificationBody {
   topic: string | null
   roomRecordId: string | null
   target: { kind: string; id: string } | null
+  // 대상이 속한 상위 기록(진행 기록·지불이면 그 수리 건, 그 밖에는 null, #801). 홈 toAnswer의 parent와 같은 규칙이에요. 이전 서버는 보내지 않아요
+  parent?: { kind: string; id: string } | null
   createdAt: string
   read: boolean
   // 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null. 이전 서버는 보내지 않아요
@@ -50,6 +52,9 @@ const TOPIC_TITLE: Record<string, string> = {
   COUNTERPART_WITHDRAWN: "상대가 탈퇴했어요",
   // 이 계정의 비밀번호가 바뀌었어요(03 L, 06 ACC-4a·5b, #606). 내가 하지 않은 변경을 알아채게 하는 계정 알림이에요
   PASSWORD_CHANGED: "비밀번호가 바뀌었어요",
+  // 정산 자동 마감 30일·7일 전 예고(06 KEEP-2b, 03 A, #537). 공유를 그만둔 사람도 받아요. 알림에 마감 날짜가 담기지 않아 날짜 없이 써요.
+  // [다시 공유하기]는 공유 중단 입구를 켤 때(#314) 더해요
+  AUTOCLOSE_SOON: "정산이 곧 지금 상태 그대로 마감돼요",
 }
 
 export function noticeTitle(b: InAppNotificationBody): string {
@@ -80,7 +85,13 @@ export function toNotice(b: InAppNotificationBody): Notice {
     topic: b.topic ?? undefined,
     createdAt: b.createdAt,
     target,
-    repairId: target?.kind === "REPAIR_CASE" ? target.id : undefined,
+    // 누르면 열 수리 상세: 대상이 수리 건이면 그 건, 진행 기록·지불이면 상위 수리 건(홈과 같은 곳, #801). 답은 그 상세에서 대상으로 해요
+    repairId:
+      target?.kind === "REPAIR_CASE"
+        ? target.id
+        : b.parent?.kind === "REPAIR_CASE"
+          ? b.parent.id
+          : undefined,
   }
 }
 

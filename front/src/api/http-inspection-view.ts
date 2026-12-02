@@ -8,6 +8,7 @@ import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import { seoulDate } from "./http-rooms"
+import { reaskedAtOf } from "@/lib/reask"
 import {
   photoSrc,
   type PhotoUrls,
@@ -106,11 +107,6 @@ const INSPECTION_ACTIONS: readonly InspectionAction[] = [
 const ITEM_ACTIONS: readonly InspectionItemAction[] = ["respond", "supplement"]
 const only = <A extends string>(list: readonly A[], names: readonly string[]) =>
   names.filter((n): n is A => (list as readonly string[]).includes(n))
-
-// 다시 확인 요청 간격(lib/reask.ts의 REASK_DAYS와 같은 7일). 서버는 다음 가능 시각을 주고, 화면은 마지막 보충 시각으로 세요
-const REASK_MS = 7 * 86_400_000
-const reaskedAtOf = (next: string | null) =>
-  next ? new Date(Date.parse(next) - REASK_MS).toISOString() : undefined
 
 // 이 호실의 입주·퇴거 점검 ID. 점검을 ID로 찾는 API가 없어, 경과의 점검 시작 줄(START_INSPECTION, kind)에서 찾아요.
 // 경과는 보는 사람에게 보이는 범위라, 공유를 그만둔 뒤 상대가 시작한 점검은 나오지 않아요(점검 상세도 404).

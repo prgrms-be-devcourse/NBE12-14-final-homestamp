@@ -11,7 +11,13 @@ export type RoomEndView =
   // 세입자가 "아직 살고 있어요"로 답함(양쪽, 그 뒤 집주인은 다시 요청할 수 있어요)
   | { kind: "still-living"; reason?: string | null }
   // 거주 종료됨(양쪽, 공유를 그만둔 뒤에도 보여요)
-  | { kind: "ended"; endedAt?: string | null; soloReason?: string | null }
+  | {
+      kind: "ended"
+      endedAt?: string | null
+      soloReason?: string | null
+      // 정산 자동 마감 예정 시각(서버 값 그대로, 정산 완료면 없음)
+      autocloseDueAt?: string | null
+    }
 
 const OPEN = new Set(["WAITING", "UNCONFIRMED"])
 
@@ -24,6 +30,7 @@ export function roomEndView(room: Room, role: Role): RoomEndView {
         kind: "ended",
         endedAt: server.endedAt,
         soloReason: server.endSoloReason,
+        autocloseDueAt: autocloseDueOf(room),
       }
     const req = server.endRequest
     if (req && OPEN.has(req.status))
@@ -99,3 +106,14 @@ const SOLO_TEXT: Record<string, string> = {
 }
 export const endSoloText = (reason?: string | null) =>
   reason ? SOLO_TEXT[reason] : undefined
+
+// 정산 자동 마감 예정 시각(06 4-3 autocloseDueAt, KEEP-2, #537). 거주 종료(정산 완료 전)이고 서버가 준 값이 있을 때만 있어요.
+// 기한이 지났어도 아직 마감 전(작업자가 돌기 전)이면 서버 값을 그대로 보여요. 거주 종료일에 90일을 더하는 식으로 계산하지 않아요
+export function autocloseDueOf(room: Room): string | undefined {
+  if (room.status !== "거주 종료") return undefined
+  return room.server?.autocloseDueAt ?? undefined
+}
+
+// "○월 ○일에 정산이 지금 상태 그대로 마감돼요"(08 S-06 거주 종료 안내·예고와 같은 말)
+export const autocloseText = (dueAt: string) =>
+  `${monthDay(dueAt)}에 정산이 지금 상태 그대로 마감돼요`

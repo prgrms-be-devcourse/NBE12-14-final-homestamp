@@ -43,6 +43,33 @@ describe("서버 알림 → 화면 알림", () => {
     })
     expect(n.to).toBeUndefined()
   })
+  test("진행 기록·지불 대상이면 상위 수리 건 상세로 간다(홈과 같은 곳, #801)", () => {
+    for (const kind of ["PROGRESS_NOTE", "PAYMENT"]) {
+      const [n] = toNotices([
+        body({
+          target: { kind, id: "target-1" },
+          parent: { kind: "REPAIR_CASE", id: "case-9" },
+        }),
+      ])
+      expect(n.repairId).toBe("case-9")
+      // 답할 대상은 그대로 둬요(상세에서 대상으로 답함)
+      expect(n.target).toEqual({ kind, id: "target-1" })
+    }
+  })
+  test("상위 기록이 없거나(지워짐·공유 중단·이전 서버) 수리 건이 아니면 지금처럼 경과로 간다", () => {
+    for (const parent of [null, undefined, { kind: "SETTLEMENT", id: "s-1" }]) {
+      const [n] = toNotices([
+        body({ target: { kind: "PROGRESS_NOTE", id: "note-1" }, parent }),
+      ])
+      expect(n.repairId).toBeUndefined()
+    }
+  })
+  test("대상이 수리 건이면 그 건으로 간다", () => {
+    const [n] = toNotices([
+      body({ parent: { kind: "REPAIR_CASE", id: "other-case" } }),
+    ])
+    expect(n.repairId).toBe("case-1")
+  })
   test("계정 알림은 호실이 없고, 아는 주제는 그 문구다", () => {
     const [n] = toNotices([
       body({
@@ -76,6 +103,15 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.roomId).toBe("")
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("비밀번호가 바뀌었어요")
+  })
+  test("정산 자동 마감 예고는 호실 서비스 안내 문구이고 이동할 기록은 없다(#537)", () => {
+    const [n] = toNotices([
+      body({ kind: "SERVICE", topic: "AUTOCLOSE_SOON", target: null }),
+    ])
+    expect(n.roomId).toBe("room-1")
+    expect(n.kind).toBe("SERVICE")
+    expect(n.repairId).toBeUndefined()
+    expect(n.title).toBe("정산이 곧 지금 상태 그대로 마감돼요")
   })
   test("모르는 주제·대상도 빼지 않고 일반 문구로 보인다", () => {
     const list = toNotices([

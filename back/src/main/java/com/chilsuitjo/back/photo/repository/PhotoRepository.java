@@ -1,6 +1,8 @@
 package com.chilsuitjo.back.photo.repository;
 
+import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.photo.entity.Photo;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,6 +17,18 @@ public interface PhotoRepository extends JpaRepository<Photo, UUID> {
   Optional<UUID> findRoomRecordIdById(@Param("id") UUID id);
 
   Optional<Photo> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
+
+  /** 지불에 바로 붙인 사진과 지불을 고친 내용에 다시 붙인 사진(06 KEEP-4b, 4-6 resubmit). */
+  @Query(
+      """
+      select p from Photo p
+      where p.roomRecordId = :room and p.uploadedBySide = :side
+        and (p.paymentId is not null or exists (
+          select 1 from CorrectionRequest c
+          where c.id = p.correctionRequestId and c.roomRecordId = :room and c.paymentId is not null
+        ))
+      """)
+  List<Photo> findPaymentEvidence(@Param("room") UUID roomRecordId, @Param("side") PartySide side);
 
   /** 이 원본을 가린 사본(06 PHO-5d). 원본은 한 번만 지울 수 있어 사본도 많아야 하나다. */
   @Query("select p.id from Photo p where p.redactedFromPhotoId = :id")

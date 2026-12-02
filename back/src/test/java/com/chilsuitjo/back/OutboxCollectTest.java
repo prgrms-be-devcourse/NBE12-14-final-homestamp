@@ -27,6 +27,7 @@ import com.chilsuitjo.back.notification.service.NoticeOutbox;
 import com.chilsuitjo.back.notification.service.OutboxWorker;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -664,6 +665,40 @@ class OutboxCollectTest {
                   request))
           .isNull();
     }
+  }
+
+  @Test
+  void 모은_문자는_보낸_결과를_한_통으로_센다() {
+    enqueue(room, member, NoticeKind.REQUEST, request(room, "END_REQUEST"));
+    enqueue(room, member, NoticeKind.REQUEST, request(room, "CLOSE_CONFIRM"));
+    enqueue(room, member, NoticeKind.RENOTIFY, request(room, "AMOUNT_CONFIRM"));
+    var meters = new SimpleMeterRegistry();
+
+    new OutboxWorker(
+            outboxRepository,
+            noticeRepository,
+            inviteLinks,
+            linkAddresses,
+            recipients,
+            smsOptOuts,
+            gateway,
+            clock,
+            transactionManager,
+            50,
+            List.of(Duration.ofMinutes(1)),
+            Duration.ofDays(36500),
+            deliveryPollSchedule,
+            sendGate,
+            "fake",
+            phone -> true,
+            sendHold,
+            null,
+            meters)
+        .runOnce();
+
+    verify(gateway, times(1)).send(any());
+    assertThat(meters.get(OutboxWorker.SEND_RESULT).tag("result", "sent").counter().count())
+        .isEqualTo(1);
   }
 
   private OutboxWorker worker() {

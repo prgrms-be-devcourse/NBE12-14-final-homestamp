@@ -174,7 +174,7 @@ class ProdStartupIntegrationTest {
             + "/"
             + POSTGRES.getDatabaseName()
             + "?sslmode=verify-full&sslrootcert="
-            + root;
+            + SsmTestParameterSource.posixPath(root);
     parameters.replaceAll(parameter ->
         switch (parameter.name().substring(prefix.length())) {
           case "spring.datasource.url" -> new SsmConfigParameter(parameter.name(), url, "String");

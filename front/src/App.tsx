@@ -92,7 +92,12 @@ import { RoomDownload } from "@/features/download/room-download"
 import { PartPhotoContent } from "@/features/photo/part-photo-content"
 import { maskOf } from "@/lib/photo-privacy"
 import { HomeMoneyNotice } from "@/features/payment/home-money-notice"
-import { useRoomMoneyLeft } from "@/api/home-money"
+import { moneyLinesOf, useRoomMoneyLeft } from "@/api/home-money"
+import {
+  answerStepText,
+  firstAnswerOf,
+  useHomeAnswers,
+} from "@/api/home-answers"
 import { RepairAfterForm } from "@/features/repair/repair-after-form"
 import { ReinviteForm } from "@/features/room/reinvite-form"
 import { ConnectForm } from "@/features/room/connect-form"
@@ -125,7 +130,7 @@ import {
   inviteeSide,
 } from "@/lib/workflows"
 import { moneyLabel } from "@/lib/activity"
-import { nextForMe } from "@/lib/repair-stage"
+import { nextForMe, serverMoneyView } from "@/lib/repair-stage"
 import "./App.css"
 import "./readability.css"
 import "./service.css"
@@ -673,18 +678,30 @@ function HomeStampApp({
   const openCount = repairs.filter((r) => r.status !== "처리 완료").length
   // 수리비 정리가 남은 수리 건은 서버 판단(GET /api/me/home moneyLeft, 06 MONEY-5, #369)을 그대로 써요.
   // 화면에서 다시 판정하지 않고, 이 호실 목록에 있는 수리 건만 그려요(볼 수 없게 된 건은 빠짐). 기록이 늘면 다시 읽어요
-  const moneyLines = useRoomMoneyLeft(
+  const moneyState = useRoomMoneyLeft(
     accountId,
     hasRoomAccess ? roomId : undefined,
     // 홈·수리 목록에 들어올 때, 공용 입력 창이 수리 건을 바꿨을 때, 기록이 늘었을 때 다시 읽어요
     `${listing}:${repairTick}:${events.length}`,
   )
+  // 호실 카드의 다음 할 일이 맨 위 "내가 답할 것"과 어긋나지 않게 호실마다 답할 요청을 세요(GET /api/me/home toAnswer, #800)
+  const homeAnswers = useHomeAnswers(
+    accountId,
+    `${listing}:${repairTick}:${events.length}`,
+  )
+  const moneyLines = moneyLinesOf(moneyState)
   const moneyLineOf = new Map(
-    (moneyLines ?? []).map((m) => [m.repairCaseId, m] as const),
+    moneyLines.map((m) => [m.repairCaseId, m] as const),
   )
   const moneyLeft = repairs.filter((r) => moneyLineOf.has(r.id))
   // 정산 완료 또는 상대 기록에 합류한 '합류 전 기록'은 읽기만
   const readOnly = room.status === "정산 완료" || isPreJoin(room)
+  // 수리 목록 카드의 처리 완료 건 "정리 남음"/"끝남"(#778, C 7332781665). 서버가 판단하는 호실은 moneyLeft에 있는지로 고르고,
+  // 읽는 중·실패면 "고침"까지만. 정산 완료 호실은 끝남, 합류 전 기록·서버에 없는 판은 지금처럼 화면 계산이에요
+  const repairMoney = serverMoneyView(moneyState, {
+    settled: room.status === "정산 완료",
+    preJoin: isPreJoin(room),
+  })
   // 합류한 상대 기록의 이름(서버는 어느 기록에 합류했는지 주지 않아 HTTP에서는 비어 있어요)
   const joinedName = db.rooms.find((x) => x.id === room.preJoinOf)?.name
   // 호실 단위 버튼(초대·하자 등록·거주 종료)은 서버가 준 availableActions로만 그려요(GET /api/rooms/{id}).
@@ -739,6 +756,20 @@ function HomeStampApp({
       return { label: "정산으로", onClick: () => go("checkout") }
     if (text.startsWith("진행 중인 수리"))
       return { label: "수리 보기", onClick: () => go("repairs") }
+    if (text.startsWith("확인할 일")) {
+      const card = firstAnswerOf(homeAnswers, r.id)
+      if (!card) return undefined
+      return {
+        label: "확인하기",
+        onClick: () => {
+          // 그 호실의 가장 먼저 열린 요청을 답하는 화면으로(홈 확인 카드와 같은 규칙, lib/answer-cards recordRoute)
+          setRoomId(r.id)
+          const to = recordRoute(card)
+          if (to.page === "detail") detail(to.repairId)
+          else go(to.page)
+        },
+      }
+    }
     return undefined
   }
   const nextStep = (r: Room) => {
@@ -751,7 +782,7 @@ function HomeStampApp({
           ? r.server?.joinedAway
             ? "합류 전 기록이에요 · 읽기 전용"
             : "정산이 끝난 기록이에요 · 읽기 전용"
-          : "새로 답할 일이 없어요"
+          : (answerStepText(homeAnswers, r.id) ?? "새로 답할 일이 없어요")
     const openRepairs = db.repairs.filter(
       (x) => x.roomId === r.id && x.status !== "처리 완료",
     ).length
@@ -765,7 +796,7 @@ function HomeStampApp({
             ? "퇴거 정산을 마무리해 주세요"
             : openRepairs
               ? `진행 중인 수리 ${openRepairs}건`
-              : "새로 답할 일이 없어요"
+              : (answerStepText(homeAnswers, r.id) ?? "새로 답할 일이 없어요")
   }
   // 하자·수리 / 수리비 목록의 탭별 건수
   const tabCount = (v: string) =>
@@ -1561,6 +1592,7 @@ function HomeStampApp({
                       alone={isAlone(room)}
                       repairs={repairs}
                       moneyLeft={moneyLeft}
+                      money={repairMoney}
                       openCount={openCount}
                       filter={filter}
                       setFilter={setFilter}
