@@ -17,7 +17,7 @@
 --                    요청·고치기를 못 함, #314 7313832422) 생겼으면 버그라 지우지 않고 남겨 운영 점검에서 센다: 가린 사본, 다른 행동이 그
 --                    진행 상황·사진을 가리킴, 진행 상황 답, 응답 요청, 서비스 안 알림.
 --                    삭제 기록에 진행 상황은 PROGRESS_NOTE, 사진은 PHOTO로 reason WITHDRAWAL_KEPT 한 줄(+ AUDIT_WRITE)을 처음 한 번만 남긴다.
--- 거절(예외): 시각이 없음, 모르는 행동 종류, 행동을 남긴 측 자리가 탈퇴함이 아님.
+-- 거절(예외): 시각이 없음, 모르는 행동 종류, 행동을 남긴 측 자리가 탈퇴함이 아님, NOTE_PROGRESS의 진행 상황 행이 없거나 여러 줄.
 --
 -- 지울 때 남기는 것(같은 트랜잭션, ①과 같음): 행동은 deletion_log ACTION(원본 번호·이전 해시·해시), 진행 상황은 PROGRESS_NOTE,
 -- 사진마다 PHOTO, 감사마다 AUDIT_WRITE, 사진마다 S3_DELETE(s3-delete:<원본 키>, 이미 있으면 그대로). 체인 머리는 고치지 않는다(V9).
@@ -71,10 +71,19 @@ BEGIN
         END IF;
     END IF;
 
+    -- 진행 상황 행은 정확히 한 줄이어야 한다(B 4762900740). 0줄이면 행동만 지우고 진행 상황·그 사진이 남고, 여러 줄이면 하나를 조용히 고르게
+    -- 되므로 둘 다 거절해 아무것도 지우지 않는다(늘 지키는 원칙 8, 막히는 쪽). 정상 데이터는 같은 저장의 한 줄이다(findIdByAction).
     IF act.type = 'NOTE_PROGRESS' THEN
-        SELECT n.id INTO note FROM record.progress_note n
-        WHERE n.room_record_id = p_room_id AND n.repair_case_id = act.repair_case_id
-          AND n.created_at = act.created_at AND n.side = act.actor_side;
+        BEGIN
+            SELECT n.id INTO STRICT note FROM record.progress_note n
+            WHERE n.room_record_id = p_room_id AND n.repair_case_id = act.repair_case_id
+              AND n.created_at = act.created_at AND n.side = act.actor_side;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN
+                RAISE EXCEPTION 'progress note of action % not found', p_action_id;
+            WHEN TOO_MANY_ROWS THEN
+                RAISE EXCEPTION 'progress note of action % is not unique', p_action_id;
+        END;
     END IF;
     SELECT coalesce(array_agg(p.id), '{}') INTO photos
     FROM record.photo p

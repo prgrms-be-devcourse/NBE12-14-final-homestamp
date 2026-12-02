@@ -204,6 +204,46 @@ class WithdrawalStoppedPurgeSchemaTest extends SchemaTestSupport {
         0L, count("SELECT count(*) FROM deletion_log WHERE target_id IN (?, ?)", onDraft, photo));
   }
 
+  /**
+   * 진행 상황 행이 없거나 여러 줄인 {@code NOTE_PROGRESS}는 거절하고 아무것도 지우지 않는다(B 4762900740, 원칙 8). 행동만 지우고 진행
+   * 상황·사진을 남기거나, 여러 줄 가운데 하나를 조용히 고르지 않는다.
+   */
+  @Test
+  void refusesProgressActionWithoutItsNote() {
+    UUID photo = photo("repair_case_id", shownCase);
+    UUID action = action("NOTE_PROGRESS", "TENANT", STOPPED.plusSeconds(60), shownCase, photo);
+
+    assertRefused(action, "progress note of action " + action + " not found");
+
+    assertNothingDeleted(action, photo);
+  }
+
+  @Test
+  void refusesProgressActionWithAmbiguousNote() {
+    Instant at = STOPPED.plusSeconds(60);
+    UUID first = progressNote(at);
+    UUID second = progressNote(at);
+    UUID photo = photo("progress_note_id", first);
+    UUID action = action("NOTE_PROGRESS", "TENANT", at, shownCase, photo);
+
+    assertRefused(action, "progress note of action " + action + " is not unique");
+
+    assertNothingDeleted(action, photo);
+    assertEquals(2L, count("SELECT count(*) FROM progress_note WHERE id IN (?, ?)", first, second));
+  }
+
+  private void assertNothingDeleted(UUID action, UUID photo) {
+    assertEquals(1L, count("SELECT count(*) FROM action WHERE id = ?", action));
+    assertEquals(1L, count("SELECT count(*) FROM photo WHERE id = ?", photo));
+    assertEquals(
+        0L, count("SELECT count(*) FROM deletion_log WHERE target_id IN (?, ?)", action, photo));
+    assertEquals(
+        0L,
+        count(
+            "SELECT count(*) FROM outbox WHERE kind = 'S3_DELETE' AND dedupe_key = ?",
+            "s3-delete:" + originalKey(photo)));
+  }
+
   @Test
   void refusesUnknownTypeAndAuthorNotWithdrawn() {
     UUID register = action("REGISTER", "TENANT", STOPPED.plusSeconds(2), shownCase);
