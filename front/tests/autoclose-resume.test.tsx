@@ -89,8 +89,8 @@ describe("resumableRooms", () => {
         sharing({ roomId: "settled", roomStatus: "SETTLED" }),
         sharing({ roomId: "resumed", availableActions: ["stop-sharing"] }),
         sharing({ roomId: "none", availableActions: undefined }),
-      ]),
-    ]).toEqual(["a"])
+      ]).entries(),
+    ]).toEqual([["a", "TENANT"]])
   })
 })
 
@@ -209,6 +209,8 @@ describe("자동 마감 예고의 [다시 공유하기]", () => {
       await screen.findByRole("button", { name: "다시 공유하기" }),
     )
     expect(loadPreview).toHaveBeenCalledWith("room-a")
+    // 동의 창의 "함께 볼 사람"은 공유 내역의 내 측(세입자)으로 골라요
+    expect(await screen.findByText(/집주인/)).toBeTruthy()
     fireEvent.click(
       await screen.findByRole("button", { name: "동의하고 다시 공유하기" }),
     )

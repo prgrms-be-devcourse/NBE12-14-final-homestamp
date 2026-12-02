@@ -46,7 +46,9 @@ export function NotificationsPage({
   )
   const [busy, setBusy] = useState(false)
   // 다시 공유할 수 있는 호실(자동 마감 예고가 있을 때만, 모든 호실을 공유 내역 한 번으로 받아요). 처음 받는 중·실패면 버튼을 그리지 않아요
-  const [resumable, setResumable] = useState<Set<string>>(new Set())
+  const [resumable, setResumable] = useState<
+    ReadonlyMap<string, SharingRoom["mySide"]>
+  >(new Map())
   const [resumeTick, setResumeTick] = useState(0)
   const autocloseRooms = (q.data || [])
     .filter((n) => n.topic === "AUTOCLOSE_SOON" && n.roomId)
@@ -140,7 +142,9 @@ export function NotificationsPage({
                   <SharingButtons
                     canStop={false}
                     canResume
-                    counterpartName={counterpartOf(rooms, n.roomId)}
+                    counterpartName={
+                      resumable.get(n.roomId) === "TENANT" ? "집주인" : "세입자"
+                    }
                     loadPreview={
                       resume.actions.loadPreview
                         ? () => resume.actions.loadPreview!(n.roomId)
@@ -174,15 +178,4 @@ export function NotificationsPage({
       )}
     </Panel>
   )
-}
-
-// 동의 창의 "함께 볼 사람". 내 측을 모르면 "상대"
-function counterpartOf(rooms: Room[], roomId: string): string {
-  const room = rooms.find((r) => r.id === roomId)
-  const mySide = room?.server?.mySide
-  return mySide === "TENANT"
-    ? "집주인"
-    : mySide === "LANDLORD"
-      ? "세입자"
-      : "상대"
 }
