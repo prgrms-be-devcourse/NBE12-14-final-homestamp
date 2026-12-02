@@ -642,8 +642,12 @@
   .mobile-tabbar {
     display: grid;
   }
+  /* 알림 버튼(size-10)과 같은 40px 원. 31px이면 터치 영역이 좁고 버튼 높이에 눌려 타원으로 보인다 */
   .topbar .avatar.small {
     display: grid;
+    width: 40px;
+    height: 40px;
+    flex: none;
   }
   .sidebar {
     display: none;

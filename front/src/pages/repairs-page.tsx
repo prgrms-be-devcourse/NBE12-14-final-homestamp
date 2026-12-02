@@ -69,7 +69,7 @@ export function RepairsPage({
         <Tabs
           value={filter}
           onValueChange={(v) => setFilter(String(v))}
-          className="w-full min-w-0 lg:w-auto max-md:-mx-[18px] max-md:w-[calc(100%+36px)] max-md:overflow-x-auto max-md:px-[18px] max-md:py-0.5 max-md:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
+          className="w-full min-w-0 lg:w-auto max-md:-mx-4 max-md:w-[calc(100%+32px)] max-md:overflow-x-auto max-md:px-4 max-md:py-0.5 max-md:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         >
           <TabsList className="flex h-auto w-auto flex-wrap items-center justify-start gap-2 rounded-none bg-transparent p-0 max-md:w-max max-md:flex-nowrap">
             {FILTERS.map((v) => {

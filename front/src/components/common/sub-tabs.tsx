@@ -29,7 +29,7 @@ export function SubTabs({
             aria-current={active ? "page" : undefined}
             onClick={() => onChange(item.id)}
             className={cn(
-              "inline-flex min-h-9 min-w-[96px] items-center justify-center gap-1.5 rounded-[9px] px-3.5 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-md:min-w-0",
+              "inline-flex min-h-9 min-w-[96px] max-md:min-h-11 items-center justify-center gap-1.5 rounded-[9px] px-3.5 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-md:min-w-0",
               active
                 ? "bg-brand text-white shadow-[0_1px_2px_#1f2a3318]"
                 : "text-sub hover:bg-hover hover:text-ink",
