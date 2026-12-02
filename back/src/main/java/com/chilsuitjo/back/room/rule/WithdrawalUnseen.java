@@ -30,7 +30,8 @@ import java.util.UUID;
  *
  * <ul>
  *   <li>그 건이 지워질 것으로 세는 것은 행동 기록에 보이는 ①의 남김 조건이 하나도 없을 때뿐이다: 그 건에 대고 남긴 행동(측 상관없이)에 붙은 사진 가운데 지운
- *       사진(누가 지웠든)이 있거나, 그 건에 상대 측 행동이 있으면 남긴다({@link #keptCases})
+ *       사진(누가 지웠든)이 있거나, 그 건에 탈퇴자 측이 아닌 행동(상대 측과 측이 없는 서버·운영 행동, V37 {@code actor_side IS DISTINCT
+ *       FROM author}와 같음)이 있으면 남긴다({@link #keptCases})
  *   <li>①의 나머지 남김 조건(요청·링크·고친 내용·알림·보충·정산 항목·재발)은 행동 기록에 없어 여기서 볼 수 없다. 그만둔 뒤 만든 건에는 생기지 않는다: 그만둔
  *       사람은 {@code WHILE_SHARING_STOPPED} 행동만 남기고 상대는 그 건을 보지 못해 응답·요청이 생기지 않는다(B 7330965415 2번, C
  *       7313832422 2번 지불). <b>남은 한계</b>: 그만두기 전에 만든 보인 적 없는 건({@code draftCaseIds})은 이 확인 밖이라, 그런
@@ -104,14 +105,13 @@ public final class WithdrawalUnseen {
         firstCases.add(caseOf(entry));
       }
     }
-    // ①이 맡는 건: 행동 기록에 보이는 남김 조건(지운 사진, 상대 측 행동)이 있으면 건 전체를 남긴다
+    // ①이 맡는 건: 행동 기록에 보이는 남김 조건(지운 사진, 탈퇴자 측이 아닌 행동. 측 없는 행동 포함)이 있으면 건 전체를 남긴다
     Set<UUID> kept = new HashSet<>();
     for (ActionEntry entry : roomActions) {
       UUID caseId = caseOf(entry);
       if (caseId != null
           && firstCases.contains(caseId)
-          && (hasErased(entry, erased)
-              || (entry.actorSide() != null && entry.actorSide() != withdrawerSide))) {
+          && (hasErased(entry, erased) || entry.actorSide() != withdrawerSide)) {
         kept.add(caseId);
       }
     }
@@ -176,8 +176,8 @@ public final class WithdrawalUnseen {
   }
 
   /**
-   * ①이 맡는 건 가운데 행동 기록으로 이미 남김이 정해진 건(지운 사진·상대 측 행동). ①의 {@code KEPT_REFERENCED}와 맞춰 볼 때 쓴다. 이 밖의 건을
-   * ①이 남기면 안내 수와 어긋나므로 #775가 알려야 한다.
+   * ①이 맡는 건 가운데 행동 기록으로 이미 남김이 정해진 건(지운 사진·탈퇴자 측이 아닌 행동). ①의 {@code KEPT_REFERENCED}와 맞춰 볼 때 쓴다. 이
+   * 밖의 건을 ①이 남기면 안내 수와 어긋나므로 #775가 알려야 한다.
    */
   public Set<UUID> keptCases() {
     return keptCases;
