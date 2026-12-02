@@ -322,6 +322,7 @@ erDiagram
 | 전달 결과 조회 | | | `notice`(DELIVERED, `delivered_at`), `response_request`(`first_notified_at`, `renotify_due_at` = 전달 + 48h) | 1분·5분·15분마다 조회 |
 | 집주인 링크 열람 | `LINK_VIEW` | | `notice`(VIEWED) | |
 | 가입·연결 | `CONNECT`, `SHARE_CONSENT`(집주인) | | `party`(CONNECTED, `invite_phone` 지움), `room_record.counterpart_first_connected_at`(처음 한 번), `link`(무효, `invalidated_reason` = `CONNECTED`) | |
+| (문구가 바뀐 뒤) 공유 다시 동의 | `SHARE_CONSENT`(지금 판) | | (상태 행 변경 없음. 옛 판 동의 줄은 그대로) | 06 CONS-2c |
 | 확인 | `RESPOND_DEFECT`(ACK, 본 판 번호) | | `repair_case`(`defect_ack` ACK, 수리 진행은 그대로), `response_request`(ANSWERED) | 세입자에게 서비스 안 알림 |
 
 한 줄마다 **A·B·C와 아웃박스가 한 트랜잭션**이에요.
