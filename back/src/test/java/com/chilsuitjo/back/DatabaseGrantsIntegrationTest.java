@@ -395,10 +395,11 @@ class DatabaseGrantsIntegrationTest {
             "SELECT n.nspname || '.' || c.relname "
                 + "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                 + "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('record', 'state', 'log')");
-    assertEquals(RECORD_TABLES.size() + STATE_TABLES.size() + 1, actual.size());
+    assertEquals(RECORD_TABLES.size() + STATE_TABLES.size() + 2, actual.size());
     assertTrue(actual.containsAll(RECORD_TABLES));
     assertTrue(actual.containsAll(STATE_TABLES));
     assertTrue(actual.contains("log.deletion_log"));
+    assertTrue(actual.contains("log.audit_write_check"));
     assertTrue(
         queryAsAdmin(
                 "SELECT n.nspname || '.' || c.relname "
@@ -684,6 +685,9 @@ class DatabaseGrantsIntegrationTest {
       }
     }
     assertRolePrivileges(APP, "log.deletion_log", false, true, false, false);
+    assertRolePrivileges(APP, "log.audit_write_check", false, true, false, false);
+    assertRolePrivileges(PURGE, "log.audit_write_check", true, false, false, false);
+    assertRolePrivileges(HUMAN, "log.audit_write_check", true, false, false, false);
     assertRolePrivileges(PURGE, "log.deletion_log", true, true, false, false);
     assertRolePrivileges(HUMAN, "log.deletion_log", true, false, false, false);
   }
@@ -743,6 +747,7 @@ class DatabaseGrantsIntegrationTest {
 
   private static void assertExistingFunctionPermissions() throws SQLException {
     assertFunctionPermissions("log.deletion_audit_entry(uuid)", true, false, false);
+    assertFunctionPermissions("log.deletion_audit_failed_entry(uuid)", true, false, false);
     assertFunctionPermissions("record.forbid_change()", false, false, false);
     assertFunctionPermissions(
         "record.purge_member_acknowledgements(uuid, timestamp with time zone)", true, false, false);
@@ -1022,7 +1027,7 @@ class DatabaseGrantsIntegrationTest {
 
   // ======================================================== JDBC 실행 계약(트랜잭션·역할·잠금·롤백)
 
-  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V41). 역할은 클러스터 전체라 한 번만 만든다. */
+  /** 테스트마다 새 DB: #185 선행 권한 → #173과 같은 Flyway(V1~V42). 역할은 클러스터 전체라 한 번만 만든다. */
   private static String freshDatabase(String db) throws Exception {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {
@@ -1031,11 +1036,11 @@ class DatabaseGrantsIntegrationTest {
     prepareDatabasePrivileges(db);
     migrate(db);
     assertEquals(
-        "41",
+        "42",
         scalarAsAdmin(
             db,
             "SELECT max(version::int)::text FROM public.flyway_schema_history WHERE success AND version IS NOT NULL"),
-        "이 테스트가 쓰는 DB 버전은 V41");
+        "이 테스트가 쓰는 DB 버전은 V42");
     return db;
   }
 

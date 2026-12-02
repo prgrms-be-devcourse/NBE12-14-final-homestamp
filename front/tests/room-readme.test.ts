@@ -39,7 +39,7 @@ const record = (patch: Partial<RecordFileBody> = {}): RecordFileBody => ({
     photo("p1"),
     photo("p2", {
       file: null,
-      erased: { side: "TENANT", at: "2026-11-26T03:00:00Z" },
+      erased: { side: "TENANT", at: "2026-11-26T03:00:00Z", reason: "PRIVACY" },
     }),
     photo("p3"),
     photo("p4"),
@@ -84,6 +84,33 @@ describe("읽어보기.html 만들기(DL-2)", () => {
     expect(html).toContain("받은 사진의 지문값이 기록과 달라요")
     expect(html).not.toContain(`${encodeURIComponent("p3.jpg")}"`)
     expect(html).not.toContain(`${encodeURIComponent("p4.jpg")}"`)
+  })
+
+  test("운영이 다른 사람의 요청으로 지운 사진은 측 없이 사유·시각으로 표시한다(#691)", () => {
+    const html = buildReadmeHtml(
+      record({
+        photos: [
+          photo("p1"),
+          photo("p2", {
+            file: null,
+            erased: {
+              side: null,
+              at: "2026-11-26T03:00:00Z",
+              reason: "THIRD_PARTY",
+            },
+          }),
+          photo("p3"),
+          photo("p4"),
+          photo("p5"),
+        ],
+      }),
+      empty,
+    )
+    // view-urls·링크 화면과 같은 문구(erasedPhotoParts)
+    expect(html).toContain(
+      "다른 사람의 요청으로 지운 사진 · 2026. 11. 26. 12:00 (한국 시각)",
+    )
+    expect(html).not.toContain("개인정보 때문에 지운 사진")
   })
 
   test("확인 전 고친 내용은 따로 묶어 상태와 함께 보여 준다", () => {
