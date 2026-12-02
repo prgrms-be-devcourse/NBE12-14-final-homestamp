@@ -212,11 +212,14 @@ main {
 }
 .heading-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
 }
-.heading-actions > button {
-  height: 40px;
-  padding: 0 16px;
+.heading-actions button {
+  min-height: 40px;
+  height: auto;
+  padding: 8px 16px;
   font-size: 14px;
 }
 .room-select {
@@ -904,7 +907,7 @@ main {
   .page-heading p {
     font-size: 14px;
   }
-  .heading-actions > button {
+  .heading-actions button {
     padding: 0 10px;
   }
 }
@@ -988,7 +991,7 @@ main {
   .eyebrow {
     font-size: 14px;
   }
-  .heading-actions > button {
+  .heading-actions button {
     height: 39px;
     font-size: 14px;
     padding: 0 12px;

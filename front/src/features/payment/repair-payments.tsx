@@ -56,7 +56,9 @@ import {
   openPaymentDispute,
   AMOUNT_FIELD,
   PAID_ON_FIELD,
+  confirmedWorkTotal,
   paymentStamped,
+  pendingWorkTotal,
   reaskWaitDays,
   respondPayment,
   resubmitRepairCorrection,
@@ -474,11 +476,6 @@ export function RepairPayments({
                     stageOf={(c) => r.waits?.[`fix:${c.id}`]}
                     format={fixValue}
                   />
-                  {theirs && !readOnly && (
-                    <p className="text-sm text-warn-ink">
-                      상대가 남긴 기록이에요 · <strong>확인 전</strong>
-                    </p>
-                  )}
                   {hasAction(acts, "respond") && (
                     <RespondButtons
                       size="sm"
@@ -513,6 +510,7 @@ export function RepairPayments({
                   )}
                   {hasAction(acts, "supplement") ? (
                     <SupplementRequest
+                      size="sm"
                       waitDays={reaskWaitDays(p.reaskedAt)}
                       onSupplement={(data) =>
                         run(
@@ -550,18 +548,46 @@ export function RepairPayments({
               )
             })}
           </div>
-          {/* S-13 '부담 미정: 전체 금액(지불 합계)' */}
-          <p className="my-3 flex items-center justify-between gap-2 rounded-[12px] bg-soft px-3.5 py-3 text-sm text-sub">
-            <span>지불 합계 · 업체·제3자에게 낸 돈</span>
-            <strong className="text-[17px] text-ink tabular-nums">
-              {won(workTotal(r))}
-            </strong>
-          </p>
+          {/* S-13 · 08 6-2: 수리비 나누기의 기준 금액은 둘 다 확인한 지불의 합. 확인 전 지불은 '확인 중'으로 따로 보여요 */}
+          {(() => {
+            const confirmedTotal = server
+              ? server.confirmedTotal
+              : confirmedWorkTotal(r)
+            const pendingTotal = pendingWorkTotal(r)
+            return (
+              <div className="my-3 space-y-1.5 rounded-[12px] bg-soft px-3.5 py-3 text-sm text-sub">
+                <p className="flex items-center justify-between gap-2">
+                  <span>확인된 금액 · 수리비 나누기 기준</span>
+                  <strong className="text-[17px] text-ink tabular-nums">
+                    {won(confirmedTotal)}
+                  </strong>
+                </p>
+                {pendingTotal > 0 && (
+                  <p className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-line pt-1.5 text-[13px] text-warn-ink">
+                    <span>확인 중 · 확인되면 나누기에 들어가요</span>
+                    <strong className="font-bold tabular-nums">
+                      +{won(pendingTotal)}
+                    </strong>
+                  </p>
+                )}
+                {!pendingTotal && workTotal(r) !== confirmedTotal && (
+                  <p className="flex items-center justify-between gap-2 border-t border-line pt-1.5 text-[13px] text-sub">
+                    <span>지불 합계 · 업체·제3자에게 낸 돈</span>
+                    <span className="font-semibold tabular-nums">
+                      {won(workTotal(r))}
+                    </span>
+                  </p>
+                )}
+              </div>
+            )
+          })()}
           {canAdd && (
-            <Button variant="outline" onClick={() => openAdd()}>
-              <Plus />
-              지불 기록 추가
-            </Button>
+            <div className="actions">
+              <Button variant="outline" onClick={() => openAdd()}>
+                <Plus />
+                지불 기록 추가
+              </Button>
+            </div>
           )}
         </>
       )}

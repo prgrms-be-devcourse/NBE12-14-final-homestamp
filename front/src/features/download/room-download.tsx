@@ -83,80 +83,77 @@ export function RoomDownload({
       bare={bare}
     >
       <p className="muted">
-        내 기록과 원본 사진을 ZIP 하나로 받아요. 안의 읽어보기.html은 인터넷
-        없이 열려요.
+        {bare
+          ? "ZIP 안의 읽어보기.html은 인터넷 없이도 열려요."
+          : "내 기록과 원본 사진을 ZIP 하나로 받아요. 안의 읽어보기.html은 인터넷 없이 열려요."}
       </p>
       {error && (
         <p role="alert" className="mt-3 text-[13px] text-destructive">
           {error}
         </p>
       )}
-      <div className="actions mt-4">
-        {(step.kind === "idle" || step.kind === "preparing") && (
-          <Button
-            variant="outline"
-            disabled={step.kind === "preparing"}
-            onClick={prepare}
-          >
-            {step.kind === "preparing" ? (
-              <Loader2 className="animate-spin" />
-            ) : (
-              <Download />
-            )}
-            기록 내려받기 준비
-          </Button>
-        )}
-        {step.kind === "ready" && (
-          <>
-            <p className="muted">
-              {`행동 기록 ${step.download.record.actions.length}건 · 사진 ${step.download.photoCount}장`}
-            </p>
+      {step.kind === "ready" && (
+        <p className="muted mt-3">
+          {`행동 기록 ${step.download.record.actions.length}건 · 사진 ${step.download.photoCount}장`}
+        </p>
+      )}
+      {step.kind === "running" && (
+        <div className="mt-3 w-full">
+          <p className="muted">
+            {step.progress.total
+              ? `사진 받는 중 · ${step.progress.done} / ${step.progress.total}장`
+              : "기록을 묶는 중이에요"}
+          </p>
+          <progress
+            className="mt-2 w-full"
+            max={step.progress.total || 1}
+            value={step.progress.total ? step.progress.done : 0}
+            aria-label="내려받기 진행"
+          />
+        </div>
+      )}
+      {step.kind === "done" && (
+        <div className="mt-3 space-y-1">
+          <p>{`${step.fileName}을 저장했어요.`}</p>
+          <p className="muted">
+            압축을 풀고 읽어보기.html을 열면 기록과 사진을 볼 수 있어요.
+          </p>
+          {step.result.erased.length > 0 && (
+            <p className="muted">{`받는 도중 지워진 사진 ${step.result.erased.length}장은 파일 없이 기록에만 남아요.`}</p>
+          )}
+          {step.result.missing.length > 0 && (
+            <p className="text-[13px] text-destructive">{`사진 ${step.result.missing.length}장을 받지 못했어요. 잠시 뒤 다시 받아 주세요.`}</p>
+          )}
+          {step.result.mismatched.length > 0 && (
+            <p className="text-[13px] text-destructive">{`사진 ${step.result.mismatched.length}장의 지문값이 기록과 달라요. 다시 받아 주세요.`}</p>
+          )}
+        </div>
+      )}
+      {step.kind !== "running" && (
+        <div className="actions mt-4">
+          {(step.kind === "idle" || step.kind === "preparing") && (
+            <Button disabled={step.kind === "preparing"} onClick={prepare}>
+              {step.kind === "preparing" ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <Download />
+              )}
+              기록 내려받기 준비
+            </Button>
+          )}
+          {step.kind === "ready" && (
             <Button onClick={() => run(step.download)}>
               <Download />
               ZIP 파일 저장
             </Button>
-          </>
-        )}
-        {step.kind === "running" && (
-          <div className="w-full">
-            <p className="muted">
-              {step.progress.total
-                ? `사진 받는 중 · ${step.progress.done} / ${step.progress.total}장`
-                : "기록을 묶는 중이에요"}
-            </p>
-            <progress
-              className="mt-2 w-full"
-              max={step.progress.total || 1}
-              value={step.progress.total ? step.progress.done : 0}
-              aria-label="내려받기 진행"
-            />
-          </div>
-        )}
-        {step.kind === "done" && (
-          <div>
-            <p>{`${step.fileName}을 저장했어요.`}</p>
-            <p className="muted">
-              압축을 풀고 읽어보기.html을 열면 기록과 사진을 볼 수 있어요.
-            </p>
-            {step.result.erased.length > 0 && (
-              <p className="muted">{`받는 도중 지워진 사진 ${step.result.erased.length}장은 파일 없이 기록에만 남아요.`}</p>
-            )}
-            {step.result.missing.length > 0 && (
-              <p className="text-[13px] text-destructive">{`사진 ${step.result.missing.length}장을 받지 못했어요. 잠시 뒤 다시 받아 주세요.`}</p>
-            )}
-            {step.result.mismatched.length > 0 && (
-              <p className="text-[13px] text-destructive">{`사진 ${step.result.mismatched.length}장의 지문값이 기록과 달라요. 다시 받아 주세요.`}</p>
-            )}
-            <Button
-              className="mt-3"
-              variant="outline"
-              onClick={() => setStep({ kind: "idle" })}
-            >
+          )}
+          {step.kind === "done" && (
+            <Button variant="outline" onClick={() => setStep({ kind: "idle" })}>
               다시 내려받기
             </Button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </Panel>
   )
 }

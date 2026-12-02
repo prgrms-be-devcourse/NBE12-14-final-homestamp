@@ -1,5 +1,11 @@
 import { useState } from "react"
-import { ArrowRight, Building2, House, Search } from "lucide-react"
+import {
+  ArrowRight,
+  Building2,
+  ChevronRight,
+  House,
+  Search,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -129,10 +135,19 @@ export function RoomsPage({
           </div>
 
           <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <p className="svc-next m-0! min-w-0 flex-1 truncate text-[13px]!">
-              <ArrowRight size={13} className="shrink-0" aria-hidden />
-              <span className="truncate">{nextStep(r)}</span>
-            </p>
+            {(() => {
+              const step = nextStep(r)
+              const redundantRepairCount =
+                openRepairs > 0 && step.startsWith("진행 중인 수리")
+              return !redundantRepairCount ? (
+                <p className="svc-next m-0! min-w-0 flex-1 truncate text-[13px]!">
+                  <ArrowRight size={13} className="shrink-0" aria-hidden />
+                  <span className="truncate">{step}</span>
+                </p>
+              ) : (
+                <span className="flex-1" />
+              )
+            })()}
             <Button
               size="sm"
               className="shrink-0 max-sm:w-full"
@@ -140,7 +155,7 @@ export function RoomsPage({
               onClick={() => onOpenRoom(r.id)}
             >
               호실 상태 보기
-              <ArrowRight />
+              <ChevronRight />
             </Button>
           </div>
         </CardContent>

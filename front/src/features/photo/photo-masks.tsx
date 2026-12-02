@@ -112,7 +112,7 @@ export function PhotoManageList({
           {showErase && (
             <Button
               size="sm"
-              variant="outline"
+              variant="destructive"
               disabled={busy || !erasable.length}
               aria-describedby={eraseHintId}
               onClick={() => setConfirm(true)}
@@ -164,9 +164,8 @@ export function PhotoManageList({
               </span>
             </label>
             <strong className="photo-pick-name">{it.label}</strong>
-            {(it.masked || it.wrong || it.note) && (
+            {(it.wrong || it.note) && (
               <span className="photo-pick-tags">
-                {it.masked && <span>개인정보 이유로 가림</span>}
                 {it.wrong && <span>잘못 올린 사진</span>}
                 {it.note && <span>{it.note}</span>}
               </span>
@@ -192,6 +191,7 @@ export function PhotoManageList({
           submitLabel={
             erasable.length > 1 ? `${erasable.length}장 지우기` : "지우기"
           }
+          submitVariant="destructive"
           onClose={() => setConfirm(false)}
           onSubmit={async (form) => {
             const keys = erasable.map((it) => it.key)

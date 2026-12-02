@@ -14,6 +14,7 @@ interface Props {
   title: string
   description?: string
   submitLabel?: string
+  submitVariant?: "default" | "destructive"
   onClose: () => void
   // 오류 문구를 돌려주면 창에 보여요. API를 부르는 행동은 Promise를 돌려줘도 돼요.
   onSubmit: (form: FormData) => string | void | Promise<string | void>
@@ -24,6 +25,7 @@ export function ActionDialog({
   title,
   description,
   submitLabel = "기록 남기기",
+  submitVariant = "default",
   onClose,
   onSubmit,
   children,
@@ -64,10 +66,7 @@ export function ActionDialog({
       <DialogContent className="app-dialog">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {description ||
-              "사실을 기록하고, 상대의 응답을 기다려요. 원래 기록은 그대로 남습니다."}
-          </DialogDescription>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <form className="modal-form" onSubmit={submit}>
           {children}
@@ -87,7 +86,7 @@ export function ActionDialog({
             >
               취소
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" variant={submitVariant} disabled={busy}>
               {submitLabel}
             </Button>
           </div>

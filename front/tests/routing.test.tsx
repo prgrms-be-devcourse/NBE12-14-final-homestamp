@@ -230,6 +230,8 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
       .getByRole("button", { name: /^요약$/ })
       .getAttribute("aria-current"),
   ).toBe("page")
+  expect(await screen.findByText("우리 집 부위 목록")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "부위 목록" })).toBeNull()
 
   fireEvent.click(
     within(roomDetailSubtabs).getByRole("button", { name: /^상대 연결$/ }),
@@ -242,7 +244,6 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
   expect(
     await screen.findByText(/휴대폰 번호 인증으로 연결했다는 사실만 남아요/),
   ).toBeTruthy()
-  expect(screen.getByRole("button", { name: "부위 목록" })).toBeTruthy()
   expect(screen.getByRole("button", { name: "기록 내려받기" })).toBeTruthy()
 
   fireEvent.click(
@@ -274,6 +275,6 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
   ).toBe("page")
   // 하자 · 수리는 수리 진행과 수리비 부담을 합쳐 보조 탭 없이 통합 화면으로 보여요
   expect(screen.queryByRole("navigation", { name: "세부 메뉴" })).toBeNull()
-  expect(await screen.findByText(/하자 · 수리 전체/)).toBeTruthy()
+  expect(await screen.findByRole("tab", { name: /전체/ })).toBeTruthy()
   expect(screen.getByRole("tab", { name: /수리비 남음/ })).toBeTruthy()
 })

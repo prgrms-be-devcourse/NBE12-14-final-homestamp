@@ -10,7 +10,7 @@ import type { CauseClaim, Repair, Role } from "@/data/demo"
 import { readPhotos } from "@/lib/photos"
 import { sideName } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
-import { History } from "lucide-react"
+import { History, Pencil, Plus } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
 
@@ -148,11 +148,7 @@ export function CauseNotes({
           {/* 응답 버튼은 서버가 이 설명에 응답할 수 있다고 할 때만(canRespond, 08 0장 원칙 6) */}
           {!readOnly && c.by !== role && c.canRespond !== false && (
             <div className="actions">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => respond(c, true)}
-              >
+              <Button size="sm" onClick={() => respond(c, true)}>
                 동의
               </Button>
               <Button
@@ -182,17 +178,20 @@ export function CauseNotes({
         </Fold>
       )}
       {!readOnly && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            setBasis(mine?.basis || "내 추측")
-            setPhotos([])
-            setError("")
-            setMode("write")
-          }}
-        >
-          {mine ? "원인 설명 고치기" : "원인 설명 남기기"}
-        </Button>
+        <div className="actions mt-3">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setBasis(mine?.basis || "내 추측")
+              setPhotos([])
+              setError("")
+              setMode("write")
+            }}
+          >
+            {mine ? <Pencil /> : <Plus />}
+            {mine ? "원인 설명 고치기" : "원인 설명 남기기"}
+          </Button>
+        </div>
       )}
       {error && (
         <p role="alert" className="form-error">

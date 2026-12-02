@@ -647,7 +647,7 @@ export function RoomFinancials({
       acts.push({
         key: "withdraw",
         label: "제안 거두기",
-        variant: "ghost",
+        variant: "outline",
         onClick: () =>
           onAction(
             post(endpoints.proposalAction(proposalOf(s), "withdraw")),
@@ -683,7 +683,7 @@ export function RoomFinancials({
       acts.push({
         key: "exclude",
         label: "빼기 제안",
-        variant: "ghost",
+        variant: "outline",
         onClick: () => open("exclude", s),
       })
     if (can("exclude-agree"))
@@ -719,7 +719,7 @@ export function RoomFinancials({
       acts.push({
         key: "exclude-withdraw",
         label: "빼기 제안 거두기",
-        variant: "ghost",
+        variant: "outline",
         onClick: () =>
           onAction(
             post(
@@ -800,20 +800,28 @@ export function RoomFinancials({
               </>
             )}
           </div>
-          {offer && (
-            <CurrentProposal
-              head={proposalHead("현재 제안", offer.round, sideText(offer.by))}
-              amount={offer.amount}
-              reason={offer.reason}
-            >
-              {offer.disputeReason && (
-                <ProposalDispute
-                  by={offer.disputeBy}
-                  reason={offer.disputeReason}
-                />
-              )}
-            </CurrentProposal>
-          )}
+          {offer &&
+            (!server ||
+              server.depositAgreed != null ||
+              Boolean(offer.reason) ||
+              Boolean(offer.disputeReason)) && (
+              <CurrentProposal
+                head={proposalHead(
+                  "현재 제안",
+                  offer.round,
+                  sideText(offer.by),
+                )}
+                amount={offer.amount}
+                reason={offer.reason}
+              >
+                {offer.disputeReason && (
+                  <ProposalDispute
+                    by={offer.disputeBy}
+                    reason={offer.disputeReason}
+                  />
+                )}
+              </CurrentProposal>
+            )}
           {offerHistory(room.depositHistory || [])}
           {/* 보증금은 계약 금액을 맞추는 것이라 "제안·합의" 대신 "적기·확인"을 써요(08 10장 [반드시]) */}
           {(has("deposit-agree") || has("deposit-proposals")) && (
@@ -1011,23 +1019,18 @@ export function RoomFinancials({
                             {h.disputeReason && <p>이견: {h.disputeReason}</p>}
                           </PastProposal>
                         ))}
-                        {(big.length > 0 ||
-                          hasAction(itemActionsOf(s), "withdraw")) && (
+                        {big.length > 0 && (
                           <div className="actions">
                             {big.map((a) => (
                               <Button
                                 key={a.key}
+                                size="sm"
                                 variant={a.variant}
                                 onClick={a.onClick}
                               >
                                 {a.label}
                               </Button>
                             ))}
-                            {s.by === role && s.status === "합의 대기" && (
-                              <small className="muted">
-                                상대가 같은 안에 동의해야 합의돼요.
-                              </small>
-                            )}
                           </div>
                         )}
                         <MoreMenu
@@ -1132,10 +1135,21 @@ export function RoomFinancials({
           )}
         </Panel>
       </div>
-      <Panel title="보증금 반환 · 수령 기록" className="mt-5">
-        <p className="muted">
-          실제 송금이 아닌 과거 사실 기록입니다. 정산 금액이 바뀌어도 기록
-          금액은 바뀌지 않아요.
+      <Panel
+        title="보증금 반환 · 수령 기록"
+        className="mt-5"
+        action={
+          has("transfers") && (
+            <Button variant="outline" onClick={() => open("transfer")}>
+              <Plus />
+              반환·수령 기록 추가
+            </Button>
+          )
+        }
+      >
+        <p className="muted text-sm">
+          과거 송금 사실 기록이에요. 정산 금액이 바뀌어도 기록 금액은 변하지
+          않아요.
         </p>
         {/* 영수증처럼: 순액 · 차액 */}
         <dl className="my-3 divide-y divide-line rounded-[12px] border border-line">
@@ -1207,12 +1221,17 @@ export function RoomFinancials({
               </div>
               {server && transferRespond(t)}
               {server && has("transfers") && canWriteReceived(t) && (
-                <Button variant="outline" onClick={() => openReceived(t)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openReceived(t)}
+                >
                   받았어요(혼자)
                 </Button>
               )}
               {!server && hasAction(transferActionsOf(t), "respond") && (
                 <Button
+                  size="sm"
                   onClick={() =>
                     onAction(
                       post(endpoints.transferRespond(t.id), { answer: "ACK" }),
@@ -1233,15 +1252,6 @@ export function RoomFinancials({
             </div>
           ))}
         </div>
-        {has("transfers") && (
-          <Button
-            variant="outline"
-            className="mt-4"
-            onClick={() => open("transfer")}
-          >
-            반환·수령 기록 추가
-          </Button>
-        )}
         {room.status === "거주 종료" && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-5 max-md:flex-col max-md:items-stretch">
             <p className="text-sm text-[#8c9fb9]">
@@ -1501,7 +1511,11 @@ export function RoomFinancials({
                 취소
               </Button>
               <Button type="submit" disabled={submittingCounter}>
-                {mode === "transfer" ? "사실 기록 남기기" : "제안·응답 남기기"}
+                {mode === "transfer"
+                  ? "사실 기록 남기기"
+                  : mode === "deposit"
+                    ? "보증금 저장"
+                    : "제안·응답 남기기"}
               </Button>
             </div>
           </form>

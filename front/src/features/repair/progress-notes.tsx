@@ -1,8 +1,10 @@
 import { useState } from "react"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel } from "@/components/common/blocks"
+import { StatusTag } from "@/components/common/home-dashboard"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { PhotoField } from "@/components/common/photo-field"
 import { SentLine } from "@/components/common/sent-line"
@@ -49,10 +51,11 @@ function NoteView({
         />
       )}
       {n.asksCheck && !n.response && !alone && (
-        <p className="muted text-sm">
-          {sideName(n.by === "임차인" ? "임대인" : "임차인")} 확인 기다림 ·
-          상황이 바뀌었어요
-        </p>
+        <div>
+          <StatusTag raw tone="wait">
+            {`${sideName(n.by === "임차인" ? "임대인" : "임차인")} 확인 기다림 · 상황이 바뀌었어요`}
+          </StatusTag>
+        </div>
       )}
       {/* 내가 남긴 "상황이 바뀌었어요" 확인 요청의 통지 상태(NOTI-4a) */}
       {n.asksCheck && (
@@ -142,11 +145,7 @@ export function ProgressNotes({
             <NoteView key={n.id} n={n} alone={alone}>
               {n.canRespond && (
                 <div className="actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => respond(n.id, true)}
-                  >
+                  <Button size="sm" onClick={() => respond(n.id, true)}>
                     맞아요
                   </Button>
                   <Button
@@ -242,11 +241,10 @@ export function ProgressNotes({
         )}
         {/* 하자를 둘 다 확인한 건에서만 확인을 요청할 수 있어요(REP-6d). 한 건에 7일에 한 번 */}
         {repair.ack === "확인됨" && (
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
+          <label className="consent">
+            <Checkbox
               checked={asksCheck}
-              onChange={(e) => setAsksCheck(e.target.checked)}
+              onCheckedChange={(v) => setAsksCheck(Boolean(v))}
             />
             상황이 바뀌었어요. {counterpart}에게 확인을 요청할게요
           </label>

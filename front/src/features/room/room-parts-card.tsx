@@ -53,9 +53,9 @@ export function RoomPartsCard({
         {loading ? (
           <p className="muted">부위 목록을 불러오는 중이에요.</p>
         ) : (
-          <div className="field">
+          <div className="space-y-2">
             <p className="muted">{error ?? "부위 목록을 불러오지 못했어요."}</p>
-            <Button type="button" variant="outline" onClick={reload}>
+            <Button type="button" size="sm" variant="outline" onClick={reload}>
               다시 불러오기
             </Button>
           </div>
@@ -136,17 +136,16 @@ export function RoomPartsCard({
 
   return (
     <Panel title={bare ? undefined : "우리 집 부위 목록"} bare={bare}>
-      {/* 무슨 기능인지 먼저 한 줄로(테스트 피드백 1). 숫자는 그 아래 작게 */}
-      <p className="text-[15px] text-ink">
-        하자 등록·점검 때 고르는 우리 집 ‘어디’ 목록이에요. 없는 곳은 숨기고,
-        빠진 곳은 더하세요.
-      </p>
-      <p className="muted text-sm">
-        <span>{`보이는 부위 ${shown.length}개 · 숨긴 부위 ${hidden.length}개 · 꺼 둔 설비·가전 ${off.length}개`}</span>
-        {
-          " · 숨기거나 꺼 둔 부위도 하자 등록 창에서 고르면 다시 켜져요. 이미 남긴 기록은 그대로예요."
-        }
-      </p>
+      {!bare && (
+        <p className="text-sm text-sub">
+          하자 등록·점검에 쓰이는 부위 목록이에요.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="secondary">보이는 부위 {shown.length}개</Badge>
+        <Badge variant="outline">숨긴 부위 {hidden.length}개</Badge>
+        <Badge variant="outline">꺼 둔 설비·가전 {off.length}개</Badge>
+      </div>
       {asOf && (
         // 공유를 그만둔 뒤에는 그 시각까지의 부위 상태로 보여요(03 6-6 9번, 06 4-3 asOf)
         <p className="mt-2 flex items-start gap-2 text-[13px] leading-[1.6] text-sub">

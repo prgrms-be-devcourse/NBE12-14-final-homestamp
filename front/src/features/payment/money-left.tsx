@@ -46,8 +46,8 @@ export function MoneyLeftNotice({
         </p>
         {d.kind === "status" ? (
           <p>
-            수리비는 아직 ‘{statusText(d.status)}’예요. 같은 나누기 안에 둘 다
-            동의하거나 ‘비용 없음’에 동의하면 끝나요.
+            수리비가 아직 ‘{statusText(d.status)}’ 상태예요. 수리비 나누기에
+            합의하면 정리돼요.
           </p>
         ) : (
           <>
@@ -59,7 +59,7 @@ export function MoneyLeftNotice({
               실제로 낸 돈(상대에게 받은 돈은 뺌) · 세입자 {won(d.paid.tenant)}{" "}
               / 집주인 {won(d.paid.landlord)}
             </p>
-            {d.transfer ? (
+            {d.transfer && (
               <>
                 <p>
                   <strong>
@@ -103,8 +103,6 @@ export function MoneyLeftNotice({
                   </div>
                 )}
               </>
-            ) : (
-              <p>정한 몫과 실제로 낸 돈이 달라요.</p>
             )}
           </>
         )}

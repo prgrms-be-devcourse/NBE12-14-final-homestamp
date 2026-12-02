@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
 import { inviteeSide, isSettlementInvitation } from "@/lib/workflows"
@@ -21,9 +22,9 @@ export function ReceivedInvitations({
   if (!rooms.length) return null
   return (
     <Panel className={className} title="받은 초대 · 연결 요청">
-      <p className="muted">
-        가입할 때 인증한 번호({maskPhone(accountPhone)})로 받은 초대예요. 연결을
-        수락해야 호실 전체 기록을 함께 볼 수 있어요.
+      <p className="muted text-sm">
+        인증 번호({maskPhone(accountPhone)})로 받은 초대예요. 수락하면 함께 볼
+        수 있어요.
       </p>
       {rooms.map((room) =>
         isSettlementInvitation(room) ? (
@@ -31,10 +32,11 @@ export function ReceivedInvitations({
             <div>
               <h3>퇴거 정산 확인 요청이 있어요</h3>
               <Status>정산 초대 링크</Status>
-              <p className="muted">금액과 항목은 연결한 뒤에 볼 수 있어요.</p>
+              <p className="muted">금액과 항목은 연결 후 볼 수 있어요.</p>
             </div>
-            <Button variant="outline" onClick={() => onOpen(room)}>
+            <Button size="sm" variant="outline" onClick={() => onOpen(room)}>
               초대 확인하기
+              <ChevronRight />
             </Button>
           </div>
         ) : (
@@ -63,8 +65,9 @@ export function ReceivedInvitations({
                 </p>
               )}
             </div>
-            <Button variant="outline" onClick={() => onOpen(room)}>
+            <Button size="sm" variant="outline" onClick={() => onOpen(room)}>
               초대 확인하기
+              <ChevronRight />
             </Button>
           </div>
         ),

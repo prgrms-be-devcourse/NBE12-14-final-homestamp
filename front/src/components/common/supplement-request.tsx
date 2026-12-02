@@ -36,6 +36,7 @@ export function SupplementRequest({
   waitDays,
   label = "보충하고 다시 확인 요청",
   photos: withPhotos = true,
+  size = "default",
   onSupplement,
 }: {
   // 다시 요청할 수 있을 때까지 남은 날(0이면 지금 할 수 있음). 서버가 알려 준 값을 그대로 써요.
@@ -44,6 +45,7 @@ export function SupplementRequest({
   label?: string
   // 사진 칸을 보일지(기본 true). 서버가 사진을 받지 않는 기록이면 false
   photos?: boolean
+  size?: "default" | "sm"
   onSupplement: (data: {
     text: string
     photos: string[]
@@ -58,6 +60,7 @@ export function SupplementRequest({
   return (
     <div className="actions">
       <Button
+        size={size}
         onClick={() => {
           setPhotos([])
           setError("")
@@ -67,7 +70,12 @@ export function SupplementRequest({
         {label}
       </Button>
       {/* 아무것도 바뀌지 않아요. 보류·이견은 표시로 남고 다른 일은 계속할 수 있어요. */}
-      <Button variant="link" size="sm" onClick={() => setLeft(true)}>
+      <Button
+        variant="link"
+        size="sm"
+        className="px-0"
+        onClick={() => setLeft(true)}
+      >
         (이대로 둘게요)
       </Button>
       <ActionDialog

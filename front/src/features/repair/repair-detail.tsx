@@ -1,16 +1,5 @@
 import { useState, type ReactNode } from "react"
-import {
-  ArrowLeft,
-  Camera,
-  ChevronRight,
-  EyeOff,
-  History,
-  Pencil,
-  Plus,
-  Share2,
-  User,
-  Users,
-} from "lucide-react"
+import { ArrowLeft, Camera, EyeOff, History, Pencil } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { CountChip, Fold } from "@/components/common/fold"
@@ -21,8 +10,7 @@ import { repairSummary } from "@/features/repair/repair-summary"
 import { cn } from "cn"
 import { moneyLabel } from "@/lib/activity"
 import { myTurn } from "@/lib/turn"
-import { isAlone, roomSoloReason, soloReasonText } from "@/lib/repair-rules"
-import { other } from "@/data/demo"
+import { isAlone } from "@/lib/repair-rules"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
 import { SentLine } from "@/components/common/sent-line"
@@ -93,7 +81,6 @@ export interface RepairDetailProps {
   onEdit?: () => void
   onAddPhotos?: () => void
   onNewRepair?: () => void
-  onShare?: () => void
 }
 
 const isMoneyTurn = (turn?: string) =>
@@ -103,34 +90,6 @@ const isMoneyTurn = (turn?: string) =>
 
 const card =
   "min-w-0 gap-3.5 rounded-[18px] border border-line bg-white py-5 shadow-[0_1px_2px_#1f2a330a] ring-0"
-
-// 혼자 기록 중(상대 없음)은 맨 위 '혼자 기록하고 있어요'와 겹쳐 생략하고, 같이 확인 중이거나 특수 단독 사유(탈퇴·공유 중단)만 보여요.
-function ModeBadge({ room, role }: { room: Room; role: Role }) {
-  const solo = roomSoloReason(room)
-  if (solo === "상대 없음") return null
-  const base =
-    "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-bold"
-  if (!solo)
-    return (
-      <span className={cn(base, "bg-brand text-white")}>
-        <Users size={13} aria-hidden />
-        {sideName(other(role))}
-        {sideName(other(role)).endsWith("자") ? "와" : "과"} 같이 확인 중
-      </span>
-    )
-  return (
-    <span
-      className={cn(
-        base,
-        "border border-dashed border-line-strong bg-white text-sub",
-      )}
-      title={soloReasonText[solo]}
-    >
-      <User size={13} aria-hidden />
-      {`혼자 진행 중 · ${solo}`}
-    </span>
-  )
-}
 
 // 수리 건 상세(S-12):
 // - 상단 고정: 제목·빠른 도구 → 하자/수리/수리비 세 줄 요약(08 1장) → 지금 할 일(상태 안내·고친 내용·주 행동 버튼)
@@ -190,10 +149,11 @@ export function RepairDetail(p: RepairDetailProps) {
       <header className="relative flex flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {turn && <TurnBadge>내 차례 · {turn}</TurnBadge>}
-              {!p.isGuest && <ModeBadge room={room} role={role} />}
-            </div>
+            {turn && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <TurnBadge>내 차례 · {turn}</TurnBadge>
+              </div>
+            )}
             <h1 className="text-[26px] leading-[1.3] font-extrabold tracking-[-.5px] text-ink [overflow-wrap:anywhere] md:text-3xl">
               {r.title}
             </h1>
@@ -203,26 +163,12 @@ export function RepairDetail(p: RepairDetailProps) {
               {r.recurrenceOf ? " · 이전 수리 건 이후 재발" : ""}
             </p>
           </div>
-          {!p.isGuest && (
+          {!p.isGuest && p.onEdit && (
             <div className="flex flex-wrap items-center gap-2">
-              {p.onEdit && (
-                <Button variant="outline" size="sm" onClick={p.onEdit}>
-                  <Pencil />
-                  고치기
-                </Button>
-              )}
-              {p.onShare && (
-                <Button variant="outline" size="sm" onClick={p.onShare}>
-                  <Share2 />
-                  상대 초대하기
-                </Button>
-              )}
-              {p.onNewRepair && (
-                <Button variant="outline" size="sm" onClick={p.onNewRepair}>
-                  <Plus />
-                  하자 등록
-                </Button>
-              )}
+              <Button variant="outline" size="sm" onClick={p.onEdit}>
+                <Pencil />
+                고치기
+              </Button>
             </div>
           )}
         </div>
@@ -311,19 +257,10 @@ export function RepairDetail(p: RepairDetailProps) {
             {!p.isGuest && (
               <div className={row}>
                 <span className={rowLabel}>수리비</span>
-                <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                   <StatusTag raw tone={moneyTone(r)}>
                     {statusText(moneyLabel(r))}
                   </StatusTag>
-                  <Button
-                    variant="link"
-                    size="sm"
-                    className="h-auto min-h-0 p-0 text-xs font-bold"
-                    onClick={() => setTab("money")}
-                  >
-                    수리비 보기
-                    <ChevronRight size={13} aria-hidden />
-                  </Button>
                 </div>
               </div>
             )}
@@ -347,7 +284,7 @@ export function RepairDetail(p: RepairDetailProps) {
                 </div>
                 {p.corrections}
                 {p.actions && (
-                  <div className="max-sm:[&_.actions>[data-slot=button]]:flex-1">
+                  <div className="max-sm:[&_.actions>[data-slot=button]:not([data-variant='link'])]:flex-1">
                     {p.actions}
                   </div>
                 )}
@@ -431,33 +368,33 @@ export function RepairDetail(p: RepairDetailProps) {
                 <CardContent className="space-y-4 px-5 max-md:px-4">
                   {/* 사진 도구 바: 사진 추가 · 사진 가리기/관리를 케밥 밖으로 꺼내 한눈에 */}
                   {(p.onAddPhotos || p.photoSettings) && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-                      <span className="text-sm font-bold text-sub">
-                        사진 관리
-                      </span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {p.onAddPhotos && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={p.onAddPhotos}
-                          >
-                            <Camera />
-                            사진 추가
-                          </Button>
-                        )}
-                        {p.photoSettings && (
-                          <Button
-                            size="sm"
-                            variant={showPhotos ? "default" : "outline"}
-                            aria-expanded={showPhotos}
-                            onClick={() => setShowPhotos((v) => !v)}
-                          >
-                            <EyeOff />
-                            {showPhotos ? "사진 관리 닫기" : "사진 관리"}
-                          </Button>
-                        )}
-                      </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-b border-line pb-3">
+                      {p.onAddPhotos && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={p.onAddPhotos}
+                        >
+                          <Camera />
+                          사진 추가
+                        </Button>
+                      )}
+                      {p.photoSettings && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={
+                            showPhotos
+                              ? "border-brand bg-brand-soft text-brand"
+                              : undefined
+                          }
+                          aria-expanded={showPhotos}
+                          onClick={() => setShowPhotos((v) => !v)}
+                        >
+                          <EyeOff />
+                          {showPhotos ? "사진 관리 닫기" : "사진 관리"}
+                        </Button>
+                      )}
                     </div>
                   )}
                   {showPhotos && p.photoSettings}
@@ -485,12 +422,8 @@ export function RepairDetail(p: RepairDetailProps) {
                       <h2 className="text-lg font-extrabold text-ink">
                         수리비
                       </h2>
-                      <StatusTag raw tone={moneyTone(r)}>
-                        {statusText(moneyLabel(r))}
-                      </StatusTag>
                       <small className="basis-full text-[13px] text-sub">
-                        수리 진행과 따로 정해요. 낸 돈을 남기고, 누가 얼마나
-                        낼지 나눠요.
+                        수리 진행과 따로 정해요.
                       </small>
                     </div>
                     <NotReady

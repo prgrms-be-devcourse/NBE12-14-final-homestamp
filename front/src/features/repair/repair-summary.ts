@@ -35,12 +35,12 @@ export function repairSummary(
           title: `수리 끝(${sideName(r.soloClosed)}만 확인)`,
           body:
             r.soloClosed === role
-              ? `${themSubject} 끝난 것을 확인하면 수리 끝(둘 다 확인)이 돼요.${r.soloReason ? ` ${soloReasonText[r.soloReason]}` : ""}`
-              : "확인하거나, 아직 안 끝났다면 사유와 함께 다시 열 수 있어요.",
+              ? `${themSubject} 확인하면 둘 다 확인으로 바뀌어요.${r.soloReason ? ` ${soloReasonText[r.soloReason]}` : ""}`
+              : "완료 확인을 하거나 사유와 함께 다시 열 수 있어요.",
         }
       : {
           title: "수리 끝(둘 다 확인)",
-          body: "같은 곳에 다시 문제가 생기면 이 건을 이어서 새 수리 건으로 남겨요.",
+          body: "같은 곳에 재발하면 새 수리 건으로 이어 남길 수 있어요.",
         }
   // 종료를 요청했는데 상대가 기한 안에 답하지 않았어요(06 4-6 상세 closeRequest, 03 4장 "'확인 없음' 화면 표시")
   const unconfirmed = r.closeUnconfirmed
@@ -53,21 +53,23 @@ export function repairSummary(
     return r.closeBy === role
       ? {
           title: "끝난 것 확인을 기다려요",
-          body: `${themSubject} 확인하면 끝나요. 아직이라면 ${themSubject} 사유를 남겨요.`,
+          body: `${themSubject} 확인하면 수리가 끝나요.`,
         }
       : {
-          title: `${themSubject} 다 고쳤다고 알렸어요`,
-          body: "다 고쳐졌으면 끝난 것을 확인하고, 아직이면 사유를 남겨 주세요.",
+          title: `${themSubject} 수리 완료를 요청했어요`,
+          body: "다 고쳐졌는지 확인해 주세요.",
         }
   if (r.status === "처리 중")
     return {
       title: `고치는 중 · ${days ? `${days}일째` : "오늘 시작"}`,
-      body: `다 고쳐지면 [다 고쳤어요]로 알려 주세요. ${solo ? "기다리지 않고 끝낼 수 있어요." : `${themSubject} 확인하면 끝나요.`}`,
+      body: solo
+        ? "다 고쳐지면 수리 완료로 마무리해 주세요."
+        : "다 고쳐지면 [수리 완료 요청]을 눌러 주세요.",
     }
   if (r.status === "확인 완료")
     return {
       title: "하자를 확인했어요",
-      body: "수리를 시작하면 진행 상황이 기록으로 남아요.",
+      body: "수리를 시작해 주세요.",
     }
   // 혼자 기록 중이면 기다릴 상대가 없어요. 다음 할 일(수리 시작)만 알려요
   if (solo === "상대 없음" && r.author === role)
@@ -84,6 +86,6 @@ export function repairSummary(
       }
     : {
         title: "하자 내용을 확인해 주세요",
-        body: "사진과 설명이 맞으면 확인을, 다르면 사유와 함께 이견을 남겨 주세요.",
+        body: "사진과 설명을 보고 아래에서 답해 주세요.",
       }
 }

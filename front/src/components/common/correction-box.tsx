@@ -236,6 +236,7 @@ export function CorrectionPanel({
               showReason
             >
               <SupplementRequest
+                size="sm"
                 label={
                   resubmitPhotos
                     ? "사진 더해서 다시 요청"
@@ -315,7 +316,7 @@ export function CorrectionPanel({
                 </CorrectionRow>
               ))}
               {onAcceptAll && answerable.length > 1 && (
-                <Button size="sm" onClick={onAcceptAll}>
+                <Button size="sm" className="self-start" onClick={onAcceptAll}>
                   변경 항목 모두 확인 ({answerable.length})
                 </Button>
               )}

@@ -142,7 +142,7 @@ export function PhotoGallery({
           </Button>
         )}
       </div>
-      {layout !== "compact" && photos.length > 0 && (
+      {layout !== "compact" && photos.length > 3 && (
         <Button
           variant="link"
           className="photo-all"
@@ -170,8 +170,7 @@ export function PhotoGallery({
           <DialogHeader className="photo-viewer-header">
             <DialogTitle>{title} · 사진 확대 보기</DialogTitle>
             <DialogDescription>
-              사진 전체를 확인하세요. 좌우 버튼이나 키보드 방향키로 넘길 수
-              있어요.
+              좌우 버튼이나 방향키로 넘길 수 있어요.
             </DialogDescription>
           </DialogHeader>
           <div className="photo-viewer-stage">

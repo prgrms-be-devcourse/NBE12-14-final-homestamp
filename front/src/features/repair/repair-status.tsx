@@ -1,5 +1,5 @@
 import { useState, type ComponentType } from "react"
-import { Camera, Clock, RotateCcw, StickyNote, Wrench } from "lucide-react"
+import { Camera, RotateCcw, StickyNote, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Status } from "@/components/common/blocks"
@@ -52,20 +52,19 @@ export function RepairBadges({
   return (
     <div className={compact ? "space-y-3" : "mb-5 space-y-3"}>
       <div className="badges">
-        {r.status === "처리 완료" && (
+        {!compact && r.status === "처리 완료" && (
           <Status>
             {r.soloClosed
               ? `처리 완료(${sideName(r.soloClosed)} 확인)`
               : "처리 완료(둘 다 확인)"}
           </Status>
         )}
-        {(!compact || r.ackDispute) &&
-          !(solo === "상대 없음" && r.ack === "확인 대기") && (
-            <Status>{`하자 · ${ackText(r.ack)}`}</Status>
-          )}
+        {!compact && !(solo === "상대 없음" && r.ack === "확인 대기") && (
+          <Status>{`하자 · ${ackText(r.ack)}`}</Status>
+        )}
         {r.waits?.ack === "재통지" && <Status>하자 확인 재통지됨</Status>}
         {!compact && r.startFlag && <Status>{r.startFlag}</Status>}
-        {r.closeBy && (
+        {!compact && r.closeBy && (
           <Status>
             종료 확인 대기 · {r.closeBy} 요청
             {r.waits?.close ? ` · ${waitLabel(r.waits.close)}` : ""}
@@ -303,10 +302,6 @@ export function RepairActions({
             {[...new Set(reasons)].map((x) => (
               <p key={x}>{soloReasonText[x as keyof typeof soloReasonText]}</p>
             ))}
-            <p>
-              사실(수리 진행, 종료, 지불 기록)은 혼자 남길 수 있지만, 돈 상태는
-              혼자 합의됨이 되지 않아요.
-            </p>
           </div>
         </div>
       )}
@@ -352,17 +347,9 @@ export function RepairActions({
         </div>
       )}
       {r.status === "처리 중" && !r.closeBy && !hasAfterPhoto(r) && (
-        <p className="muted">
-          <Camera size={14} className="inline mr-1" />
-          수리를 완료하려면 수리 후 사진이 1장 이상 필요해요. [수리 후 사진
-          추가]로 먼저 올려 주세요.
-        </p>
-      )}
-      {r.closeBy === role && (
-        <p className="muted">
-          <Clock size={14} className="inline mr-1" />
-          상대 쪽의 종료 확인을 기다리고 있어요
-          {r.waits?.close ? ` · ${waitLabel(r.waits.close)}` : ""}.
+        <p className="muted text-sm">
+          <Camera size={14} className="mr-1 inline" />
+          수리 완료에는 수리 후 사진 1장 이상이 필요해요.
         </p>
       )}
       {error && (
@@ -432,8 +419,8 @@ export function RepairActions({
         </div>
         {closeAck === CLOSE_WITHOUT_ACK && (
           <p className="muted">
-            수리 끝만 확인해요. 하자가 사실과 다르면 하자 줄의 [아니에요]로
-            남겨요.
+            수리 끝만 확인해요. 하자가 사실과 다르면 하자 줄의 [아니에요 · 더
+            필요해요]로 남겨요.
           </p>
         )}
       </ActionDialog>

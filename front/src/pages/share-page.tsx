@@ -1,4 +1,4 @@
-import { ArrowRight, Link2 } from "lucide-react"
+import { Link2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -34,13 +34,9 @@ export function SharePage({
           <Badge variant="secondary">
             {account ? "로그인됨 · 호실 연결 전" : "읽기 전용 · 비회원"}
           </Badge>
-          {account ? (
+          {account && (
             <Button size="sm" variant="ghost" onClick={onHome}>
               내 홈으로
-            </Button>
-          ) : (
-            <Button size="sm" variant="outline" onClick={onRequireAuth}>
-              로그인
             </Button>
           )}
         </div>
@@ -51,26 +47,17 @@ export function SharePage({
           <h1>
             {sharedKind === "invite" ? "호실 연결 초대" : "퇴거 정산 확인 요청"}
           </h1>
-          <p>
-            호실의 기록은 가입하고 초대받은 번호로 연결한 뒤에 볼 수 있어요.
-          </p>
+          <p>가입하고 초대받은 번호로 연결하면 기록을 함께 볼 수 있어요.</p>
         </div>
       </div>
       {sharedKind === "settlement" ? (
         sharedRoom && isSettlementInvitation(sharedRoom) ? (
           <Card className="guest-cta">
-            <h2>퇴거 정산 확인 요청이 있어요</h2>
-            <p>정산 금액과 항목은 가입하고 호실에 연결한 뒤에 볼 수 있어요.</p>
+            <h2>정산 금액과 항목은 연결 후 볼 수 있어요</h2>
             {account ? (
-              <Button onClick={onConnect}>
-                호실 연결 확인
-                <ArrowRight />
-              </Button>
+              <Button onClick={onConnect}>호실 연결 확인</Button>
             ) : (
-              <Button onClick={onRequireAuth}>
-                가입하고 확인하기
-                <ArrowRight />
-              </Button>
+              <Button onClick={onRequireAuth}>가입하고 확인하기</Button>
             )}
           </Card>
         ) : (
@@ -78,26 +65,14 @@ export function SharePage({
         )
       ) : sharedRoom?.status === "거주 중" &&
         sharedRoom.connection !== "거절됨" ? (
-        <>
-          <Card className="guest-cta">
-            <h2>연결한 뒤 기록에 응답할 수 있어요</h2>
-            <p>
-              가입·로그인만으로 호실 전체가 열리지는 않습니다. 초대 번호 확인과
-              명시적인 연결 수락을 마쳐야 해요.
-            </p>
-            {account ? (
-              <Button onClick={onConnect}>
-                호실 연결 확인
-                <ArrowRight />
-              </Button>
-            ) : (
-              <Button onClick={onRequireAuth}>
-                가입·로그인하고 연결하기
-                <ArrowRight />
-              </Button>
-            )}
-          </Card>
-        </>
+        <Card className="guest-cta">
+          <h2>초대 번호 확인과 연결 수락 후 응답할 수 있어요</h2>
+          {account ? (
+            <Button onClick={onConnect}>호실 연결 확인</Button>
+          ) : (
+            <Button onClick={onRequireAuth}>가입·로그인하고 연결하기</Button>
+          )}
+        </Card>
       ) : (
         <Empty text="유효하지 않은 초대예요." />
       )}

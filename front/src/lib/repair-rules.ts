@@ -614,6 +614,12 @@ export const confirmedWorkTotal = (r: Repair) =>
   (r.payments || [])
     .filter((p) => p.confirmed && p.payee !== "임차인" && p.payee !== "임대인")
     .reduce((s, p) => s + p.amount, 0)
+export const pendingWorkPayments = (r: Repair) =>
+  (r.payments || []).filter(
+    (p) => !p.confirmed && p.payee !== "임차인" && p.payee !== "임대인",
+  )
+export const pendingWorkTotal = (r: Repair) =>
+  pendingWorkPayments(r).reduce((s, p) => s + p.amount, 0)
 // (자동) 합의됨에서 같이 확인한 지불의 합이 바뀌어 합의 금액과 달라지면(나눠서든 한쪽 전부든) 합의 대기로 돌아가고, 기다리던 바꾸자는 안은 닫혀요(최신 E).
 export function recheckAgreement(r: Repair) {
   const p = r.proposal

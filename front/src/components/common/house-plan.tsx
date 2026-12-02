@@ -114,7 +114,7 @@ export function HousePlan({
           <li className="flex items-center gap-1.5">
             <span
               aria-hidden
-              className="size-3 flex-none rounded-full bg-turn"
+              className="size-2.5 flex-none rounded-full bg-turn"
             />
             내가 할 일
           </li>

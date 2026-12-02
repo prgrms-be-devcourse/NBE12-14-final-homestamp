@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
 } from "react"
 import { clearTakenAt } from "@/lib/photos"
-import { Download, Plus, ShieldCheck, SlidersHorizontal } from "lucide-react"
+import { Download, Plus, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -1312,16 +1312,29 @@ function HomeStampApp({
     </>
   )
 
-  const counterpartBadge = inRoom ? (
-    <CounterpartNotice
-      room={room}
-      role={role}
-      moneyPage={page === "repairs" || page === "money" || page === "checkout"}
-      onInvite={
-        CAN_INVITE && roomHas("invite") ? () => open("invite") : undefined
-      }
-    />
-  ) : undefined
+  const counterpartBadge =
+    inRoom && page !== "connection" ? (
+      <CounterpartNotice
+        room={room}
+        role={role}
+        moneyPage={
+          page === "repairs" || page === "money" || page === "checkout"
+        }
+        onInvite={
+          CAN_INVITE && roomHas("invite")
+            ? () => {
+                setInviteTarget(undefined)
+                open("invite")
+              }
+            : undefined
+        }
+        onReinvite={
+          CAN_INVITE && roomHas("counterpart-phone")
+            ? () => open("reinvite")
+            : undefined
+        }
+      />
+    ) : undefined
   // 수리 건 상세(S-12)는 pages/repair-detail-page. 링크 열람자(isGuest)에게는 돈 관련 경과와 행동 버튼을 보이지 않아요.
   const detailView = (r: Repair, isGuest = false) => (
     <RepairDetailPage
@@ -1339,19 +1352,6 @@ function HomeStampApp({
       onOpenModal={open}
       onRecur={recur}
       onOpenRepair={detail}
-      onInvite={
-        // 수리 건 상세에서 일반 호실 초대를 열어요
-        !isGuest &&
-        CAN_INVITE &&
-        roomHas("invite") &&
-        room.status === "거주 중" &&
-        room.connection === "연결 전"
-          ? () => {
-              setInviteTarget(undefined)
-              open("invite")
-            }
-          : undefined
-      }
       canAddRepair={!isGuest && roomHas("repair-cases")}
       partPhotos={partPhotos}
       inspections={visibleInspections}
@@ -1378,7 +1378,7 @@ function HomeStampApp({
     window.scrollTo({ top: 0 })
   }
   const showFirstSteps =
-    (roomHas("repair-cases") || roomHas("inspections")) &&
+    roomHas("inspections") &&
     !sessionOf(room, "in") &&
     !repairs.length &&
     !partPhotos.length
@@ -1399,8 +1399,6 @@ function HomeStampApp({
       roleText={sideText(role)}
       onRoom={selectRoom}
       onGo={(p) => go(p)}
-      onParts={() => open("parts")}
-      onDownload={() => open("download")}
       onNotifications={() => go("notifications")}
       onAccount={() => open("account")}
     />
@@ -1428,7 +1426,7 @@ function HomeStampApp({
               roomId={hasRoomAccess ? room.id : undefined}
               roomName={hasRoomAccess ? room.name : undefined}
               roomOptions={roomChoices}
-              invitations={receivedInvitations.length}
+              invitations={page === "rooms" ? 0 : receivedInvitations.length}
               unread={unread}
               accountInitial={account?.name.slice(0, 1) || "나"}
               onRoom={selectRoom}
@@ -1497,14 +1495,28 @@ function HomeStampApp({
                           <Button onClick={() => open("room")}>
                             <Plus />새 호실 만들기
                           </Button>
+                        ) : page === "home" ||
+                          page === "connection" ||
+                          page === "timeline" ? (
+                          <>
+                            <Button
+                              variant="outline"
+                              className="bg-white"
+                              onClick={() => open("download")}
+                            >
+                              <Download />
+                              기록 내려받기
+                            </Button>
+                            {roomHas("repair-cases") && (
+                              <Button onClick={() => open("repair")}>
+                                <Plus />
+                                하자 등록
+                              </Button>
+                            )}
+                          </>
                         ) : (
                           roomHas("repair-cases") &&
-                          (page === "repairs" ||
-                            page === "money" ||
-                            ((page === "home" ||
-                              page === "connection" ||
-                              page === "timeline") &&
-                              !showFirstSteps)) && (
+                          (page === "repairs" || page === "money") && (
                             <Button onClick={() => open("repair")}>
                               <Plus />
                               하자 등록
@@ -1593,7 +1605,6 @@ function HomeStampApp({
                           ? () => go("inspection")
                           : undefined
                       }
-                      canRegisterRepair={roomHas("repair-cases")}
                       role={role}
                       room={room}
                       rooms={accessibleRooms}
@@ -1644,6 +1655,16 @@ function HomeStampApp({
                           layout="compact"
                         />
                       )}
+                      partsSlot={
+                        hasRoomAccess && (
+                          <RoomPartsCard
+                            key={room.id}
+                            roomId={room.id}
+                            canEdit={roomHas("parts")}
+                            lockedReason={partsLockedReason(room)}
+                          />
+                        )
+                      }
                       moneyNotice={(r) => {
                         const line = moneyLineOf.get(r.id)
                         return (
@@ -1671,26 +1692,6 @@ function HomeStampApp({
                         )
                       }}
                     />
-                  )}
-                  {page === "home" && hasRoomAccess && (
-                    <div className="mt-5 flex gap-2 md:hidden">
-                      <Button
-                        variant="outline"
-                        className="flex-1 bg-white"
-                        onClick={() => open("parts")}
-                      >
-                        <SlidersHorizontal />
-                        부위 목록 관리
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="flex-1 bg-white"
-                        onClick={() => open("download")}
-                      >
-                        <Download />
-                        기록 내려받기
-                      </Button>
-                    </div>
                   )}
                   {page === "rooms" && (
                     <div className="space-y-6">
@@ -1827,13 +1828,6 @@ function HomeStampApp({
                       onOpen={openNotice}
                     />
                   )}
-                  <footer className="main-footer">
-                    <span>
-                      HomeStamp <span>·</span> 입주부터 퇴거까지, 함께 확인한 집
-                      기록
-                    </span>
-                    <span>HomeStamp는 누가 낼지 판단하지 않아요</span>
-                  </footer>
                 </>
               ) : !routeRoom ? (
                 <Welcome

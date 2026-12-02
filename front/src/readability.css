@@ -397,7 +397,7 @@
 .heading-actions > button,
 .modal-footer button,
 .photo-viewer-controls button {
-  min-height: 42px;
+  min-height: 40px;
 }
 .guest-banner h1 {
   font-weight: 750;

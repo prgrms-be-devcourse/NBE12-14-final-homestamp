@@ -92,8 +92,6 @@ export interface RepairDetailPageProps {
   onOpenModal: (m: "after" | "repair") => void
   onRecur: (r: Repair) => void
   onOpenRepair: (id: string) => void
-  // 호실 행동(초대)은 아직 호실의 availableActions로 옮기기 전이라 App이 정해서 넘겨요.
-  onInvite?: () => void
   canAddRepair: boolean
   partPhotos: PartPhoto[]
   inspections: Inspection[]
@@ -121,7 +119,6 @@ export function RepairDetailPage({
   onOpenModal,
   onRecur,
   onOpenRepair,
-  onInvite,
   canAddRepair,
   partPhotos,
   inspections,
@@ -384,7 +381,7 @@ export function RepairDetailPage({
               onCommand={command}
               onOpen={onOpenModal}
               onRecur={onRecur}
-              onProgress={openProgressNote}
+              onProgress={tab === "progress" ? undefined : openProgressNote}
               onStarted={() => setAskNote(true)}
             />
           ) : undefined
@@ -578,7 +575,6 @@ export function RepairDetailPage({
             : undefined
         }
         onNewRepair={canAddRepair ? () => onOpenModal("repair") : undefined}
-        onShare={onInvite}
       />
       {/* 수리를 시작하면 다음 할 일을 이어서 물어요(설문처럼 한 장면씩, 테스트 피드백 12) */}
       <Dialog open={askNote} onOpenChange={(o) => !o && setAskNote(false)}>
@@ -590,7 +586,10 @@ export function RepairDetailPage({
               바로 보여요.
             </DialogDescription>
           </DialogHeader>
-          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+          <div className="modal-footer">
+            <Button variant="outline" onClick={() => setAskNote(false)}>
+              나중에
+            </Button>
             <Button
               onClick={() => {
                 setAskNote(false)
@@ -598,9 +597,6 @@ export function RepairDetailPage({
               }}
             >
               진행 상황 남기기
-            </Button>
-            <Button variant="outline" onClick={() => setAskNote(false)}>
-              나중에
             </Button>
           </div>
         </DialogContent>

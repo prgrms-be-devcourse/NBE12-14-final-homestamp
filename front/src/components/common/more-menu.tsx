@@ -43,8 +43,8 @@ export function MoreMenu({
     <div ref={ref} className={cn("relative", className)}>
       <Button
         variant="ghost"
-        size="icon"
-        className="size-10 rounded-[10px] text-sub"
+        size="icon-lg"
+        className="rounded-[10px] text-sub"
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}

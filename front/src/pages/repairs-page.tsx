@@ -31,7 +31,6 @@ export function RepairsPage({
   role,
   repairs,
   moneyLeft,
-  openCount,
   filter,
   setFilter,
   search,
@@ -50,7 +49,7 @@ export function RepairsPage({
   // 공유를 그만둬 보이는 범위를 고정한 시각(ISO). 없으면 null·undefined
   asOf?: string | null
   moneyLeft: Repair[]
-  openCount: number
+  openCount?: number
   filter: string
   setFilter: (v: string) => void
   search: string
@@ -68,22 +67,26 @@ export function RepairsPage({
           className="w-full min-w-0 min-[1001px]:w-auto max-md:-mx-[18px] max-md:w-[calc(100%+36px)] max-md:overflow-x-auto max-md:px-[18px] max-md:py-0.5 max-md:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         >
           <TabsList className="flex h-auto w-auto flex-wrap items-center justify-start gap-2 rounded-none bg-transparent p-0 max-md:w-max max-md:flex-nowrap">
-            {FILTERS.map((v) => (
-              <TabsTrigger
-                key={v}
-                value={v}
-                data-chip
-                className="h-9 flex-none gap-1.5 rounded-full border border-line bg-white py-0 pr-3 pl-3.5 text-sm leading-none font-semibold whitespace-nowrap text-sub shadow-none hover:border-line-strong hover:text-ink data-active:border-brand data-active:bg-brand data-active:text-white group-data-[variant=default]/tabs-list:data-active:shadow-none"
-              >
-                {v}
-                <span
-                  className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${tabCount(v) ? "bg-chip text-sub" : "bg-[#f5f6f8] text-faint"}`}
-                  aria-hidden
+            {FILTERS.map((v) => {
+              const count = tabCount(v)
+              const warnChip = v === "수리비 남음" && count > 0
+              return (
+                <TabsTrigger
+                  key={v}
+                  value={v}
+                  data-chip
+                  className="h-9 flex-none gap-1.5 rounded-full border border-line bg-white py-0 pr-3 pl-3.5 text-sm leading-none font-semibold whitespace-nowrap text-sub shadow-none hover:border-line-strong hover:text-ink data-active:border-brand data-active:bg-brand data-active:text-white group-data-[variant=default]/tabs-list:data-active:shadow-none"
                 >
-                  {tabCount(v)}
-                </span>
-              </TabsTrigger>
-            ))}
+                  {v}
+                  <span
+                    className={`inline-flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold tabular-nums in-data-active:bg-white/20 in-data-active:text-white ${warnChip ? "bg-wait-soft text-wait-ink" : count ? "bg-chip text-sub" : "bg-[#f5f6f8] text-faint"}`}
+                    aria-hidden
+                  >
+                    {count}
+                  </span>
+                </TabsTrigger>
+              )
+            })}
           </TabsList>
         </Tabs>
         <div className="relative max-[1000px]:w-full">
@@ -102,27 +105,12 @@ export function RepairsPage({
       </div>
       {/* 바깥 흰 패널 없이 페이지 바탕 위에 바로 네모 카드를 배치해 이중 테두리를 없애요 */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[13px] font-semibold text-sub">
-          <span>
-            {`하자 · 수리 전체 ${repairs.length}건 · 진행 중 ${openCount}건${moneyLeft.length > 0 ? ` · 수리비 남음 ${moneyLeft.length}건` : ""}`}
-          </span>
-        </div>
         {asOf && (
           // 공유를 그만둔 뒤에는 그 시각까지의 기록으로 보여요(03 6-6 9번, 06 4-6 asOf)
           <p className="flex items-start gap-2 rounded-[12px] border border-line bg-white px-3.5 py-2.5 text-[13px] leading-[1.6] text-sub">
             <Info size={16} className="mt-0.5 shrink-0" aria-hidden />
             {`${monthDay(asOf)} 기준 기록이에요. 공유를 그만둔 뒤 상대가 남긴 것은 보이지 않아요.`}
           </p>
-        )}
-        {moneyLeft.length > 0 && filter !== "수리비 남음" && (
-          <button
-            type="button"
-            className="w-full rounded-[12px] border border-warn-line bg-white px-4 py-3 text-left text-sm font-medium leading-[1.6] text-warn-ink shadow-[0_1px_2px_#1f2a3308] hover:bg-hover"
-            onClick={() => setFilter("수리비 남음")}
-          >
-            수리는 끝났지만 수리비가 남은 건이 {moneyLeft.length}건 있어요 ·
-            모아 보기
-          </button>
         )}
         {(() => {
           const q = search.trim()

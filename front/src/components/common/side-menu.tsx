@@ -1,10 +1,4 @@
-import {
-  Bell,
-  Building2,
-  Download,
-  LogOut,
-  SlidersHorizontal,
-} from "lucide-react"
+import { Bell, Building2, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Choice, Logo } from "@/components/common/blocks"
 import { StatusTag } from "@/components/common/home-dashboard"
@@ -14,7 +8,7 @@ import { activeTabOf, nav, type NavTabId } from "@/components/common/app-nav"
 import { connectionText } from "@/lib/workflows"
 import type { RoomOption } from "@/lib/room-options"
 
-// PC 전용 좌측 사이드바: 로고 + 알림 → 주 메뉴 4개 → 호실 도구(부위 목록·기록 내려받기) → 지금 보는 호실 → 내 계정
+// PC 전용 좌측 사이드바: 로고 + 알림 → 주 메뉴 4개 → 지금 보는 호실 → 내 계정
 export function SideMenu({
   page,
   openCount,
@@ -26,8 +20,6 @@ export function SideMenu({
   roleText,
   onRoom,
   onGo,
-  onParts,
-  onDownload,
   onNotifications,
   onAccount,
 }: {
@@ -42,8 +34,6 @@ export function SideMenu({
   roleText: string
   onRoom: (roomId: string) => void
   onGo: (p: NavTabId) => void
-  onParts?: () => void
-  onDownload?: () => void
   onNotifications?: () => void
   onAccount: () => void
 }) {
@@ -97,22 +87,6 @@ export function SideMenu({
           )
         })}
       </nav>
-      {room && (onParts || onDownload) && (
-        <div className="side-tools" aria-label="호실 도구">
-          {onParts && (
-            <Button variant="ghost" className="nav-item" onClick={onParts}>
-              <SlidersHorizontal size={18} aria-hidden />
-              부위 목록
-            </Button>
-          )}
-          {onDownload && (
-            <Button variant="ghost" className="nav-item" onClick={onDownload}>
-              <Download size={18} aria-hidden />
-              기록 내려받기
-            </Button>
-          )}
-        </div>
-      )}
       <div className="sidebar-bottom">
         {room && (
           <div className="side-room-box">

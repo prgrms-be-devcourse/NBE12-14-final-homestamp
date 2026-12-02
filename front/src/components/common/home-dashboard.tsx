@@ -466,6 +466,10 @@ export interface HomeDashboardProps {
   thumb?: (r: Repair) => ReactNode
   // 맨 위 확인 카드(03 1-4, 08 12장). 주면 알림으로 만든 "내가 답할 일" 대신 이것을 그려요
   answerSlot?: ReactNode
+  // 손볼 곳 평면도 아래에 붙일 우리 집 부위 목록 카드(ROOM-3)
+  partsSlot?: ReactNode
+  // 상단 첫 시작 배너가 이미 같은 행동을 보여 줄 때 '다음 할 일' 카드를 중복 표시하지 않아요
+  hideNextStep?: boolean
 }
 
 // 홈(S-03, 시안 B): 내가 답할 일 → 집 평면도 → 오래 멈춘 수리 · 수리비 정리 · 최근 수리 → 지금 보는 호실.
@@ -501,28 +505,12 @@ export function HomeDashboard(p: HomeDashboardProps) {
         ? "done"
         : "progress",
   }))
-  // 평면도와 호실 카드는 휴대폰(본문 순서 안)과 PC(오른쪽 칸)에 따로 그려요. 한쪽은 늘 숨겨져 있어요
-  const planSection = (key: string, className: string) =>
-    rooms.length > 0 && (
-      <section
-        aria-labelledby={`home-plan-${key}`}
-        className={cn("flex min-w-0 flex-col gap-2.5", className)}
-      >
-        <h2
-          id={`home-plan-${key}`}
-          className="m-0 text-base font-extrabold text-ink"
-        >
-          {room.name}에서 손볼 곳
-        </h2>
-        <HousePlan spots={spots} title={room.name} />
-      </section>
-    )
   const roomSection = (key: string, className: string) => (
     <RoomSection p={p} id={`home-room-${key}`} className={className} />
   )
   return (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,1fr)]">
-      <div className="flex min-w-0 flex-col gap-5">
+    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,1fr)] lg:grid-rows-[auto_1fr] lg:gap-y-0">
+      <div className="flex min-w-0 flex-col gap-5 empty:hidden lg:col-start-1 lg:row-start-1 lg:pb-5">
         {/* 내가 답할 일: 주황 = 내 차례. 확인 카드가 있으면 그것을 맨 위에(08 12장 "휴대폰에서는 반드시 맨 위") */}
         {p.answerSlot ?? (
           <section
@@ -590,114 +578,124 @@ export function HomeDashboard(p: HomeDashboardProps) {
         )}
 
         {/* 다음 할 일: 답할 일 바로 아래, 할 일이 있을 때만(테스트 피드백 9). 호실 이름·상태는 맨 위 머리말에 있어요 */}
-        <NextStepCard p={p} />
+        {!p.hideNextStep && <NextStepCard p={p} />}
+      </div>
 
-        {/* 휴대폰: 답할 일 바로 아래에 평면도 */}
-        {planSection("m", "lg:hidden")}
+      {/* 손볼 곳 평면도 + 우리 집 부위 목록: 휴대폰은 답할 일 바로 아래, PC는 오른쪽 칸 */}
+      {rooms.length > 0 && (
+        <aside className="flex min-w-0 flex-col gap-5 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+          <section
+            aria-labelledby="home-plan"
+            className="flex min-w-0 flex-col gap-2.5"
+          >
+            <h2
+              id="home-plan"
+              className="m-0 text-base font-extrabold text-ink"
+            >
+              {room.name}에서 손볼 곳
+            </h2>
+            <HousePlan spots={spots} title={room.name} />
+          </section>
+          {p.partsSlot}
+        </aside>
+      )}
 
-        {/* 수리 묶음 */}
-        <div className="flex min-w-0 flex-col gap-5">
-          {stale.length > 0 && (
-            <Group id="home-stale" title="오래 멈춘 수리">
-              <div className="flex flex-col gap-2">
-                {stale.map((r) => (
+      {/* 수리 묶음 */}
+      <div className="flex min-w-0 flex-col gap-5 lg:col-start-1 lg:row-start-2">
+        {stale.length > 0 && (
+          <Group id="home-stale" title="오래 멈춘 수리">
+            <div className="flex flex-col gap-2">
+              {stale.map((r) => (
+                <RepairListItem
+                  alone={isAlone(room)}
+                  key={r.id}
+                  r={r}
+                  role={role}
+                  stale={staleText(r)}
+                  onOpen={() => p.onOpenRepair(r.id)}
+                />
+              ))}
+            </div>
+          </Group>
+        )}
+        {moneyLeft.length > 0 && (
+          <Group
+            id="home-money"
+            title="수리비 정리가 남은 수리"
+            action={
+              <Button
+                variant="link"
+                className={linkBtn}
+                onClick={() => p.onGo("money")}
+              >
+                수리비 보기
+              </Button>
+            }
+          >
+            <div className="flex flex-col gap-2">
+              {moneyLeft.slice(0, 3).map((r) => (
+                <div key={r.id} className="flex flex-col gap-2">
                   <RepairListItem
+                    alone={isAlone(room)}
+                    r={r}
+                    role={role}
+                    onOpen={() => p.onOpenRepair(r.id)}
+                  />
+                  {p.moneyNotice(r)}
+                </div>
+              ))}
+            </div>
+          </Group>
+        )}
+        <Group
+          id="home-recent"
+          title="최근 수리"
+          action={
+            repairs.length > 0 && (
+              <Button
+                variant="link"
+                className={linkBtn}
+                onClick={() => p.onGo("repairs")}
+              >
+                {repairs.length}건 모두 보기
+              </Button>
+            )
+          }
+        >
+          {repairs.length ? (
+            recent.length ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {recent.map((r) => (
+                  <RepairGridCard
                     alone={isAlone(room)}
                     key={r.id}
                     r={r}
                     role={role}
-                    stale={staleText(r)}
                     onOpen={() => p.onOpenRepair(r.id)}
                   />
                 ))}
               </div>
-            </Group>
-          )}
-          {moneyLeft.length > 0 && (
-            <Group
-              id="home-money"
-              title="수리비 정리가 남은 수리"
-              action={
-                <Button
-                  variant="link"
-                  className={linkBtn}
-                  onClick={() => p.onGo("money")}
-                >
-                  수리비 보기
-                </Button>
-              }
-            >
-              <div className="flex flex-col gap-2">
-                {moneyLeft.slice(0, 3).map((r) => (
-                  <div key={r.id} className="flex flex-col gap-2">
-                    <RepairListItem
-                      alone={isAlone(room)}
-                      r={r}
-                      role={role}
-                      onOpen={() => p.onOpenRepair(r.id)}
-                    />
-                    {p.moneyNotice(r)}
-                  </div>
-                ))}
-              </div>
-            </Group>
-          )}
-          <Group
-            id="home-recent"
-            title="최근 수리"
-            action={
-              repairs.length > 0 && (
-                <Button
-                  variant="link"
-                  className={linkBtn}
-                  onClick={() => p.onGo("repairs")}
-                >
-                  {repairs.length}건 모두 보기
-                </Button>
-              )
-            }
-          >
-            {repairs.length ? (
-              recent.length ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {recent.map((r) => (
-                    <RepairGridCard
-                      alone={isAlone(room)}
-                      key={r.id}
-                      r={r}
-                      role={role}
-                      onOpen={() => p.onOpenRepair(r.id)}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <p className="m-0 text-sm text-sub">
-                  남은 수리는 모두 위에 있어요.
-                </p>
-              )
             ) : (
-              <EmptyState
-                title="아직 남긴 하자 기록이 없어요"
-                description="고장이나 하자를 사진과 함께 남겨 두면 상대와 같은 기록을 볼 수 있어요."
-              />
-            )}
-          </Group>
-        </div>
-
+              <p className="m-0 text-sm text-sub">
+                남은 수리는 모두 위에 있어요.
+              </p>
+            )
+          ) : (
+            <EmptyState
+              title="아직 남긴 하자 기록이 없어요"
+              description="고장이나 하자를 사진과 함께 남겨 두면 상대와 같은 기록을 볼 수 있어요."
+            />
+          )}
+        </Group>
         {/* 호실이 아직 없을 때만 첫 호실 만들기 */}
         {!rooms.length && roomSection("m", "")}
       </div>
-
-      {/* PC: 오른쪽 칸에 평면도. 호실 고르기는 사이드바, 점검·연결은 메뉴에 있어 따로 두지 않아요 */}
-      <aside className="hidden min-w-0 flex-col gap-5 lg:flex">
-        {planSection("d", "")}
-      </aside>
     </div>
   )
 }
 
-// "새로 답할 일이 없어요"·읽기 전용이면 그리지 않아요(그때는 머리말 한 줄로 충분해요)
-const QUIET = ["새로 답할 일이 없어요", "읽기 전용"]
+// "새로 답할 일이 없어요"·읽기 전용·상대 초대 안내는 그리지 않아요(연결 상태·초대는 맨 위 고정 슬롯 한 자리에서 안내해요)
+const QUIET = ["새로 답할 일이 없어요", "읽기 전용", "상대를 초대해"]
 function NextStepCard({ p }: { p: HomeDashboardProps }) {
   if (!p.rooms.length) return null
   const text = p.nextStep(p.room)
@@ -715,11 +713,7 @@ function NextStepCard({ p }: { p: HomeDashboardProps }) {
         </strong>
       </span>
       {act && (
-        <Button
-          variant="outline"
-          className="h-11 flex-none"
-          onClick={act.onClick}
-        >
+        <Button variant="outline" className="flex-none" onClick={act.onClick}>
           {act.label}
           <ChevronRight aria-hidden />
         </Button>
@@ -783,14 +777,14 @@ function RoomSection({
           <div className="mt-1 flex gap-2">
             <Button
               variant="outline"
-              className="h-11 flex-1"
+              className="flex-1"
               onClick={() => p.onGo("inspection")}
             >
               점검 · 정산
             </Button>
             <Button
               variant="outline"
-              className="h-11 flex-1"
+              className="flex-1"
               onClick={() => p.onGo("connection")}
             >
               상대 연결

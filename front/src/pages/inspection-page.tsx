@@ -182,7 +182,7 @@ export function InspectionPage({
   // 입주 점검 항목 카드 겉모양(흰 카드 · 안쪽 여백). 안쪽 배치는 rec-item 규칙 그대로
   const inspectionCard =
     "min-w-0 self-start rounded-[16px] border border-line bg-white [&>.rec-item]:p-4 max-md:[&>.rec-item]:p-3.5"
-  const inspectionContent = (i: Inspection) => (
+  const inspectionContent = (i: Inspection, inComparison = false) => (
     <div className="rec-item relative">
       <div className="rec-thumb">
         <PhotoGallery
@@ -212,7 +212,12 @@ export function InspectionPage({
             )}
         </div>
         <small className="rec-meta">
-          {i.zone} · {i.kind === "in" ? "입주 기존 하자" : "퇴거 점검 하자"} ·{" "}
+          {!inComparison && (
+            <>
+              {i.zone} · {i.kind === "in" ? "입주 기존 하자" : "퇴거 점검 하자"}{" "}
+              ·{" "}
+            </>
+          )}
           {sideName(i.author)} 등록{i.late ? " · 입주 후 등록" : ""}
           {i.afterEnd ? " · 거주 종료 뒤 추가" : ""}
         </small>
@@ -281,6 +286,7 @@ export function InspectionPage({
         )}
         {hasAction(itemActions(i), "supplement") ? (
           <SupplementRequest
+            size="sm"
             waitDays={reaskWaitDays(i.reaskedAt)}
             onSupplement={async (data) => {
               const ok = await inspectionAct(
@@ -370,10 +376,10 @@ export function InspectionPage({
                         ? "확인 기다리는 중"
                         : "작성 중"}
                 </StatusTag>
-                {soloView && moveIn !== "없음" && (
+                {lockedAlone(session) && moveIn !== "없음" && (
                   <span className="inline-flex h-6 items-center gap-1 rounded-full border border-dashed border-line-strong bg-white px-2 text-xs font-bold text-sub">
                     <User size={12} aria-hidden />
-                    혼자 기록
+                    혼자 마친 점검
                   </span>
                 )}
                 {room.since && (
@@ -487,19 +493,19 @@ export function InspectionPage({
                     name="moveInDate"
                     type="date"
                     required
-                    className="h-11 bg-white text-base sm:max-w-56"
+                    className="h-10 bg-white text-base sm:max-w-56"
                   />
                 )}
-                <Button type="submit" size="lg" className="h-11 sm:px-6">
+                <Button type="submit">
                   {startingMoveOut ? "퇴거 점검 시작" : "입주 점검 시작"}
                 </Button>
               </div>
               <small className="text-[13px] text-sub">
                 {startingMoveOut
-                  ? "나갈 때의 상태를 남겨요. 먼저 시작한 쪽이 기준 기록을 쓰고, 시작하면 정산이 열려요."
+                  ? "먼저 시작한 쪽이 기준 기록을 쓰고, 시작하면 정산이 열려요."
                   : askMoveInDate
-                    ? "계약서의 입주일이에요. 입주일을 알려 주셔야 점검을 시작할 수 있어요. 입주일보다 늦게 시작하면 ‘입주 후 등록’이 붙어요."
-                    : `입주일 ${room.since}. 먼저 시작한 쪽이 기준 기록을 써요. 입주일보다 늦게 시작하면 ‘입주 후 등록’이 붙어요.`}
+                    ? "계약서의 입주일을 입력해 주세요. 입주일 이후 시작하면 ‘입주 후 등록’이 붙어요."
+                    : "먼저 시작한 쪽이 기준 기록을 써요. 입주일 이후 시작하면 ‘입주 후 등록’이 붙어요."}
               </small>
             </form>
           </CardContent>
@@ -512,40 +518,29 @@ export function InspectionPage({
             : "퇴거 점검 · 같은 부위 비교"
         }
         action={
-          inspectionLocked
-            ? has("items") && (
-                <Button variant="outline" onClick={() => setMissingOpen(true)}>
-                  <Plus />
-                  빠뜨린 하자 더하기
-                </Button>
-              )
-            : addsMissing
-              ? has("items") && (
-                  <Button
-                    variant="outline"
-                    onClick={() => setMissingOpen(true)}
-                  >
-                    <Plus />
-                    빠뜨린 하자 더하기
-                  </Button>
-                )
-              : has("items") && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setKind(page === "inspection" ? "in" : "out")
-                      open("inspection")
-                    }}
-                  >
-                    <Plus />
-                    {page === "inspection"
-                      ? "입주 점검 기록 추가"
-                      : "퇴거 점검 기록 추가"}
-                  </Button>
-                )
+          has("items") &&
+          (inspectionLocked || addsMissing ? (
+            <Button variant="outline" onClick={() => setMissingOpen(true)}>
+              <Plus />
+              빠뜨린 하자 더하기
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setKind(page === "inspection" ? "in" : "out")
+                open("inspection")
+              }}
+            >
+              <Plus />
+              {page === "inspection"
+                ? "입주 점검 기록 추가"
+                : "퇴거 점검 기록 추가"}
+            </Button>
+          ))
         }
       >
-        {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 안내만 */}
+        {/* 상태 글은 위 점검 머리에 있어요. 여기에는 버튼과 핵심 안내만 */}
         {
           <div className="mb-4 flex flex-wrap items-center gap-2 empty:hidden [&>small]:basis-full [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
             {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
@@ -555,7 +550,7 @@ export function InspectionPage({
             )}
             {has("finish-alone") && (
               <Button
-                variant={page === "inspection" ? "link" : "outline"}
+                variant="outline"
                 onClick={() =>
                   commit(
                     notInSpec("점검 혼자 마치기"),
@@ -570,11 +565,6 @@ export function InspectionPage({
             {/* 상대 사정으로 혼자 진행할 수 있을 때만 서버가 줘요(06 4-7 lock-alone). 버튼과 안내 한 줄(08 8장 "혼자 진행 가능") */}
             {has("lock-alone") && (
               <>
-                <small className="muted">
-                  {/* 상대 없음의 이유 줄은 호실 맨 위에 한 번만 있어요(08 8장 "상대가 아직 없음") */}
-                  기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로
-                  남아요.
-                </small>
                 <Button
                   variant="outline"
                   onClick={() =>
@@ -592,30 +582,11 @@ export function InspectionPage({
                 >
                   혼자 점검 잠그기
                 </Button>
+                <small className="muted">
+                  기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로
+                  남아요.
+                </small>
               </>
-            )}
-            {session?.soloLocked && (
-              <small className="muted">
-                상대 없이 혼자 마친 기록이에요. 상대가 연결되면 확인 요청이 한
-                번에 가요.
-              </small>
-            )}
-            {moveIn === "작성 중" && !moveInMine && (
-              <small className="muted">
-                {sideText(session!.author)}이 기준 기록을 쓰고 있어요.
-                {addsMissing && has("items")
-                  ? ` 그사이 빠진 하자를 더할 수 있어요. ${addedItemAnswerText(reach)}`
-                  : ""}
-              </small>
-            )}
-            {((moveIn === "없음" && !needMoveInDate) ||
-              (moveIn === "작성 중" && moveInMine)) && (
-              <small className="muted">
-                하자와 부위 사진을 계속 등록할 수 있어요. 하자를 등록해도 확인
-                요청은 가지 않고, ‘점검 확인 요청’을 눌러야 점검 전체가 상대에게
-                보여요.
-                {moveIn === "없음" ? " 먼저 작성한 쪽이 기준 기록을 써요." : ""}
-              </small>
             )}
             {confirmAllButtons(session, moveInMine, has("confirm-all"))
               .noDefects && (
@@ -638,32 +609,70 @@ export function InspectionPage({
                 하자 기록 없음 확인
               </Button>
             )}
+            {!readOnly &&
+              confirmAllButtons(session, moveInMine, has("confirm-all"))
+                .items && (
+                <ConfirmAllItems
+                  room={room}
+                  items={inspectionItems}
+                  db={db}
+                  role={role}
+                  onAct={inspectionAct}
+                />
+              )}
+            {/* 퇴거 점검 마침(06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청.
+                점검 전체 행동 버튼(확인 요청·혼자 완료·모두 확인·퇴거 완료)을 패널 상단 한 자리에 고정해요. */}
+            {page === "checkout" && has("finish") && (
+              <Button onClick={() => setFinishing(true)}>퇴거 점검 완료</Button>
+            )}
+            {session?.soloLocked && (
+              <small className="muted">
+                상대가 연결되면 확인 요청이 한 번에 가요.
+              </small>
+            )}
+            {moveIn === "작성 중" && !moveInMine && (
+              <small className="muted">
+                {sideText(session!.author)}이 기준 기록을 쓰고 있어요.
+                {addsMissing && has("items")
+                  ? ` 그사이 빠진 하자를 더할 수 있어요. ${addedItemAnswerText(reach)}`
+                  : ""}
+              </small>
+            )}
+            {((moveIn === "없음" && !needMoveInDate) ||
+              (moveIn === "작성 중" && moveInMine)) && (
+              <small className="muted">
+                ‘점검 확인 요청’을 눌러야 상대에게 보여요.
+              </small>
+            )}
             {moveIn === "확인 요청" && session?.noDefects && (
               <small className="muted">
-                {/* 상대가 더한 항목에 답이 남았으면 "하자 기록 없음" 확인만으로는 잠기지 않아요. 두 조건을 함께 알려요(03 H, #409) */}
                 {counterpartItemsAwaitingAnswer(session, inspectionItems)
                   ? moveInMine
                     ? "하자 기록 없음으로 확인을 요청했어요."
                     : has("confirm-all")
                       ? "상대가 하자 기록 없음으로 확인을 요청했어요."
-                      : "하자 기록 없음을 확인했어요. 내가 더한 항목에 상대가 답하면 점검이 잠겨요."
+                      : "내가 더한 항목에 상대가 답하면 점검이 잠겨요."
                   : moveInMine
-                    ? "하자 기록 없음으로 확인을 요청했어요. 상대가 확인하면 잠겨요."
-                    : "상대가 하자 기록 없음으로 확인을 요청했어요. 확인하면 점검이 잠겨요."}
+                    ? "상대가 확인하면 점검이 잠겨요."
+                    : "상대가 하자 기록 없음으로 확인을 요청했어요."}
               </small>
             )}
             {moveIn === "확인 요청" && !session?.noDefects && (
               <small className="muted">
                 {moveInMine
                   ? reach === "none"
-                    ? `빠진 하자는 [+ 빠뜨린 하자 더하기]로 더할 수 있어요. ${addedItemAnswerText(reach)}`
-                    : `상대가 항목마다 확인·이견을 남기면 점검이 잠겨요. 빠진 하자는 [+ 빠뜨린 하자 더하기]로 더해요. ${addedItemAnswerText(reach)}`
+                    ? addedItemAnswerText(reach)
+                    : "상대가 모든 항목에 답하면 점검이 잠겨요."
                   : "항목마다 답하거나 ‘남은 항목 모두 확인’을 눌러 주세요."}
               </small>
             )}
           </div>
         }
-        <p className="muted mb-5">적지 않은 부위는 ‘기록 없음’으로 남아요.</p>
+        {page === "checkout" && (
+          <p className="muted mb-4 text-sm">
+            적지 않은 부위는 ‘기록 없음’으로 남아요.
+          </p>
+        )}
         {page === "inspection" ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] items-start gap-4">
             {partPhotos
@@ -706,7 +715,7 @@ export function InspectionPage({
                   ids.flatMap((id) => {
                     const i = visibleInspections.find((x) => x.id === id)
                     return i
-                      ? [<div key={i.id}>{inspectionContent(i)}</div>]
+                      ? [<div key={i.id}>{inspectionContent(i, true)}</div>]
                       : []
                   })
                 return serverRows.map((p) => (
@@ -778,7 +787,9 @@ export function InspectionPage({
                   .filter(
                     (i) => i.roomId === roomId && i.kind === k && i.zone === z,
                   )
-                  .map((i) => <div key={i.id}>{inspectionContent(i)}</div>),
+                  .map((i) => (
+                    <div key={i.id}>{inspectionContent(i, true)}</div>
+                  )),
               ]
               return zones.map((z) => (
                 <ComparisonRow
@@ -822,25 +833,6 @@ export function InspectionPage({
           </div>
         )}
 
-        {!readOnly && (
-          <div className="actions mt-5">
-            {confirmAllButtons(session, moveInMine, has("confirm-all"))
-              .items && (
-              <ConfirmAllItems
-                room={room}
-                items={inspectionItems}
-                db={db}
-                role={role}
-                onAct={inspectionAct}
-              />
-            )}
-            {inspectionLocked && (
-              <small className="muted">
-                점검이 잠겼어요. 빠뜨린 하자는 추가 기록으로 남길 수 있어요.
-              </small>
-            )}
-          </div>
-        )}
         <MissingDefectDialog
           open={missingOpen}
           kind={page === "inspection" ? "in" : "out"}
@@ -855,18 +847,6 @@ export function InspectionPage({
           onAct={inspectionAct}
         />
 
-        {/* 퇴거 점검 맨 아래 [점검 마침](06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청(물을 세입자가
-            없으면 바로 거주 종료). 서버가 finish를 줄 때만 보여요. 요청에 답하기는 호실 홈의 거주 종료 카드에서 해요(06 S-06, #445) */}
-        {page === "checkout" && has("finish") && (
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <small className="muted basis-full">
-              {moveOutEndsNow(room, role)
-                ? "점검을 마치면 거주 종료가 돼요."
-                : "점검을 마치면 세입자에게 거주 종료 확인을 요청해요."}
-            </small>
-            <Button onClick={() => setFinishing(true)}>퇴거 점검 완료</Button>
-          </div>
-        )}
         <ActionDialog
           open={finishing}
           title="퇴거 점검 완료"
@@ -972,6 +952,7 @@ export function InspectionPage({
               onAct={commit}
               serverCandidates={room.settlement?.candidates}
               settlementId={room.settlement?.id}
+              hiddenOpenIds={room.settlement?.sheet?.undecidedRepairIds}
             />
           }
         />
