@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # deploy.sh 로컬 격리 시험. AWS·EC2·운영 nginx 없음. 빈 작업 폴더를 인자로 준다.
 #   mkdir -p /tmp/hs-deploy-work && infra/deploy/test/local-test.sh /tmp/hs-deploy-work
-# - 이름이 hs-deploy-test- 로 시작하는 컨테이너·이미지만 만들고 끝나면 지운다(포트 15000·18081·18082·18089·18090)
+# - 이름이 hs-deploy-test- 로 시작하는 컨테이너·이미지·네트워크만 만들고 끝나면 지운다(포트 15000·18081·18082·18089·18090,
+#   지표 포트는 시험 다리 네트워크 10.250.77.1의 19091·19092)
 # - deploy.sh는 Linux 컨테이너(bash·util-linux flock·curl·docker CLI)에서 호스트 Docker 소켓으로 돈다
 # - 가짜 앱 이미지는 시험용 로컬 레지스트리에 올려 운영처럼 digest로 받는다
 # - nginx 전환은 가짜 전환기(test 안의 작은 nginx + upstream 파일)로 흉내 낸다. 실제 switch-upstream.sh는 #204
@@ -35,6 +36,7 @@ cleanup() {
   fi
   ids="$(docker ps -aq --filter "name=^$T-")"
   [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1
+  docker network rm $T-metrics >/dev/null 2>&1
   imgs="$(docker image ls -q --filter "reference=$T-*" ; docker image ls -q --filter "reference=$REPO")"
   [ -z "$imgs" ] || docker image rm -f $imgs >/dev/null 2>&1
 }
@@ -76,6 +78,8 @@ build slow2 VERSION=slow2 MIGRATE_SLEEP=10
 build api404 VERSION=api404 API_CODE=404
 build hang VERSION=hang MIGRATE_SLEEP=60
 build oldimg VERSION=oldimg GRANTS_WEB=1
+build hz1 VERSION=hz1 HEALTH_PATH=/healthz
+build hz2 VERSION=hz2 HEALTH_PATH=/healthz
 
 cat >"$W/edge.conf" <<'EOF'
 pid /tmp/edge.pid;
@@ -681,6 +685,36 @@ else
   expect "UID 10002는 읽음, 앱 UID 10001은 못 읽음" "$reads" "read denied"
 fi
 expect "끝난 Migration·GRANT 컨테이너는 다음 배포가 지워 남지 않음" "$(docker ps -aq --filter "name=^$T-app-(migrate|grants)$" | wc -l | tr -d ' ')" 0
+
+echo "== 20. 지표 포트(METRICS_ADDRESS)와 /healthz 이미지"
+cp "$W/deploy.env" "$W/deploy.env.bak"
+for bad in 'METRICS_ADDRESS=0.0.0.0' 'METRICS_ADDRESS=127.0.0.1' 'METRICS_ADDRESS=52.78.1.1' 'METRICS_ADDRESS=10.0.1.5
+METRICS_GREEN_PORT=9091'; do
+  { cat "$W/deploy.env.bak"; printf '%s\n' "$bad"; } >"$W/deploy.env"
+  expect "지표 주소·포트 거절($(tr '\n' ' ' <<<"$bad"))" "$(deploy "$IMG_hz1")" 2
+done
+mv "$W/deploy.env.bak" "$W/deploy.env"
+# 사설 IP 흉내: Docker 다리 네트워크(10.250.77.0/24)를 만들면 Docker 호스트에 10.250.77.1이 생긴다. 그 주소에만 연결되는지 본다
+docker network create --subnet 10.250.77.0/24 --gateway 10.250.77.1 $T-metrics >/dev/null
+{ cat "$W/deploy.env"; printf 'METRICS_ADDRESS=10.250.77.1\nMETRICS_BLUE_PORT=19091\nMETRICS_GREEN_PORT=19092\n'; } >"$W/deploy.env.m"
+mv "$W/deploy.env" "$W/deploy.env.bak"; mv "$W/deploy.env.m" "$W/deploy.env"
+mport() { if [ "$(active)" = 127.0.0.1:18081 ]; then echo 19091; else echo 19092; fi; }
+oport() { if [ "$(active)" = 127.0.0.1:18081 ]; then echo 19092; else echo 19091; fi; }
+scrape() { runner curl -s --max-time 3 "http://$1/actuator/prometheus" 2>/dev/null | grep -oE 'version="[a-z0-9]+"' || echo none; }
+before="$(active)"
+expect "/healthz만 주는 이미지 배포 → 0" "$(deploy "$IMG_hz1")" 0
+expect "전환됨(활성 슬롯 바뀜)" "$([ "$(active)" != "$before" ] && echo yes || echo no)" yes
+expect "nginx 경유 응답=hz1" "$(edge_version)" hz1
+expect "활성 슬롯의 지표 포트(사설 주소)=hz1" "$(scrape 10.250.77.1:$(mport))" 'version="hz1"'
+expect "지표 포트는 127.0.0.1에 열리지 않음" "$(scrape 127.0.0.1:$(mport))" none
+expect "/healthz 이미지 → /healthz 이미지 배포 → 0" "$(deploy "$IMG_hz2")" 0
+expect "새 활성 슬롯 지표=hz2" "$(scrape 10.250.77.1:$(mport))" 'version="hz2"'
+expect "이전 슬롯 지표 포트는 닫힘(이전 앱 멈춤)" "$(scrape 10.250.77.1:$(oport))" none
+mv "$W/deploy.env.bak" "$W/deploy.env"
+expect "/actuator/health 이미지로 다시 배포(되돌리기 대상 계약) → 0" "$(deploy "$IMG_v3")" 0
+expect "nginx 경유 응답=v3" "$(edge_version)" v3
+expect "METRICS_ADDRESS가 없으면 지표 포트를 내보내지 않음" "$(scrape 10.250.77.1:$(mport))" none
+docker network rm $T-metrics >/dev/null
 
 echo "== 기록 형식"
 lines="$(wc -l <"$W/state/history.jsonl" | tr -d ' ')"
