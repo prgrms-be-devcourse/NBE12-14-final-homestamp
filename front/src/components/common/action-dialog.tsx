@@ -45,8 +45,12 @@ export function ActionDialog({
       return
     }
     setBusy(true)
-    const result = await onSubmit(form)
-    setBusy(false)
+    let result: string | void
+    try {
+      result = await onSubmit(form)
+    } finally {
+      setBusy(false)
+    }
     if (result) setError(result)
     else {
       setError("")

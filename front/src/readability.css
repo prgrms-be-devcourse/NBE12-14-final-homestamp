@@ -131,7 +131,7 @@
   justify-content: space-between;
   gap: 12px 18px;
   min-height: 56px;
-  margin-bottom: 18px;
+  margin-bottom: 22px;
 }
 .page-heading > :first-child {
   align-self: flex-start;
@@ -661,7 +661,7 @@
   .page-heading {
     flex-direction: row;
     align-items: center;
-    margin-bottom: 14px;
+    margin-bottom: 18px;
   }
   .page-heading h1 {
     font-size: 21px;

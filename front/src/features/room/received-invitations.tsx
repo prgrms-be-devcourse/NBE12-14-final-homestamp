@@ -108,9 +108,10 @@ export function ReceivedInvitations({
             </div>
           </div>
           <Button
+            type="button"
             size="sm"
             variant="outline"
-            className="shrink-0"
+            className="min-w-[124px] shrink-0 justify-center"
             onClick={() =>
               rooms.length === 1 ? onOpen(first) : setListOpen(true)
             }

@@ -240,8 +240,10 @@ export function HomeConfirmCard({
               </div>
             </div>
             <Button
+              type="button"
               size="sm"
-              className="shrink-0"
+              variant="outline"
+              className="min-w-[124px] shrink-0 justify-center"
               onClick={() => {
                 if (visibleCards.length === 1) {
                   markCardsShown([firstCard])
@@ -512,8 +514,12 @@ export function ConfirmCard({
     setBusy(true)
     setError("")
     setLeaving(false)
-    const sent = await onSend(chosen)
-    setBusy(false)
+    let sent: Awaited<ReturnType<typeof onSend>>
+    try {
+      sent = await onSend(chosen)
+    } finally {
+      setBusy(false)
+    }
     // 보낸 것은 지우고, 보내지 못한 것만 남겨요(다시 보기에서 고칠 수 있게)
     const failed = new Set(sent.filter((r) => !r.ok).map((r) => r.requestId))
     remember(new Map([...choices].filter(([id]) => failed.has(id))))

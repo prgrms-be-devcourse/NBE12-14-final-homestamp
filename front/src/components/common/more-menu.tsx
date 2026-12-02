@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType } from "react"
-import { MoreHorizontal } from "lucide-react"
+import { ChevronDown, MoreHorizontal } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 
@@ -15,10 +15,12 @@ export interface MenuItem {
 export function MoreMenu({
   items,
   label = "더 보기",
+  showLabel = false,
   className,
 }: {
   items: MenuItem[]
   label?: string
+  showLabel?: boolean
   className?: string
 }) {
   const [open, setOpen] = useState(false)
@@ -41,35 +43,57 @@ export function MoreMenu({
   if (!items.length) return null
   return (
     <div ref={ref} className={cn("relative", className)}>
-      <Button
-        variant="ghost"
-        size="icon-lg"
-        className="rounded-[10px] text-sub"
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <MoreHorizontal />
-      </Button>
+      {showLabel ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="gap-1.5"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {label}
+          <ChevronDown
+            size={15}
+            className={cn(
+              "text-sub transition-transform duration-150",
+              open && "rotate-180",
+            )}
+            aria-hidden
+          />
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          className="rounded-[10px] text-sub"
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <MoreHorizontal />
+        </Button>
+      )}
       {open && (
         <div
           role="menu"
-          className="absolute top-full right-0 z-20 mt-1 flex w-52 flex-col overflow-hidden rounded-[12px] border border-line bg-white shadow-[0_8px_24px_#1f2a3314]"
+          className="absolute top-full right-0 z-20 mt-1 flex w-40 flex-col overflow-hidden rounded-[12px] border border-line bg-white shadow-[0_8px_24px_#1f2a3314]"
         >
           {items.map((it) => (
             <button
               key={it.key}
               type="button"
               role="menuitem"
-              className="flex min-h-11 w-full items-center gap-2.5 border-t border-line px-4 text-left text-[15px] text-ink first:border-t-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+              className="flex min-h-11 w-full items-center justify-between gap-2.5 border-t border-line px-4 text-left text-[15px] text-ink first:border-t-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
               onClick={() => {
                 setOpen(false)
                 it.onSelect()
               }}
             >
+              <span>{it.label}</span>
               {it.icon && <it.icon size={16} aria-hidden />}
-              {it.label}
             </button>
           ))}
         </div>

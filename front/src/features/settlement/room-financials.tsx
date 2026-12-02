@@ -903,7 +903,7 @@ export function RoomFinancials({
                       <b className="text-[19px] leading-[1.4] font-extrabold tracking-[-.3px] text-ink">
                         금액 미정
                       </b>
-                      <small className="text-sm leading-[1.7] text-[#91a3bc]">
+                      <small className="text-sm leading-[1.7] text-sub">
                         출처: 수리 건 · 수리비 부담이 정해지면 금액이 생겨요
                       </small>
                       {onOpenRepair && (
@@ -939,7 +939,7 @@ export function RoomFinancials({
                         <b className="text-[19px] leading-[1.4] font-extrabold tracking-[-.3px] text-ink tabular-nums">
                           {signed(s)}
                         </b>
-                        <small className="text-sm leading-[1.7] text-[#91a3bc]">
+                        <small className="text-sm leading-[1.7] text-sub">
                           현재 제안 {s.round || 1}회 · {sideText(s.by)} ·{" "}
                           {s.reason}
                         </small>
@@ -1192,7 +1192,7 @@ export function RoomFinancials({
                 <strong className="text-lg font-[750] text-ink">
                   {t.direction} {won(t.amount)}
                 </strong>
-                <p className="text-sm leading-[1.7] text-[#8fa3be]">
+                <p className="text-sm leading-[1.7] text-sub">
                   {t.at} · 기록한 쪽 {sideName(t.by)}
                 </p>
                 <Status>
@@ -1254,7 +1254,7 @@ export function RoomFinancials({
         </div>
         {room.status === "거주 종료" && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-5 max-md:flex-col max-md:items-stretch">
-            <p className="text-sm text-[#8c9fb9]">
+            <p className="text-sm text-sub">
               이견과 확인 없음 항목은 정산이 끝난 뒤에도 그대로 남아요.
             </p>
             {/* 정산 끝내기(06 SET-5a~e). 버튼은 availableActions로만 그려요. */}

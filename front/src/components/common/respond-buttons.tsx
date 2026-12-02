@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -36,7 +37,6 @@ export function RespondButtons({
   const [open, setOpen] = useState(false)
   const [ackOpen, setAckOpen] = useState(false)
   const [answer, setAnswer] = useState<"NEED_MORE" | "DISPUTE" | "">("")
-  const [error, setError] = useState("")
   const [confirming, setConfirming] = useState(false)
   // 보류·이견을 [맞아요]로 바꾸면 되돌릴 수 없어서(03 "나중에 답 바꾸기", 06 REP-2f) 누르기 전에 한 번 더 물어요
   if (answered)
@@ -44,21 +44,14 @@ export function RespondButtons({
       <div className="space-y-1">
         <Button
           type="button"
-          variant="link"
+          variant="outline"
           size="sm"
-          className="px-0"
-          onClick={() => {
-            setError("")
-            setConfirming(true)
-          }}
+          className="gap-1.5"
+          onClick={() => setConfirming(true)}
         >
-          (맞아요로 답 바꾸기)
+          <Check size={14} aria-hidden />
+          {`${ackLabel}로 답 바꾸기`}
         </Button>
-        {error && !confirming && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
         <ActionDialog
           open={confirming}
           title={`${ackLabel}로 답을 바꿀까요?`}
@@ -76,14 +69,7 @@ export function RespondButtons({
   return (
     <div className="space-y-1.5">
       <div className="actions">
-        <Button
-          type="button"
-          size={size}
-          onClick={() => {
-            setError("")
-            setAckOpen(true)
-          }}
-        >
+        <Button type="button" size={size} onClick={() => setAckOpen(true)}>
           {ackLabel}
         </Button>
         <Button
@@ -92,7 +78,6 @@ export function RespondButtons({
           variant="outline"
           onClick={() => {
             setAnswer("")
-            setError("")
             setOpen(true)
           }}
         >
@@ -100,11 +85,6 @@ export function RespondButtons({
         </Button>
       </div>
       {note && <p className="muted text-sm">{note}</p>}
-      {error && !open && !ackOpen && (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      )}
       <ActionDialog
         open={ackOpen}
         title={`${ackLabel}로 확인할까요?`}

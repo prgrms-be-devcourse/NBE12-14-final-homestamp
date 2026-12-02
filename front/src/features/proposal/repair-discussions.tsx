@@ -213,8 +213,19 @@ export function CostAgreement({
     ]
   }
   function submitProposal(f: FormData) {
+    if (server && plan !== "비용 없음" && confirmedTotal === 0) {
+      return pendingTotal > 0
+        ? `아직 확인된 지불 기록이 없어요. 확인 중인 지불 기록(${won(pendingTotal)})의 확인이 끝난 뒤 부담을 제안할 수 있어요.`
+        : "아직 확인된 지불 기록이 없어요. 먼저 위에서 지불을 기록하고 상대 확인을 받은 뒤 부담을 제안할 수 있어요. 돈이 들지 않았다면 ‘비용 없음’을 골라 주세요."
+    }
     const l = lines(f)
     if (typeof l === "string") return l
+    if (server && plan !== "비용 없음") {
+      const sum = l.reduce((s, x) => s + x.amount, 0)
+      if (sum !== confirmedTotal) {
+        return `전체 금액은 둘 다 확인한 지불 합계(${won(confirmedTotal)})와 같아야 해요.`
+      }
+    }
     const reason = String(f.get("reason") || "")
     const preview = {
       lines: l,
@@ -312,7 +323,18 @@ export function CostAgreement({
           )}
         </CurrentProposal>
       ) : (
-        <p>아직 제안이 없어요.</p>
+        <div className="space-y-1">
+          <p className="text-[15px] font-medium text-ink">
+            아직 제안이 없어요.
+          </p>
+          {confirmedTotal === 0 && pendingTotal === 0 && showPropose && (
+            <p className="text-sm leading-relaxed text-sub">
+              위에서 지불 기록을 먼저 등록하고 확인을 받으면 그 금액으로 부담을
+              나눌 수 있어요. 돈이 들지 않았다면 ‘비용 없음’으로 제안할 수
+              있어요.
+            </p>
+          )}
+        </div>
       )}
       {r.changeProposal && (
         <div className="dispute-callout">
@@ -502,11 +524,18 @@ export function CostAgreement({
                   : ""}
               </small>
             ) : pendingTotal > 0 ? (
-              <small className="muted">
-                아직 둘 다 확인한 금액이 없어요. 확인 중인 {won(pendingTotal)}은
-                지불 기록이 확인된 뒤 나누기에 들어가요.
-              </small>
-            ) : null}
+              <p className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-[1.6] text-warn-ink">
+                아직 둘 다 확인한 지불 기록이 없어요. 확인 중인{" "}
+                {won(pendingTotal)}의 지불 기록 확인이 끝나면 그 금액으로 제안할
+                수 있어요.
+              </p>
+            ) : (
+              <p className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-[1.6] text-warn-ink">
+                아직 확인된 지불 기록이 없어요. 금액을 나누려면 먼저 위에서
+                지불을 기록하고 상대 확인을 받아야 해요. 돈이 들지 않았다면
+                ‘비용 없음’을 골라 주세요.
+              </p>
+            )}
           </div>
         )}
         {plan === "제3자 포함" && (

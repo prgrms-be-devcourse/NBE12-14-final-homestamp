@@ -236,4 +236,33 @@ describe("확인 전 지불 기록이 있을 때 수리비 제안 불가 원인 
       ),
     ).toBeTruthy()
   })
+
+  test("지불 기록이 아예 없을 때 비용 부담 제안을 열면 먼저 지불을 기록하고 확인받아야 한다고 안내한다", async () => {
+    const onAction = vi.fn()
+    show(
+      {
+        status: "UNDECIDED",
+        confirmedTotal: 0,
+        payments: [],
+        availableActions: ["payments", "proposals"],
+      },
+      onAction,
+    )
+    expect(
+      screen.getByText(/지불 기록을 먼저 등록하고 확인을 받으면/),
+    ).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: "수리비 제안" }))
+    fireEvent.change(screen.getByLabelText("전체 금액 (원)"), {
+      target: { value: "50000" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "제안 보내기" }))
+
+    expect(
+      await screen.findByText(
+        /먼저 위에서 지불을 기록하고 상대 확인을 받은 뒤 부담을 제안할 수 있어요/,
+      ),
+    ).toBeTruthy()
+    expect(onAction).not.toHaveBeenCalled()
+  })
 })

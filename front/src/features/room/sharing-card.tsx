@@ -71,10 +71,16 @@ export function SharingButtons({
     <>
       <div className="actions">
         {canResume && (
-          <Button onClick={() => setResuming(true)}>다시 공유하기</Button>
+          <Button type="button" onClick={() => setResuming(true)}>
+            다시 공유하기
+          </Button>
         )}
         {canStop && (
-          <Button variant="outline" onClick={() => setStopping(true)}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setStopping(true)}
+          >
             공유 그만두기
           </Button>
         )}

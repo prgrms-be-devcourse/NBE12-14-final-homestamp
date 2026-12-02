@@ -961,7 +961,7 @@ function HomeStampApp({
       toast("호실 연결 후에 기록할 수 있어요.")
       return Promise.resolve(false)
     }
-    if (/거주 종료$|정산 끝내기/.test(text)) {
+    if (/거주 종료$|정산 (혼자 )?끝내기/.test(text)) {
       setPending({
         text,
         confirm: () =>
@@ -1052,7 +1052,7 @@ function HomeStampApp({
     go("detail")
   }
   // 점검 확인 요청: 작성자가 명시적으로 누를 때 입주 점검 전체가 확인 요청 상태가 됩니다. 상대가 없으면 초대와 함께 보냅니다.
-  function requestMoveInCheck() {
+  function requestMoveInCheck(): Promise<boolean> {
     const items = db.inspections.filter(
       (i) =>
         i.roomId === roomId &&
@@ -1069,9 +1069,9 @@ function HomeStampApp({
     ) {
       setInviteTarget({ kind: "inspection", id: items[0].id })
       open("invite")
-      return
+      return Promise.resolve(true)
     }
-    commit(
+    return commit(
       post(
         endpoints.inspectionAction(
           inspectionIdIn(room, sessKind),
@@ -1348,76 +1348,6 @@ function HomeStampApp({
           }}
         />
       )}
-      <Dialog
-        open={!!shareAskId}
-        onOpenChange={(o) => {
-          if (!o) setShareAskId("")
-        }}
-      >
-        <DialogContent className="app-dialog max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle>{`${withObject(sideName(other(role)))} 호실에 초대할까요?`}</DialogTitle>
-            <DialogDescription>
-              초대를 수락하면 상대가 이 호실 기록을 함께 볼 수 있어요.
-            </DialogDescription>
-          </DialogHeader>
-          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
-          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setInviteTarget(undefined)
-                setShareAskId("")
-                open("invite")
-              }}
-            >
-              상대 초대하기
-            </Button>
-            <Button variant="outline" onClick={() => setShareAskId("")}>
-              나중에
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={
-          !!inviteAskRoomId &&
-          room.id === inviteAskRoomId &&
-          roomHas("invite") &&
-          !modal
-        }
-        onOpenChange={(o) => {
-          if (!o) setInviteAskRoomId("")
-        }}
-      >
-        <DialogContent className="app-dialog max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle>{`${withObject(sideName(other(role)))} 지금 초대할까요?`}</DialogTitle>
-            <DialogDescription>
-              {room.phone
-                ? `호실을 만들 때 넣은 번호는 저장만 했어요. 초대하면 ${room.phone}로 문자가 가요.`
-                : `초대하면 ${withSubject(sideName(other(role)))} 이 호실 기록을 함께 보고 답할 수 있어요.`}
-              {" 나중에 [상대 연결]에서 초대해도 돼요."}
-            </DialogDescription>
-          </DialogHeader>
-          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
-          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setInviteTarget(undefined)
-                setInviteAskRoomId("")
-                open("invite")
-              }}
-            >
-              지금 초대하기
-            </Button>
-            <Button variant="outline" onClick={() => setInviteAskRoomId("")}>
-              나중에
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
       {modal === "account" && account && (
         <AccountPanel
           account={account}
@@ -1561,29 +1491,28 @@ function HomeStampApp({
     </>
   )
 
-  const counterpartBadge =
-    inRoom && page !== "connection" ? (
-      <CounterpartNotice
-        room={room}
-        role={role}
-        moneyPage={
-          page === "repairs" || page === "money" || page === "checkout"
-        }
-        onInvite={
-          CAN_INVITE && roomHas("invite")
-            ? () => {
-                setInviteTarget(undefined)
-                open("invite")
-              }
-            : undefined
-        }
-        onReinvite={
-          CAN_INVITE && roomHas("counterpart-phone")
-            ? () => open("reinvite")
-            : undefined
-        }
-      />
-    ) : undefined
+  const counterpartBadge = inRoom ? (
+    <CounterpartNotice
+      room={room}
+      role={role}
+      moneyPage={page === "repairs" || page === "money" || page === "checkout"}
+      onInvite={
+        CAN_INVITE && roomHas("invite")
+          ? () => {
+              setShareAskId("")
+              setInviteAskRoomId("")
+              setInviteTarget(undefined)
+              open("invite")
+            }
+          : undefined
+      }
+      onReinvite={
+        CAN_INVITE && roomHas("counterpart-phone")
+          ? () => open("reinvite")
+          : undefined
+      }
+    />
+  ) : undefined
   // 수리 건 상세(S-12)는 pages/repair-detail-page. 링크 열람자(isGuest)에게는 돈 관련 경과와 행동 버튼을 보이지 않아요.
   const detailView = (r: Repair, isGuest = false) => (
     <RepairDetailPage
@@ -1752,6 +1681,7 @@ function HomeStampApp({
                             )}
                             <MoreMenu
                               label="호실 관리"
+                              showLabel
                               items={roomManagementItems}
                             />
                           </>
@@ -1767,15 +1697,15 @@ function HomeStampApp({
                       }
                     />
                   )}
+                  {counterpartBadge && (
+                    <div className="mb-4 empty:hidden">{counterpartBadge}</div>
+                  )}
                   {subTabs && (
                     <SubTabs
                       items={subTabs}
                       value={page}
                       onChange={(next) => go(next)}
                     />
-                  )}
-                  {counterpartBadge && (
-                    <div className="mb-3 empty:hidden">{counterpartBadge}</div>
                   )}
                   {inRoom && room.status === "정산 완료" && (
                     <Notice className="mb-5" icon={<ShieldCheck aria-hidden />}>
@@ -2124,6 +2054,86 @@ function HomeStampApp({
           className={`app-dialog sm:max-w-lg ${modal === "parts" ? "max-h-[85dvh] overflow-y-auto" : ""}`}
         >
           {forms}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!shareAskId && !modal}
+        onOpenChange={(o) => {
+          if (!o) setShareAskId("")
+        }}
+      >
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{`${withObject(sideName(other(role)))} 호실에 초대할까요?`}</DialogTitle>
+            <DialogDescription>
+              초대를 수락하면 상대가 이 호실 기록을 함께 볼 수 있어요.
+            </DialogDescription>
+          </DialogHeader>
+          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setInviteTarget(undefined)
+                setShareAskId("")
+                open("invite")
+              }}
+            >
+              상대 초대하기
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShareAskId("")}
+            >
+              나중에
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={
+          !!inviteAskRoomId &&
+          room.id === inviteAskRoomId &&
+          roomHas("invite") &&
+          !modal
+        }
+        onOpenChange={(o) => {
+          if (!o) setInviteAskRoomId("")
+        }}
+      >
+        <DialogContent className="app-dialog max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{`${withObject(sideName(other(role)))} 지금 초대할까요?`}</DialogTitle>
+            <DialogDescription>
+              {room.phone
+                ? `호실을 만들 때 넣은 번호는 저장만 했어요. 초대하면 ${room.phone}로 문자가 가요.`
+                : `초대하면 ${withSubject(sideName(other(role)))} 이 호실 기록을 함께 보고 답할 수 있어요.`}
+              {" 나중에 [상대 연결]에서 초대해도 돼요."}
+            </DialogDescription>
+          </DialogHeader>
+          {/* 공유 동의는 사용자가 스스로 고르게 기본 선택을 두지 않아요(06 CONS-2a). 두 버튼은 같은 크기예요 */}
+          <div className="actions mt-2 [&>[data-slot=button]]:flex-1">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setInviteTarget(undefined)
+                setInviteAskRoomId("")
+                open("invite")
+              }}
+            >
+              지금 초대하기
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setInviteAskRoomId("")}
+            >
+              나중에
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
       {/* 연결할 때마다 새로 그려 앞 연결에서 읽은 목록을 쓰지 않아요. 약관 다시 확인 창이 떠 있으면 가려진 채 열람이

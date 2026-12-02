@@ -170,25 +170,28 @@ export function RepairListItem({
     .join(". ")
   if (compact) {
     return (
-      <Button
-        variant="ghost"
-        className="grid h-11 min-h-11 w-full grid-cols-[minmax(0,1fr)_min(44%,8rem)_16px] gap-2 rounded-lg px-0.5 text-left"
+      <button
+        type="button"
+        className="grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-2 rounded-xl border border-line bg-white px-[7px] py-2 shadow-[0_1px_2px_#1f2a3308] transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
         aria-label={label}
         onClick={onOpen}
       >
-        <strong className="truncate text-sm font-semibold text-ink">
+        <span aria-hidden />
+        <strong className="min-w-0 truncate text-center text-sm font-semibold text-ink">
           {r.title}
         </strong>
-        <StatusTag
-          raw
-          tone={lead.tone}
-          truncate
-          className="home-repair-status font-bold"
-        >
-          {turn ? statusText(turn) : lead.text}
-        </StatusTag>
-        <ChevronRight size={16} className="text-faint" aria-hidden />
-      </Button>
+        <span className="flex min-w-0 items-center justify-end gap-1.5 justify-self-end">
+          <StatusTag
+            raw
+            tone={lead.tone}
+            truncate
+            className="home-repair-status font-bold"
+          >
+            {turn ? statusText(turn) : lead.text}
+          </StatusTag>
+          <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden />
+        </span>
+      </button>
     )
   }
   const body = (
@@ -569,7 +572,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
           aria-labelledby="home-repairs"
           className="min-w-0 overflow-hidden rounded-2xl border border-line bg-white"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3.5 pb-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line/80 bg-topbar/60 px-4 py-3">
             <h2
               id="home-repairs"
               className="m-0 text-base font-extrabold text-ink"
@@ -605,24 +608,28 @@ export function HomeDashboard(p: HomeDashboardProps) {
               />
             )}
             {recent.length > 0 && (
-              <div className="space-y-1 px-4 pt-2.5 pb-2.5">
-                <h3 className="m-0 text-sm font-bold text-sub">최근 수리</h3>
-                {recent.map((r) => (
-                  <RepairListItem
-                    alone={isAlone(room)}
-                    key={r.id}
-                    r={r}
-                    role={role}
-                    compact
-                    serverMoney={p.serverMoney}
-                    onOpen={() => p.onOpenRepair(r.id)}
-                  />
-                ))}
+              <div className="space-y-2 bg-soft/70 px-2 pt-3 pb-3">
+                <h3 className="m-0 px-2 text-xs font-bold tracking-wide text-sub">
+                  최근 수리
+                </h3>
+                <div className="space-y-2">
+                  {recent.map((r) => (
+                    <RepairListItem
+                      alone={isAlone(room)}
+                      key={r.id}
+                      r={r}
+                      role={role}
+                      compact
+                      serverMoney={p.serverMoney}
+                      onOpen={() => p.onOpenRepair(r.id)}
+                    />
+                  ))}
+                </div>
               </div>
             )}
           </div>
           {repairs.length === 0 && (
-            <p className="m-0 px-4 pb-3.5 text-sm text-sub">수리 기록 없음</p>
+            <p className="m-0 px-4 py-3.5 text-sm text-sub">수리 기록 없음</p>
           )}
         </section>
         {!rooms.length && roomSection("m", "")}

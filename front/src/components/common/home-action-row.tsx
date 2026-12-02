@@ -1,5 +1,4 @@
 import { ChevronRight } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { cn } from "cn"
 
 export function HomeActionRow({
@@ -19,15 +18,15 @@ export function HomeActionRow({
 }) {
   const baseLabel = count === undefined ? label : `${label} ${count}건`
   return (
-    <Button
+    <button
       type="button"
-      variant="ghost"
-      className="h-auto min-h-12 w-full justify-between gap-3 rounded-none px-3.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+      className="grid min-h-12 w-full cursor-pointer grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-2 border-0 bg-transparent px-4 py-2.5 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
       aria-label={hint ? `${baseLabel} · ${hint}` : baseLabel}
       aria-haspopup={opensDialog ? "dialog" : undefined}
       onClick={onClick}
     >
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span aria-hidden />
+      <span className="flex min-w-0 flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-center">
         <span className="font-semibold text-ink [overflow-wrap:anywhere]">
           {label}
         </span>
@@ -35,7 +34,7 @@ export function HomeActionRow({
           <span className="text-xs font-medium text-turn-ink">{hint}</span>
         )}
       </span>
-      <span className="flex shrink-0 items-center gap-2 text-sub">
+      <span className="flex shrink-0 items-center justify-end gap-2 justify-self-end text-sub">
         {count !== undefined && (
           <span
             className={cn(
@@ -48,6 +47,6 @@ export function HomeActionRow({
         )}
         <ChevronRight size={16} className="text-faint" aria-hidden />
       </span>
-    </Button>
+    </button>
   )
 }

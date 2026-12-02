@@ -111,7 +111,7 @@ export interface InspectionPageProps {
   open: (m: "repair" | "inspection" | "settlement") => void
   setKind: (k: "in" | "out") => void
   detail: (id: string) => void
-  requestMoveInCheck: () => void
+  requestMoveInCheck: () => Promise<boolean> | void
   inspectionAct: (
     request: RecordRequest,
     text: string,
@@ -982,19 +982,23 @@ export function InspectionPage({
         onClose={() => setConfirmAction(null)}
         onSubmit={async () => {
           if (confirmAction === "request") {
-            requestMoveInCheck()
+            const saved = await requestMoveInCheck()
+            if (saved === false)
+              return "요청을 처리하지 못했어요. 다시 시도해 주세요."
             return
           }
           if (confirmAction === "finish-alone") {
-            await commit(
+            const saved = await commit(
               notInSpec("점검 혼자 마치기"),
               `${kindLabel(sessKind)} 점검 혼자 마치기 · 혼자 남긴 기록(상대 없음)`,
               (d) => finishSoloInspection(d, roomId, sessKind, role),
             )
+            if (saved === false)
+              return "요청을 처리하지 못했어요. 다시 시도해 주세요."
             return
           }
           if (confirmAction === "lock-alone") {
-            await commit(
+            const saved = await commit(
               post(
                 endpoints.inspectionAction(
                   inspectionIdIn(room, sessKind),
@@ -1004,10 +1008,12 @@ export function InspectionPage({
               `${kindLabel(sessKind)} 점검 혼자 잠그기 · 단독 기록`,
               (d) => lockInspectionAlone(d, roomId, role),
             )
+            if (saved === false)
+              return "요청을 처리하지 못했어요. 다시 시도해 주세요."
             return
           }
           if (confirmAction === "no-defects") {
-            await commit(
+            const saved = await commit(
               post(
                 endpoints.inspectionAction(
                   inspectionIdIn(room, sessKind),
@@ -1019,6 +1025,8 @@ export function InspectionPage({
               `${kindLabel(sessKind)} 점검 · 하자 기록 없음 확인`,
               (d) => confirmNoDefects(d, roomId, sessKind, role),
             )
+            if (saved === false)
+              return "요청을 처리하지 못했어요. 다시 시도해 주세요."
           }
         }}
       >

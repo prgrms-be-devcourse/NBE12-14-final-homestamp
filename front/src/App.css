@@ -87,7 +87,7 @@ button:disabled {
   padding: 0 14px;
   gap: 12px;
   font-size: 14px;
-  color: #77859b;
+  color: var(--color-sub);
   border-radius: 10px;
   font-weight: 600;
 }
@@ -186,7 +186,7 @@ button:disabled {
 }
 main {
   max-width: 960px;
-  padding: 18px 32px 48px;
+  padding: 36px 32px 56px;
   margin: 0 auto;
 }
 .page-heading {
@@ -867,10 +867,10 @@ main {
 }
 @media (min-width: 1550px) {
   main {
-    padding-top: 28px;
+    padding-top: 44px;
   }
   .page-heading {
-    margin-bottom: 30px;
+    margin-bottom: 28px;
   }
 }
 @media (max-width: 1200px) {
@@ -984,7 +984,7 @@ main {
     gap: 6px;
   }
   main {
-    padding: 14px 16px calc(84px + env(safe-area-inset-bottom));
+    padding: 24px 16px calc(84px + env(safe-area-inset-bottom));
   }
   .page-heading p {
     font-size: 14px;
