@@ -65,6 +65,7 @@ public class RoomWithdrawalService {
   private final InviteLinks inviteLinks;
   private final SmsCancellation smsCancellation;
   private final List<ShownOnWithdrawal> shownOnWithdrawal;
+  private final WithdrawalPaymentEvidence paymentEvidence;
   private final CounterpartWithdrawalNotices withdrawalNotices;
   private final List<WithdrawalDrafts> withdrawalDrafts;
   private final WithdrawalPurgeTargets purgeTargets;
@@ -96,6 +97,9 @@ public class RoomWithdrawalService {
    *   <li>열린 확인 요청을 양방향·모든 종류 닫는다({@code COUNTERPART_WITHDRAWN})
    *   <li>이 회원이 그 호실에서 발급한 초대·정산 초대 링크를 무효로 한다({@code ISSUER_WITHDRAWN})
    *   <li>2가 돌려준 링크가 담긴 보내지 않은({@code PENDING}) 문자를 취소한다
+   *   <li>공동 기록({@link WithdrawalFate#SHARED})이면 탈퇴하는 측이 올린 지불 증빙 사진의 파일을 지운다({@link
+   *       WithdrawalPaymentEvidence}, 06 KEEP-4b, 03 6-4, #775 5번). 사진 카드와 지불은 남고 "탈퇴로 지운 사진"이 된다.
+   *       나중에 다시 처리하는 경로가 없어 이 트랜잭션에서만 한다. 혼자 쓴 호실·양쪽 다 탈퇴한 호실은 삭제 작업이 사진째 지우므로 부르지 않는다
    *   <li>남은 사람에게 상대 탈퇴 서비스 안 알림을 남긴다({@link CounterpartWithdrawalNotices}, 06 KEEP-4b, #601).
    *       받을지(연결된 회원인지·탈퇴 중인지)는 알림 쪽이 본다. 이때 남은 회원 행을 {@code FOR SHARE}로 잠근다({@code
    *       ActiveRecipients.holdActive}): 잠금 순서는 호실 → 탈퇴자 회원 행(쓰기, 부르는 쪽) → 남은 회원 행이다. 같은 호실의 두 사람이
@@ -157,6 +161,9 @@ public class RoomWithdrawalService {
       List<UUID> links =
           inviteLinks.invalidateIssuedBy(roomId, memberId, LinkInvalidReason.ISSUER_WITHDRAWN, at);
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
+      if (fates.get(roomId) == WithdrawalFate.SHARED) {
+        paymentEvidence.eraseOnWithdrawal(roomId, withdrawerSide(seats.get(roomId), memberId), at);
+      }
       withdrawalNotices.counterpartWithdrew(roomId, withdrawerSide(seats.get(roomId), memberId));
       Party withdrawer = withdrawerSeat(seats.get(roomId), memberId);
       addPurgeTargets(
