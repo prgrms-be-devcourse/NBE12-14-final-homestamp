@@ -68,9 +68,9 @@ public record RoomTimeline(PartySide mySide, Instant asOf, List<Item> items) {
   }
 
   /**
-   * 지운 사유. 값은 {@code photo_visibility.erase_reason}(05 2-8)과 같다. timeline은 {@code photo}·{@code
-   * download}를 부르지 않아서(09 3장) 따로 둔다. 탈퇴로 지운 사진은 {@code ERASE_PHOTO} 행동을 남기지 않아 지금은 {@code
-   * WITHDRAWAL}이 나오지 않는다.
+   * 지운 사유. 값은 {@code photo_visibility.erase_reason}(05 2-8)과 같다. 경과 응답 모양이라 사진 창구의 값과 따로 둔다(내려받기와
+   * 같음). {@code PRIVACY}·{@code THIRD_PARTY}는 {@code ERASE_PHOTO} 행동 주체로, 행동이 없는 {@code
+   * WITHDRAWAL}(탈퇴로 지운 지불 증빙, KEEP-4b)은 사진 창구({@code WithdrawalErasedPhotos})가 준 공개 상태로 정한다.
    */
   public enum EraseReason {
     /** 올린 사람이 개인정보 때문에 지움(06 PHO-5). */
