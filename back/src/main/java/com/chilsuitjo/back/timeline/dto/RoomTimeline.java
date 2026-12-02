@@ -52,10 +52,32 @@ public record RoomTimeline(PartySide mySide, Instant asOf, List<Item> items) {
   public record Photo(UUID photoId, Erased erased) {}
 
   /**
-   * 지운 사진의 흔적.
+   * 지운 사진의 흔적(불변식 16). 회원 화면·링크의 {@code ErasedPhoto}, 내려받기의 {@code RoomDownload.Erased}와 같은
+   * 모양이다(#691).
    *
-   * @param side 지운 측. 운영이 지웠으면 null
+   * @param side 지운 측. {@code THIRD_PARTY}면 측을 보이지 않으므로 null
    * @param at 지운 시각
+   * @param reason 지운 사유
    */
-  public record Erased(PartySide side, Instant at) {}
+  public record Erased(PartySide side, Instant at, EraseReason reason) {
+    public Erased {
+      if (reason == EraseReason.THIRD_PARTY) {
+        side = null;
+      }
+    }
+  }
+
+  /**
+   * 지운 사유. 값은 {@code photo_visibility.erase_reason}(05 2-8)과 같다. timeline은 {@code photo}·{@code
+   * download}를 부르지 않아서(09 3장) 따로 둔다. 탈퇴로 지운 사진은 {@code ERASE_PHOTO} 행동을 남기지 않아 지금은 {@code
+   * WITHDRAWAL}이 나오지 않는다.
+   */
+  public enum EraseReason {
+    /** 올린 사람이 개인정보 때문에 지움(06 PHO-5). */
+    PRIVACY,
+    /** 탈퇴로 지움(05 2-10). */
+    WITHDRAWAL,
+    /** 사진 속 다른 사람의 요청을 운영 명령으로 처리함(06 PHO-7). */
+    THIRD_PARTY
+  }
 }

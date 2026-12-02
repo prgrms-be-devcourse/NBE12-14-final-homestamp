@@ -168,8 +168,8 @@ class MigrationRunnerIntegrationTest {
     Map<String, Integer> verbs = statementVerbs(log, db, MIGRATION);
     report("db_users=" + users(log, db) + " migration_verbs=" + verbs);
     assertThat(users(log, db)).containsOnly(MIGRATION);
-    // 권한·역할을 바꾸는 문장은 함수의 PUBLIC 실행 권한 회수 REVOKE 4건(V1
-    // purge_room_record·purge_member_acknowledgements, V37 탈퇴 삭제 함수 둘)만 있어야 한다
+    // 권한·역할을 바꾸는 문장은 함수의 PUBLIC 실행 권한 회수 REVOKE만 있어야 한다(V1 purge_room_record·
+    // purge_member_acknowledgements, V37 탈퇴 삭제 함수 둘, V39·V42 삭제 감사 함수(#782), V43 탈퇴 부분 삭제 ②)
     List<String> executed = statements(log, db, MIGRATION);
     assertThat(executed)
         .filteredOn(s ->
@@ -178,7 +178,7 @@ class MigrationRunnerIntegrationTest {
         .allSatisfy(s ->
             assertThat(s)
                 .matches(
-                    "(?is)\\s*(SET ROLE \"?'?hs_owner'?\"?|REVOKE ALL ON FUNCTION (state\\.purge_room_record|record\\.purge_member_acknowledgements|state\\.purge_withdrawal_draft|state\\.purge_withdrawn_room|log\\.deletion_audit_entry|log\\.deletion_audit_failed_entry)\\(.*\\) FROM PUBLIC)\\s*"));
+                    "(?is)\\s*(SET ROLE \"?'?hs_owner'?\"?|REVOKE ALL ON FUNCTION (state\\.purge_room_record|record\\.purge_member_acknowledgements|state\\.purge_withdrawal_draft|state\\.purge_withdrawn_room|log\\.deletion_audit_entry|log\\.deletion_audit_failed_entry|state\\.purge_withdrawal_stopped)\\(.*\\) FROM PUBLIC)\\s*"));
     int firstSetRole = indexOf(executed, "(?is)\\s*SET ROLE.*");
     int firstChange = indexOf(executed, "(?is)\\s*(CREATE|ALTER|INSERT|UPDATE|DELETE|REVOKE).*");
     report(

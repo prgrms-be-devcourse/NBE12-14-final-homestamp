@@ -1,5 +1,6 @@
 package com.chilsuitjo.back.room.service;
 
+import com.chilsuitjo.back.action.dto.ActionEntry;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.LinkInvalidReason;
@@ -18,14 +19,17 @@ import com.chilsuitjo.back.room.repository.WithdrawalPurgeTargets;
 import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.WithdrawalFate;
 import com.chilsuitjo.back.room.rule.WithdrawalReveal;
+import com.chilsuitjo.back.room.rule.WithdrawalUnseen;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -158,8 +162,14 @@ public class RoomWithdrawalService {
       smsCancellation.cancelPendingSmsOnWithdrawal(roomId, links);
       withdrawalNotices.counterpartWithdrew(
           roomId, withdrawerSide(seats.get(roomId), memberId), revealed.get(roomId));
+      Party withdrawer = withdrawerSeat(seats.get(roomId), memberId);
       addPurgeTargets(
-          memberId, roomId, fates.get(roomId), withdrawerSide(seats.get(roomId), memberId), at);
+          memberId,
+          roomId,
+          fates.get(roomId),
+          withdrawer.getSide(),
+          withdrawer.getSharingStoppedAt(),
+          at);
     }
     return true;
   }
@@ -189,17 +199,41 @@ public class RoomWithdrawalService {
   /**
    * 이 호실에서 지울 것을 목록에 넣는다. 혼자 쓴 호실·양쪽 다 탈퇴한 호실은 호실 한 줄({@code ROOM_RECORD}), 공동 기록은 탈퇴하는 측의 보인 적 없는
    * 머리마다 한 줄(초안 ①). 공동 기록은 {@link ShownOnWithdrawal}이 이미 보이게 될 머리를 채운 뒤라 남은 것만 고른다.
+   *
+   * <p>탈퇴자가 지금 공유를 그만둔 채면 그 뒤에 남긴 행동도 행동마다 한 줄({@code ACTION}, 부분 삭제 ②, #775 4번)로 넣는다. 고르는 것은 탈퇴 전
+   * 안내와 같은 판단 규칙 {@link WithdrawalUnseen} 하나다: {@link WithdrawalUnseen#partialItems}(전에 보인 수리 건에 남긴
+   * 진행 상황·사진 추가, 지운 사진이 붙은 것은 뺌)와 {@link WithdrawalUnseen#livingConfirmations}(거주 확인). ① 대상 수리 건은
+   * 규칙에 넘겨 ②가 그 건의 행동을 고르지 않게 한다(①이 건째로 지우거나 남김). 지울지는 삭제 작업이 V43 함수로 다시 확인한다.
+   *
+   * <p>stoppedAt 탈퇴자의 지금 공유 중단 시각. 공유 중이면 null(② 없음)
    */
-  private void addPurgeTargets(
-      UUID memberId, UUID roomId, WithdrawalFate fate, PartySide side, Instant at) {
+  void addPurgeTargets(
+      UUID memberId,
+      UUID roomId,
+      WithdrawalFate fate,
+      PartySide side,
+      Instant stoppedAt,
+      Instant at) {
     if (fate != WithdrawalFate.SHARED) {
       purgeTargets.add(memberId, roomId, TargetKind.ROOM_RECORD, roomId, at);
       return;
     }
+    Set<UUID> draftCases = new HashSet<>();
     for (WithdrawalDrafts drafts : withdrawalDrafts) {
-      drafts
-          .draftsOf(roomId, side)
-          .forEach(id -> purgeTargets.add(memberId, roomId, drafts.kind(), id, at));
+      for (UUID id : drafts.draftsOf(roomId, side)) {
+        purgeTargets.add(memberId, roomId, drafts.kind(), id, at);
+        if (drafts.kind() == TargetKind.REPAIR_CASE) {
+          draftCases.add(id);
+        }
+      }
+    }
+    if (stoppedAt == null) {
+      return;
+    }
+    WithdrawalUnseen unseen =
+        WithdrawalUnseen.of(actionReader.findByRoom(roomId), side, stoppedAt, draftCases);
+    for (List<ActionEntry> actions : List.of(unseen.partialItems(), unseen.livingConfirmations())) {
+      actions.forEach(entry -> purgeTargets.addAction(memberId, roomId, entry.id(), at));
     }
   }
 
@@ -214,6 +248,14 @@ public class RoomWithdrawalService {
             .orElse(null);
     return WithdrawalFate.of(
         room.isJoinedAway(), room.getCounterpartFirstConnectedAt() != null, counterpart);
+  }
+
+  /** 이 호실에서 탈퇴하는 회원의 자리 행. {@link #leave}는 그 회원이 앉아 있는 호실만 돌므로 늘 있다. */
+  private static Party withdrawerSeat(List<Party> ofRoom, UUID memberId) {
+    return ofRoom.stream()
+        .filter(party -> memberId.equals(party.getMemberId()))
+        .findFirst()
+        .orElseThrow();
   }
 
   /** 이 호실에서 탈퇴하는 회원의 자리. {@link #leave}는 그 회원이 앉아 있는 호실만 돌므로 늘 있다. */

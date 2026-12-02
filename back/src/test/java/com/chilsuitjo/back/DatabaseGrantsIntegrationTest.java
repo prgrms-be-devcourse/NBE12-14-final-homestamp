@@ -762,6 +762,8 @@ class DatabaseGrantsIntegrationTest {
         false);
     assertFunctionPermissions(
         "state.purge_withdrawn_room(uuid, timestamp with time zone)", false, true, false);
+    assertFunctionPermissions(
+        "state.purge_withdrawal_stopped(uuid, uuid, timestamp with time zone)", false, true, false);
   }
 
   private static void assertFunctionPermissions(

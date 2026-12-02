@@ -22,9 +22,9 @@ import org.springframework.transaction.support.TransactionOperations;
  * 명령({@link WithdrawalPurgeCommand})이 Purge 역할 접속으로 부른다. 앱 안에서는 부르지 않는다.
  *
  * <ul>
- *   <li>아직({@code PENDING})인 줄을 ID 순으로 쪽 단위로 읽고, 줄마다 트랜잭션 하나: V37 함수({@code ROOM_RECORD}면 {@code
- *       purge_withdrawn_room}, 아니면 {@code purge_withdrawal_draft})를 부르고 돌려준 값으로 줄을 {@code DONE}으로
- *       바꾼다
+ *   <li>아직({@code PENDING})인 줄을 ID 순으로 쪽 단위로 읽고, 줄마다 트랜잭션 하나: 삭제 함수({@code ROOM_RECORD}면 V37 {@code
+ *       purge_withdrawn_room}, {@code ACTION}이면 ②의 V43 {@code purge_withdrawal_stopped}, 그 밖(초안
+ *       머리)은 V37 {@code purge_withdrawal_draft})를 부르고 돌려준 값으로 줄을 {@code DONE}으로 바꾼다
  *   <li>함수가 거절(예외)하면 그 줄만 되돌리고 {@code PENDING}으로 남겨 다음 실행이 다시 한다(실패로 셈)
  *   <li>기한을 넘긴 줄도 건너뛰지 않고 지운다(#775 D 운영 계약 4)
  *   <li>DB 연결 실패·권한 오류는 줄 하나의 문제가 아니라서 멈추고 던진다
@@ -171,16 +171,27 @@ public final class WithdrawalPurgeJob {
   private String purge(Target target, Instant now) {
     Timestamp at = Timestamp.from(now);
     String outcome =
-        target.kind().equals("ROOM_RECORD")
-            ? jdbc.queryForObject(
-                "SELECT state.purge_withdrawn_room(?, ?)", String.class, target.room(), at)
-            : jdbc.queryForObject(
-                "SELECT state.purge_withdrawal_draft(?, ?, ?, ?)",
-                String.class,
-                target.room(),
-                target.kind(),
-                target.targetId(),
-                at);
+        switch (target.kind()) {
+          case "ROOM_RECORD" ->
+              jdbc.queryForObject(
+                  "SELECT state.purge_withdrawn_room(?, ?)", String.class, target.room(), at);
+          // ②: 탈퇴자가 자기 공유 중단 뒤에 남긴 행동 하나(#775 4번, V43)
+          case "ACTION" ->
+              jdbc.queryForObject(
+                  "SELECT state.purge_withdrawal_stopped(?, ?, ?)",
+                  String.class,
+                  target.room(),
+                  target.targetId(),
+                  at);
+          default ->
+              jdbc.queryForObject(
+                  "SELECT state.purge_withdrawal_draft(?, ?, ?, ?)",
+                  String.class,
+                  target.room(),
+                  target.kind(),
+                  target.targetId(),
+                  at);
+        };
     jdbc.update(
         "UPDATE state.withdrawal_purge_target SET status = 'DONE', outcome = ?, done_at = ?"
             + " WHERE id = ? AND status = 'PENDING'",
