@@ -214,6 +214,76 @@ class RoomInviteApiTest {
         .allSatisfy(n -> assertThat(n).containsEntry("recipient_party_id", counterpart));
   }
 
+  // ---- 초대 뒤 새 기록(03 3장 "(자동) 초대 뒤 새 기록", 03 1-4 "연결 전 상대" ①, v0.3 QA D-1) ----
+
+  @Test
+  void 초대한_뒤_새로_등록한_하자는_그_수리_건_링크로_요청_통지를_넣고_닿기_전에는_기다리지_않는다() throws Exception {
+    UUID room = room("LIVING", "TENANT");
+    seat(room, "TENANT", me, "CONNECTED", null);
+    UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
+    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+
+    UUID caseId = registerDefect(room);
+
+    Map<String, Object> request =
+        jdbc.queryForMap(
+            "SELECT id, status, first_notified_at FROM state.response_request"
+                + " WHERE repair_case_id = ? AND kind = 'DEFECT_CONFIRM'",
+            caseId);
+    assertThat(request).containsEntry("status", "WAITING").containsEntry("first_notified_at", null);
+    Map<String, Object> caseLink =
+        jdbc.queryForMap(
+            "SELECT id, kind, party_id, issued_by_member_id FROM state.link WHERE repair_case_id = ?",
+            caseId);
+    assertThat(caseLink)
+        .containsEntry("kind", "INVITE")
+        .containsEntry("party_id", counterpart)
+        .containsEntry("issued_by_member_id", me);
+    List<Map<String, Object>> requestNotices =
+        jdbc.queryForList(
+            "SELECT id, kind, channel, link_id, recipient_party_id FROM state.notice"
+                + " WHERE response_request_id = ?",
+            request.get("id"));
+    assertThat(requestNotices)
+        .singleElement()
+        .satisfies(n -> {
+          assertThat(n)
+              .containsEntry("kind", "REQUEST")
+              .containsEntry("channel", "SMS")
+              .containsEntry("link_id", caseLink.get("id"))
+              .containsEntry("recipient_party_id", counterpart);
+          assertThat(outboxCount(n.get("id"))).isEqualTo(1);
+        });
+    // 초대 문자는 그대로 한 통이다(새 기록 통지가 초대를 다시 보내지 않음)
+    assertThat(notices(room)).extracting(n -> n.get("kind")).containsExactly("INVITE", "REQUEST");
+  }
+
+  @Test
+  void 초대한_상대가_문자를_그만_받았거나_초대_링크가_무효면_새_하자에_통지를_넣지_않는다() throws Exception {
+    UUID optedOut = room("LIVING", "TENANT");
+    seat(optedOut, "TENANT", me, "CONNECTED", null);
+    UUID optedOutSeat = seat(optedOut, "LANDLORD", null, "EMPTY", null);
+    invite(optedOut, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    // 링크에서 문자 그만 받기를 하면 초대 번호가 빈다(03 K, JpaCounterpartReader optedOut)
+    jdbc.update("UPDATE state.party SET invite_phone = NULL WHERE id = ?", optedOutSeat);
+
+    UUID invalid = room("LIVING", "TENANT");
+    seat(invalid, "TENANT", me, "CONNECTED", null);
+    seat(invalid, "LANDLORD", null, "EMPTY", null);
+    invite(invalid, me, key(), body(newPhone(), "v1", null)).andExpect(status().isOk());
+    // 번호 고치기 저장 안처럼 옛 초대 링크만 무효이고 새 초대 문자가 아직 없는 때. 그 저장의 초대 경로가 통지를 맡는다
+    jdbc.update(
+        "UPDATE state.link SET invalidated_at = CURRENT_TIMESTAMP, invalidated_reason = 'REINVITED'"
+            + " WHERE room_record_id = ?",
+        invalid);
+
+    registerDefect(optedOut);
+    registerDefect(invalid);
+
+    assertThat(notices(optedOut)).extracting(n -> n.get("kind")).containsExactly("INVITE");
+    assertThat(notices(invalid)).extracting(n -> n.get("kind")).containsExactly("INVITE");
+  }
+
   @Test
   void 작성_중인_점검은_확인_요청을_열지_않는다() throws Exception {
     UUID room = room("LIVING", "TENANT");
@@ -534,6 +604,37 @@ class RoomInviteApiTest {
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body));
+  }
+
+  /** 이 호실에 세입자(나)가 하자를 등록하고 수리 건 ID를 돌려준다. 사진은 필수라 표 하나를 넣는다(REP-1d). */
+  private UUID registerDefect(UUID room) throws Exception {
+    UUID part = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        SELECT ?, ?, t.id, t.zone, t.name, t.sort_order, CURRENT_TIMESTAMP, 0
+        FROM state.part_template t WHERE t.zone = '방' AND t.name = '천장'
+        """,
+        part,
+        room);
+    String body =
+        mvc.perform(
+                post("/api/rooms/{id}/repair-cases", room)
+                    .with(loginAs(me))
+                    .header("Idempotency-Key", key())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"roomPartId\":\""
+                            + part
+                            + "\",\"title\":\"천장 누수\",\"uploadTickets\":[\""
+                            + UUID.randomUUID()
+                            + "\"]}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
   }
 
   private void assertNothingSaved(UUID room, UUID party) {
