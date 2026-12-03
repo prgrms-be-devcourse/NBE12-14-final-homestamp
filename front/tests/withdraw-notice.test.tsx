@@ -1,5 +1,11 @@
 import { beforeEach, expect, test, vi } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { ApiError } from "../src/api/errors"
 import type { WithdrawPreview } from "../src/api/auth"
 import App from "../src/App"
@@ -208,7 +214,8 @@ test("KEEP-4c: 틀린 비밀번호는 칸 오류로 알리고 그 칸을 비운�
   expect(onWithdraw).toHaveBeenCalledWith("wrong1234")
   expect(input.value).toBe("")
   expect(input.getAttribute("aria-invalid")).toBe("true")
-  expect(document.activeElement).toBe(input)
+  // 포커스는 그린 뒤 effect에서 옮겨서, 느린 CI에서는 알림보다 늦을 수 있어요(#557)
+  await waitFor(() => expect(document.activeElement).toBe(input))
   expect(within(section()).queryByText(WITHDRAW_CONFIRM_MESSAGE)).toBeNull()
 })
 

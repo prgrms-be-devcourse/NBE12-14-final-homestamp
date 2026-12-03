@@ -27,6 +27,8 @@ export interface SharingRoomActions {
   loadPreview?: (roomId: string) => Promise<ResumeSharingPreview>
   stop: (roomId: string) => Promise<boolean>
   resume: (roomId: string, seenRecordCount: number) => Promise<boolean>
+  // 바뀐 문구로 다시 동의(CONS-2c). 없으면 버튼을 그리지 않아요
+  reconsent?: (roomId: string) => Promise<boolean>
 }
 
 // 내 계정 창의 공유 내역 칸(06 S-18 "공유 내역", 4-2 GET /api/me/sharing, CONS-2·3, #747).
@@ -124,6 +126,12 @@ export function SharingSection({
                     inlineDialog
                     canStop={has(room, "stop-sharing")}
                     canResume={has(room, "resume-sharing")}
+                    canReconsent={has(room, "reconsent-sharing")}
+                    onReconsent={
+                      actions.reconsent
+                        ? () => actions.reconsent!(room.roomId).then(reloaded)
+                        : undefined
+                    }
                     counterpartName={
                       room.mySide === "TENANT" ? "집주인" : "세입자"
                     }

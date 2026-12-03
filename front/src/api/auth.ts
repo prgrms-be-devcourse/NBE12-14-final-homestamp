@@ -173,7 +173,7 @@ export interface SharingRoom {
   // 내가 지금 공유를 그만둔 시각
   sharingStoppedAt: string | null
   history: SharingEvent[]
-  // 지금 누를 수 있는 공유 행동(stop-sharing·resume-sharing). 호실 상세와 같은 판단이에요(#314)
+  // 지금 누를 수 있는 공유 행동(stop-sharing·resume-sharing·reconsent-sharing). 호실 상세와 같은 판단이에요(#314, CONS-2c)
   availableActions?: string[]
 }
 export interface SignupInput {

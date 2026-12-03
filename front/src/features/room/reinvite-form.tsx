@@ -16,6 +16,7 @@ import {
   MOBILE_PHONE_MESSAGE,
   normalizePhone,
 } from "@/lib/phone"
+import { SHARE_STOP_NOTE } from "@/lib/share-consent"
 
 // POST /api/rooms/{id}/counterpart-phone 본문(06 4-3 ROOM-4·LINK-4). 받는 사람이 바뀌어 공유 동의를 다시 받아요
 export interface CounterpartPhoneBody {
@@ -114,6 +115,7 @@ export function ReinviteForm({
       <ConsentList
         rows={SHARE_ROWS(counterpart, maskPhone(phoneInput) || "번호 입력 후")}
       />
+      <p className="muted">{SHARE_STOP_NOTE}</p>
     </FormDialog>
   )
 }

@@ -524,6 +524,12 @@ main {
   margin-top: 7px;
   flex: none;
 }
+/* 활동 이력 맨 위(가장 최근) 기록의 점: 초록 점 + 옅은 초록 테두리 */
+.timeline .latest-dot {
+  border-color: var(--color-ok);
+  background: var(--color-ok);
+  box-shadow: 0 0 0 3px var(--color-ok-soft);
+}
 .history-meta {
   display: flex;
   flex-wrap: wrap;

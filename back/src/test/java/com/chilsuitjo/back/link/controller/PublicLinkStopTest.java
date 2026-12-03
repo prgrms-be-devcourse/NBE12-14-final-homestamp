@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.link.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -91,7 +92,12 @@ class PublicLinkStopTest {
                 .with(loginAs(inviter))
                 .header("Idempotency-Key", "inv-" + UUID.randomUUID())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + phone + "\",\"consentVersion\":\"v1\",\"record\":null}"))
+                .content(
+                    "{\"phone\":\""
+                        + phone
+                        + "\",\"consentVersion\":\""
+                        + CURRENT
+                        + "\",\"record\":null}"))
         .andExpect(status().isOk());
 
     assertThat(

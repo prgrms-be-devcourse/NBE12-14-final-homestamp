@@ -361,7 +361,8 @@ function proposalOf(
   const one = paying.length === 1 ? paying[0].side : undefined
   return {
     by: toRole(p.proposedBySide),
-    at: p.proposedAt,
+    // 화면 날짜는 한국 날짜로만(F-7: UTC 원문이 보이던 것)
+    at: recordDate(p.proposedAt),
     lines,
     amount: lines.reduce((s, l) => s + l.amount, 0),
     payer: one && one !== "제3자" ? one : "나눠서",
