@@ -1093,6 +1093,65 @@ class OutboxWorkerTest {
     assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
   }
 
+  /**
+   * F-20: 문자 그만 받기가 같은 번호로 초대된 자리의 번호를 비운 뒤 미뤄 둔 문자가 돌면, 번호 없음(최종 실패 아님·통지 발송 요청됨)이 아니라 수신 거부로 보내기
+   * 전 취소한다(03 K). 보낸 쪽 한 줄이 "곧 보낼게요"에 멈추지 않는다. 링크가 받은 번호가 거부가 아니면 예전처럼 번호 없음으로 끝난다.
+   */
+  @Test
+  void 그만_받기로_번호가_비워진_초대_자리의_미룬_문자는_보내기_전_취소로_끝낸다() {
+    String phone = "010-2222-0303";
+    String hmac = phoneHmacs.phoneHmac(phone);
+    recipients.seedRecipient(party, new Recipient.InviteeWithoutPhone());
+    UUID optedOut = enqueueWithLink(inviteLinkFor(hmac));
+    jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
+    try {
+      worker.runOnce();
+    } finally {
+      jdbc.update("DELETE FROM state.sms_opt_out WHERE phone_hmac = ?", hmac);
+    }
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(optedOut);
+    assertThat(outboxStatus(optedOut)).isEqualTo("CANCELLED");
+    assertThat(notice(optedOut).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(optedOut).get("failed_at")).isNull();
+
+    // 거부가 아닌 번호의 링크면 예전과 같다(줄은 실패, 통지는 발송 요청됨)
+    UUID notOptedOut = enqueueWithLink(inviteLinkFor(phoneHmacs.phoneHmac("010-2222-0404")));
+    worker.runOnce();
+
+    assertThat(outboxStatus(notOptedOut)).isEqualTo("FAILED");
+    assertThat(notice(notOptedOut).get("status")).isEqualTo("REQUESTED");
+  }
+
+  /** 이 호실·자리의 유효한 초대 링크. 받은 번호의 HMAC을 함께 둔다(V23). */
+  private UUID inviteLinkFor(String phoneHmac) {
+    UUID member = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO member (id, status, created_at, version)"
+            + " VALUES (?, 'ACTIVE', CURRENT_TIMESTAMP, 0)",
+        member);
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO link (id, room_record_id, kind, party_id, token_hash, issued_by_member_id,
+          phone_hmac, created_at, version)
+        VALUES (?, ?, 'INVITE', ?, ?, ?, ?, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        party,
+        "hash-" + id,
+        member,
+        phoneHmac);
+    return id;
+  }
+
+  private UUID enqueueWithLink(UUID linkId) {
+    return transaction.execute(status ->
+        noticeOutbox.enqueueSms(
+            new SmsNoticeCommand(room, party, NoticeKind.REQUEST, null, linkId)));
+  }
+
   /** 번호가 없으면 수신 거부를 묻지 않고, 거부가 아니면 그 번호로 보낸다. */
   @Test
   void 수신_거부는_보낼_번호가_있을_때만_묻고_거부가_아니면_보낸다() {

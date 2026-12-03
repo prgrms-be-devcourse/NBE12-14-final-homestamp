@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -71,6 +72,15 @@ public class InviteLinkService implements InviteLinks {
   public boolean isInvalidatedInvite(UUID linkId) {
     Objects.requireNonNull(linkId, "linkId");
     return links.existsByIdAndKindAndInvalidatedAtIsNotNull(linkId, LinkKind.INVITE);
+  }
+
+  @Override
+  public Optional<String> invitePhoneHmac(UUID linkId) {
+    Objects.requireNonNull(linkId, "linkId");
+    return links
+        .findById(linkId)
+        .filter(link -> link.getKind() == LinkKind.INVITE)
+        .map(Link::getPhoneHmac);
   }
 
   @Override

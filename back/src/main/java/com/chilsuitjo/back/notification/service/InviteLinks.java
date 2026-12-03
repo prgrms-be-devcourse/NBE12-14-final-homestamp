@@ -4,6 +4,7 @@ import com.chilsuitjo.back.global.common.LinkInvalidReason;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -33,6 +34,13 @@ public interface InviteLinks {
    * <p>호실을 잠근 뒤 같은 트랜잭션에서 부른다. 번호 고치기의 무효화도 호실을 잠그고 하므로 둘은 한 줄로 서고, 잠근 뒤 읽으면 먼저 끝난 무효화가 보인다.
    */
   boolean isReinvited(UUID linkId);
+
+  /**
+   * 초대 링크를 만들 때 받는 번호의 HMAC({@link PhoneHmacs} 값). 문자 그만 받기로 자리의 초대 번호가 비워진 뒤에도 링크에는 남아 있어, 작업자가 그
+   * 자리의 보내지 않은 문자를 수신 거부로 보내기 전 취소할 때 쓴다(03 K, F-20). 초대가 아닌 링크, 없는 ID, HMAC이 없는 링크는 빈 값이다. 번호 원문은
+   * 돌려주지 않는다.
+   */
+  Optional<String> invitePhoneHmac(UUID linkId);
 
   /**
    * 초대 링크를 만들고 ID를 돌려준다. 같은 호실·같은 받는 자리·같은 기록에 아직 유효한 초대 링크가 있으면 새로 만들지 않고 그 ID를 돌려준다(같은 번호로 다시

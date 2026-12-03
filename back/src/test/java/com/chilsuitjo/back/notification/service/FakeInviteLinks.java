@@ -24,6 +24,11 @@ public class FakeInviteLinks implements InviteLinks {
   }
 
   @Override
+  public java.util.Optional<String> invitePhoneHmac(UUID linkId) {
+    return java.util.Optional.empty();
+  }
+
+  @Override
   public boolean isReinvited(UUID linkId) {
     return issued.stream()
         .anyMatch(
