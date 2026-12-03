@@ -80,6 +80,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
   private final NoticeOutbox outbox;
   private final InAppResponseNotices inApp;
   private final NoticeRepository notices;
+  private final InviteLinks inviteLinks;
   private final Duration renotifyAfter;
   private final Duration unconfirmedAfter;
 
@@ -91,6 +92,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
       NoticeOutbox outbox,
       InAppResponseNotices inApp,
       NoticeRepository notices,
+      InviteLinks inviteLinks,
       @Value("${app.wait.renotify:48h}") Duration renotifyAfter,
       @Value("${app.wait.unconfirmed:24h}") Duration unconfirmedAfter) {
     this.requests = requests;
@@ -100,6 +102,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
     this.outbox = outbox;
     this.inApp = inApp;
     this.notices = notices;
+    this.inviteLinks = inviteLinks;
     this.renotifyAfter = WaitDurations.require(renotifyAfter, "app.wait.renotify");
     this.unconfirmedAfter = WaitDurations.require(unconfirmedAfter, "app.wait.unconfirmed");
   }
@@ -133,6 +136,7 @@ public class JpaWaitService implements WaitService, WaitQuery {
                 command.requestedBySide(),
                 requestContext.at()));
     notifyConnectedCounterpart(command, parties, created);
+    notifyInvitedCounterpart(command, parties, created);
     return new RequestHandle(created.getId(), true);
   }
 
@@ -158,8 +162,8 @@ public class JpaWaitService implements WaitService, WaitQuery {
    * <p>넣지 않는 경우:
    *
    * <ul>
-   *   <li>상대가 연결된 회원이 아님. 초대한 자리는 초대 경로({@link InviteRequestLinker})가 통지를 맡고, 번호만 있거나 없는 자리는 받을 사람이
-   *       없다
+   *   <li>상대가 연결된 회원이 아님. 초대한 자리는 {@link #notifyInvitedCounterpart}와 초대 경로({@link
+   *       InviteRequestLinker})가 통지를 맡고, 번호만 있거나 없는 자리는 받을 사람이 없다
    *   <li>상대 공유 중단이 살아 있음(03 B "그만둔 사람에게는 새 확인 요청을 만들지 않는다"). 그만둔 사람도 답하는 거주 종료 요청만 보낸다
    *   <li>받는 회원이 탈퇴 중. 탈퇴가 이 요청도 닫는다
    * </ul>
@@ -202,6 +206,53 @@ public class JpaWaitService implements WaitService, WaitQuery {
     }
     // 문자를 켰는데 번호가 수신 거부 목록에 있는 것은 본인이 알림을 고른 것이 아닌 예외 상태다(번호 인증이 수신 거부를 지움, decisions
     // 2026-11-16·2026-11-28). 문자는 보내지 않고, 알림을 읽을 때부터 센다(A #492 계약)
+  }
+
+  /**
+   * 초대됨(연결 전) 상대에게 초대 뒤 새로 연 요청의 첫 통지를 그 기록의 링크로 넣는다(03 3장 "(자동) 초대 뒤 새 기록": 새 기록마다 그 기록의 링크로 통지,
+   * 03 1-4 "연결 전 상대" ①, v0.3 QA D-1). 링크로 볼 수 있는 기록(하자 확인·종료 확인·점검 확인)만이고 돈 기록은 연결 전에 요청이 없다({@link
+   * RequestReach#canAskNow}). 링크는 {@link InviteRequestLinker}의 다른 기록 통지와 같게 그 자리·그 기록으로 발급한다(같은 기록의
+   * 유효한 링크가 있으면 다시 씀). 기다림은 이 통지가 닿을 때 {@link NoticeWaitStart}가 시작한다.
+   *
+   * <p>넣지 않는 경우:
+   *
+   * <ul>
+   *   <li>지금 초대 링크로 간 초대 문자가 아직 없음. 초대·번호 고치기 저장 안({@link InviteRequestLinker#onInvite})에서 열린 요청이라
+   *       그쪽이 초대 문자에 붙이거나 그 기록 링크로 통지를 넣는다(같은 문자가 두 통 가지 않게)
+   *   <li>상대가 문자를 그만 받아 초대 번호가 빔({@code optedOut}). 보낼 번호가 없다(03 K)
+   * </ul>
+   *
+   * <p>수신 거부 목록·하루 한도·밤 보류는 다른 문자와 같이 아웃박스 작업자가 보낼 때 본다.
+   */
+  private void notifyInvitedCounterpart(
+      OpenRequestCommand command, RoomParties parties, ResponseRequest request) {
+    PartyFacts recipient = parties.counterpart();
+    if (recipient.presence() != PartyPresence.INVITED
+        || recipient.partyId() == null
+        || recipient.optedOut()
+        || !RequestReach.canAskNow(parties, command.kind())
+        || !invited(command.roomRecordId(), recipient.partyId())) {
+      return;
+    }
+    UUID issuedBy = Objects.requireNonNull(parties.mine().memberId(), "요청한 측 회원이 없어요(초대 링크 발급자)");
+    // 통지는 (요청, 호실) 복합 외래 키로 요청을 가리킨다. 요청이 먼저 들어가게 내보낸다(InviteRequestLinker와 같음)
+    requests.flush();
+    UUID link =
+        inviteLinks.issueInvite(
+            command.roomRecordId(), recipient.partyId(), command.target(), issuedBy);
+    outbox.enqueueSms(
+        new SmsNoticeCommand(
+            command.roomRecordId(),
+            recipient.partyId(),
+            NoticeKind.REQUEST,
+            request.getId(),
+            link));
+  }
+
+  /** 이 자리에 지금 초대 링크(무효가 아닌 링크)로 간 초대 문자가 있나. 번호를 고쳐 다시 초대하는 중이면 옛 초대 문자의 링크는 모두 무효다. */
+  private boolean invited(UUID roomRecordId, UUID partyId) {
+    return notices.findInviteLinkIds(roomRecordId, partyId).stream()
+        .anyMatch(link -> link != null && !inviteLinks.isInvalidatedInvite(link));
   }
 
   @Override
