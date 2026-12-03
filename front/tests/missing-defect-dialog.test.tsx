@@ -85,6 +85,8 @@ async function fillAndSubmit() {
     target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] },
   })
   await screen.findByText("1장 선택됨")
+  // 고른 사진의 개인정보 확인(PHO-4a, F-3)
+  fireEvent.click(screen.getByRole("checkbox", { name: "확인했어요" }))
   fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))
 }
 

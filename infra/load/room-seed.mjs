@@ -2,6 +2,7 @@
 // 사용: node infra/load/room-seed.mjs <앱 포트> <작업 폴더>  → <작업 폴더>/room-seed.json
 //   PAIRS       현실·동시성 검증용 짝 호실 수(임대인·세입자 둘이 연결된 호실, 기본 200)
 //   RUSH_SETS   한계 검증용 혼자 쓰는 호실 묶음 수(몰림 1 + 나눔 SPREAD_ROOMS, 기본 0)
+//   NO_REPAIR=1 짝 호실에 처리 중 수리 건을 만들지 않는다(실제 사진 photo.service=jpa로 띄운 앱용)
 //   READ_SIZES  읽기 호실의 행동 수(쉼표, 기본 없음. 예: 100,500,1000,2000)
 //
 // 문자 인증 없이 준비한다: 회원 행은 시험 DB에 직접 넣고, 토큰은 local 고정 키로 만든다(./gradlew localAccessToken, docs/setup.md 7장).
@@ -21,6 +22,7 @@ if (!/^\d+$/.test(port ?? '') || !workDir) {
 const BASE = `http://127.0.0.1:${port}`;
 const PG = process.env.PG_CONTAINER || 'hs-load-pg';
 const PAIRS = Number(process.env.PAIRS ?? 200);
+const NO_REPAIR = process.env.NO_REPAIR === '1';
 const SPREAD_ROOMS = Number(process.env.SPREAD_ROOMS || 40);
 // 한계 검증은 회차마다 새 호실을 쓴다: 같은 호실을 이어 쓰면 기록이 쌓여 요청 하나가 느려져 동시성 효과와 섞인다
 const RUSH_SETS = Number(process.env.RUSH_SETS || 0);
@@ -109,6 +111,8 @@ async function room(tok, alias, tenant) {
   const parts = await call('GET', `/api/rooms/${id}/parts`, tok);
   const list = Array.isArray(parts) ? parts : parts.parts ?? parts.items;
   const part = list[0].id;
+  // 실제 사진(photo.service=jpa)에서는 가짜 업로드 표가 422라 NO_REPAIR=1로 수리 건 없이 만든다(photo5.js는 호실·부위만 씀)
+  if (NO_REPAIR) return { room: id, part, repair: null };
   const repair = (await call('POST', `/api/rooms/${id}/repair-cases`, tok, { roomPartId: part, title: '누수', uploadTickets: [`fake-${randomUUID()}`] })).id;
   await call('POST', `/api/repair-cases/${repair}/start`, tok);
   return { room: id, part, repair };

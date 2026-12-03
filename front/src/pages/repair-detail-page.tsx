@@ -249,10 +249,14 @@ export function RepairDetailPage({
               }
               onOpenRepair={isGuest ? undefined : onOpenRepair}
             />
-            {!isGuest && room.status !== "거주 중" && (
+            {/* 돈·정산 기록을 이어 갈 수 있는 것은 거주 종료(정산 전)일 때만이에요. 정산 완료 뒤에는 읽기와 내려받기만(08 465, F-12) */}
+            {!isGuest && room.status === "거주 종료" && (
               <Notice>
                 거주 종료 시점의 수리 상태예요. 돈·정산 기록은 계속할 수 있어요.
               </Notice>
+            )}
+            {!isGuest && room.status === "정산 완료" && (
+              <Notice>정산이 끝나 이 기록은 읽기와 내려받기만 돼요.</Notice>
             )}
           </>
         }

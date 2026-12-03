@@ -1141,3 +1141,11 @@ test("점검 사진은 실제 썸네일과 지운 흔적을 표시하고 서버�
     },
   })
 })
+
+test("퇴거 점검 시작 시각은 UTC 원문이 아니라 한국 날짜로 보인다(F-10)", () => {
+  // 한국 자정을 넘긴 시각: UTC로는 전날이에요
+  const out = inspectionFromDetail(
+    inspection({ kind: "MOVE_OUT", createdAt: "2026-12-02T18:33:46.579892Z" }),
+  )
+  expect(out.session.startedAt).toBe("2026.12.03")
+})

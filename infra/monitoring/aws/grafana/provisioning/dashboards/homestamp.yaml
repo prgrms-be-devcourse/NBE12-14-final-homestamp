@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: homestamp
+    folder: HomeStamp
+    type: file
+    disableDeletion: true
+    # 화면에서 고친 것은 저장되지 않는다. 바꾸려면 JSON을 내보내 infra/monitoring/aws/grafana/dashboards에 커밋한다
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
