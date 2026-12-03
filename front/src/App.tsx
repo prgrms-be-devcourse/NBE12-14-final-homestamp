@@ -2266,6 +2266,7 @@ function HomeStampApp({
           roomId={termsOpen ? undefined : connectedRoomId}
           description="이 호실에서 내가 확인할 것이에요."
           onClose={closeConnectedRequests}
+          onOpenCard={openAnswerRecord}
         />
       )}
       {accountId && resumedRoomId && (
@@ -2274,6 +2275,7 @@ function HomeStampApp({
           roomId={termsOpen ? undefined : resumedRoomId}
           description="다시 공유했어요. 이 호실에서 내가 확인할 것이에요."
           onClose={closeResumedRequests}
+          onOpenCard={openAnswerRecord}
         />
       )}
       {account && (

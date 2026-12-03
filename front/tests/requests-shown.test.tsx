@@ -229,3 +229,29 @@ describe("cardFromHome의 요청 ID", () => {
     expect(c.serverRequestId).toBeUndefined()
   })
 })
+
+// UX-11: 연결·다시 공유 뒤에는 호실 화면이라 창만 닫으면 카드가 안 보였어요. 첫 카드의 기록을 열어요
+test("[확인 카드 열기]는 창을 닫고 첫 확인 카드를 연다", async () => {
+  const { api, onClose } = setup(async () => ({
+    cards: [
+      card({ requestId: R1, serverRequestId: R1, title: "하자 확인" }),
+      card({ requestId: R2, serverRequestId: R2, title: "점검 확인" }),
+    ],
+  }))
+  const onOpenCard = vi.fn()
+  render(
+    <ApiContext.Provider value={api}>
+      <RequestsShownDialog
+        accountId="me"
+        roomId={ROOM}
+        description="이 호실에서 내가 확인할 것이에요."
+        onClose={onClose}
+        onOpenCard={onOpenCard}
+      />
+    </ApiContext.Provider>,
+  )
+  fireEvent.click(await screen.findByRole("button", { name: /확인 카드 열기/ }))
+  expect(onClose).toHaveBeenCalled()
+  expect(onOpenCard).toHaveBeenCalledTimes(1)
+  expect(onOpenCard.mock.calls[0][0].requestId).toBe(R1)
+})
