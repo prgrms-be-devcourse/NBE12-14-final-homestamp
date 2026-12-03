@@ -34,7 +34,10 @@ public class StaleRule {
     this.staleAfter = staleAfter;
   }
 
-  /** 이 상태의 건이 오래 멈춘 건이 될 수 있다면 그 이유. 될 수 없으면 비어 있다. */
+  /**
+   * 이 상태의 건이 오래 멈춘 건이 될 수 있다면 그 이유. 될 수 없으면 비어 있다. 같은 조건이 {@code
+   * RepairCaseRepository.findStaleCandidatesIn}에도 있다(홈이 후보를 한 번에 읽음, #679). 하나를 바꾸면 둘 다 바꾼다.
+   */
   public static Optional<StaleReason> reasonOf(RepairStatus status, AckState defectAck) {
     if (status == RepairStatus.IN_PROGRESS) {
       return Optional.of(StaleReason.IN_PROGRESS);

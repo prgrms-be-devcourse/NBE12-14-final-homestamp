@@ -2,6 +2,8 @@ package com.chilsuitjo.back.notification.service;
 
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.RoomParties;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -18,4 +20,15 @@ public interface CounterpartReader {
 
   /** {@code mySide}가 행동하는 측이다. 호실이 없으면 {@code NOT_FOUND}. */
   RoomParties read(UUID roomRecordId, PartySide mySide);
+
+  /**
+   * 여러 호실을 한 번에 읽는다(홈처럼 호실마다 읽으면 호실 수만큼 조회가 느는 곳, #679). 값은 호실마다 {@link #read}와 같다. 키는 호실, 값은 그
+   * 호실에서 행동하는 측이다. 없는 호실이 섞이면 {@code NOT_FOUND}. 받은 순서대로 담는다.
+   */
+  default Map<UUID, RoomParties> readAll(Map<UUID, PartySide> mySideByRoom) {
+    Map<UUID, RoomParties> result = new LinkedHashMap<>();
+    mySideByRoom.forEach(
+        (roomRecordId, mySide) -> result.put(roomRecordId, read(roomRecordId, mySide)));
+    return result;
+  }
 }

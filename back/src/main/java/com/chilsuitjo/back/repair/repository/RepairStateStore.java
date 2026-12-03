@@ -51,7 +51,9 @@ import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -430,6 +432,39 @@ public class RepairStateStore {
    */
   public Optional<Instant> hiddenAfter(UUID roomRecordId, PartySide registrant) {
     return Optional.ofNullable(hiddenCutoff(parties.read(roomRecordId, registrant)));
+  }
+
+  /**
+   * 호실 하나에서 보는 사람의 보이는 범위({@link #sightFor})와 상대 측이 등록한 수리 건이 숨는 시각({@link #hiddenAfter}에 상대 측을 준
+   * 값, 없으면 null).
+   */
+  public record RoomSight(RepairSight sight, Instant counterpartHiddenAfter) {}
+
+  /**
+   * 여러 호실의 {@link RoomSight}를 한 번에 읽는다(홈, #679). 값은 호실마다 {@link #sightFor}·{@link #hiddenAfter}와
+   * 같고, 자리는 호실 수와 상관없이 한 번 읽는다. 보는 사람이 그 측 자리의 회원이 아니면(탈퇴한 자리 포함) {@code NOT_FOUND}다({@code
+   * RoomGateReader.read}와 같은 거절).
+   *
+   * @param viewerByRoom 호실 → 보는 사람의 측
+   */
+  public Map<UUID, RoomSight> sightsFor(Map<UUID, PartySide> viewerByRoom, UUID memberId) {
+    Map<UUID, RoomSight> result = new LinkedHashMap<>();
+    parties
+        .readAll(viewerByRoom)
+        .forEach((roomRecordId, room) -> {
+          if (!memberId.equals(room.mine().memberId())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+          }
+          // 상대 측에서 읽은 자리(read(호실, 상대 측))는 두 자리를 바꾼 것과 같다
+          RoomParties fromCounterpart =
+              new RoomParties(room.phase(), room.counterpart(), room.mine());
+          result.put(
+              roomRecordId,
+              new RoomSight(
+                  RepairSight.of(room, viewerByRoom.get(roomRecordId)),
+                  hiddenCutoff(fromCounterpart)));
+        });
+    return result;
   }
 
   /**

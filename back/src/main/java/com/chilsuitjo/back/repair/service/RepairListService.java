@@ -233,7 +233,7 @@ public class RepairListService {
     }
     List<UUID> caseIds = shown.stream().map(RepairCase::getId).toList();
     Map<UUID, List<ActionEntry>> historyByCase =
-        historyByCase(roomRecordId, caseIds, progressNotes.findByRepairCaseIdIn(caseIds));
+        historyByCase(List.of(roomRecordId), caseIds, progressNotes.findByRepairCaseIdIn(caseIds));
     int open = 0;
     for (RepairCase row : shown) {
       List<ActionEntry> visible = visibleHistory(historyByCase, row, sight);
@@ -256,22 +256,6 @@ public class RepairListService {
     return progressNotes
         .findByIdAndRoomRecordId(progressNoteId, roomRecordId)
         .map(ProgressNote::getRepairCaseId);
-  }
-
-  /**
-   * 이 호실들 가운데 {@link #stale}이 빈 목록이 아닐 수 있는 호실(홈, #679). 오래 멈춘 건의 후보 상태({@link
-   * StaleRule#reasonOf})인 수리 건이 하나라도 있는 호실이다. 보이는 범위·기간·공유 중단은 보지 않으므로 여기 든 호실도 {@link #stale}이 빈
-   * 목록일 수 있다. 여기 들지 않은 호실은 {@link #stale}이 늘 빈 목록이라 부르지 않아도 된다. 당사자 확인을 하지 않으니 부르는 쪽이 자기 호실만 넘긴다.
-   * 호실 수와 상관없이 한 번 읽는다.
-   */
-  @Transactional(readOnly = true)
-  public Set<UUID> roomsWithStaleCandidates(Collection<UUID> roomRecordIds) {
-    if (roomRecordIds.isEmpty()) {
-      return Set.of();
-    }
-    return Set.copyOf(
-        cases.findRoomsWithStaleCandidates(
-            roomRecordIds, RepairStatus.IN_PROGRESS, RepairStatus.NOT_STARTED, AckState.NEED_MORE));
   }
 
   /**
@@ -416,35 +400,93 @@ public class RepairListService {
    */
   @Transactional(readOnly = true)
   public List<StaleRepairCase> stale(UUID roomRecordId, UUID memberId) {
-    RoomGate gate = gates.read(roomRecordId, Actor.member(memberId));
-    PartySide viewer = gate.side();
-    RepairSight sight = store.sightFor(roomRecordId, viewer);
-    if (sight.asOf() != null) {
-      return List.of();
+    PartySide viewer = gates.read(roomRecordId, Actor.member(memberId)).side();
+    return staleIn(Map.of(roomRecordId, viewer), memberId).get(roomRecordId);
+  }
+
+  /**
+   * {@link #stale}을 여러 호실에 한 번에(홈 "오래 멈춘 건", #679). 호실마다 값은 {@link #stale}과 같고, 호실 수와 상관없이 같은 수의
+   * 조회로 읽는다. 받은 호실은 모두 결과에 들어간다(없으면 빈 목록).
+   *
+   * <ul>
+   *   <li>후보 상태({@link StaleRule#reasonOf})인 수리 건을 먼저 한 번에 읽는다. 후보가 없는 호실은 더 읽지 않고 빈 목록이다. 이때는 당사자
+   *       확인도 하지 않으니 부르는 쪽이 자기 호실만 넘긴다
+   *   <li>후보가 있는 호실은 이 회원이 그 측 자리의 당사자인지 본다. 아니면 {@code NOT_FOUND}
+   *   <li>보이는 범위·판·부위 이름·{@code lastActionAt}·공유 중단 뒤 빈 목록은 {@link #stale}의 설명과 같다
+   *   <li>호실 단계(거주 중만)는 보지 않는다. 부르는 쪽(홈)이 거주 중인 호실만 넘긴다
+   * </ul>
+   *
+   * @param viewerByRoom 호실 → 이 회원의 측
+   */
+  @Transactional(readOnly = true)
+  public Map<UUID, List<StaleRepairCase>> staleIn(
+      Map<UUID, PartySide> viewerByRoom, UUID memberId) {
+    Map<UUID, List<StaleRepairCase>> result = new LinkedHashMap<>();
+    viewerByRoom.keySet().forEach(roomRecordId -> result.put(roomRecordId, List.of()));
+    if (viewerByRoom.isEmpty()) {
+      return result;
     }
-    Instant hiddenAfter =
-        store.hiddenAfter(roomRecordId, counterpartOf(viewer)).orElse(NOTHING_HIDDEN);
-    // 고정되지 않았으니 줄의 상태는 상태 행 그대로다. 줄을 만들기 전에 상태로 먼저 걸러 행동을 덜 읽는다
     List<RepairCase> candidates =
-        cases.findVisible(roomRecordId, viewer, hiddenAfter, Limit.unlimited()).stream()
-            .filter(row -> StaleRule.reasonOf(row.getStatus(), row.getDefectAck()).isPresent())
-            .toList();
+        cases.findStaleCandidatesIn(
+            viewerByRoom.keySet(),
+            RepairStatus.IN_PROGRESS,
+            RepairStatus.NOT_STARTED,
+            AckState.NEED_MORE);
+    if (candidates.isEmpty()) {
+      return result;
+    }
+    Map<UUID, PartySide> candidateRooms = new LinkedHashMap<>();
+    candidates.forEach(
+        row -> candidateRooms.put(row.getRoomRecordId(), viewerByRoom.get(row.getRoomRecordId())));
+    Map<UUID, RepairStateStore.RoomSight> roomSights = store.sightsFor(candidateRooms, memberId);
+    Map<UUID, RepairSight> sights = new HashMap<>();
+    List<RepairCase> shown = new ArrayList<>();
+    for (RepairCase row : candidates) {
+      UUID roomRecordId = row.getRoomRecordId();
+      RepairStateStore.RoomSight seen = roomSights.get(roomRecordId);
+      if (seen.sight().asOf() != null) {
+        // 공유를 그만둔 뒤에는 빈 목록이다
+        continue;
+      }
+      Instant hiddenAfter =
+          seen.counterpartHiddenAfter() == null ? NOTHING_HIDDEN : seen.counterpartHiddenAfter();
+      // 목록 쿼리(findVisible)와 같은 숨김. 고정되지 않았으니 줄의 상태는 상태 행 그대로라 상태로 먼저 거른다
+      if ((row.getCreatedBySide() == candidateRooms.get(roomRecordId)
+              || !row.getCreatedAt().isAfter(hiddenAfter))
+          && StaleRule.reasonOf(row.getStatus(), row.getDefectAck()).isPresent()) {
+        shown.add(row);
+        sights.put(roomRecordId, seen.sight());
+      }
+    }
+    Map<UUID, UUID> roomOfCase = new HashMap<>();
+    shown.forEach(row -> roomOfCase.put(row.getId(), row.getRoomRecordId()));
     Instant now = clock.instant();
-    return lines(roomRecordId, memberId, sight, candidates, gate.settled()).stream()
-        .map(Line::item)
-        .filter(item -> staleRule.isStale(item.lastActionAt(), now))
-        .map(item ->
-            new StaleRepairCase(
-                item.id(),
-                item.content().no(),
-                item.content().title(),
-                item.content().partName(),
-                StaleRule.reasonOf(item.status(), item.defect().ack()).orElseThrow(),
-                item.lastActionAt()))
-        .sorted(
-            Comparator.comparing(StaleRepairCase::lastActionAt)
-                .thenComparing(StaleRepairCase::repairCaseId))
-        .toList();
+    Map<UUID, List<StaleRepairCase>> byRoom = new HashMap<>();
+    for (Line line : lines(memberId, sights, shown, false, false)) {
+      RepairCaseList.Item item = line.item();
+      if (!staleRule.isStale(item.lastActionAt(), now)) {
+        continue;
+      }
+      byRoom
+          .computeIfAbsent(roomOfCase.get(item.id()), id -> new ArrayList<>())
+          .add(
+              new StaleRepairCase(
+                  item.id(),
+                  item.content().no(),
+                  item.content().title(),
+                  item.content().partName(),
+                  StaleRule.reasonOf(item.status(), item.defect().ack()).orElseThrow(),
+                  item.lastActionAt()));
+    }
+    byRoom.forEach((roomRecordId, lines) ->
+        result.put(
+            roomRecordId,
+            lines.stream()
+                .sorted(
+                    Comparator.comparing(StaleRepairCase::lastActionAt)
+                        .thenComparing(StaleRepairCase::repairCaseId))
+                .toList()));
+    return result;
   }
 
   /** 목록 한 줄과 그 줄의 보이는 판 부위. 부위 ID는 목록 응답에 없어 나란히 보기에만 쓴다. */
@@ -481,33 +523,73 @@ public class RepairListService {
         .toList();
   }
 
-  /** 보이는 수리 건들의 줄({@link #list}와 {@link #summaries}가 같이 쓴다). 행동·판은 이 건들 것만 한 번에 읽는다. */
+  /**
+   * 한 호실의 보이는 수리 건들의 줄({@link #list}·{@link #summaries}·돈 사실이 같이 쓴다). 줄마다 응답 요청({@code waiting})도
+   * 채운다.
+   */
   private List<Line> lines(
       UUID roomRecordId,
       UUID memberId,
       RepairSight sight,
       List<RepairCase> shown,
       boolean settled) {
+    return lines(memberId, Map.of(roomRecordId, sight), shown, settled, true);
+  }
+
+  /**
+   * 보이는 수리 건들의 줄. 행동·판·부위 이름은 이 건들 것만 호실 수와 상관없이 한 번에 읽는다(#679). 공유를 그만둔 호실의 줄은 다시 계산한 판의 부위라 부위
+   * 이름을 줄마다 읽는다.
+   *
+   * @param sights 수리 건이 있는 호실마다 보는 사람의 보이는 범위
+   * @param withWaiting 줄의 {@code waiting}을 채울지. 채우면 호실마다 응답 요청을 읽는다. 채우지 않으면 빈 목록이다(오래 멈춘 건은 쓰지 않음)
+   */
+  private List<Line> lines(
+      UUID memberId,
+      Map<UUID, RepairSight> sights,
+      List<RepairCase> shown,
+      boolean settled,
+      boolean withWaiting) {
     if (shown.isEmpty()) {
       return List.of();
     }
 
     List<UUID> caseIds = shown.stream().map(RepairCase::getId).toList();
+    List<UUID> roomIds = shown.stream().map(RepairCase::getRoomRecordId).distinct().toList();
     List<ProgressNote> notesOfPage = progressNotes.findByRepairCaseIdIn(caseIds);
-    Map<UUID, List<ActionEntry>> historyByCase = historyByCase(roomRecordId, caseIds, notesOfPage);
-    Map<UUID, List<RepairCaseList.Waiting>> waitingByCase =
-        sight.asOf() == null ? waitingByCase(roomRecordId, caseIds, notesOfPage) : Map.of();
+    Map<UUID, List<ActionEntry>> historyByCase = historyByCase(roomIds, caseIds, notesOfPage);
+    Map<UUID, List<RepairCaseList.Waiting>> waitingByCase = new HashMap<>();
+    if (withWaiting) {
+      for (UUID roomRecordId : roomIds) {
+        if (sights.get(roomRecordId).asOf() == null) {
+          waitingByCase.putAll(waitingByCase(roomRecordId, caseIds, notesOfPage));
+        }
+      }
+    }
     Map<UUID, Map<Integer, RepairContent>> contentsByCase = new HashMap<>();
-    for (RepairContent content :
-        contents.findByRepairCaseIdIn(shown.stream().map(RepairCase::getId).toList())) {
+    for (RepairContent content : contents.findByRepairCaseIdIn(caseIds)) {
       contentsByCase
           .computeIfAbsent(content.getRepairCaseId(), id -> new HashMap<>())
           .put(content.getNo(), content);
     }
+    // 고정되지 않은 줄은 지금 판의 부위라 미리 한 번에 읽는다. 고정된 줄은 line()이 다시 계산한 판의 부위를 읽는다
+    Map<UUID, Set<UUID>> currentParts = new HashMap<>();
+    for (RepairCase row : shown) {
+      if (sights.get(row.getRoomRecordId()).asOf() == null) {
+        Map<Integer, RepairContent> ofCase = contentsByCase.get(row.getId());
+        int no = currentNo(row, ofCase);
+        currentParts
+            .computeIfAbsent(row.getRoomRecordId(), id -> new HashSet<>())
+            .add(ofCase.get(no).getRoomPartId());
+      }
+    }
     Map<UUID, String> partNames = new HashMap<>();
+    rooms
+        .findPartsAsSeenBy(memberId, currentParts)
+        .forEach((partId, part) -> partNames.put(partId, part.name()));
 
     List<Line> lines = new ArrayList<>();
     for (RepairCase row : shown) {
+      RepairSight sight = sights.get(row.getRoomRecordId());
       List<ActionEntry> visible = visibleHistory(historyByCase, row, sight);
       lines.add(
           line(
@@ -633,7 +715,7 @@ public class RepairListService {
    * 행동이다({@code lastActionAt}, 03 G "멈춘 기간", decisions 2026-11-26). 수리비(제안·지불)는 돈 쪽 행동이라 넣지 않는다.
    */
   private Map<UUID, List<ActionEntry>> historyByCase(
-      UUID roomRecordId, List<UUID> caseIds, List<ProgressNote> notesOfPage) {
+      List<UUID> roomIds, List<UUID> caseIds, List<ProgressNote> notesOfPage) {
     Set<UUID> pageCases = new HashSet<>(caseIds);
     List<ActionTarget> targets = new ArrayList<>();
     Map<UUID, UUID> caseOfNote = new HashMap<>();
@@ -642,7 +724,7 @@ public class RepairListService {
     }
     // 고친 내용 응답·거두기는 대상이 고친 내용이다(고치기 자체는 대상이 수리 건)
     corrections
-        .repairCaseIdsByCorrection(roomRecordId)
+        .repairCaseIdsByCorrection(caseIds)
         .forEach((correctionId, caseId) -> {
           if (pageCases.contains(caseId)) {
             caseOfNote.put(correctionId, caseId);
@@ -658,7 +740,7 @@ public class RepairListService {
       targets.add(ActionTarget.of(TargetKind.PROGRESS_NOTE, note.getId()));
     }
     Map<UUID, List<ActionEntry>> byCase = new HashMap<>();
-    for (ActionEntry entry : actionReader.findByTargets(roomRecordId, targets)) {
+    for (ActionEntry entry : actionReader.findByTargetsIn(roomIds, targets)) {
       ActionTarget target = entry.target();
       if (target == null) {
         continue;

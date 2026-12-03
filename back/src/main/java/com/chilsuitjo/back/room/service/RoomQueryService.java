@@ -6,6 +6,7 @@ import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.dto.WithdrawalImpact;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,6 +36,23 @@ public interface RoomQueryService {
    * {@code NOT_FOUND}다. 공유 중단이 없으면 {@link #findPart}와 같다.
    */
   RoomPartSummary findPartAsSeenBy(UUID roomRecordId, UUID roomPartId, UUID memberId);
+
+  /**
+   * {@link #findPartAsSeenBy}를 여러 호실·부위에 한 번에(홈처럼 호실 여러 개의 수리 건 줄을 만들 때 호실·부위마다 부르지 않으려고, #679).
+   * 부위마다 값은 {@link #findPartAsSeenBy}와 같고, 하나라도 그 값이 {@code NOT_FOUND}면 전체가 {@code NOT_FOUND}다.
+   * 비었으면 빈 Map.
+   *
+   * @param partsByRoom 호실 → 그 호실의 부위 ID
+   * @return 부위 ID → 부위
+   */
+  default Map<UUID, RoomPartSummary> findPartsAsSeenBy(
+      UUID memberId, Map<UUID, ? extends Collection<UUID>> partsByRoom) {
+    Map<UUID, RoomPartSummary> result = new HashMap<>();
+    partsByRoom.forEach((roomRecordId, partIds) ->
+        partIds.forEach(partId ->
+            result.computeIfAbsent(partId, id -> findPartAsSeenBy(roomRecordId, id, memberId))));
+    return result;
+  }
 
   /**
    * 이 회원이 당사자인 호실 기록 전부(홈이 호실마다 읽을 범위, #369·#370 A-8). 내 호실 목록({@code GET /api/rooms})과 같은 호실을 같은
