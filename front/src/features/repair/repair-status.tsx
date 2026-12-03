@@ -188,7 +188,8 @@ export function RepairActions({
   const [mode, setMode] = useState<"notyet" | "reopen" | "close-ack" | null>(
     null,
   )
-  const [closeAck, setCloseAck] = useState(CLOSE_WITH_ACK)
+  // 하자 인정은 미리 고르지 않아요. 직접 고른 것만 보내요(F-6, 06 REP-3a)
+  const [closeAck, setCloseAck] = useState("")
   const [error, setError] = useState("")
   // 판단은 서버가 해요. 화면은 보내고, 돌아온 오류 문구만 보여 줘요.
   const exec = async (call: RepairCommand) => {
@@ -246,7 +247,7 @@ export function RepairActions({
       responds: true,
       onClick: () => {
         if (r.author !== role && ackPending) {
-          setCloseAck(CLOSE_WITH_ACK)
+          setCloseAck("")
           setMode("close-ack")
         } else exec((api, s) => api.confirmClose(s, r.id))
       },
@@ -423,24 +424,28 @@ export function RepairActions({
         title="수리 완료 확인"
         description="완료된 뒤에는 수리 건이 잠기므로, 아직 비어 있는 하자 인정도 함께 물어요."
         submitLabel="수리 완료 확인"
+        submitDisabled={!closeAck}
         onClose={() => setMode(null)}
         onSubmit={() =>
           // 하자 "맞아요"만 종료 확인과 함께 보내요(06 REP-3a). 보류·이견은 하자 응답으로 따로
-          exec((api, s) =>
-            api.confirmClose(
-              s,
-              r.id,
-              closeAck === CLOSE_WITH_ACK
-                ? { alsoAckDefect: true, seenVersionNo: versionOf(r) }
-                : { alsoAckDefect: false },
-            ),
-          )
+          !closeAck
+            ? "하자도 확인할지 골라 주세요"
+            : exec((api, s) =>
+                api.confirmClose(
+                  s,
+                  r.id,
+                  closeAck === CLOSE_WITH_ACK
+                    ? { alsoAckDefect: true, seenVersionNo: versionOf(r) }
+                    : { alsoAckDefect: false },
+                ),
+              )
         }
       >
         <div className="field">
           <label>이 하자가 있었다는 것도 확인할까요?</label>
           <Choice
             label="하자 인정"
+            placeholder="골라 주세요"
             value={closeAck}
             values={[CLOSE_WITH_ACK, CLOSE_WITHOUT_ACK]}
             onChange={setCloseAck}
