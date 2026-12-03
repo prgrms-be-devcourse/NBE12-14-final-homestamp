@@ -86,7 +86,39 @@ test("탈퇴가 확인 한도로 막히면 칸 아래에 알리고 넣은 비밀
   expect(input.value).toBe("aaaa1111")
 })
 
+// 가짜 서버는 다음 날 0시(실행하는 곳의 시간대)까지 Retry-After를 줘요. 화면은 한 시간 이상이면 "내일 다시"를, 그보다 짧으면 서버 문구를 써요
+// (password-check-text.ts). 실제 시각에 맡기면 자정 전 한 시간에만 결과가 달라지니 시각을 고정해 두 경우를 각각 봐요
+const limitedOnPasswordChangeAt = async (now: Date) => {
+  vi.useFakeTimers({ now, shouldAdvanceTime: true })
+  try {
+    return await passwordChangeUntilLimited()
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 test("내 계정 창의 비밀번호 바꾸기가 한도로 막히면 내일 다시 하라고 알린다", async () => {
+  // 낮 12시: 다음 날 0시까지 12시간
+  const { dialog, currentField } = await limitedOnPasswordChangeAt(
+    new Date(2026, 11, 3, 12, 0, 0),
+  )
+  expect(await within(dialog).findByText(PASSWORD_CHECK_LIMITED)).toBeTruthy()
+  expect(currentField().value).toBe("aaaa1111")
+})
+
+test("자정 전 한 시간 안에 한도로 막히면 내일이 곧이라 서버 문구(잠시 뒤에)를 쓴다", async () => {
+  // 밤 11시 30분: 다음 날 0시까지 30분
+  const { dialog, currentField } = await limitedOnPasswordChangeAt(
+    new Date(2026, 11, 3, 23, 30, 0),
+  )
+  expect(
+    await within(dialog).findByText("잠시 뒤에 다시 해 주세요"),
+  ).toBeTruthy()
+  expect(within(dialog).queryByText(PASSWORD_CHECK_LIMITED)).toBeNull()
+  expect(currentField().value).toBe("aaaa1111")
+})
+
+async function passwordChangeUntilLimited() {
   render(<App />)
   fireEvent.change(await screen.findByLabelText("이메일"), {
     target: { value: "test@gmail.com" },
@@ -122,6 +154,5 @@ test("내 계정 창의 비밀번호 바꾸기가 한도로 막히면 내일 다
   }
 
   fill("aaaa1111")
-  expect(await within(dialog).findByText(PASSWORD_CHECK_LIMITED)).toBeTruthy()
-  expect(currentField().value).toBe("aaaa1111")
-})
+  return { dialog, currentField }
+}
