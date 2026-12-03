@@ -1147,5 +1147,6 @@ test("퇴거 점검 시작 시각은 UTC 원문이 아니라 한국 날짜로 �
   const out = inspectionFromDetail(
     inspection({ kind: "MOVE_OUT", createdAt: "2026-12-02T18:33:46.579892Z" }),
   )
-  expect(out.session.startedAt).toBe("2026.12.03")
+  // 같은 줄의 입주일(moveInDate)과 같은 모양
+  expect(out.session.startedAt).toBe("2026-12-03")
 })
