@@ -565,9 +565,9 @@ v0.3 시험 버전을 기존 AWS(웹 EC2·RDS·`homestamp-photos`)에 배포하�
 ### 아웃박스·통지 판정(가짜 업체 접수 수만으로 판정하지 않는다)
 같은 사람에게 가는 문자는 묶여 보내지므로 **API 성공 수 ≠ 아웃박스 줄 수 ≠ 업체 접수 수**다. 회차 시작·끝 시각(UTC)을 적고 셋을 따로 본다.
 - 지표(모니터링 EC2 Prometheus, `METRICS_ADDRESS` 적용 뒤): `homestamp_sms_outbox_due`(기한 지난 대기 수), `homestamp_sms_outbox_oldest_due_seconds`(가장 오래 밀린 줄의 나이 = 처리 지연), `homestamp_sms_recipient_blocked_total`(허용 목록 밖으로 막힘), `homestamp_sms_daily_total_reached_total`(하루 전체 한도)
-- DB(사람 읽기 계정, 읽을 수 있는 칸만. AI 세션은 접속하지 않는다):
-  - `SELECT status, count(*) FROM state.outbox WHERE kind='SMS' AND created_at >= :start GROUP BY 1` → 생성·`DONE`·`FAILED`·`PENDING`·`SENDING`
-  - `SELECT count(*), max(now() - next_attempt_at) FROM state.outbox WHERE kind='SMS' AND status='PENDING' AND next_attempt_at < now()` → 밀린 줄과 지연
+- DB(사람 읽기 계정, 읽을 수 있는 칸만. AI 세션은 접속하지 않는다. `state.outbox`·`state.member`는 열 단위 권한이라 셀 때도 읽을 수 있는 칸 `id`로 적는다):
+  - `SELECT status, count(id) FROM state.outbox WHERE kind='SMS' AND created_at >= :start GROUP BY 1` → 생성·`DONE`·`FAILED`·`PENDING`·`SENDING`
+  - `SELECT count(id), max(now() - next_attempt_at) FROM state.outbox WHERE kind='SMS' AND status='PENDING' AND next_attempt_at < now()` → 밀린 줄과 지연
   - `SELECT channel, status, count(*) FROM state.notice WHERE created_at >= :start GROUP BY 1, 2` → 전달 결과(`DELIVERED`·`FAILED`)와 앱 알림 대신 알림
 - 아웃박스 `DONE`은 "업체에 넘김"이지 전달이 아니다. 업체의 전달 실패는 통지 `FAILED`로 남고, 아웃박스 `FAILED`는 재시도 기한이 지나 포기했을 때만 생긴다. 가짜 업체 모드(`fail-recipient` 등)로 통지 실패를 섞을 수 있다
 - 끝: `PENDING`·`SENDING` 0이 될 때까지 기다린 뒤 다음 회차·초기화로 넘어간다(시험 문자가 실제 업체로 늦게 나가지 않게)
@@ -589,7 +589,7 @@ AWS 첫 시드에서 꼭 볼 것: 운영 프로필에서 SSM `recipients=all`이
 
 ### 끝내기(실제 솔라피로 돌아가기 전)
 1. 부하·새 요청을 멈추고 앱은 가짜 업체 상태 그대로 둔 채 `PENDING`·`SENDING` 0 확인 → 시험 사진 식별(호실 ID·객체 수만, 초기화 뒤에는 찾을 수 없음) → 앱 멈춤(두 슬롯, 작업자·예약 작업 포함) → 0 다시 확인. 0이 되지 않으면(밤 보류·실패 재시도) 남은 줄의 상태·개수만 적고 앱을 멈춘 뒤 초기화로 함께 폐기한다(#901 팀 합의, 시험 번호로만 가는 가짜 시험 데이터)
-2. 시험 데이터 초기화(별도 승인, 절차는 `docs/runbooks/시험-데이터-초기화.md`, #901): Owner 역할로 `record`·`state`·`log` 스키마와 Flyway 이력을 지운 뒤 같은 이미지 배포(활성 슬롯이 멈춰 있어 `--migrate`·`--apply-grants`로 다시 만듦). 스키마를 지우지 않으면 `--migrate`는 할 일이 없어 시험 회원·아웃박스가 남고, 실제 솔라피로 돌아간 뒤 다시 알림 같은 늦은 문자가 시험 번호로 나갈 수 있다. 확인: 사람 읽기 계정으로 `SELECT count(*) FROM state.member` 0, `state.outbox` 0
+2. 시험 데이터 초기화(별도 승인, 절차는 `docs/runbooks/시험-데이터-초기화.md`, #901): Owner 역할로 `record`·`state`·`log` 스키마와 Flyway 이력을 지운 뒤 같은 이미지 배포(활성 슬롯이 멈춰 있어 `--migrate`·`--apply-grants`로 다시 만듦). 스키마를 지우지 않으면 `--migrate`는 할 일이 없어 시험 회원·아웃박스가 남고, 실제 솔라피로 돌아간 뒤 다시 알림 같은 늦은 문자가 시험 번호로 나갈 수 있다. 확인: 사람 읽기 계정으로 `SELECT count(id) FROM state.member` 0, `SELECT count(id) FROM state.outbox` 0
 3. SSM 시험 키 삭제: `fake-target`·`base-url`·`recipients`·`sms.daily.*`. 하나라도 남으면 앱이 시작하지 않는다(표시 없는 시험 키 거절)
 4. 사용자가 솔라피 콘솔에서 SECRET 재생성(또는 새 키 발급) → SSM에 직접 입력 → 두 슬롯 다시 띄움 → 시작 로그에 `가짜 업체 시험 중`이 없고 받는 범위가 team-only인지 확인 → 소량 실제 발송 검증(별도 승인)
 5. 작업 폴더의 `aws-seed.json`·`fake.jsonl` 삭제, 배포 버킷의 시험 사진 정리(별도 승인)
