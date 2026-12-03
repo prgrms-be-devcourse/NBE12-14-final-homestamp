@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
+import { RIGHTS_CONTACT } from "../src/lib/rights-path"
 import {
-  RIGHTS_CONTACT,
   RightsGuideBody,
   RightsGuideLink,
   RightsPage,
@@ -36,6 +36,18 @@ describe("개인정보·권리 요청 안내", () => {
     )
     expect(container.querySelector("a")).toBeNull()
     expect(container.textContent).not.toMatch(/@|10일 안에/)
+  })
+
+  test("창구 주소가 정해지면 주소와 함께 10일은 삭제·처리정지 요구의 결과 통지에만 약속한다(03 969)", () => {
+    const { container } = render(
+      <RightsGuideBody contact="privacy@example.test" />,
+    )
+    expect(screen.queryByTestId("rights-contact-pending")).toBeNull()
+    expect(container.textContent).toContain(
+      "접수: privacy@example.test · 삭제·처리정지 요구는 받은 날부터 10일 안에 결과를 알려요.",
+    )
+    // 일반 문의·정정 요구에는 기한을 걸지 않아요
+    expect(container.textContent?.match(/10일/g)).toHaveLength(1)
   })
 
   test("이견이 모든 정정 요구를 대신한다고 쓰지 않고, 그 밖의 정정은 창구로 잇는다", () => {

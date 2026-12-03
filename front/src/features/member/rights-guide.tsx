@@ -1,13 +1,12 @@
 import { Logo } from "@/components/common/blocks"
-import { RIGHTS_PATH } from "@/lib/rights-path"
+import { RIGHTS_CONTACT, RIGHTS_PATH } from "@/lib/rights-path"
 
 // 개인정보·권리 요청 안내(OPS-6). 관리자 화면·요청 DB 없이 정적 안내 하나예요.
 // 공개 주소 /rights 한 곳에 두고, 로그인·가입 화면, 설정 약관 묶음, 링크 보기 화면 아래 링크가 모두 여기로 와요.
 // 로그인 전·탈퇴한 사람·링크 손님·사진 속 다른 사람도 주소만으로 볼 수 있어요. 이 화면은 서버에서 아무것도 불러오지 않아요
 // (회원·호실·링크 토큰 없음). 문의 경로에 토큰이나 사람·호실 정보를 넣지 않아요.
-// 접수 창구 주소는 사용자가 정한 뒤 RIGHTS_CONTACT에 넣어요. 정하기 전에는 문의할 수 있는 것처럼 보이지 않게
+// 접수 창구 주소는 사용자가 정한 뒤 RIGHTS_CONTACT(lib/rights-path)에 넣어요. 정하기 전에는 문의할 수 있는 것처럼 보이지 않게
 // 주소·버튼을 두지 않고 "정해지면 적어요"만 보여요(OPS-6 완료로 보지 않음)
-export const RIGHTS_CONTACT: string | null = null
 
 // 스스로 할 수 있는 것과 그 자리(지금 화면에 있는 기능만)
 const SELF_SERVICE = [
@@ -40,7 +39,10 @@ const BY_REQUEST = [
   "그 밖의 개인정보 문의",
 ] as const
 
-export function RightsGuideBody() {
+// contact는 시험에서 주소 전·후 두 상태를 고정하려고 받아요. 화면은 늘 RIGHTS_CONTACT를 써요
+export function RightsGuideBody({
+  contact = RIGHTS_CONTACT,
+}: { contact?: string | null } = {}) {
   return (
     <div className="space-y-4 text-sm">
       <section aria-labelledby="rights-self" className="space-y-3">
@@ -66,10 +68,10 @@ export function RightsGuideBody() {
             <li key={x}>{x}</li>
           ))}
         </ul>
-        {RIGHTS_CONTACT ? (
+        {contact ? (
           <p className="m-0">
-            접수: {RIGHTS_CONTACT} · 삭제·처리정지 요구는 받은 날부터 10일 안에
-            결과를 알려요.
+            접수: {contact} · 삭제·처리정지 요구는 받은 날부터 10일 안에 결과를
+            알려요.
           </p>
         ) : (
           <p className="muted m-0" data-testid="rights-contact-pending">
