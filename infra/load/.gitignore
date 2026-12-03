@@ -1,0 +1,5 @@
+# 부하 시험 결과물(토큰·인증번호·결과). 작업 폴더를 저장소 안에 두어도 커밋되지 않게
+aws-seed.json
+aws-summary-*.json
+fake.jsonl
+phones*.txt
