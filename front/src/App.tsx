@@ -500,9 +500,15 @@ function HomeStampApp({
     api.records.subscribe,
     api.records.getSnapshot,
   )
+  // 내 호실 목록을 이 계정으로 한 번 받았나(성공·실패 모두). 받기 전에는 주소의 호실이 목록에 없어도
+  // '찾을 수 없음' 대신 불러오는 중으로 보여요(F-4). 받은 뒤에도 없으면 지금처럼 '찾을 수 없음'이에요
+  const [roomsLoadedFor, setRoomsLoadedFor] = useState("")
   useEffect(() => {
     if (accountId)
-      api.records.load({ accountId }).catch((e) => toast(errorMessage(e)))
+      api.records
+        .load({ accountId })
+        .catch((e) => toast(errorMessage(e)))
+        .finally(() => setRoomsLoadedFor(accountId))
   }, [api, accountId])
   // 호실에 들어가면 그 호실 상세(입주일·availableActions)와 수리 건 목록을 새로 받아요(GET /api/rooms/{id}, /repair-cases).
   // 같은 호실 안에서는 수리 건 목록·홈에 들어갈 때만 다시 받아, 상세에서 행동한 뒤 돌아오면 바뀐 상태가 보여요.
@@ -655,6 +661,8 @@ function HomeStampApp({
   // 빼면 그 두 경우에 '찾을 수 없음'이 잠깐 떴다가 바뀌어서 남겨요(#364). 그동안 '내 차례'는 waiting 없이 상태로 셉니다(lib/turn)
   const serverOnlyRepair =
     page === "detail" && Boolean(routeRoom) && repairId !== "" && !repairListed
+  const roomsLoading =
+    roomsLoadedFor !== accountId && route.roomId !== "" && !routeRoom
   const routeMissing =
     Boolean(route.notFound) ||
     (route.roomId !== "" && !routeRoom) ||
@@ -1676,8 +1684,15 @@ function HomeStampApp({
                   onOpen={openReceivedInvite}
                 />
               )}
-              {route.notFound ||
-              (routeMissing && page !== "rooms" && page !== "notifications") ? (
+              {!route.notFound &&
+              roomsLoading &&
+              page !== "rooms" &&
+              page !== "notifications" ? (
+                <LoadingState label="기록을 불러오는 중이에요" />
+              ) : route.notFound ||
+                (routeMissing &&
+                  page !== "rooms" &&
+                  page !== "notifications") ? (
                 <NotFoundState
                   onHome={() =>
                     navigate((r) => ({

@@ -124,7 +124,7 @@ test("수리비 역제안은 본 안 ID와 이견 사유를 한 요청으로 보
     target: { value: "절반씩 부담하고 싶어요." },
   })
   fireEvent.click(screen.getByRole("checkbox", { name: /다른 안 제안하기/ }))
-  fireEvent.change(screen.getByLabelText(/임차인 부담/), {
+  fireEvent.change(screen.getByLabelText(/세입자 부담/), {
     target: { value: "25000" },
   })
   fireEvent.click(screen.getByRole("button", { name: "보내기" }))

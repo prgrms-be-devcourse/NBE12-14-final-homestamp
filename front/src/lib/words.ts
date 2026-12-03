@@ -68,7 +68,10 @@ export function proposalHead(
   who: string,
   ...more: (string | undefined)[]
 ) {
-  return [`${label} ${round || 1}회`, who, ...more].filter(Boolean).join(" · ")
+  // 회차를 모르면(서버가 합의된 안에는 회차를 주지 않음) 지어내지 않고 빼요(F-7: 합의 뒤 "1회"로 보이던 것)
+  return [round ? `${label} ${round}회` : label, who, ...more]
+    .filter(Boolean)
+    .join(" · ")
 }
 
 // 기다림 단계의 화면 말(03 1-1): 재통지 → "다시 알렸어요", 미확인 → "확인 없음"
