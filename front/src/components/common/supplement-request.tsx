@@ -5,6 +5,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { readPhotos } from "@/lib/photos"
 import { reaskFromText, reaskWaitDays } from "@/lib/reask"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 function ReaskWaitText({
   waitDays,
@@ -125,6 +126,7 @@ export function SupplementRequest({
             {photos.length > 0 && (
               <small className="muted">사진 {photos.length}장 선택됨</small>
             )}
+            <PhotoPrivacyCheck photos={photos} />
           </div>
         )}
         {error && (

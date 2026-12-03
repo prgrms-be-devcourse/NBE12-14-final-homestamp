@@ -8,6 +8,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { hasResidentId, RESIDENT_ID_MESSAGE } from "@/lib/service-rules"
+import {
+  PHOTO_PRIVACY_MESSAGE,
+  photoPrivacyPending,
+} from "@/lib/photo-privacy-check"
 
 interface Props {
   open: boolean
@@ -40,7 +44,7 @@ export function ActionDialog({
   const [busy, setBusy] = useState(false)
   const inlineRef = useRef<HTMLDivElement>(null)
 
-  async function runForm(form: FormData) {
+  async function runForm(form: FormData, root?: ParentNode | null) {
     if (busy) return
     if (
       Array.from(form.values()).some(
@@ -48,6 +52,11 @@ export function ActionDialog({
       )
     ) {
       setError(RESIDENT_ID_MESSAGE)
+      return
+    }
+    // 고른 사진의 개인정보 확인을 체크하지 않으면 보내지 않아요(PHO-4a)
+    if (photoPrivacyPending(root)) {
+      setError(PHOTO_PRIVACY_MESSAGE)
       return
     }
     setBusy(true)
@@ -66,7 +75,7 @@ export function ActionDialog({
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    await runForm(new FormData(e.currentTarget))
+    await runForm(new FormData(e.currentTarget), e.currentTarget)
   }
 
   async function submitInline() {
@@ -85,7 +94,7 @@ export function ActionDialog({
       }
       form.append(el.name, el.value)
     })
-    await runForm(form)
+    await runForm(form, inlineRef.current)
   }
 
   if (inline) {
