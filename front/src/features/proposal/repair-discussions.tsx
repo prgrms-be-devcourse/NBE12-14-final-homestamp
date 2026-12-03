@@ -79,7 +79,7 @@ function ProposalCard({ p, title }: { p: Proposal; title: string }) {
       {p.reason && <p className="muted">사유: {p.reason}</p>}
       {p.disputeReason && (
         <p>
-          {p.disputeBy} 이견: {p.disputeReason}
+          {sideName(p.disputeBy)} 이견: {p.disputeReason}
         </p>
       )}
       {p.closedReason && (
@@ -342,7 +342,7 @@ export function CostAgreement({
             )}
           {p.disputeReason && (
             <ProposalDispute
-              title={`${p.disputeBy}의 비용 이견`}
+              title={`${sideName(p.disputeBy)}의 비용 이견`}
               reason={p.disputeReason}
             />
           )}
@@ -364,7 +364,7 @@ export function CostAgreement({
       {r.changeProposal && (
         <div className="dispute-callout">
           <strong>
-            바꾸자는 안 있음 · {r.changeProposal.by} 제안
+            바꾸자는 안 있음 · {sideName(r.changeProposal.by)} 제안
             {r.changeProposal.at ? ` · ${r.changeProposal.at}` : ""}
           </strong>
           <p>{proposalText(r.changeProposal)}</p>
@@ -429,8 +429,10 @@ export function CostAgreement({
       )}
       {prevAgreement && (
         <Notice>
-          이전 합의: {proposalText(prevAgreement)} ({prevAgreement.round || 1}회
-          · {prevAgreement.by} 제안) · 새 안이 합의될 때까지 함께 보여요.
+          이전 합의: {proposalText(prevAgreement)} (
+          {prevAgreement.round ? `${prevAgreement.round}회 · ` : ""}
+          {sideName(prevAgreement.by)} 제안) · 새 안이 합의될 때까지 함께
+          보여요.
         </Notice>
       )}
       {(p?.round || 0) >= 3 && (
@@ -564,7 +566,7 @@ export function CostAgreement({
         {(plan === "나눠서" || plan === "제3자 포함") && (
           <div className="field">
             <label htmlFor="tenant-amount">
-              임차인 부담 (원) · 나머지는 임대인 부담
+              세입자 부담 (원) · 나머지는 집주인 부담
             </label>
             <MoneyInput
               id="tenant-amount"
@@ -688,7 +690,7 @@ export function CostAgreement({
             {(plan === "나눠서" || plan === "제3자 포함") && (
               <div className="field">
                 <label htmlFor="d-tenant-amount">
-                  임차인 부담 (원) · 나머지는 임대인 부담
+                  세입자 부담 (원) · 나머지는 집주인 부담
                 </label>
                 <MoneyInput
                   id="d-tenant-amount"

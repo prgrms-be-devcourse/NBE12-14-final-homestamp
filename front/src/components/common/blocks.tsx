@@ -313,6 +313,7 @@ export function Choice({
   values,
   label,
   disabled,
+  placeholder,
 }: {
   value: string
   onChange: (v: string) => void
@@ -320,6 +321,8 @@ export function Choice({
   values: (string | { value: string; label: string })[]
   label: string
   disabled?: boolean
+  // 값이 비어 있을 때(아직 고르지 않음) 보일 글자
+  placeholder?: string
 }) {
   const options = values.map((v) =>
     typeof v === "string" ? { value: v, label: v } : v,
@@ -332,7 +335,8 @@ export function Choice({
     >
       <SelectTrigger className="w-full" aria-label={label}>
         <SelectValue>
-          {options.find((o) => o.value === value)?.label ?? value}
+          {options.find((o) => o.value === value)?.label ??
+            (value || placeholder)}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>

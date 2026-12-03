@@ -9,6 +9,7 @@ import { readPhotos } from "@/lib/photos"
 import type { PhotoMask, Role } from "@/data/demo"
 import { maskLabel } from "@/lib/photo-privacy"
 import { sideText } from "@/lib/words"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 export interface ManagedPhoto {
   key: string
@@ -243,6 +244,9 @@ export function PhotoManageList({
                 가린 사본을 선택하면 사본으로 바꾸고 원본을 지워요.
               </small>
             </label>
+          )}
+          {allowRedaction && erasable.length === 1 && (
+            <PhotoPrivacyCheck count={hasRedacted ? 1 : 0} />
           )}
           <p className="fix-notice">
             기록과 지운 흔적(지운 측·시각)은 남아요. 이미 내려받은 사본에는 남아

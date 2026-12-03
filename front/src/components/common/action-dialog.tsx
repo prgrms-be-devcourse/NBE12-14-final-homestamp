@@ -8,6 +8,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { hasResidentId, RESIDENT_ID_MESSAGE } from "@/lib/service-rules"
+import {
+  PHOTO_PRIVACY_MESSAGE,
+  photoPrivacyPending,
+} from "@/lib/photo-privacy-check"
 
 interface Props {
   open: boolean
@@ -17,6 +21,8 @@ interface Props {
   submitVariant?: "default" | "destructive"
   // 이미 열린 Dialog 안에서 쓸 때: 중첩 Dialog·중첩 form 없이 인라인 확인 패널로 그려요
   inline?: boolean
+  // 꼭 골라야 하는 값이 비어 있으면 보내기 버튼을 막아요(예: 수리 완료 확인의 하자 인정, F-6)
+  submitDisabled?: boolean
   onClose: () => void
   // 오류 문구를 돌려주면 창에 보여요. API를 부르는 행동은 Promise를 돌려줘도 돼요.
   onSubmit: (form: FormData) => string | void | Promise<string | void>
@@ -29,6 +35,7 @@ export function ActionDialog({
   submitLabel = "기록 남기기",
   submitVariant = "default",
   inline = false,
+  submitDisabled = false,
   onClose,
   onSubmit,
   children,
@@ -37,7 +44,7 @@ export function ActionDialog({
   const [busy, setBusy] = useState(false)
   const inlineRef = useRef<HTMLDivElement>(null)
 
-  async function runForm(form: FormData) {
+  async function runForm(form: FormData, root?: ParentNode | null) {
     if (busy) return
     if (
       Array.from(form.values()).some(
@@ -45,6 +52,11 @@ export function ActionDialog({
       )
     ) {
       setError(RESIDENT_ID_MESSAGE)
+      return
+    }
+    // 고른 사진의 개인정보 확인을 체크하지 않으면 보내지 않아요(PHO-4a)
+    if (photoPrivacyPending(root)) {
+      setError(PHOTO_PRIVACY_MESSAGE)
       return
     }
     setBusy(true)
@@ -63,7 +75,7 @@ export function ActionDialog({
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    await runForm(new FormData(e.currentTarget))
+    await runForm(new FormData(e.currentTarget), e.currentTarget)
   }
 
   async function submitInline() {
@@ -82,7 +94,7 @@ export function ActionDialog({
       }
       form.append(el.name, el.value)
     })
-    await runForm(form)
+    await runForm(form, inlineRef.current)
   }
 
   if (inline) {
@@ -119,7 +131,7 @@ export function ActionDialog({
             <Button
               type="button"
               variant={submitVariant}
-              disabled={busy}
+              disabled={busy || submitDisabled}
               onClick={submitInline}
             >
               {submitLabel}
@@ -163,7 +175,11 @@ export function ActionDialog({
             >
               취소
             </Button>
-            <Button type="submit" variant={submitVariant} disabled={busy}>
+            <Button
+              type="submit"
+              variant={submitVariant}
+              disabled={busy || submitDisabled}
+            >
               {submitLabel}
             </Button>
           </div>
