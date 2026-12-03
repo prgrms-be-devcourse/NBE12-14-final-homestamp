@@ -675,7 +675,8 @@ export function MissingDefectDialog({
         roomId={room.id}
         value={part?.id ?? ""}
         onChange={setPart}
-        defaultPart={{ zone: "욕실", name: "천장" }}
+        // 고정 기본값(욕실 › 천장) 없이 구역·부위를 직접 고르게 해요. 구역만 골라서는 첫 부위를 골라 두지 않아요(UX-6과 같은 방식)
+        pickPart={false}
       />
       <div className="field">
         <label htmlFor="im-desc">상태 설명</label>
