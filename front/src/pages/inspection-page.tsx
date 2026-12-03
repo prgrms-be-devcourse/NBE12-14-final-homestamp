@@ -1,4 +1,5 @@
 import { isAlone } from "@/lib/repair-rules"
+import { STOP_SHARING_TEXT } from "@/api/sharing"
 import {
   inspectionIdIn,
   notInSpec,
@@ -659,11 +660,24 @@ export function InspectionPage({
                   ? reach === "none"
                     ? addedItemAnswerText(reach)
                     : "상대가 모든 항목에 답하면 점검이 잠겨요."
-                  : "항목마다 답하거나 ‘남은 항목 모두 확인’을 눌러 주세요."}
+                  : has("confirm-all") ||
+                      inspectionItems.some(
+                        (item) =>
+                          available.inspectionItem(item, role, { readOnly })
+                            .length > 0,
+                      )
+                    ? "항목마다 답하거나 ‘남은 항목 모두 확인’을 눌러 주세요."
+                    : null}
               </small>
             )}
           </div>
         </div>
+        {page === "checkout" && room.server?.myStatus === "SHARING_STOPPED" && (
+          // 공유를 그만둔 사람이 계속할 수 있는 것(03 B "나는 계속", F-16). 상대 점검에 답하기·돈 기록은 다시 공유한 뒤예요
+          <p className="muted mb-4 text-sm" role="note">
+            공유를 그만둔 상태예요. {STOP_SHARING_TEXT.continues}
+          </p>
+        )}
         {page === "checkout" && (
           <p className="muted mb-4 text-sm">
             적지 않은 부위는 ‘기록 없음’으로 남아요.
