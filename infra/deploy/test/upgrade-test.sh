@@ -3,7 +3,7 @@
 #   upgrade-test.sh <저장소 루트> <빈 작업 폴더> <옛 이미지 태그> <새 이미지 태그>
 #   예) docker build -t hs-upgrade-src:old <main 체크아웃>/back && docker build -t hs-upgrade-src:new back &&
 #       infra/deploy/test/upgrade-test.sh . "$(mktemp -d)" hs-upgrade-src:old hs-upgrade-src:new
-#   필요: node(room-seed.mjs·토큰 만들기에 back/gradlew), 이름이 hs-upgrade-test-로 시작하는 컨테이너가 없을 것, 포트 18310
+#   필요: node(room-seed.mjs·토큰 만들기에 back/gradlew), uuidgen(멱등 키), python3(pair()로 시드 결과 읽기), 이름이 hs-upgrade-test-로 시작하는 컨테이너가 없을 것, 포트 18310
 # purge-test.sh와 같은 DB 모양: PostgreSQL 18.6 + verify-full TLS + bootstrap_roles.sql + 이미지의 --migrate·--apply-grants
 #
 # 순서
@@ -159,7 +159,7 @@ WITH k AS (SELECT gen_random_uuid() AS id, gen_random_uuid() AS up, gen_random_u
     original_sha256, thumb_sha256, size_bytes, sort_order, created_at)
   SELECT id, '$room', '$rc', 'BEFORE', 'LANDLORD',
     'photos/$room/' || up || '/attempt-' || att || '/original.jpg', 'photos/$room/' || up || '/attempt-' || att || '/thumb.jpg',
-    encode(sha256(id::text::bytea), 'base64'), encode(sha256(up::text::bytea), 'base64'), 1228800, $n - 1, now()
+    encode(sha256(id::text::bytea), 'hex'), encode(sha256(up::text::bytea), 'hex'), 1228800, $n - 1, now()
   FROM k RETURNING id, room_record_id)
 INSERT INTO state.photo_visibility (photo_id, room_record_id, created_at, version) SELECT id, room_record_id, now(), 0 FROM p;
 SQL
