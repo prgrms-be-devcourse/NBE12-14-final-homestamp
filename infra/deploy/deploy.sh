@@ -76,7 +76,7 @@ done
 # ---- 설정: KEY=value 줄만 읽는다(source 하지 않음). 비밀값은 넣지 않는 파일이다
 KEYS="IMAGE_REPOSITORY BLUE_PORT GREEN_PORT NAME_PREFIX MIGRATION_UID MIGRATION_SECRETS_DIR UPSTREAM_FILE SWITCH_CMD
 POST_SWITCH_URL POST_SWITCH_RESOLVE POST_SWITCH_EXPECT STATE_DIR LOCK_FILE HEALTH_TIMEOUT APP_MEMORY STOP_TIMEOUT
-MIGRATE_TIMEOUT GRANTS_TIMEOUT VERIFY_TIMEOUT MAINTENANCE_PORT"
+MIGRATE_TIMEOUT GRANTS_TIMEOUT VERIFY_TIMEOUT MAINTENANCE_PORT METRICS_ADDRESS METRICS_BLUE_PORT METRICS_GREEN_PORT"
 BLUE_PORT=8081
 GREEN_PORT=8082
 # API 점검 주소의 포트: 아무 앱도 듣지 않는 127.0.0.1 포트. nginx가 연결하지 못해 /api/ 전체에 503 Problem Details를 준다(@api_unavailable)
@@ -101,6 +101,11 @@ STOP_TIMEOUT=30
 IMAGE_REPOSITORY=""
 MIGRATION_UID=""
 POST_SWITCH_URL=""
+# 지표 수집(04 11장 "수집 경로"): 앱 컨테이너의 관리 포트 9091(prod 이미지)을 이 EC2 사설 IP의 슬롯별 포트로 내보낸다.
+# 비우면 내보내지 않는다(이전 동작). 보안 그룹이 모니터링 EC2에서만 9091~9092를 받는다. 127.0.0.1·0.0.0.0·공인 IP는 받지 않는다
+METRICS_ADDRESS=""
+METRICS_BLUE_PORT=9091
+METRICS_GREEN_PORT=9092
 
 [[ -f $config ]] || die $EXIT_USAGE "설정 파일이 없습니다: $config"
 while IFS= read -r line || [[ -n $line ]]; do
@@ -145,6 +150,13 @@ check POST_SWITCH_EXPECT "$POST_SWITCH_EXPECT" '^[1-5][0-9][0-9]$'
 check MIGRATE_TIMEOUT "$MIGRATE_TIMEOUT" '^[1-9][0-9]{0,4}$'
 check GRANTS_TIMEOUT "$GRANTS_TIMEOUT" '^[1-9][0-9]{0,4}$'
 check VERIFY_TIMEOUT "$VERIFY_TIMEOUT" '^[1-9][0-9]{0,2}$'
+if [[ -n $METRICS_ADDRESS ]]; then
+  check METRICS_ADDRESS "$METRICS_ADDRESS" '^10\.([0-9]{1,3}\.){2}[0-9]{1,3}$'
+  check METRICS_BLUE_PORT "$METRICS_BLUE_PORT" '^[1-9][0-9]{3,4}$'
+  check METRICS_GREEN_PORT "$METRICS_GREEN_PORT" '^[1-9][0-9]{3,4}$'
+  ((METRICS_BLUE_PORT != METRICS_GREEN_PORT && METRICS_BLUE_PORT <= 65535 && METRICS_GREEN_PORT <= 65535)) ||
+    die $EXIT_USAGE "METRICS_BLUE_PORT·METRICS_GREEN_PORT가 잘못됐습니다"
+fi
 for tool in docker curl flock; do
   command -v "$tool" >/dev/null || die $EXIT_USAGE "$tool 명령이 없습니다"
 done
@@ -298,9 +310,18 @@ verify() { # <슬롯|maintenance>
     sleep 1
   done
 }
-healthy() { # <포트>: /actuator/health가 VERIFY_TIMEOUT초 안에 200 + UP
+# <포트>의 앱이 UP인지 한 번 본다. 관리 포트를 뗀 이미지(prod 지표 수집 뒤)는 앱 포트의 /healthz, 그 전 이미지는 /actuator/health에
+# 같은 전체 상태를 준다. 되돌리기 대상(이전 이미지)도 보므로 둘 다 본다
+health_up() {
+  local path
+  for path in /healthz /actuator/health; do
+    [[ "$(curl -fsS --max-time 3 "http://127.0.0.1:$1$path" 2>/dev/null || true)" == *'"status":"UP"'* ]] && return 0
+  done
+  return 1
+}
+healthy() { # <포트>: VERIFY_TIMEOUT초 안에 health_up
   local deadline=$((SECONDS + VERIFY_TIMEOUT))
-  until [[ "$(curl -fsS --max-time 3 "http://127.0.0.1:$1/actuator/health" 2>/dev/null || true)" == *'"status":"UP"'* ]]; do
+  until health_up "$1"; do
     ((SECONDS < deadline)) || return 1
     sleep 1
   done
@@ -536,16 +557,22 @@ run_once grants --apply-grants "$GRANTS_TIMEOUT" ||
 # ---- 5. 비활성 슬롯에 새 앱(이전에 멈춰 둔 앱이나 실패해 남긴 앱은 여기서 지운다)
 park_new() { docker stop -t "$STOP_TIMEOUT" "$target_name" >/dev/null 2>&1 || true; }
 step=start
+# 슬롯마다 다른 바깥 포트(blue 9091, green 9092): 전환 중 두 앱이 함께 떠도 포트가 겹치지 않고, 수집은 슬롯별로 나뉜다
+metrics_publish=()
+if [[ -n $METRICS_ADDRESS ]]; then
+  if [[ $target == blue ]]; then metrics_port=$METRICS_BLUE_PORT; else metrics_port=$METRICS_GREEN_PORT; fi
+  metrics_publish=(-p "$METRICS_ADDRESS:$metrics_port:9091")
+fi
 if c_exists "$target_name"; then docker rm -f "$target_name" >/dev/null; fi
 docker run -d --name "$target_name" --pull never --restart unless-stopped \
-  -p "127.0.0.1:$target_port:8080" --memory "$APP_MEMORY" \
+  -p "127.0.0.1:$target_port:8080" ${metrics_publish[@]+"${metrics_publish[@]}"} --memory "$APP_MEMORY" \
   --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m --cap-drop ALL --security-opt no-new-privileges \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
   --label "homestamp.slot=$target" --label "homestamp.deploy-id=$deploy_id" \
   -e SPRING_PROFILES_ACTIVE=prod -e TZ=UTC \
   "$image" >/dev/null || die $EXIT_START "새 앱 컨테이너를 만들지 못했습니다"
 
-# ---- 6. 헬스 체크: 새 슬롯의 127.0.0.1 포트, /actuator/health가 200 + UP(DB 지표 포함, DOWN이면 503)
+# ---- 6. 헬스 체크: 새 슬롯의 127.0.0.1 포트, /healthz 또는 /actuator/health가 200 + UP(DB 지표 포함, DOWN이면 503)
 step=health
 deadline=$((SECONDS + HEALTH_TIMEOUT))
 while :; do
@@ -555,8 +582,7 @@ while :; do
     park_new
     die $EXIT_START "새 앱이 시작 직후 멈췄습니다(docker logs $target_name)"
   fi
-  body="$(curl -fsS --max-time 3 "http://127.0.0.1:$target_port/actuator/health" 2>/dev/null || true)"
-  [[ $body == *'"status":"UP"'* ]] && break
+  health_up "$target_port" && break
   if ((SECONDS >= deadline)); then
     park_new
     die $EXIT_HEALTH "${HEALTH_TIMEOUT}초 안에 헬스 체크를 통과하지 못했습니다. 이전 앱을 그대로 둡니다"

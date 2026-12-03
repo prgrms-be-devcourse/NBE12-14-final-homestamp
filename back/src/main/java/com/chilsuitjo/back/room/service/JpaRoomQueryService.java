@@ -216,6 +216,18 @@ public class JpaRoomQueryService implements RoomQueryService {
     return new RoomPartSummary(seen.name(), seen.hidden(), seen.enabled());
   }
 
+  /** {@link #findPartAsSeenBy}와 같은 계산({@link PartViews#some})을 한 번에 한다. */
+  @Override
+  public Map<UUID, RoomPartSummary> findPartsAsSeenBy(
+      UUID memberId, Map<UUID, ? extends Collection<UUID>> partsByRoom) {
+    Map<UUID, RoomPartSummary> result = new HashMap<>();
+    partViews
+        .some(memberId, partsByRoom)
+        .forEach((partId, seen) ->
+            result.put(partId, new RoomPartSummary(seen.name(), seen.hidden(), seen.enabled())));
+    return result;
+  }
+
   @Override
   public RoomPartSummary findPart(UUID roomRecordId, UUID roomPartId) {
     @SuppressWarnings("unchecked")

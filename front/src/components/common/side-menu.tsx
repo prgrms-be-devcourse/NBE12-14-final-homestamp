@@ -11,6 +11,7 @@ import type { RoomOption } from "@/lib/room-options"
 // PC 전용 좌측 사이드바: 로고 + 알림 → 주 메뉴 4개 → 지금 보는 호실 → 내 계정
 export function SideMenu({
   page,
+  showNav = true,
   openCount,
   invitations,
   unread = 0,
@@ -24,6 +25,9 @@ export function SideMenu({
   onAccount,
 }: {
   page: Page
+  // 볼 호실이 없으면 주 메뉴를 숨겨요. 그때 본문은 page와 상관없이 받은 초대와 첫 호실 만들기만 그려서
+  // 메뉴를 눌러도 화면이 바뀌지 않아요(모바일 MobileTabbar도 같은 때 숨김)
+  showNav?: boolean
   openCount: number
   invitations: number
   unread?: number
@@ -56,37 +60,43 @@ export function SideMenu({
           </Button>
         )}
       </div>
-      <nav aria-label="주 메뉴">
-        {nav.map((n) => {
-          const active = activeTab === n.id
-          const badge =
-            n.id === "repairs" ? openCount : n.id === "rooms" ? invitations : 0
-          return (
-            <Button
-              variant="ghost"
-              key={n.id}
-              aria-current={active ? "page" : undefined}
-              className={`nav-item ${active ? "active" : ""}`}
-              onClick={() => onGo(n.id)}
-            >
-              <n.icon size={18} aria-hidden />
-              {n.label}
-              {badge > 0 && (
-                <span
-                  className="nav-count"
-                  aria-label={
-                    n.id === "repairs"
-                      ? `진행 중 ${badge}건`
-                      : `받은 초대 ${badge}건`
-                  }
-                >
-                  {badge}
-                </span>
-              )}
-            </Button>
-          )
-        })}
-      </nav>
+      {showNav && (
+        <nav aria-label="주 메뉴">
+          {nav.map((n) => {
+            const active = activeTab === n.id
+            const badge =
+              n.id === "repairs"
+                ? openCount
+                : n.id === "rooms"
+                  ? invitations
+                  : 0
+            return (
+              <Button
+                variant="ghost"
+                key={n.id}
+                aria-current={active ? "page" : undefined}
+                className={`nav-item ${active ? "active" : ""}`}
+                onClick={() => onGo(n.id)}
+              >
+                <n.icon size={18} aria-hidden />
+                {n.label}
+                {badge > 0 && (
+                  <span
+                    className="nav-count"
+                    aria-label={
+                      n.id === "repairs"
+                        ? `진행 중 ${badge}건`
+                        : `받은 초대 ${badge}건`
+                    }
+                  >
+                    {badge}
+                  </span>
+                )}
+              </Button>
+            )
+          })}
+        </nav>
+      )}
       <div className="sidebar-bottom">
         {room && (
           <div className="side-room-box">

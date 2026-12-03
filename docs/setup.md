@@ -137,7 +137,7 @@ npm run dev                # http://localhost:5173, /api는 백엔드(8080)로 �
   # Prometheus http://localhost:9090 → Status > Targets에서 homestamp-app이 UP인지 확인
   docker compose -f infra/monitoring/local/compose.yaml down          # 끄기(-v를 붙이면 쌓인 지표까지 지움)
   ```
-  - Actuator는 관리 포트 `127.0.0.1:9091`에만 열리고 `health`·`prometheus`만 노출한다. 이 프로필에서는 `/actuator/health`도 9091로 옮겨 가 앱 포트(8080)에는 Actuator가 없다(평소 `local`은 지금처럼 8080). `prod`가 함께 켜지면 이 설정과 `/actuator/prometheus` 공개는 쓰지 않는다.
+  - Actuator는 관리 포트 `127.0.0.1:9091`에만 열리고 `health`·`prometheus`만 노출한다. 이 프로필에서는 `/actuator/health`도 9091로 옮겨 가 앱 포트(8080)에는 Actuator가 없다(평소 `local`은 지금처럼 8080). `prod`가 함께 켜지면 prod 설정(관리 포트 9091, 모든 주소에서 받음, 앱 포트에는 `/healthz`)이 쓰이고, `/actuator/prometheus`는 관리 포트로 온 요청만 로그인 없이 연다(04 11장 "수집 경로").
   - 대시보드는 `infra/monitoring/local/grafana/dashboards/`의 JSON이다. 화면에서 고친 것은 저장되지 않으니, 바꾸려면 JSON을 내보내 그 폴더에 커밋한다.
   - 같은 compose에 `postgres-exporter`가 있어 로컬 DB(`127.0.0.1:55434`, 바꾸려면 `PG_EXPORTER_DSN`)의 잠금·연결 상태를 모은다. Prometheus는 원격 쓰기를 받아 k6 결과(`-o experimental-prometheus-rw`)도 같은 대시보드에 그린다. 실행법은 `infra/load/README.md`
 - **테이블은 Flyway가 만든다.** 앱이 뜰 때 `back/src/main/resources/db/migration`의 V 파일을 차례로 적용한다(`state`·`record`·`log` 스키마). 브랜치를 바꿔 V 파일이 달라지면 로컬 DB와 어긋날 수 있으니, 그때는 `cd back && docker compose down -v`로 지우고 다시 띄운다(되돌릴 수 없음).

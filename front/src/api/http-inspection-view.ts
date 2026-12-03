@@ -202,8 +202,8 @@ export function inspectionFromDetail(
   const session: InspectionSession = {
     author: toRole(b.authorSide),
     status: STATUS[b.status],
-    // 화면 날짜는 한국 날짜로만(수리 기록 날짜와 같은 모양, F-10)
-    startedAt: seoulDate(b.createdAt).replaceAll("-", "."),
+    // 화면 날짜는 한국 날짜로만(F-10). 같은 줄의 입주일·입주 후 등록 날짜와 같은 YYYY-MM-DD 모양
+    startedAt: seoulDate(b.createdAt),
     noDefects: b.status !== "DRAFT" && baseItems.length === 0,
     lateOn: b.late ? seoulDate(b.createdAt) : undefined,
     server: {

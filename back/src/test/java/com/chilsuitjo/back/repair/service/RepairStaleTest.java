@@ -18,7 +18,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -177,6 +179,72 @@ class RepairStaleTest {
             BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.NOT_FOUND));
   }
 
+  @Test
+  void 여러_호실을_한_번에_읽어도_호실마다_읽은_것과_같다() throws Exception {
+    // 이 호실: 처리 중 하나와 보류 하나(세입자 측)
+    UUID started = register("천장 누수");
+    act(started, tenant, "start").andExpect(status().isOk());
+    UUID held = register("보류된 하자");
+    respond(held, landlord, "NEED_MORE").andExpect(status().isOk());
+    // 측이 바뀐 호실: 같은 회원이 임대인 측
+    UUID swapped = insertRoom();
+    UUID swappedPart = partIn(swapped);
+    seatIn(swapped, PartySide.LANDLORD, tenant);
+    seatIn(swapped, PartySide.TENANT, landlord);
+    UUID other = registerIn(swapped, swappedPart, landlord, "보일러 고장");
+    act(other, tenant, "start").andExpect(status().isOk());
+    // 후보 없는 호실
+    UUID quiet = insertRoom();
+    partIn(quiet);
+    seatIn(quiet, PartySide.TENANT, tenant);
+    seatIn(quiet, PartySide.LANDLORD, landlord);
+    // 상대가 공유를 그만둔 호실(후보는 있음)
+    UUID stopped = insertRoom();
+    UUID stoppedPart = partIn(stopped);
+    seatIn(stopped, PartySide.TENANT, tenant);
+    seatIn(stopped, PartySide.LANDLORD, landlord);
+    UUID frozen = registerIn(stopped, stoppedPart, tenant, "창문 깨짐");
+    act(frozen, tenant, "start").andExpect(status().isOk());
+
+    clock.advance(STALE);
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        Timestamp.from(clock.instant()),
+        stopped);
+
+    Map<UUID, PartySide> sides = new LinkedHashMap<>();
+    sides.put(room, PartySide.TENANT);
+    sides.put(swapped, PartySide.LANDLORD);
+    sides.put(quiet, PartySide.TENANT);
+    sides.put(stopped, PartySide.TENANT);
+    Map<UUID, List<StaleRepairCase>> all = service.staleIn(sides, tenant);
+
+    assertThat(all).containsOnlyKeys(room, swapped, quiet, stopped);
+    for (UUID each : sides.keySet()) {
+      assertThat(all.get(each)).isEqualTo(service.stale(each, tenant));
+    }
+    assertThat(all.get(room))
+        .extracting(StaleRepairCase::repairCaseId)
+        .containsExactlyInAnyOrder(started, held);
+    assertThat(all.get(swapped)).extracting(StaleRepairCase::repairCaseId).containsExactly(other);
+    assertThat(all.get(quiet)).isEmpty();
+    assertThat(all.get(stopped)).isEmpty();
+  }
+
+  @Test
+  void 여러_호실_가운데_후보가_있는_호실의_당사자가_아니거나_측이_틀리면_NOT_FOUND다() throws Exception {
+    UUID caseId = register("천장 누수");
+    act(caseId, tenant, "start").andExpect(status().isOk());
+
+    assertThatThrownBy(() -> service.staleIn(Map.of(room, PartySide.TENANT), member()))
+        .isInstanceOfSatisfying(
+            BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+    assertThatThrownBy(() -> service.staleIn(Map.of(room, PartySide.LANDLORD), tenant))
+        .isInstanceOfSatisfying(
+            BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+  }
+
   // ---- 준비물 ----
 
   private Instant lastActionAt(UUID caseId) {
@@ -188,15 +256,19 @@ class RepairStaleTest {
   }
 
   private UUID register(String title) throws Exception {
+    return registerIn(room, part, tenant, title);
+  }
+
+  private UUID registerIn(UUID roomId, UUID partId, UUID who, String title) throws Exception {
     String body =
         mvc.perform(
-                post("/api/rooms/{id}/repair-cases", room)
-                    .with(loginAs(tenant))
+                post("/api/rooms/{id}/repair-cases", roomId)
+                    .with(loginAs(who))
                     .header("Idempotency-Key", "reg-" + UUID.randomUUID())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(
                         "{\"roomPartId\":\""
-                            + part
+                            + partId
                             + "\",\"title\":\""
                             + title
                             + "\",\"uploadTickets\":[\""
@@ -258,6 +330,10 @@ class RepairStaleTest {
   }
 
   private void seat(PartySide side, UUID memberId) {
+    seatIn(room, side, memberId);
+  }
+
+  private void seatIn(UUID roomId, PartySide side, UUID memberId) {
     jdbc.update(
         """
         INSERT INTO state.party
@@ -265,13 +341,17 @@ class RepairStaleTest {
         VALUES (?, ?, ?, ?, 'CONNECTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
         UUID.randomUUID(),
-        room,
+        roomId,
         side.name(),
         memberId);
   }
 
-  /** 기본 목록(V7)에서 복사된 "방 › 천장". */
   private UUID part() {
+    return partIn(room);
+  }
+
+  /** 기본 목록(V7)에서 복사된 "방 › 천장". */
+  private UUID partIn(UUID roomId) {
     UUID id = UUID.randomUUID();
     jdbc.update(
         """
@@ -281,7 +361,7 @@ class RepairStaleTest {
         FROM state.part_template t WHERE t.zone = '방' AND t.name = '천장'
         """,
         id,
-        room);
+        roomId);
     return id;
   }
 

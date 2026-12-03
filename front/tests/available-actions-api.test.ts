@@ -22,12 +22,37 @@ describe("HTTP availableActions", () => {
     expect(httpAvailableActions.payment(p, "임대인")).toEqual([])
   })
 
-  it("링크로 보는 중(guest)이나 읽기 전용이면 빈 목록이다", () => {
+  it("링크로 보는 중(guest)이나 읽기 전용이면 빈 목록이다(공유 행동이 없을 때)", () => {
     expect(httpAvailableActions.room(room, "임차인", { guest: true })).toEqual(
       [],
     )
     expect(
       httpAvailableActions.room(room, "임차인", { readOnly: true }),
+    ).toEqual([])
+  })
+
+  // F-15: 정산 완료(읽기 전용)여도 서버가 준 공유 행동은 남아요(06 4-3 resume-sharing, CONS-3i, 03 6-2 다시 동의)
+  it("읽기 전용이면 서버가 준 공유 행동만 남기고, 손님에게는 주지 않는다", () => {
+    const settled = {
+      id: "r2",
+      server: {
+        availableActions: [
+          "repair-cases",
+          "resume-sharing",
+          "reconsent-sharing",
+          "stop-sharing",
+          "move-out",
+        ],
+      },
+    } as unknown as Room
+    expect(
+      httpAvailableActions.room(settled, "임차인", { readOnly: true }),
+    ).toEqual(["resume-sharing", "reconsent-sharing", "stop-sharing"])
+    expect(
+      httpAvailableActions.room(settled, "임차인", {
+        readOnly: true,
+        guest: true,
+      }),
     ).toEqual([])
   })
 })

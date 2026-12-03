@@ -255,7 +255,7 @@ main {
   width: 13px;
   height: 13px;
 }
-/* 상태 꼬리표: 네 가지 상태 표시(index.css 토큰 주석). 색만으로 나누지 않고 앞의 점 모양도 달라요. */
+/* 상태 꼬리표: 일곱 가지 상태 표시(index.css 토큰 주석). 색만으로 나누지 않고 앞의 점 모양도 달라요. */
 .status {
   display: inline-flex;
   align-items: center;
@@ -319,6 +319,25 @@ main {
   border-radius: 0;
   font-weight: 800;
   line-height: 1;
+}
+/* 거주 종료: 보라 채운 마름모(호실 단계에만) */
+.status.ended {
+  background: var(--color-ended-soft);
+  color: var(--color-ended-ink);
+}
+.status.ended::before {
+  background: var(--color-ended);
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+/* 함께 기록 멈춤(공유 그만둠·상대 탈퇴): 회색 채운 네모 */
+.status.halted {
+  background: var(--color-halted-soft);
+  color: var(--color-halted-ink);
+}
+.status.halted::before {
+  background: var(--color-halted);
+  border-radius: 1px;
 }
 .repair-summary {
   min-width: 0;

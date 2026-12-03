@@ -4,6 +4,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.service.WaitQuery;
+import com.chilsuitjo.back.repair.dto.StaleRepairCase;
 import com.chilsuitjo.back.repair.service.RepairListService;
 import com.chilsuitjo.back.respond.dto.HomeAnswer;
 import com.chilsuitjo.back.respond.dto.HomeMoney;
@@ -35,8 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>{@code toAnswer}: 호실마다 {@code WaitQuery.awaiting(호실, 내 측)}. 공유 중단 제한이 살아 있으면(누가 그만뒀든) 거주 종료
  *       요청만 담는다(03 B "예외 둘"). 다른 요청은 공유 중단 때 닫혀야 하고, 이 거르기는 그 뒤에도 남기는 방어선이다. 거주 종료 요청은 공유 중단 뒤에도
  *       열리고 답하는 예외라 보이는 범위 기준 시각으로 거르지 않는다
- *   <li>{@code stale}: 거주 중인 호실만 repair 창구({@code RepairListService.stale}, #370 B-2)로 읽는다. 기준·보이는
- *       범위는 repair가 정한다
+ *   <li>{@code stale}: 거주 중이고 공유 중단이 아닌 호실만 repair 창구({@code RepairListService.staleIn}, #370 B-2)로
+ *       한 번에 읽는다(#679). 기준·보이는 범위는 repair가 정한다
  *   <li>{@code moneyLeft}: 호실마다 C 창구({@code MoneyLeftQuery.read}, MONEY-5, #369 2단계). 판단·보이는 범위(공유를
  *       그만둔 뒤에는 그 시각까지의 행동)는 C·repair가 정한다. 거주 종료 뒤에도 정산 전까지는 담는다. 후보 상태(처리 완료·종료 확인 대기) 수리 건이 없는
  *       호실은 repair의 한 번 조회({@code roomsWithMoneyCandidates})로 걸러 읽지 않는다(#679). 공유를 그만둔 호실은 보이는 상태가
@@ -78,12 +79,12 @@ public class HomeService {
     Map<UUID, PartySide> sides = new LinkedHashMap<>();
     rooms.forEach(room -> sides.put(room.roomRecordId(), room.mySide()));
     Map<UUID, List<RequestView>> awaiting = waits.awaitingIn(sides);
-    Set<UUID> staleCandidates =
-        repairs.roomsWithStaleCandidates(
-            rooms.stream()
-                .filter(room -> room.status() == RoomStatus.LIVING && !room.sharingStopped())
-                .map(MemberRoom::roomRecordId)
-                .toList());
+    // 공유 중단 제한이 살아 있으면 repair도 빈 목록이다(#370 B-2). 거주 중이고 공유 중단이 아닌 호실만 넘긴다
+    Map<UUID, PartySide> staleSides = new LinkedHashMap<>();
+    rooms.stream()
+        .filter(room -> room.status() == RoomStatus.LIVING && !room.sharingStopped())
+        .forEach(room -> staleSides.put(room.roomRecordId(), room.mySide()));
+    Map<UUID, List<StaleRepairCase>> staleByRoom = repairs.staleIn(staleSides, memberId);
     Set<UUID> moneyCandidates =
         repairs.roomsWithMoneyCandidates(rooms.stream().map(MemberRoom::roomRecordId).toList());
     for (MemberRoom room : rooms) {
@@ -97,15 +98,9 @@ public class HomeService {
                 request,
                 parents.of(room.roomRecordId(), memberId, request.target())));
       }
-      // 공유 중단 제한이 살아 있으면 repair도 빈 목록이다(#370 B-2). 읽지 않고 건너뛴다
-      // 후보 상태인 수리 건이 없는 호실은 repair도 빈 목록이라 읽지 않는다
-      if (room.status() == RoomStatus.LIVING
-          && !room.sharingStopped()
-          && staleCandidates.contains(room.roomRecordId())) {
-        repairs.stale(room.roomRecordId(), memberId).stream()
-            .map(line -> HomeStale.of(room.roomRecordId(), line))
-            .forEach(stale::add);
-      }
+      staleByRoom.getOrDefault(room.roomRecordId(), List.of()).stream()
+          .map(line -> HomeStale.of(room.roomRecordId(), line))
+          .forEach(stale::add);
       // 돈은 처리 완료·종료 확인 대기 수리 건이 있는 호실만 읽는다(#679). 공유를 그만둔 사람(asOf)은 그 시각에 보이던 상태로 보는데,
       // 남은 상대는 계속 행동해 지금 상태 행이 바뀔 수 있어(종료 확인 대기 → 아직이에요) 상태 행으로 거르지 않는다
       if (room.asOf() != null || moneyCandidates.contains(room.roomRecordId())) {

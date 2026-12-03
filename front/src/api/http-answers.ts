@@ -62,7 +62,8 @@ const KIND_TITLE: Record<AnswerKind, string> = {
   CORRECTION_CONFIRM: "고친 내용 확인",
   PROPOSAL: "비용 제안 응답",
   AMOUNT_CONFIRM: "금액 확인",
-  INSPECTION_CONFIRM: "입주 점검 확인",
+  // 입주·퇴거 점검 모두 같은 종류이고 요청 줄에는 어느 점검인지 없어서 "점검 확인"이라고만 해요(F-14)
+  INSPECTION_CONFIRM: "점검 확인",
   RECEIPT_CONFIRM: "받은 돈 확인",
   SETTLE_FINISH: "정산 끝내기 확인",
   END_REQUEST: "거주 종료 확인",

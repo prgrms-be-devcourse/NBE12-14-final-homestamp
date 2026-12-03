@@ -108,6 +108,7 @@ import { useApi } from "@/api/hooks"
 import type { AnswerCard, HomeStaleRepair } from "@/api/answers"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { HomeActionRow } from "@/components/common/home-action-row"
+import { needsFinalConfirm } from "@/lib/final-confirm"
 import { MoreMenu } from "@/components/common/more-menu"
 import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
@@ -757,6 +758,27 @@ function HomeStampApp({
       setResumedRoomId(id)
       return true
     })
+  // 바뀐 공유 동의 문구로 다시 동의(03 6-2, CONS-2c). 기록은 더하지 않고 동의 한 줄만 남아요
+  const reconsentSharing = (id: string) =>
+    act(
+      post(endpoints.shareConsent(id), {
+        consentVersion: SHARE_CONSENT_VERSION,
+      }),
+      "기록 공유 동의(바뀐 문구)",
+      (d) => {
+        const r = d.rooms.find((r) => r.id === id)
+        if (r?.server?.availableActions)
+          r.server.availableActions = r.server.availableActions.filter(
+            (a) => a !== "reconsent-sharing",
+          )
+      },
+      false,
+      id,
+    ).then((made) => {
+      if (!made) return false
+      toast("바뀐 문구로 공유에 동의했어요.")
+      return true
+    })
   const sessionPhone = account?.phone ?? ""
   const hasRoomAccess =
     Boolean(sideOf(room, accountId)) && canAccessRoom(room, role)
@@ -1015,9 +1037,7 @@ function HomeStampApp({
       toast("호실 연결 후에 기록할 수 있어요.")
       return Promise.resolve(false)
     }
-    if (
-      /거주 종료$|정산 (혼자 )?끝내기 · (양측 확인|답이 오지 않음)/.test(text)
-    ) {
+    if (needsFinalConfirm(text)) {
       if (modal === "room-end") setModal(null)
       setPending({
         text,
@@ -1227,7 +1247,10 @@ function HomeStampApp({
     endView.kind === "waiting" ||
     endView.kind === "still-living" ||
     endDueSoon
-  const sharingAvailable = roomHas("stop-sharing") || roomHas("resume-sharing")
+  const sharingAvailable =
+    roomHas("stop-sharing") ||
+    roomHas("resume-sharing") ||
+    roomHas("reconsent-sharing")
   const roomEndCard = (
     <RoomEndCard
       view={endView}
@@ -1326,6 +1349,12 @@ function HomeStampApp({
             inlineDialog
             canStop={roomHas("stop-sharing")}
             canResume={roomHas("resume-sharing")}
+            canReconsent={roomHas("reconsent-sharing")}
+            onReconsent={async () => {
+              const saved = await reconsentSharing(roomId)
+              if (saved) closeModal()
+              return saved
+            }}
             counterpartName={role === "임차인" ? "집주인" : "세입자"}
             loadPreview={
               api.sharing ? () => api.sharing!.preview(roomId) : undefined
@@ -1441,6 +1470,7 @@ function HomeStampApp({
               : undefined,
             stop: stopSharing,
             resume: resumeSharing,
+            reconsent: reconsentSharing,
           }}
           onWithdraw={onWithdraw}
           onOpenRooms={() => {
@@ -1630,6 +1660,7 @@ function HomeStampApp({
   const sideMenu = (
     <SideMenu
       page={page}
+      showNav={hasRoomAccess}
       openCount={openCount}
       invitations={receivedInvitations.length}
       unread={unread}
@@ -1839,6 +1870,13 @@ function HomeStampApp({
                                 onClick={() => open("room-sharing")}
                               />
                             )}
+                            {roomHas("reconsent-sharing") && (
+                              <HomeActionRow
+                                label="공유 동의 문구가 바뀌었어요"
+                                opensDialog
+                                onClick={() => open("room-sharing")}
+                              />
+                            )}
                           </>
                         }
                         staleRepairs={staleRepairs}
@@ -2030,6 +2068,7 @@ function HomeStampApp({
                               : undefined,
                             stop: stopSharing,
                             resume: resumeSharing,
+                            reconsent: reconsentSharing,
                           },
                         }}
                       />
