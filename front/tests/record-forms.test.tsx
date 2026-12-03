@@ -499,4 +499,46 @@ describe("호실 연결", () => {
       ).disabled,
     ).toBe(true)
   })
+
+  // UX-10: 거절은 되돌릴 수 없어 확인 창을 거쳐요. 취소하면 요청 없이 그대로예요
+  test("[제 집이 아니에요]는 확인 창에서 [거절하기]를 눌렀을 때만 거절한다", async () => {
+    const shared = room({
+      phone: account.phone,
+      creator: "임대인",
+      connection: "초대됨",
+    })
+    const onReject = vi.fn(async () => true)
+    inDialog(
+      <ConnectForm
+        sharedRoom={shared}
+        role="임차인"
+        account={account}
+        guest
+        db={createDemo()}
+        myRooms={[]}
+        act={vi.fn()}
+        onConnected={() => {}}
+        onRejectToOwn={() => {}}
+        onReject={onReject}
+        onCancel={() => {}}
+      />,
+    )
+    submit(/제 집이 아니에요/)
+    expect(onReject).not.toHaveBeenCalled()
+    // 패널이 화면 밖에 열려도 바로 보이게 [취소]로 포커스가 옮겨 가요
+    await vi.waitFor(() =>
+      expect(document.activeElement?.textContent).toBe("취소"),
+    )
+    expect(screen.getByText(/이 번호로는 다시 초대받을 수 없어요/)).toBeTruthy()
+    submit(/^취소$/)
+    expect(onReject).not.toHaveBeenCalled()
+    expect(screen.queryByText(/이 번호로는 다시 초대받을 수 없어요/)).toBeNull()
+    expect(
+      screen.getByRole("button", { name: /동의하고 연결하기/ }),
+    ).toBeTruthy()
+
+    submit(/제 집이 아니에요/)
+    submit(/^거절하기$/)
+    await vi.waitFor(() => expect(onReject).toHaveBeenCalledTimes(1))
+  })
 })

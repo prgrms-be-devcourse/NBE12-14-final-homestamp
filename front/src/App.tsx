@@ -1103,7 +1103,7 @@ function HomeStampApp({
     )
       return
     // 서버가 거절을 받은 뒤에만 창을 닫고 알려요. 실패하면 send가 오류를 알리고 창은 그대로 둬요
-    void act(
+    return act(
       rejectInvitation(sharedRoom),
       "호실 연결 거절 · 제 집이 아니에요",
       (d) =>

@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Choice } from "@/components/common/blocks"
 import { FormDialog } from "@/components/common/form-dialog"
+import { ActionDialog } from "@/components/common/action-dialog"
 import { ConsentList } from "@/components/common/consent-list"
 import { post } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
@@ -61,10 +62,22 @@ export function ConnectForm({
   onConnected: (room: Room) => void
   // ② 거절하고 내 기록으로 초대: 거절을 보낸 뒤 내 기록의 초대 창으로 가요
   onRejectToOwn: (own: Room) => void
-  onReject: () => void
+  // 거절은 되돌릴 수 없어 확인 창에서 [거절하기]를 눌렀을 때만 불러요(UX-10)
+  onReject: () => Promise<unknown> | void
   onCancel: () => void
 }) {
   const [joinChoice, setJoinChoice] = useState<"" | "join" | "own">("")
+  const [confirmingReject, setConfirmingReject] = useState(false)
+  // 확인 패널은 버튼 아래에 열려 모바일에서는 화면 밖일 수 있어요. 열면 보이게 옮기고 [취소]에 포커스를 둬요(UX-10)
+  const rejectPanelRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!confirmingReject) return
+    const panel = rejectPanelRef.current
+    panel?.scrollIntoView?.({ block: "center", behavior: "smooth" })
+    panel?.querySelector<HTMLButtonElement>("button")?.focus({
+      preventScroll: true,
+    })
+  }, [confirmingReject])
   const [sameHouseId, setSameHouseId] = useState("")
   const [error, setError] = useState("")
   const accountId = account?.id
@@ -291,10 +304,31 @@ export function ConnectForm({
         </div>
       )}
       {sharedRoom && canReceiveInvitation(sharedRoom, role, sessionPhone) && (
-        <Button type="button" variant="ghost" onClick={onReject}>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => setConfirmingReject(true)}
+        >
           제 집이 아니에요
         </Button>
       )}
+      {/* 거절은 되돌릴 수 없어요. 취소하면 아무 요청 없이 연결 확인 창 그대로예요(UX-10). 재초대 제한 문구는 reinvite-form과 같은 정책 */}
+      <div ref={rejectPanelRef}>
+        <ActionDialog
+          open={confirmingReject}
+          inline
+          title="이 초대를 거절할까요?"
+          description="거절하면 이 호실 기록에 접근할 수 없고, 이 번호로는 다시 초대받을 수 없어요. 거절한 뒤에는 되돌릴 수 없어요."
+          submitLabel="거절하기"
+          submitVariant="destructive"
+          onClose={() => setConfirmingReject(false)}
+          onSubmit={async () => {
+            await onReject()
+          }}
+        >
+          {null}
+        </ActionDialog>
+      </div>
     </FormDialog>
   )
 }
