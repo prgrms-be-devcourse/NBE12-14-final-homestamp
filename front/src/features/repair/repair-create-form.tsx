@@ -6,6 +6,15 @@ import { Fold } from "@/components/common/fold"
 import { Notice } from "@/components/common/notice"
 import { FormDialog } from "@/components/common/form-dialog"
 import { PartField } from "@/components/common/part-field"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { RoomPartsCard } from "@/features/room/room-parts-card"
 import { PhotoField } from "@/components/common/photo-field"
 import { useApi } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
@@ -35,7 +44,7 @@ export function RepairCreateForm({
   accountId,
   prefill,
   moveInItems = [],
-  onManageParts,
+  manageParts,
   onCreated,
   onCancel,
 }: {
@@ -44,8 +53,8 @@ export function RepairCreateForm({
   prefill?: RepairPrefill
   // 이 호실의 입주 점검 항목. 고른 부위와 같은 항목을 "입주 때 이 부위에 …"로 보여 줘요
   moveInItems?: Inspection[]
-  // 창을 닫고 홈의 부위 목록으로 가요(부위를 더하거나 숨길 때)
-  onManageParts?: () => void
+  // 부위 목록 관리. 이 창 위에 겹쳐 열어 쓰던 제목·설명·사진을 잃지 않아요(UX-6). 바꾼 부위는 부위 칸이 다시 받아요
+  manageParts?: { canEdit: boolean; lockedReason: string }
   onCreated: (repairId: string, causeError?: string) => void
   onCancel: () => void
 }) {
@@ -55,6 +64,9 @@ export function RepairCreateForm({
   const [photos, setPhotos] = useState<string[]>([])
   const [basis, setBasis] = useState(BASES[0])
   const [error, setError] = useState("")
+  // 부위를 고르지 않고 저장하면 부위 칸 바로 아래에 알려요(창 아래 오류는 모바일에서 화면 밖이라 안 보여요)
+  const [partError, setPartError] = useState("")
+  const [managing, setManaging] = useState(false)
   const samePart = part
     ? moveInItems.filter(
         (i) =>
@@ -72,9 +84,11 @@ export function RepairCreateForm({
       onCancel={onCancel}
       onSubmit={(text) => {
         if (!part) {
-          setError(ZONE_PART_ERROR)
+          setError("")
+          setPartError(ZONE_PART_ERROR)
           return
         }
+        setPartError("")
         if (!photos.length) {
           setError("수리 전 사진을 1장 이상 첨부해 주세요.")
           return
@@ -125,21 +139,60 @@ export function RepairCreateForm({
       <PartField
         roomId={room.id}
         value={part?.id ?? ""}
-        onChange={setPart}
+        // 구역을 골라도 첫 부위를 골라 두지 않고 직접 고르게 해요(UX-6, 입주 점검 항목과 같은 방식).
+        // 재발·입주 점검 항목에서 넘어온 부위는 defaultPart로 따로 골라 둬요
+        pickPart={false}
+        onChange={(p) => {
+          setPart(p)
+          if (p) setPartError("")
+        }}
+        // 문맥이 있을 때(재발·입주 점검 항목)만 그 부위를 골라 둬요. 문맥 없는 새 기록은 고정 기본값 없이 직접 고르게 해요
         defaultPart={
           prefill
             ? { ...splitPartLabel(prefill.zone), id: prefill.roomPartId }
-            : { zone: "욕실", name: "천장" }
+            : undefined
         }
       />
-      {onManageParts && (
+      {partError && (
+        <p role="alert" className="form-error -mt-2">
+          {partError}
+        </p>
+      )}
+      {manageParts && (
         <button
           type="button"
           className="-mt-2 self-start text-[13px] text-brand underline-offset-2 hover:underline"
-          onClick={onManageParts}
+          onClick={() => setManaging(true)}
         >
           부위 목록 관리로 가기
         </button>
+      )}
+      {manageParts && (
+        <Dialog open={managing} onOpenChange={setManaging}>
+          <DialogContent className="app-dialog max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>우리 집 부위 목록</DialogTitle>
+              <DialogDescription>
+                닫으면 쓰던 하자 기록으로 돌아가요. 쓴 내용은 그대로예요.
+              </DialogDescription>
+            </DialogHeader>
+            <RoomPartsCard
+              roomId={room.id}
+              canEdit={manageParts.canEdit}
+              lockedReason={manageParts.lockedReason}
+              bare
+            />
+            <div className="modal-footer">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setManaging(false)}
+              >
+                하자 기록으로 돌아가기
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
       {samePart.length > 0 && !prefill?.fromInspectionTitle && (
         // 입주 때 이미 있던 하자를 고치는 거면 그대로 등록하면 돼요(같은 부위로 이어져 퇴거 때 나란히 보여요)

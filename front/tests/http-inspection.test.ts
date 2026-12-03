@@ -36,6 +36,10 @@ import {
   lockedAloneAwaiting,
   lockedText,
   lockedWithNoDefects,
+  inspectionSteps,
+  lockAloneDialogText,
+  lockAloneText,
+  requestConfirmText,
 } from "../src/lib/inspection-rules"
 import {
   emptyState,
@@ -1149,4 +1153,31 @@ test("퇴거 점검 시작 시각은 UTC 원문이 아니라 한국 날짜로 �
   )
   // 같은 줄의 입주일(moveInDate)과 같은 모양
   expect(out.session.startedAt).toBe("2026-12-03")
+})
+
+// UX-1: 받을 상대가 없는 호실에서 [점검 확인 요청]이 상대에게 간다고 약속하지 않아요
+test("점검 확인 요청 안내는 받을 상대 상태대로 사실만 말해요", () => {
+  expect(requestConfirmText("connected")).toMatch(/^상대에게 확인 요청이 가요/)
+  expect(requestConfirmText("invited")).toMatch(
+    /연결 전에도 기록 링크로 볼 수 있고/,
+  )
+  expect(requestConfirmText("invited")).not.toMatch(/요청이 가요/)
+  const none = requestConfirmText("none")
+  expect(none).toMatch(/요청이 상대에게 가지 않아요/)
+  expect(none).toMatch(/혼자 점검 잠그기/)
+  expect(none).not.toMatch(/상대가 (항목마다|확인하면)/)
+  expect(lockAloneText("none")).toMatch(/확인 요청이 가지 않았어요/)
+  expect(lockAloneText("connected")).toBe(
+    "기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로 남아요.",
+  )
+  expect(lockAloneText("invited")).toBe(lockAloneText("connected"))
+})
+
+test("받을 상대가 없으면 혼자 잠그기 창·진행 막대도 상대를 기다리지 않아요", () => {
+  expect(lockAloneDialogText("none")).not.toMatch(/상대가 답하지/)
+  expect(lockAloneDialogText("connected")).toMatch(/상대가 답하지 않은 항목/)
+  expect(inspectionSteps("none")).toHaveLength(4)
+  expect(inspectionSteps("none")[2]).toBe("혼자 잠그기")
+  expect(inspectionSteps("invited")).toEqual(inspectionSteps("connected"))
+  expect(inspectionSteps("connected")[2]).toBe("확인 · 이견 정리")
 })

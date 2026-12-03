@@ -55,6 +55,10 @@ import {
   respondItem,
   supplementItem,
   addedItemAnswerText,
+  inspectionSteps,
+  lockAloneDialogText,
+  lockAloneText,
+  requestConfirmText,
   addsMissingDefect,
   confirmNoDefects,
   confirmAllButtons,
@@ -366,7 +370,7 @@ export function InspectionPage({
         const autocloseDue = out ? autocloseDueOf(room) : undefined
         const steps = out
           ? ["퇴거 점검", "거주 종료", "정산 항목 · 보증금 확인", "정산 완료"]
-          : ["부위별 기록 작성", "상대 확인 요청", "확인 · 이견 정리", "끝남"]
+          : inspectionSteps(reach)
         return (
           <Card className="mb-5 min-w-0 gap-3 rounded-[18px] border border-line bg-white py-4 shadow-[0_1px_2px_#1f2a330a] ring-0">
             <CardContent className="space-y-3 px-5 max-md:px-4">
@@ -387,7 +391,9 @@ export function InspectionPage({
                     : moveIn === "없음"
                       ? "시작 전"
                       : moveIn === "확인 요청"
-                        ? "확인 기다리는 중"
+                        ? moveInMine && reach === "none"
+                          ? "확인 요청함"
+                          : "확인 기다리는 중"
                         : "작성 중"}
                 </StatusTag>
                 {lockedAlone(session) && moveIn !== "없음" && (
@@ -620,9 +626,7 @@ export function InspectionPage({
             {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
             <InspectionSentLine session={session} />
             {has("lock-alone") && (
-              <small className="muted">
-                기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로 남아요.
-              </small>
+              <small className="muted">{lockAloneText(reach)}</small>
             )}
             {session?.soloLocked && (
               <small className="muted">
@@ -640,7 +644,9 @@ export function InspectionPage({
             {((moveIn === "없음" && !needMoveInDate) ||
               (moveIn === "작성 중" && moveInMine)) && (
               <small className="muted">
-                ‘점검 확인 요청’을 눌러야 상대에게 보여요.
+                {reach === "none"
+                  ? "지금은 확인할 상대가 없어 요청이 상대에게 가지 않아요. ‘점검 확인 요청’을 누른 뒤 혼자 잠글 수 있어요."
+                  : "‘점검 확인 요청’을 눌러야 상대에게 보여요."}
               </small>
             )}
             {moveIn === "확인 요청" && session?.noDefects && (
@@ -652,7 +658,9 @@ export function InspectionPage({
                       ? "상대가 하자 기록 없음으로 확인을 요청했어요."
                       : "내가 더한 항목에 상대가 답하면 점검이 잠겨요."
                   : moveInMine
-                    ? "상대가 확인하면 점검이 잠겨요."
+                    ? reach === "none"
+                      ? addedItemAnswerText(reach)
+                      : "상대가 확인하면 점검이 잠겨요."
                     : "상대가 하자 기록 없음으로 확인을 요청했어요."}
               </small>
             )}
@@ -998,11 +1006,11 @@ export function InspectionPage({
         }
         description={
           confirmAction === "request"
-            ? "상대에게 확인 요청이 가요. 요청한 뒤에는 상대가 항목마다 확인하거나 이견을 남길 수 있어요."
+            ? requestConfirmText(reach)
             : confirmAction === "finish-alone"
               ? "상대 없이 혼자 남긴 기록으로 잠가요. 잠근 뒤 내용은 고치기로만 바로잡을 수 있어요."
               : confirmAction === "lock-alone"
-                ? "기다리지 않고 점검을 잠가요. 상대가 답하지 않은 항목은 확인 없음으로 남아요."
+                ? lockAloneDialogText(reach)
                 : "남긴 하자가 없음을 확인하고 점검을 잠가요. 확인한 뒤에는 되돌릴 수 없어요."
         }
         submitLabel={
