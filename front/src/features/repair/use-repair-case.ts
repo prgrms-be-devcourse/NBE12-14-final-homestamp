@@ -10,7 +10,7 @@ export type RepairCommand = (
 ) => Promise<unknown>
 
 // 수리 건 하나를 API로 읽고(availableActions 포함), 행동을 API로 보내요.
-// 행동이 끝나면 다시 불러오고, VERSION_CONFLICT·INVALID_STATE면 다시 불러온 뒤 한 줄 안내(06 5-0).
+// 행동이 끝나면 다시 불러오고, VERSION_CONFLICT·INVALID_STATE·ACK_FINAL이면 다시 불러온 뒤 한 줄 안내(06 5-0).
 // refreshKey: 아직 API로 옮기지 않은 다른 도메인(지불·고치기 등)이 기록을 바꾸면 다시 불러오려는 값이에요(목업 동안만).
 export function useRepairCase(
   id: string,
@@ -36,14 +36,19 @@ export function useRepairCase(
   const run = useCallback(
     async (call: RepairCommand): Promise<string | undefined> => {
       if (!session) return "로그인한 뒤에 할 수 있어요."
+      // 수리 건과 그 호실을 함께 다시 받아요. 열린 응답 요청('내 차례')은 호실의 수리 목록에만 있어서(06 4-6)
+      // 호실을 다시 받지 않으면 옛 요청이 남아요. 호실 다시 받기가 실패해도 실패로 돌려주지 않아요(다음 받기 때 다시 받아요)
+      const refresh = () => {
+        reload()
+        if (roomId) api.records.loadRoom(session, roomId).catch(() => {})
+      }
       try {
         await call(api.repairCases, session)
-        reload()
-        // 보내기는 이미 성공했어요. 호실 다시 받기가 실패해도 실패로 돌려주지 않아요(다음 받기 때 다시 받아요)
-        if (roomId) api.records.loadRoom(session, roomId).catch(() => {})
+        refresh()
         return undefined
       } catch (e) {
-        if (shouldReload(e)) reload()
+        // 충돌(이미 바뀜·맞아요 뒤 이견)도 화면이 옛 상태라 성공 때와 같이 다시 받아요(F-17)
+        if (shouldReload(e)) refresh()
         return errorMessage(e)
       }
     },
