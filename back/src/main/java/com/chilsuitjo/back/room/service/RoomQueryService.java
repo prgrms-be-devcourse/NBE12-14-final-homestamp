@@ -6,7 +6,6 @@ import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.dto.WithdrawalImpact;
 import java.time.Instant;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -45,14 +44,8 @@ public interface RoomQueryService {
    * @param partsByRoom 호실 → 그 호실의 부위 ID
    * @return 부위 ID → 부위
    */
-  default Map<UUID, RoomPartSummary> findPartsAsSeenBy(
-      UUID memberId, Map<UUID, ? extends Collection<UUID>> partsByRoom) {
-    Map<UUID, RoomPartSummary> result = new HashMap<>();
-    partsByRoom.forEach((roomRecordId, partIds) ->
-        partIds.forEach(partId ->
-            result.computeIfAbsent(partId, id -> findPartAsSeenBy(roomRecordId, id, memberId))));
-    return result;
-  }
+  Map<UUID, RoomPartSummary> findPartsAsSeenBy(
+      UUID memberId, Map<UUID, ? extends Collection<UUID>> partsByRoom);
 
   /**
    * 이 회원이 당사자인 호실 기록 전부(홈이 호실마다 읽을 범위, #369·#370 A-8). 내 호실 목록({@code GET /api/rooms})과 같은 호실을 같은
