@@ -316,7 +316,13 @@ export function supplementPayment(
   p.photos = [...(p.photos || []), ...photos]
   p.reaskedAt = new Date(now).toISOString()
 }
-// 수리 후 사진은 종료(요청·혼자 종료) 전에 1장 이상 있어야 해요.
+// 수리 후 사진 권장 안내(OBS-1). 필수처럼 말하지 않고, 상대가 없으면 상대 이야기를 빼요
+export function afterPhotoHint(alone: boolean) {
+  return alone
+    ? "수리 후 사진을 남겨 두면 수리 전과 비교하기 쉬워요."
+    : "수리 후 사진을 남겨 두면 수리 전과 비교하기 쉽고, 상대도 수리 결과를 확인하기 쉬워요."
+}
+// (후속 정리 대상) 아래 필수 검사는 초기 화면 모델의 것이고 지금 화면·서버는 부르지 않아요. v0.3 정책은 선택이에요(OBS-1)
 export const hasAfterPhoto = (r: Repair) => (r.afterPhotos?.length ?? 0) > 0
 export const AFTER_PHOTO_REQUIRED =
   "수리 후 사진을 1장 이상 남겨야 종료할 수 있어요. [수리 후 사진 남기기]로 먼저 올려 주세요."
