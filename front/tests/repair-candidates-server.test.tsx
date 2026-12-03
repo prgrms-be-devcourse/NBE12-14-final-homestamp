@@ -72,3 +72,33 @@ test("[넣기]는 서버 정산 ID로 수리 건만 보내요(금액·방향은 
     }),
   ])
 })
+
+// UX-18: 종료 확인 대기(처리 중 + 종료 요청)는 수리 목록·홈과 같은 "다 고쳤는지 확인 중"으로 보여요
+test("열린 수리 건의 종료 확인 대기는 수리 목록과 같은 말로 보인다", () => {
+  render(
+    <RepairCandidates
+      repairs={[
+        repair({
+          id: "r-1",
+          title: "욕실 누수",
+          status: "처리 중",
+          closeBy: "임대인",
+        }),
+        repair({
+          id: "r-2",
+          title: "보일러 고장",
+          status: "처리 중",
+          closeBy: undefined,
+        }),
+      ]}
+      settlements={[]}
+      role="임차인"
+      readOnly
+      onOpen={() => {}}
+      onAct={() => {}}
+      serverCandidates={[]}
+    />,
+  )
+  expect(screen.getByText("다 고쳤는지 확인 중")).toBeTruthy()
+  expect(screen.getAllByText("고치는 중")).toHaveLength(1)
+})

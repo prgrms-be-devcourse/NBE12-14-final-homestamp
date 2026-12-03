@@ -80,7 +80,12 @@ export function RepairCandidates({
           {open.map((r) => (
             <div className="actions mb-2" key={r.id}>
               <strong>{r.title}</strong>
-              <Status>{r.status}</Status>
+              {/* 종료 확인 대기는 수리 목록·홈과 같은 말로 보여요(UX-18, repair-stage.ts) */}
+              {r.status === "처리 중" && r.closeBy ? (
+                <Status tone="progress">다 고쳤는지 확인 중</Status>
+              ) : (
+                <Status>{r.status}</Status>
+              )}
               <Status>돈 · {moneyLabel(r)}</Status>
               <Button size="sm" variant="ghost" onClick={() => onOpen(r.id)}>
                 수리 건 보기
