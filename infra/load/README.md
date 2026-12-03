@@ -588,7 +588,7 @@ v0.3 시험 버전을 기존 AWS(웹 EC2·RDS·`homestamp-photos`)에 배포하�
 AWS 첫 시드에서 꼭 볼 것: 운영 프로필에서 SSM `recipients=all`이 실제로 적용됐는지(시작 로그 `가짜 업체 시험 중`, 첫 인증 문자가 가짜 업체에 접수, `homestamp_sms_recipient_blocked_total` 0). 로컬은 `local` 프로필 인자로 `all`을 줬으므로 SSM 경로는 #897 back 시험이 근거다
 
 ### 끝내기(실제 솔라피로 돌아가기 전)
-1. `PENDING`·`SENDING` 0 확인 → 앱 멈춤(두 슬롯, 작업자·예약 작업 포함)
+1. 부하·새 요청을 멈추고 앱은 가짜 업체 상태 그대로 둔 채 `PENDING`·`SENDING` 0 확인 → 시험 사진 식별(호실 ID·객체 수만, 초기화 뒤에는 찾을 수 없음) → 앱 멈춤(두 슬롯, 작업자·예약 작업 포함) → 0 다시 확인. 0이 되지 않으면 멈추고 팀과 정한다(#901)
 2. 시험 데이터 초기화(별도 승인, 절차는 `docs/runbooks/시험-데이터-초기화.md`, #901): Owner 역할로 `record`·`state`·`log` 스키마와 Flyway 이력을 지운 뒤 같은 이미지 배포(활성 슬롯이 멈춰 있어 `--migrate`·`--apply-grants`로 다시 만듦). 스키마를 지우지 않으면 `--migrate`는 할 일이 없어 시험 회원·아웃박스가 남고, 실제 솔라피로 돌아간 뒤 다시 알림 같은 늦은 문자가 시험 번호로 나갈 수 있다. 확인: 사람 읽기 계정으로 `SELECT count(*) FROM state.member` 0, `state.outbox` 0
 3. SSM 시험 키 삭제: `fake-target`·`base-url`·`recipients`·`sms.daily.*`. 하나라도 남으면 앱이 시작하지 않는다(표시 없는 시험 키 거절)
 4. 사용자가 솔라피 콘솔에서 SECRET 재생성(또는 새 키 발급) → SSM에 직접 입력 → 두 슬롯 다시 띄움 → 시작 로그에 `가짜 업체 시험 중`이 없고 받는 범위가 team-only인지 확인 → 소량 실제 발송 검증(별도 승인)
