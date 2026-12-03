@@ -23,10 +23,16 @@ export class ApiError extends Error {
     this.photoIndex = problem.photoIndex
   }
 }
-// VERSION_CONFLICT·INVALID_STATE는 화면이 다시 불러온 뒤 한 줄 안내(명세 5장)
+// VERSION_CONFLICT·INVALID_STATE는 화면이 다시 불러온 뒤 한 줄 안내(명세 5장).
+// ACK_FINAL(다른 기기에서 이미 맞아요로 답한 하자에 이견·보류를 보냄, 06 REP 1282)도 화면이 옛 상태라 다시 불러와
+// 맞아요/아니에요 버튼 대신 지금 답을 보여 줘요(F-17)
+const RELOAD_CODES: ReadonlySet<string> = new Set([
+  "VERSION_CONFLICT",
+  "INVALID_STATE",
+  "ACK_FINAL",
+])
 export const shouldReload = (e: unknown) =>
-  e instanceof ApiError &&
-  (e.code === "VERSION_CONFLICT" || e.code === "INVALID_STATE")
+  e instanceof ApiError && e.code !== undefined && RELOAD_CODES.has(e.code)
 // 어느 사진이 거절됐는지 알려 그 사진만 다시 고르게 해요(PHO-1c, 쓴 글은 창에 그대로 남아요)
 export const errorMessage = (e: unknown) =>
   e instanceof ApiError && e.photoIndex !== undefined

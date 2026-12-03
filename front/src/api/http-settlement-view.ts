@@ -228,7 +228,9 @@ export const settlementItemFromBody = (
   const terms = b.agreed ??
     proposing?.terms ??
     b.last?.terms ?? { direction: "DEDUCT", amount: 0, reason: "" }
-  const by = b.waiting?.proposedBySide ?? b.last?.proposedBySide ?? mySide
+  // 합의된 항목은 waiting·last가 비어 와서 제안한 측을 몰라요. 내 쪽으로 지어내 보이지 않게 표시해 둬요(F-18)
+  const proposer = b.waiting?.proposedBySide ?? b.last?.proposedBySide
+  const by = proposer ?? mySide
   const change = b.agreed && proposing ? proposing : null
   return {
     id: b.id,
@@ -240,6 +242,7 @@ export const settlementItemFromBody = (
     direction: directionOf(terms.direction),
     status: ITEM_STATUS[b.status] ?? "합의 대기",
     by: toRole(by),
+    ...(proposer ? {} : { proposerUnknown: true }),
     reason: terms.reason ?? "",
     ...(proposing?.disputeReason
       ? {
