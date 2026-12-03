@@ -15,8 +15,8 @@ import org.springframework.stereotype.Component;
  * 종료는 그 단계의 딸린 서버 행동 {@code MOVE_OUT}으로 남는다({@link RoomEndStateStore#applyUnconfirmed}). 여기서 실패하면
  * 요청의 미확인·행동·알림까지 모두 되돌아간다. 다른 종류의 요청은 보지 않는다.
  *
- * <p>운영에서는 돌지 않는다: 미확인 작업자의 켠 종류({@code app.wait.unconfirmed-worker.kinds})에 거주 종료 요청이 없다. 실제
- * 알림(#341)과 거주 종료 요청 문자·기다림 시작이 연결된 뒤 켠다(A-10 (4)).
+ * <p>미확인 작업자의 기본 종류({@code app.wait.unconfirmed-worker.kinds})에 거주 종료 요청이 있다(v0.3, A-10 (4) 조건을 통합
+ * QA N7 길3에서 확인). 작업자가 켜진 환경에서만 돈다(운영 v0.2는 작업자와 거주 종료 버튼이 꺼져 있다).
  */
 @Component
 @RequiredArgsConstructor

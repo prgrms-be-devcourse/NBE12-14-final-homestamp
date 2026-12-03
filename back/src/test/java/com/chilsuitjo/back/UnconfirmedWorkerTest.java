@@ -41,8 +41,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 미확인 작업자(K-11, 03 1-1 "미확인", #370 A-9·A-10). 실제 작업자·pipeline·DB로 돈다. 켠 종류는 하자 확인·종료 확인뿐이다(기본값).
- * 결과는 이 테스트가 만든 호실의 행만 본다.
+ * 미확인 작업자(K-11, 03 1-1 "미확인", #370 A-9·A-10). 실제 작업자·pipeline·DB로 돈다. 켠 종류는 기본값(하자 확인·종료 확인·거주 종료
+ * 요청)이다. 결과는 이 테스트가 만든 호실의 행만 본다.
  */
 @Import({TestcontainersConfiguration.class, UnconfirmedWorkerTest.FailingListener.class})
 @SpringBootTest(
