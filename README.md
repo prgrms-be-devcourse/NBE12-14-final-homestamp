@@ -3,11 +3,17 @@
 원룸·다가구 세입자와 집주인이 입주 점검부터 수리, 수리비, 퇴거 정산까지 한 기록에 남기는 웹 서비스다.
 누가 언제 알렸고 상대가 언제 확인했는지가 고칠 수 없는 기록으로 남아, 퇴거 때 정산의 근거가 된다.
 
+<p>
+  <img src="docs/images/readme/01-home.png" width="200" alt="홈: 내 호실과 진행 중인 수리">
+  <img src="docs/images/readme/02-room.png" width="200" alt="호실 상태: 수리 현황과 손볼 곳">
+  <img src="docs/images/readme/03-repair.png" width="200" alt="수리 건: 하자 확인·수리 끝·수리비 합의">
+  <img src="docs/images/readme/04-timeline.png" width="200" alt="활동 이력: 누가 언제 무엇을 했는지">
+</p>
+
 | | |
 |---|---|
 | 서비스 | https://homestamp.cloud |
 | 기간·인원 | 2026.11 ~ 2026.12, 4명 |
-| 대표 화면 | 12/7 제출 전 추가 |
 | 발표 자료 | 12/7 제출 전 추가 |
 | 시연 영상 (YouTube) | 12/7 제출 전 추가 |
 | API 호출 시연 영상 | 12/7 제출 전 추가 |
