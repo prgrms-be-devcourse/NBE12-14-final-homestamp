@@ -391,6 +391,34 @@ export function RepairDetailPage({
               onCommand={command}
               onRecur={onRecur}
               onStarted={() => setAskNote(true)}
+              respondEvidence={
+                before.main.length > 0 || r.description ? (
+                  <div className="flex items-start gap-3">
+                    {before.main.length > 0 && (
+                      <div className="w-20 shrink-0">
+                        <PhotoGallery
+                          title={`${r.title} · 수리 전`}
+                          photos={before.main}
+                          masks={beforeMasks(r, isGuest)}
+                          redacted={before.mainRedacted}
+                          art={r.art}
+                          layout="compact"
+                        />
+                      </div>
+                    )}
+                    <p className="m-0 min-w-0 text-sm text-sub">
+                      {before.main.length > 0 && (
+                        <span className="block">{`수리 전 사진 ${before.main.length}장`}</span>
+                      )}
+                      {r.description && (
+                        <span className="line-clamp-2 text-ink">
+                          {r.description}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                ) : undefined
+              }
             />
           ) : undefined
         }

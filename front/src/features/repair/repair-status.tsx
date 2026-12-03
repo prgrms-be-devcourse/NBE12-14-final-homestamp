@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react"
+import { useState, type ComponentType, type ReactNode } from "react"
 import { Camera, RotateCcw, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -176,6 +176,8 @@ interface ActionsProps {
   onRecur: (r: Repair) => void
   // 수리를 시작한 뒤 다음 할 일(진행 상황 남기기)을 이어서 물어요
   onStarted?: () => void
+  // 하자 응답 버튼 바로 위에 보여 줄 근거(수리 전 사진 썸네일·설명). 모바일에서 사진이 버튼보다 한참 아래라 답하기 전에 보게 해요(UX-12)
+  respondEvidence?: ReactNode
 }
 export function RepairActions({
   r,
@@ -185,6 +187,7 @@ export function RepairActions({
   onCommand,
   onRecur,
   onStarted,
+  respondEvidence,
 }: ActionsProps) {
   const [mode, setMode] = useState<"notyet" | "reopen" | "close-ack" | null>(
     null,
@@ -340,6 +343,7 @@ export function RepairActions({
           </div>
         </div>
       )}
+      {canRespond && respondEvidence}
       {canRespond && (
         <RespondButtons
           onRespond={respond}

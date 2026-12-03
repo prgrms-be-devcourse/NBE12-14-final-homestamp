@@ -613,6 +613,12 @@ function HomeStampApp({
   const [repairPrefill, setRepairPrefill] = useState<RepairPrefill>()
   // 상대가 연결 전인 호실에서 하자를 등록한 뒤 "알릴까요?"를 물을 수리 건(06 S-10 "첫 초대 전 | 등록 뒤 …")
   const [shareAskId, setShareAskId] = useState("")
+  // [나중에]·닫기로 넘긴 호실. 같은 접속 동안 그 호실에서는 하자를 더 남겨도 다시 묻지 않아요(UX-7). 새로고침하면 다시 물어요
+  const shareAskDeclined = useRef(new Set<string>())
+  const declineShareAsk = () => {
+    shareAskDeclined.current.add(room.id)
+    setShareAskId("")
+  }
   // 방금 만든 호실에서 "지금 초대할까요?"를 물을 호실. 호실을 만들어도 상대 번호는 저장만 되고 초대는 따로라(06 4-3 POST /api/rooms)
   // 만든 직후 한 번 물어요. 그 호실 상세가 와서 서버가 초대(invite)를 허락할 때만 열려요
   const [inviteAskRoomId, setInviteAskRoomId] = useState("")
@@ -1435,7 +1441,12 @@ function HomeStampApp({
                 .loadRoom({ accountId }, room.id)
                 .catch((e) => toast(errorMessage(e)))
             // 상대가 연결 전이면 등록한 뒤 알릴지 물어요(06 S-10). 초대가 아직 서버에 연결되지 않았으면 막다른 길이라 묻지 않아요
-            if (CAN_INVITE && roomHas("invite")) setShareAskId(id)
+            if (
+              CAN_INVITE &&
+              roomHas("invite") &&
+              !shareAskDeclined.current.has(room.id)
+            )
+              setShareAskId(id)
           }}
         />
       )}
@@ -2181,7 +2192,7 @@ function HomeStampApp({
       <Dialog
         open={!!shareAskId && !modal}
         onOpenChange={(o) => {
-          if (!o) setShareAskId("")
+          if (!o) declineShareAsk()
         }}
       >
         <DialogContent className="app-dialog max-w-[420px]">
@@ -2204,11 +2215,7 @@ function HomeStampApp({
             >
               상대 초대하기
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setShareAskId("")}
-            >
+            <Button type="button" variant="outline" onClick={declineShareAsk}>
               나중에
             </Button>
           </div>
@@ -2266,6 +2273,7 @@ function HomeStampApp({
           roomId={termsOpen ? undefined : connectedRoomId}
           description="이 호실에서 내가 확인할 것이에요."
           onClose={closeConnectedRequests}
+          onOpenCard={openAnswerRecord}
         />
       )}
       {accountId && resumedRoomId && (
@@ -2274,6 +2282,7 @@ function HomeStampApp({
           roomId={termsOpen ? undefined : resumedRoomId}
           description="다시 공유했어요. 이 호실에서 내가 확인할 것이에요."
           onClose={closeResumedRequests}
+          onOpenCard={openAnswerRecord}
         />
       )}
       {account && (

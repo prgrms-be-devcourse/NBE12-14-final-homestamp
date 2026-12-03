@@ -366,6 +366,8 @@ export function InspectionPage({
             : moveIn === "확인 요청"
               ? 2
               : 0
+        // 아직 시작하지 않았으면(점검 없음) 첫 칸도 채우지 않아요. 지금 단계 표시는 그대로예요(UX-17)
+        const started = out ? cur > 0 || Boolean(session) : moveIn !== "없음"
         // 정산 자동 마감 예정일(서버 값, 거주 종료일 때만)
         const autocloseDue = out ? autocloseDueOf(room) : undefined
         const steps = out
@@ -440,7 +442,9 @@ export function InspectionPage({
                   >
                     <span
                       className={
-                        n < cur || n === cur
+                        // 퇴거 점검 없이 정산부터 열었으면 첫 칸(퇴거 점검)은 비워 둬요(UX-17)
+                        (n < cur || (n === cur && started)) &&
+                        !(out && n === 0 && !session)
                           ? "h-1.5 rounded-full bg-brand"
                           : "h-1.5 rounded-full bg-chip"
                       }
@@ -449,10 +453,10 @@ export function InspectionPage({
                     <span
                       className={
                         n === cur
-                          ? "truncate text-xs font-bold text-brand"
+                          ? "text-xs leading-tight font-bold break-keep text-brand"
                           : n < cur
-                            ? "truncate text-xs text-ink"
-                            : "truncate text-xs text-sub"
+                            ? "text-xs leading-tight break-keep text-ink"
+                            : "text-xs leading-tight break-keep text-sub"
                       }
                     >
                       {x}

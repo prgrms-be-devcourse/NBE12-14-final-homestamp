@@ -23,7 +23,7 @@ import {
   SHARED_ITEMS,
   SHARE_PERIOD,
   SHARE_PURPOSE,
-  SHARE_STOP_NOTE,
+  SHARE_STOP_DETAIL,
   SHARE_STOP_ROW,
 } from "@/lib/share-consent"
 
@@ -184,7 +184,7 @@ function ServerInviteForm({
           typing ? maskPhone(phoneInput) || "번호 입력 후" : saved,
         )}
       />
-      <p className="muted">{SHARE_STOP_NOTE}</p>
+      <p className="muted">{SHARE_STOP_DETAIL}</p>
     </FormDialog>
   )
 }
@@ -267,7 +267,7 @@ function DemoInviteForm({
           maskPhone(room.phone || invitePhone || "") || "번호 입력 후",
         )}
       />
-      <p className="muted">{SHARE_STOP_NOTE}</p>
+      <p className="muted">{SHARE_STOP_DETAIL}</p>
     </FormDialog>
   )
 }

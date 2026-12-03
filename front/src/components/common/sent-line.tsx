@@ -132,6 +132,16 @@ export function SentLine({
             다시 보내기
           </Button>
         )}
+        {/* 보내는 중인 줄은 작업자가 보낸 뒤에도 화면을 다시 읽기 전까지 그대로예요. 새 폴링 없이 기존 다시 읽기만 불러요(UX-14) */}
+        {(shown.line === "SOON" || shown.line === "SENT") && (
+          <button
+            type="button"
+            className="min-h-7 rounded-md text-brand underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-brand"
+            onClick={() => ctx.reload()}
+          >
+            상태 새로 보기
+          </button>
+        )}
       </div>
       {message && (
         <p role="status" className="text-sub">
