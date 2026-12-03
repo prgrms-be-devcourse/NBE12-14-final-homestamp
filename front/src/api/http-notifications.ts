@@ -74,6 +74,16 @@ const TOPIC_TITLE: Record<string, string> = {
   // 정산 자동 마감 30일·7일 전 예고(06 KEEP-2b, 03 A, #537). 공유를 그만둔 사람도 받아요. 알림에 마감 날짜가 담기지 않아 날짜 없이 써요.
   // [다시 공유하기]는 알림 목록이 지금 서버 판단(공유 내역 availableActions)으로 붙여요(pages/notifications-page)
   AUTOCLOSE_SOON: "정산이 곧 지금 상태 그대로 마감돼요",
+  // 상대의 답·상태 변경(03 K "알려 줌", 03 D·E "서비스 안 알림", #G1). 대상은 수리 건이라 누르면 수리 상세로 가고, 사유는 상세의 지금 사유에서 봐요.
+  // 사유 글은 알림에 담지 않아요(#116)
+  DEFECT_CONFIRMED: "상대가 하자에 맞아요로 답했어요",
+  DEFECT_MORE_REQUESTED: "상대가 하자에 더 필요한 게 있다고 답했어요",
+  DEFECT_DISPUTED: "상대가 하자가 사실과 다르다고 답했어요",
+  REPAIR_STARTED: "상대가 수리를 시작했어요",
+  REPAIR_NOT_DONE: "상대가 아직 안 됐다고 답했어요",
+  REPAIR_CLOSE_CONFIRMED: "상대가 수리 종료를 확인했어요",
+  CAUSE_NOTE_ANSWERED: "상대가 원인 설명에 답했어요",
+  REPAIR_COST_DISPUTED: "상대가 수리비 나누기 안에 이견을 남겼어요",
 }
 
 // 거주 종료 안내(03 A 204, 08 부록 "거주 종료 안내", #821). 날짜는 호실의 거주 종료 시각(endedAt)을, 없을 때만 알림 시각을 한국 날짜로 써요.

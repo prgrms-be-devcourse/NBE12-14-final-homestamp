@@ -91,6 +91,29 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("상대가 연결했어요 · 이제 함께 확인할 수 있어요")
   })
+  test("상대의 답·상태 변경 알림은 주제마다 문구가 있고 누르면 그 수리 건으로 간다(사유 글은 없음)", () => {
+    const titles: Record<string, string> = {
+      DEFECT_CONFIRMED: "상대가 하자에 맞아요로 답했어요",
+      DEFECT_MORE_REQUESTED: "상대가 하자에 더 필요한 게 있다고 답했어요",
+      DEFECT_DISPUTED: "상대가 하자가 사실과 다르다고 답했어요",
+      REPAIR_STARTED: "상대가 수리를 시작했어요",
+      REPAIR_NOT_DONE: "상대가 아직 안 됐다고 답했어요",
+      REPAIR_CLOSE_CONFIRMED: "상대가 수리 종료를 확인했어요",
+      CAUSE_NOTE_ANSWERED: "상대가 원인 설명에 답했어요",
+      REPAIR_COST_DISPUTED: "상대가 수리비 나누기 안에 이견을 남겼어요",
+    }
+    for (const [topic, title] of Object.entries(titles)) {
+      const [n] = toNotices([
+        body({
+          kind: "INFO",
+          topic,
+          target: { kind: "REPAIR_CASE", id: "case-9" },
+        }),
+      ])
+      expect(n.title).toBe(title)
+      expect(n.repairId).toBe("case-9")
+    }
+  })
   test("비밀번호가 바뀌면 호실 없는 계정 알림 문구이고 이동할 기록은 없다", () => {
     const [n] = toNotices([
       body({

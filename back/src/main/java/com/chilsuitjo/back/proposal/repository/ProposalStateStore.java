@@ -133,6 +133,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       case AGREE, DISPUTE_PROPOSAL -> {
         headOf(head.agenda().kind()).save(head);
         waits.answered(requestTarget(head.agenda()), RequestKind.PROPOSAL, command.actor().side());
+        // 수리비 나누기 안의 이견은 제안한 측에 알려 준다(03 E 433 "서비스 안 알림"). 동의·정산 항목·보증금은 03 표가 정하지 않아 보내지 않는다
+        if (command.type() == ActionType.DISPUTE_PROPOSAL
+            && head.agenda().kind() == AgendaKind.REPAIR_BURDEN) {
+          notifyDisputed(head, command.actor().side());
+        }
       }
       // 철회는 요청한 측이 거둔 것이라 "거둠"으로 닫고 문자는 없다(03 E "제안 철회", 06 MONEY-3g)
       case WITHDRAW -> {
@@ -314,6 +319,30 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                 requestTarget(head.agenda())));
       }
     }
+  }
+
+  /**
+   * 이견을 남긴 측의 상대(그 안을 낸 측)에게 "수리비 나누기 안에 이견"을 알려 준다(03 E 433, 문자 없음). 사유 글은 담지 않는다. 연결된 회원에게만 보내고
+   * 어느 쪽이든 공유 중단 제한이 살아 있으면 보내지 않는다({@link #notifyTotalChanged}와 같은 조건).
+   */
+  private void notifyDisputed(AgendaState head, PartySide side) {
+    if (side == null) {
+      return;
+    }
+    RoomParties room = parties.read(head.roomRecordId(), side);
+    PartyFacts counterpart = room.counterpart();
+    if (counterpart.presence() != PartyPresence.CONNECTED
+        || counterpart.memberId() == null
+        || room.mySharingStoppedApplies()
+        || room.counterpartSharingStoppedApplies()) {
+      return;
+    }
+    inApp.notify(
+        new InfoCommand(
+            counterpart.memberId(),
+            head.roomRecordId(),
+            InAppTopic.REPAIR_COST_DISPUTED,
+            requestTarget(head.agenda())));
   }
 
   private final class Proposing implements StateStore<ProposalState> {
