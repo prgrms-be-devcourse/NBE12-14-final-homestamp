@@ -1,11 +1,9 @@
+import { PhotoField } from "@/components/common/photo-field"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ActionDialog } from "@/components/common/action-dialog"
-import { readPhotos } from "@/lib/photos"
 import { reaskFromText, reaskWaitDays } from "@/lib/reask"
-import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 function ReaskWaitText({
   waitDays,
@@ -110,24 +108,13 @@ export function SupplementRequest({
           />
         </div>
         {withPhotos && (
-          <div className="field">
-            <label htmlFor="supplement-photos">사진 더하기</label>
-            <Input
-              id="supplement-photos"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-              onChange={(e) =>
-                readPhotos(e.target.files, photos.length)
-                  .then((p) => setPhotos((old) => [...old, ...p]))
-                  .catch((err) => setError(err.message))
-              }
-            />
-            {photos.length > 0 && (
-              <small className="muted">사진 {photos.length}장 선택됨</small>
-            )}
-            <PhotoPrivacyCheck photos={photos} />
-          </div>
+          <PhotoField
+            label="사진 더하기"
+            required={false}
+            photos={photos}
+            onChange={setPhotos}
+            onError={setError}
+          />
         )}
         {error && (
           <p role="alert" className="form-error">

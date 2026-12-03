@@ -1,3 +1,4 @@
+import { PhotoField } from "@/components/common/photo-field"
 import { post, postWithPhotos, type RecordRequest } from "@/api/records"
 import { paymentParties } from "@/api/repair-money-bodies"
 import { endpoints } from "@/api/endpoints"
@@ -47,7 +48,6 @@ import {
 } from "@/data/demo"
 import { pendingValue } from "@/lib/corrections"
 import { parseMoney } from "@/lib/money"
-import { readPhotos } from "@/lib/photos"
 import { assertSeenVersion, versionOf } from "@/lib/versions"
 import {
   answerCorrection,
@@ -72,7 +72,6 @@ import {
 } from "@/lib/repair-rules"
 import { sideText } from "@/lib/words"
 import { todayKey } from "@/lib/workflows"
-import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -104,6 +103,10 @@ const flowName = "rounded-full bg-tag px-2.5 py-0.5 [overflow-wrap:anywhere]"
 const fixValue = (v: string | number) =>
   /^\d+$/.test(String(v)) ? won(Number(v)) : String(v)
 type Fix = FactCorrection<string | number>
+
+// 증빙 사진이 없을 때의 문구. 사진을 고르면 창에서 지워요(ActionDialog resolvedError, 3차 QA 후보 5)
+export const PAY_PHOTO_REQUIRED =
+  "증빙 사진을 1장 이상 올려 주세요. 영수증이 없으면 이체 확인증·견적서 등 낸 사실을 보여 주는 사진이면 돼요."
 
 // 실제 지불 기록(요구사항명세 S-13, 상태와 규칙 F). 지불 사실은 부담 합의와 별개이며, 실제 송금은 하지 않아요.
 export function RepairPayments({
@@ -226,8 +229,7 @@ export function RepairPayments({
     const paidOn = String(f.get("paidOn") || "")
     if (!paidOn) return "낸 날짜를 골라 주세요."
     if (paidOn > todayKey()) return "낸 날짜는 오늘이나 그 전이어야 해요."
-    if (!photos.length)
-      return "증빙 사진을 1장 이상 올려 주세요. 영수증이 없으면 이체 확인증·견적서 등 낸 사실을 보여 주는 사진이면 돼요."
+    if (!photos.length) return PAY_PHOTO_REQUIRED
     const { waiting, recent } = duplicateCheck(r, role, payer, payee, amount)
     if (waiting) {
       setDupId(waiting.id)
@@ -605,6 +607,7 @@ export function RepairPayments({
           setMode(null)
         }}
         onSubmit={add}
+        resolvedError={photos.length ? PAY_PHOTO_REQUIRED : undefined}
       >
         <div className="form-grid">
           <div className="field">
@@ -685,35 +688,20 @@ export function RepairPayments({
             onChange={setEvidence}
           />
         </div>
-        <div className="field">
-          <label htmlFor="pay-photos">증빙 사진 · 필수 (1장 이상)</label>
-          <Input
-            id="pay-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => {
-                  setPhotos((old) => [...old, ...p])
-                  setError("")
-                })
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 ? (
-            <small className="muted">{photos.length}장 선택됨</small>
-          ) : (
-            <small className="muted">
-              영수증, 이체 확인증, 견적서 등 낸 사실을 보여 주는 사진을 올려
-              주세요.
-            </small>
-          )}
-          <small className="muted">
-            계약서·신분증·통장 사진은 올리지 마세요.
+        <PhotoField
+          label="증빙 사진"
+          required
+          photos={photos}
+          onChange={setPhotos}
+          onError={setError}
+        />
+        {/* 무엇을 올리면 되는지는 이 폼만의 안내라 칸 밖에 둬요(사진 칸이 개인정보 안내·확인을 함께 보여요) */}
+        {photos.length === 0 && (
+          <small className="muted -mt-2">
+            영수증, 이체 확인증, 견적서 등 낸 사실을 보여 주는 사진을 올려
+            주세요.
           </small>
-          <PhotoPrivacyCheck photos={photos} />
-        </div>
+        )}
         <div className="flex flex-wrap items-center gap-1.5 rounded-[12px] bg-brand-soft px-3 py-2.5 text-sm font-[650] text-brand-ink">
           <span>{who(payer)}</span>
           <ArrowRight size={16} className="flex-none" aria-hidden />
