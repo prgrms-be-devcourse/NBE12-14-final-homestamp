@@ -30,7 +30,8 @@ const TARGET_NAME: Record<string, string> = {
   CAUSE_NOTE: "원인 메모",
   PROGRESS_NOTE: "진행 상황",
   PAYMENT: "지불 기록",
-  INSPECTION: "입주 점검",
+  // 입주·퇴거 점검이 같은 대상 종류라 "점검"이라고만 해요(F-14)
+  INSPECTION: "점검",
   INSPECTION_ITEM: "점검 항목",
   SETTLEMENT: "정산",
   SETTLEMENT_TRANSFER: "송금 기록",

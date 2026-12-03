@@ -108,6 +108,7 @@ import { useApi } from "@/api/hooks"
 import type { AnswerCard, HomeStaleRepair } from "@/api/answers"
 import { HomeConfirmCard } from "@/components/common/confirm-card"
 import { HomeActionRow } from "@/components/common/home-action-row"
+import { needsFinalConfirm } from "@/lib/final-confirm"
 import { MoreMenu } from "@/components/common/more-menu"
 import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
@@ -1036,9 +1037,7 @@ function HomeStampApp({
       toast("호실 연결 후에 기록할 수 있어요.")
       return Promise.resolve(false)
     }
-    if (
-      /거주 종료$|정산 (혼자 )?끝내기 · (양측 확인|답이 오지 않음)/.test(text)
-    ) {
+    if (needsFinalConfirm(text)) {
       if (modal === "room-end") setModal(null)
       setPending({
         text,
