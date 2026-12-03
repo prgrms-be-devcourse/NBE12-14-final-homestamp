@@ -5,6 +5,13 @@ import { sideName } from "@/lib/words"
 // 판단은 하지 않고, 상대가 나에게 요청해 둔 응답만 찾아요. 버튼 노출 조건과 같은 규칙을 써요.
 // 서버 목록의 열린 응답 요청(waiting, 06 4-6)이 있으면 하자·종료·바뀐 상황·진행 상황·비용 제안은 그 값으로 정해요
 // (확인 없음이어도 늦게 답할 수 있어 내 차례는 그대로, 03 1-4). 서버 목록에 없는 고친 내용·지불 금액 확인은 상태로 셉니다.
+// 서버가 그 항목의 행동(availableActions)을 줬으면 답하기(respond)가 있을 때만 내 차례예요. 공유를 그만둬 요청이 닫혔으면
+// 서버가 respond를 주지 않아 막다른 '내 차례'를 보이지 않아요. 행동이 없는 목업은 상태 규칙(fallback)으로 셉니다
+const answerable = (item: object, fallback: boolean) => {
+  const actions = (item as { availableActions?: unknown }).availableActions
+  return Array.isArray(actions) ? actions.includes("respond") : fallback
+}
+
 export function myTurn(r: Repair, role: Role): string | undefined {
   if (r.waiting) {
     const mine = r.waiting.find((w) => w.by === role)
@@ -20,7 +27,11 @@ export function myTurn(r: Repair, role: Role): string | undefined {
     if (r.closeBy && r.closeBy !== role && r.status !== "처리 완료")
       return "종료 확인"
   }
-  if (r.corrections?.some((c) => c.status === "확인 대기" && c.by !== role))
+  if (
+    r.corrections?.some((c) =>
+      answerable(c, c.status === "확인 대기" && c.by !== role),
+    )
+  )
     return "고친 내용 확인"
   if (
     !r.waiting &&
@@ -33,11 +44,13 @@ export function myTurn(r: Repair, role: Role): string | undefined {
   if (
     r.payments?.some(
       (p) =>
-        p.by !== role &&
-        (!p.confirmed ||
-          p.corrections?.some(
-            (c) => c.status === "확인 대기" && c.by !== role,
-          )),
+        (p.by !== role && answerable(p, !p.confirmed)) ||
+        p.corrections?.some((c) =>
+          answerable(
+            c,
+            p.by !== role && c.status === "확인 대기" && c.by !== role,
+          ),
+        ),
     )
   )
     return "지불 금액 확인"
