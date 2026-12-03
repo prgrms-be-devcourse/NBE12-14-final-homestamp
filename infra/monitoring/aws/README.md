@@ -46,5 +46,21 @@ aws ssm start-session --target <monitoring_instance_id> --document-name AWS-Star
 - 꺼진 슬롯은 늘 `up=0`이에요(`color` 이름표로 구분, 04 11장)
 - 배포 전환 중 두 슬롯이 잠깐 함께 떠요. 카운터는 슬롯별로 세어 더해도 맞고, DB 전체를 세는 값(아웃박스 대기·밀린 뒷일)은 대시보드가 `max`로 봐요
 
+## 5-1. Slack 알림 (Grafana Alerting, 별도 Alertmanager 없음)
+`alerting/`의 파일을 `up.sh`가 `provisioning/alerting/`에 놓아요.
+| 무엇 | 내용 |
+|---|---|
+| 규칙 | ⓪ 앱 전체 꺼짐: `sum(up{job="homestamp-app",env="prod"}) < 1`이 2분(꺼진 한쪽 슬롯은 정상, 수집 대상이 아예 없으면 No Data도 꺼짐으로 봄) ⑤ 문자 하루 전체 한도 닿음: 5분 증가 > 0(없으면 정상) |
+| 아직 없는 규칙 | ① 아웃박스 적체 ② 사진 거절 급증 ③ 5xx 비율 ④ 디스크: 04 11장 "기준값은 부하 테스트 뒤 정한다". 기준선 측정 뒤 값과 함께 더해요 |
+| 언제 평가 | 앱 규칙은 `APP_ALERTS=on`일 때만(운영 수집 `METRICS_ADDRESS`를 켠 뒤). 그 전에는 prod가 늘 `up=0`이라 멈춰 둬요 |
+| 세 가지 구분 | 앱 슬롯이 다 꺼짐 → ⓪(값 0) / 수집 대상이 아예 없음(설정 고장) → `DatasourceNoData` / Prometheus를 읽지 못함 → `DatasourceError`. 로컬에서 셋 다 확인했고, 한 슬롯만 떠 있을 때(`sum=1`)는 알리지 않아요 |
+| `up`의 뜻 | Prometheus가 VPC 안에서 앱 관리 포트(9091·9092)를 읽었다는 뜻이에요. nginx·TLS·공개 주소 `https://homestamp.cloud`가 열리는지는 보지 않아요(06 SLO-1 "외부 접근 실패"는 따로). 모니터링 EC2 자체가 꺼지면 아무 알림도 오지 않아요 |
+| 묵음·반복 | 같은 규칙은 한 묶음, 4시간마다 다시. 개발 중에는 자동 일정 밖(`Asia/Seoul` 기준 평일 10:00~19:00 밖, 주말 전체)만 묵음이에요(06 SLO "개발 중"). `[시험]` 규칙에는 적용하지 않아요 |
+| 부하 시험 묵음 | **예상되는 알림만**, 그 알림 이름(`alertname`)으로, **끝나는 시각을 정해** Grafana의 Silences에서 걸어요(끝나면 저절로 풀림). ⓪·`DatasourceError`·`DatasourceNoData`는 묵음으로 두지 않아요(시험 중 실제 꺼짐도 알아야 함). 시험이 일찍 끝나면 그 묵음을 바로 끝내고(Expire) 회차 기록에 시작·끝·이름을 적어요 |
+| 웹훅 | SSM `/homestamp/prod/monitoring/slack-webhook`(SecureString, 기본 `aws/ssm` 키). 이 서버 역할이 읽을 수 있는 유일한 경로라 새 IAM이 필요 없어요. 값은 사람이 콘솔이나 프롬프트로 넣고 화면·채팅·저장소에 적지 않아요. 서버에서는 root·grafana만 읽는 파일로만 두고, Grafana DB에는 `/data/conf/grafana-secret-key`로 암호화돼요 |
+| 웹훅 바꾸기·끄기 | 값을 바꾸려면 SSM 값을 바꾸고 `up.sh`를 다시 실행해요(같은 연락처가 새 값으로). 끄려면 SSM 파라미터를 지우고 다시 실행하면 정책을 기본으로 돌리고 연락처를 지워요. SSM을 읽다가 그 밖의 오류(권한·KMS·네트워크·형식)가 나면 **아무것도 바꾸지 않고 멈춰요**(일시 오류로 알림이 끊기지 않게). 파일로 만든 연락처는 Grafana 화면에서 하나만 고치거나 지울 수 없어요(정책이 가리키면 409). 급할 때는 관리자가 알림 설정 전체 초기화로 지울 수 있지만 다음 `up.sh` 실행 때 다시 생기므로 SSM도 함께 지워요 |
+| 프로젝트 끝 | ① Slack에서 웹훅을 폐기(앱 설정에서 삭제, 값이 남아도 쓸 수 없게) ② SSM 파라미터 삭제 ③ 서버가 남아 있으면 `up.sh` 다시 실행(연락처 삭제) ④ 서버를 지우면 `/data`의 Grafana DB(암호화된 웹훅)도 데이터 EBS와 함께 지워져요(04 13-5 체크리스트) |
+| 시험 | `ALERT_TEST=1`로 다시 실행하면 서비스와 무관한 `[시험]` 규칙이 10분마다 5분 FIRING·5분 RESOLVED. 끝나면 `ALERT_TEST` 없이 다시 실행(규칙이 지워져요) |
+
 ## 6. 정리
 `terraform destroy`에 같은 7개 target을 줘요(별도 승인). 데이터 EBS도 함께 지워지니 남길 지표는 먼저 내보내요.
