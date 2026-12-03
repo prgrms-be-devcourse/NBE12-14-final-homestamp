@@ -1,4 +1,5 @@
 # 가짜 솔라피(로컬 시험 전용). 받은 요청을 줄마다 JSON으로 적고, 보내기는 접수 성공, 결과 조회는 전달됨(4000)으로 답한다. 127.0.0.1에서만 받는다
+# 기존 AWS 부하 시험만: 셋째 인자 172.17.0.1(앱 EC2의 Docker 기본 브리지)로 묶으면 같은 EC2의 앱 컨테이너가 닿는다. 다른 주소는 받지 않는다(외부 공개 금지)
 # 결과 모드(통합 QA용, 기본은 위와 같은 normal): 번호별 표 + 기본값으로 정하고, 문자를 접수할 때의 모드를 그 문자에 고정한다(나중에 바꿔도 소급하지 않음)
 #   normal            조회 4000(전달됨)
 #   delay             접수 뒤 delaySeconds 동안 조회 2000(발송대기 = 앱은 결과 없음으로 보고 기다림), 그 뒤 4000
@@ -116,11 +117,16 @@ def handler(fake, log):
     return H
 
 
-def serve(port, log):
-    """127.0.0.1에만 묶는다. port 0이면 빈 포트(시험용)."""
+BIND_HOSTS = ("127.0.0.1", "172.17.0.1")
+
+
+def serve(port, log, host="127.0.0.1"):
+    """127.0.0.1(기본) 또는 Docker 기본 브리지 172.17.0.1에만 묶는다. port 0이면 빈 포트(시험용)."""
+    if host not in BIND_HOSTS:
+        raise ValueError("묶을 주소는 127.0.0.1 또는 172.17.0.1만 받아요: " + host)
     fake = Fake()
-    return fake, ThreadingHTTPServer(("127.0.0.1", port), handler(fake, log))
+    return fake, ThreadingHTTPServer((host, port), handler(fake, log))
 
 
 if __name__ == "__main__":
-    serve(int(sys.argv[1]), sys.argv[2])[1].serve_forever()
+    serve(int(sys.argv[1]), sys.argv[2], *sys.argv[3:4])[1].serve_forever()

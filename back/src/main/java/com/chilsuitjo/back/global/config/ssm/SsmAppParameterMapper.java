@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,6 +27,17 @@ import java.util.regex.Pattern;
 final class SsmAppParameterMapper {
 
   static final String PARAMETER_PREFIX = "/homestamp/prod/app/";
+
+  /** 가짜 업체 시험 표시. 값은 정확히 {@code true}만 받는다. */
+  static final String FAKE_TARGET = "app.sms.solapi.fake-target";
+
+  static final String FAKE_BASE_URL = "app.sms.solapi.base-url";
+
+  /**
+   * 시험 중 받는 범위. 시험 표시와 함께 {@code all}만 받는다. 시험 번호의 HMAC을 운영 허용 목록에 넣지 않으려는 것이다(허용 목록은 시험 동안에도 그대로라,
+   * 표시를 지운 뒤 team-only가 시험 번호를 막는다). 표시가 있으면 업체 주소는 가짜 업체 하나뿐이다({@code SmsModeGuard}).
+   */
+  static final String FAKE_RECIPIENTS = "app.sms.solapi.recipients";
 
   private static final Map<String, String> REQUIRED_TYPES =
       Map.ofEntries(
@@ -52,7 +64,27 @@ final class SsmAppParameterMapper {
           Map.entry("app.sms.solapi.api-secret", "SecureString"),
           Map.entry("app.sms.solapi.sender", "SecureString"),
           // 운영 문자 허용 목록(#588, team-only): 번호 원문이 아니라 번호 HMAC을 쉼표로 나눈 값
-          Map.entry("app.sms.solapi.allowlist", "SecureString"));
+          Map.entry("app.sms.solapi.allowlist", "SecureString"),
+          // 기존 AWS 부하 시험(가짜 업체). FAKE_TARGET이 true일 때만 아래 시험 키를 받는다(SmsModeGuard가 주소를 다시 본다)
+          Map.entry(FAKE_TARGET, "String"),
+          Map.entry(FAKE_BASE_URL, "String"),
+          Map.entry(FAKE_RECIPIENTS, "String"),
+          Map.entry("sms.daily.total", "String"),
+          Map.entry("sms.daily.recipient", "String"),
+          Map.entry("sms.daily.member", "String"),
+          Map.entry("sms.daily.verify-reserve", "String"));
+
+  /** 시험 표시가 있을 때만 받는 키. 없으면 prod 기본값(application.yml prod 구간)을 그대로 쓴다. */
+  private static final Set<String> FAKE_ONLY_KEYS =
+      Set.of(
+          FAKE_BASE_URL,
+          FAKE_RECIPIENTS,
+          "sms.daily.total",
+          "sms.daily.recipient",
+          "sms.daily.member",
+          "sms.daily.verify-reserve");
+
+  private static final Pattern DAILY_LIMIT = Pattern.compile("[1-9][0-9]{0,6}");
 
   private static final Set<String> VERIFICATION_KEYS =
       Set.of("app.keys.verify-code", "app.keys.verify-ticket", "app.keys.phone-hmac");
@@ -141,6 +173,7 @@ final class SsmAppParameterMapper {
       }
     }
     validateKeys(properties);
+    validateFakeTarget(properties);
     return new Mapped(Map.copyOf(properties), List.copyOf(ignoredKeys));
   }
 
@@ -161,6 +194,24 @@ final class SsmAppParameterMapper {
       case "app.keys.link-token" -> {
         if (bytes(value) < MIN_KEY_BYTES) {
           throw new SsmConfigException("운영 링크 토큰 키는 32바이트 이상이어야 한다: " + property);
+        }
+      }
+      case FAKE_TARGET -> {
+        if (!"true".equals(value)) {
+          throw new SsmConfigException("가짜 업체 시험 표시는 true만 받는다: " + property);
+        }
+      }
+      case FAKE_RECIPIENTS -> {
+        if (!"all".equals(value)) {
+          throw new SsmConfigException("시험 받는 범위는 all만 받는다: " + property);
+        }
+      }
+      case "sms.daily.total",
+          "sms.daily.recipient",
+          "sms.daily.member",
+          "sms.daily.verify-reserve" -> {
+        if (!DAILY_LIMIT.matcher(value).matches()) {
+          throw new SsmConfigException("시험 문자 한도는 1 이상 정수다: " + property);
         }
       }
       case "photo.s3.bucket" -> {
@@ -244,6 +295,19 @@ final class SsmAppParameterMapper {
       }
     } catch (URISyntaxException exception) {
       throw new SsmConfigException("운영 화면 주소 형식이 올바르지 않다: app.origin");
+    }
+  }
+
+  /** 시험 키는 시험 표시와 함께만, 시험 표시는 가짜 주소와 함께만 받는다. 하나만 남은 설정으로 조용히 반쯤 시험 상태가 되지 않게 한다. */
+  private static void validateFakeTarget(Map<String, Object> properties) {
+    boolean fake = properties.containsKey(FAKE_TARGET);
+    for (String key : new TreeSet<>(FAKE_ONLY_KEYS)) {
+      if (!fake && properties.containsKey(key)) {
+        throw new SsmConfigException("가짜 업체 시험 표시 없이 시험 설정을 받지 않는다: " + key);
+      }
+    }
+    if (fake && !properties.containsKey(FAKE_BASE_URL)) {
+      throw new SsmConfigException("가짜 업체 시험 표시에는 가짜 업체 주소가 함께 있어야 한다: " + FAKE_BASE_URL);
     }
   }
 
