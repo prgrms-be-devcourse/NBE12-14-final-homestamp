@@ -42,7 +42,8 @@ docker run -d --name hs-journey-pg -e POSTGRES_USER=homestamp -e POSTGRES_PASSWO
 : >"$W/fake.jsonl"
 MSYS_NO_PATHCONV=1 docker run -d --name hs-journey-fake -p 127.0.0.1:18999:18999 -v "$(hostpath "$SRC/infra/load"):/s:ro" \
   -v "$(hostpath "$W"):/w" python:3.13-slim python -I -c "import sys; sys.argv=['fake_solapi.py','18999','/w/fake.jsonl']; \
-src=open('/s/fake_solapi.py').read().replace('(\"127.0.0.1\", int(sys.argv[1]))','(\"0.0.0.0\", int(sys.argv[1]))'); \
+src=open('/s/fake_solapi.py').read(); old='(\"127.0.0.1\", port)'; \
+assert src.count(old)==1, 'fake_solapi.py bind line changed'; src=src.replace(old,'(\"0.0.0.0\", port)'); \
 exec(compile(src,'fake_solapi.py','exec'))" >/dev/null
 for _ in $(seq 1 30); do docker exec hs-journey-pg pg_isready -q -U homestamp -d homestamp && break; sleep 1; done
 sleep 2
