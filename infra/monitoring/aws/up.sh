@@ -46,8 +46,7 @@ docker run -d --name node-exporter --network hsmon --restart unless-stopped --me
   --pid host -v /:/host:ro,rslave $NODE --path.rootfs=/host >/dev/null
 docker run -d --name prometheus --network hsmon --restart unless-stopped --memory 450m \
   -p 127.0.0.1:9090:9090 -v /data/conf/prometheus.yml:/etc/prometheus/prometheus.yml:ro -v /data/prometheus:/prometheus \
-  $PROM --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.retention.time=15d --storage.tsdb.retention.size=6GB \
-  --web.enable-remote-write-receiver >/dev/null
+  $PROM --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.retention.time=15d --storage.tsdb.retention.size=6GB >/dev/null
 docker run -d --name grafana --network hsmon --restart unless-stopped --memory 300m \
   -p 127.0.0.1:3000:3000 -v /data/grafana:/var/lib/grafana \
   -v /data/conf/grafana/provisioning:/etc/grafana/provisioning:ro -v /data/conf/grafana/dashboards:/var/lib/grafana/dashboards:ro \
