@@ -153,7 +153,8 @@ export function RoomForm({
           required
         />
         <small className="muted">
-          상대가 문자로 알아보는 이름이에요. 만든 뒤에는 바꿀 수 없어요.
+          {/* 지금 문자 본문에는 별칭이 없어요(NoticeText 최소판, 별칭은 NOTI-1 후속). 연결 뒤 양쪽이 보는 이름이에요(03 6-3 표) */}
+          연결한 상대도 함께 보는 이름이에요. 만든 뒤에는 바꿀 수 없어요.
         </small>
       </div>
       <section

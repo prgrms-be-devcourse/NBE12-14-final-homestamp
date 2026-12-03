@@ -29,7 +29,7 @@ import {
   SHARED_ITEMS,
   SHARE_PERIOD,
   SHARE_PURPOSE,
-  SHARE_STOP_NOTE,
+  SHARE_STOP_DETAIL,
   SHARE_STOP_ROW,
 } from "@/lib/share-consent"
 
@@ -196,7 +196,7 @@ export function ConnectForm({
               ["그만둘 수 있어요", SHARE_STOP_ROW],
             ]}
           />
-          <p className="muted">{SHARE_STOP_NOTE}</p>
+          <p className="muted">{SHARE_STOP_DETAIL}</p>
           {/* 연결하면 초대한 쪽에 서비스 안 알림이 가요(03 L "연결 확인", 06 LINK-1g, #532). [연결하지 않기]는 알리지 않아요 */}
           <p className="muted">
             {`연결하면 ${
