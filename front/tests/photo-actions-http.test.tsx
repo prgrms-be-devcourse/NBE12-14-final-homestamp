@@ -770,6 +770,59 @@ describe("수리 건 사진 추가 버튼", () => {
     )
     expect(onOpenModal).toHaveBeenCalledWith("after")
   })
+  // #909 리뷰: [사진 추가] 창도 다른 사진 칸(PhotoField)처럼 올리기 영역을 쓰고, 빈 채로 보내지 않아요
+  test("시작 전 [사진 추가] 창은 공통 사진 칸이고, 사진 없이 누르면 보내지 않고 안내해요", async () => {
+    const calls: string[] = []
+    const served = {
+      ...body([card({ id: "p-1" })]),
+      availableActions: ["photos"],
+    }
+    const api = fakeApi((method, path) => {
+      calls.push(`${method} ${path}`)
+      return method === "GET" && path === endpoints.repairCase("c1")
+        ? served
+        : undefined
+    })
+    const { repair } = repairFromDetail(served, new Map())
+    const db = createDemo()
+    const room = { ...db.rooms[0], id: repair.roomId }
+    render(
+      <ApiProvider api={api} accountId="dev-tenant">
+        <RepairDetailPage
+          r={repair}
+          onNotify={() => {}}
+          room={room as (typeof db.rooms)[0]}
+          role="임차인"
+          db={db}
+          onBack={() => {}}
+          onAction={() => {}}
+          onOpenModal={() => {}}
+          accountId="dev-tenant"
+          onRecur={() => {}}
+          onOpenRepair={() => {}}
+          onCopyShareLink={() => {}}
+          canAddRepair={false}
+          partPhotos={[]}
+          inspections={[]}
+          renderPartPhoto={() => null}
+          itemMasks={() => []}
+          onPrefillUsed={() => {}}
+        />
+      </ApiProvider>,
+    )
+    fireEvent.click(await screen.findByRole("button", { name: /^사진 추가$/ }))
+    const dialog = await screen.findByRole("dialog", { name: "사진 추가" })
+    expect(
+      within(dialog).getByText("사진을 선택하거나 촬영해 주세요"),
+    ).toBeTruthy()
+    expect(within(dialog).getByText("필수 · 1~10장")).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole("button", { name: "사진 추가" }))
+    expect(
+      await within(dialog).findByText("사진을 1장 이상 첨부해 주세요."),
+    ).toBeTruthy()
+    // 사진 보기 주소(POST /api/photos/view-urls)는 따로라, 사진 추가 주소로 간 요청만 봐요
+    expect(calls).not.toContain("POST /api/repair-cases/c1/photos")
+  })
   test("서버가 photos를 주지 않으면 사진 추가 버튼이 없다", async () => {
     render_("IN_PROGRESS", [])
     await screen.findByText("수전에서 물이 새요")

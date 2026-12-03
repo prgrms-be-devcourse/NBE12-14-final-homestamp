@@ -24,7 +24,7 @@ import {
   type Repair,
   type Role,
 } from "@/data/demo"
-import { readPhotos, showUnavailable } from "@/lib/photos"
+import { showUnavailable } from "@/lib/photos"
 import {
   acceptAllCorrections,
   answerCorrection,
@@ -52,7 +52,7 @@ import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
 import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
-import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
+import { PhotoField } from "@/components/common/photo-field"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -271,6 +271,12 @@ export function RepairCorrections({
         submitLabel="사진 추가"
         onClose={() => setMode(null)}
         onSubmit={async () => {
+          // 다른 사진 칸처럼 보내기 전에 1장 이상인지 봐요(빈 요청을 서버로 보내지 않아요)
+          if (!photos.length) {
+            const e = "사진을 1장 이상 첨부해 주세요."
+            setError(e)
+            return e
+          }
           // 사진 추가는 수리 건 API로 보내요(POST /repair-cases/{id}/photos)
           const e = await onCommand((api, sess) =>
             api.addPhotos(sess, r.id, { photos }),
@@ -279,26 +285,14 @@ export function RepairCorrections({
           return e
         }}
       >
-        <div className="field">
-          <label htmlFor="add-photos">
-            사진 · 계약서·신분증·통장 사진은 올리지 마세요
-          </label>
-          <Input
-            id="add-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => setPhotos((o) => [...o, ...p]))
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 && (
-            <small className="muted">{photos.length}장 선택됨</small>
-          )}
-          <PhotoPrivacyCheck photos={photos} />
-        </div>
+        {/* 다른 사진 칸(하자 등록·수리 후 기록)과 같은 부품을 써요: 올리기 영역·미리보기·하나씩 빼기(#909 리뷰) */}
+        <PhotoField
+          label="사진"
+          required
+          photos={photos}
+          onChange={setPhotos}
+          onError={setError}
+        />
         {afterConfirm && (
           <p className="fix-notice">
             상대가 확인한 뒤라 ‘확인 뒤 추가’로 표시돼요.
