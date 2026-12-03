@@ -2,6 +2,7 @@
 # 모니터링 EC2 안에서 Prometheus·Grafana·node-exporter를 띄운다(다시 실행해도 같은 결과). 04 11장
 # 사용(SSM 세션, root): WEB_IP=<앱 EC2 사설 IP> [PERF_IP=<성능 시험 EC2 사설 IP>] [APP_ALERTS=on] [ALERT_TEST=1] bash up.sh
 # 데이터는 /data(별도 EBS)에 남는다. 포트는 127.0.0.1에만 열고, 보기는 SSM 포트 포워딩으로만
+# 로그인 없이 보기 전용(Viewer): 이 화면에 닿는 길이 IAM 역할 + SSM 포트 포워딩뿐이라 그 통제를 그대로 쓴다. 고치기는 관리자 로그인만
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${WEB_IP:?WEB_IP=<앱 EC2 사설 IP>}"
@@ -78,7 +79,7 @@ docker run -d --name grafana --network hsmon --restart unless-stopped --memory 3
   -p 127.0.0.1:3000:3000 -v /data/grafana:/var/lib/grafana \
   -v /data/conf/grafana/provisioning:/etc/grafana/provisioning:ro -v /data/conf/grafana/dashboards:/var/lib/grafana/dashboards:ro \
   -v /data/conf/grafana-admin.ro:/run/grafana-admin:ro -v /data/conf/grafana-secret-key.ro:/run/grafana-secret-key:ro \
-  -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/grafana-admin -e GF_SECURITY_SECRET_KEY__FILE=/run/grafana-secret-key -e GF_AUTH_ANONYMOUS_ENABLED=false \
+  -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/grafana-admin -e GF_SECURITY_SECRET_KEY__FILE=/run/grafana-secret-key -e GF_AUTH_ANONYMOUS_ENABLED=true -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer -e GF_AUTH_ANONYMOUS_HIDE_VERSION=true \
   -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false -e GF_USERS_ALLOW_SIGN_UP=false \
   $GRAF >/dev/null
 sleep 5; docker ps --format '{{.Names}} {{.Status}}'

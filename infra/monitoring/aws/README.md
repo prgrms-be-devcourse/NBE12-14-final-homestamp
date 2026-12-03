@@ -28,11 +28,20 @@ terraform apply -input=false monitoring.tfplan                  # 승인 2
 2. `sudo WEB_IP=<앱 EC2 사설 IP> bash up.sh` (성능 시험 EC2가 생기면 `PERF_IP=<사설 IP>`를 더해 다시)
 3. Grafana 관리자 비밀번호는 서버의 `/data/conf/grafana-admin`(root만 읽음)에 처음 한 번 만들어져요. 화면·채팅·저장소에 옮기지 않아요
 
-## 3. 보기
+## 3. 보기 (팀원 누구나, 계정 추가 없음)
+팀원은 DB 읽기 때 쓰는 `homestamp-ops-read` 프로필(`docs/runbooks/운영-DB-읽기-접속.md` 1단계, 세션 이름 = GitHub ID) 그대로 써요. 이 역할은 `Project=homestamp` 태그가 붙은 우리 EC2에 포트 포워딩만 할 수 있고 셸은 못 열어요.
 ```sh
-aws ssm start-session --target <monitoring_instance_id> --document-name AWS-StartPortForwardingSession \
-  --parameters portNumber=3000,localPortNumber=3000   # 브라우저 http://localhost:3000 (Prometheus는 9090)
+aws ssm start-session --profile homestamp-ops-read --target <monitoring_instance_id> --document-name AWS-StartPortForwardingSession \
+  --parameters portNumber=3000,localPortNumber=3000   # 브라우저 http://localhost:3000 (Prometheus는 portNumber=9090)
 ```
+- 로그인 없이 **보기 전용(Viewer)**으로 열려요. 대시보드·패널 시간 범위는 바꿀 수 있지만 저장·규칙 수정·묵음은 못 해요
+- 고치기(묵음 걸기 포함)는 관리자 로그인만: 비밀번호는 서버의 `/data/conf/grafana-admin`(root만 읽음), 운영 담당이 관리 셸에서만 봐요
+- 서버가 꺼져 있으면(과정 자동 일정 밖) 세션이 열리지 않아요
+
+## 3-1. AWS 부하 시험은 한 사람이, 보기는 다 같이
+- 환경이 하나(웹 EC2·RDS 1대씩)라 동시에 두 시험을 돌리면 서로의 결과가 섞여요. 시험 설정(SSM 시험 값·가짜 업체)과 시드(앱 EC2 안)는 관리 권한이 필요하고 실행마다 승인을 받아요(`infra/load/README.md` "기존 AWS 부하 시험")
+- 그래서 회차는 운영 담당 한 사람이 열고, 팀원은 시나리오·조건을 요청하고, 시험 중에는 각자 위 3장으로 같은 대시보드를 봐요. 결과는 회차 기록에 남겨요
+- 개발 중 각자 하는 부하 시험은 로컬(`infra/load`의 로컬 스크립트 + `infra/monitoring/local`)로 해요
 
 ## 4. t3.micro 확인 (부하 시험 중에도 같이 적어요)
 - 수집: Prometheus `targets`의 `up`, `scrape_duration_seconds`, `prometheus_tsdb_head_series`
