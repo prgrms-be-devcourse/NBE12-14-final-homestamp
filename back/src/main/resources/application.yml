@@ -405,6 +405,35 @@ photo:
   service: jpa
 
 ---
+# 운영 지표 수집(04 11장 "수집 경로"): Actuator를 앱 포트(8080)와 떨어진 관리 포트 9091로 떼고 health·prometheus만 연다.
+# 컨테이너 안 9091을 배포 스크립트가 앱 EC2 사설 IP의 9091(blue)·9092(green)로만 내보내고, 보안 그룹은 모니터링 EC2에서만 받는다.
+# 관리 포트를 떼면 앱 포트의 /actuator/health가 없어진다. 배포 헬스 체크(deploy.sh)용으로 같은 내용(전체 상태)을 앱 포트의 /healthz에 둔다
+# (추가 경로는 한 단계만 된다). deploy.sh는 /actuator/health(이전 이미지)와 /healthz(이 이미지)를 모두 본다. 앱 포트에는 지표가 없다
+spring:
+  config:
+    activate:
+      on-profile: prod
+management:
+  server:
+    port: 9091
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      group:
+        deploy:
+          include: "*"
+          additional-path: "server:/healthz"
+  metrics:
+    tags:
+      application: homestamp
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+---
 # local 전용: 가짜 인증 문자의 인증번호를 로그에 남겨 화면에서 가입을 이어 간다(#248). test·prod가 함께 켜지면 남기지 않는다.
 # 식은 FakeVerificationSmsSender.CODE_LOG_PROFILES와 같다(발송기가 실제 프로필을 한 번 더 본다)
 spring:

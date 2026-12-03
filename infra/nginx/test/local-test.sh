@@ -186,6 +186,8 @@ check "화면: 판을 바꿔도 공용 assets 그대로" test "$(curl "${C[@]}" 
 rm -f "$work/front/current" && ln -s releases/v1 "$work/front/current"
 check "막기: /actuator 404" test "$(curl "${C[@]}" -o /dev/null -w '%{http_code}' "https://$DOMAIN:$S/actuator/health")" = "404"
 check "막기: /api/../actuator 우회 안 됨" test "$(curl "${C[@]}" --path-as-is -o /dev/null -w '%{http_code}' "https://$DOMAIN:$S/api/../actuator/health")" = "404"
+# 배포 헬스 체크 주소(prod 앱 포트의 /healthz)는 nginx가 앱에 넘기지 않는다: 화면(index.html)이 답한다
+check "막기: /healthz는 앱으로 가지 않음(화면)" test "$(curl "${C[@]}" "https://$DOMAIN:$S/healthz")" = "<html>homestamp-index</html>"
 check "막기: 점 파일 404" test "$(curl "${C[@]}" -o /dev/null -w '%{http_code}' "https://$DOMAIN:$S/.env")" = "404"
 
 hdr="$(curl "${C[@]}" -D - -o /dev/null "https://$DOMAIN:$S/")"
