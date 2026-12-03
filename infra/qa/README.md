@@ -28,7 +28,9 @@ infra/qa/run-a-journey.sh back/build/libs/back-0.0.1-SNAPSHOT.jar "$(mktemp -d)"
 
 ## 결과 2026-12-03
 
-**환경**: 대상 커밋 `3299ff65`(dev, #864 로그인 동시 처리 제한·#794 포함), Windows 11 PC 한 대, JDK 25.0.1, PostgreSQL 18.6 컨테이너(새 DB), 가짜 솔라피(`python:3.13-slim` 컨테이너), 앱 `local` 프로필 jar(`FakePhotoService`, 아웃박스·결과 조회 작업자 켬). `run-a-journey.sh`로 처음부터 끝까지 종료 0. 12-02에 `e25c37ab`로 돌린 회차도 같은 결과(ID만 다름)
+**다시 돌린 회차(대체 PR, D)**: 대상은 dev `9e81b3a4` 위의 이 브랜치(호실 ID 읽기·공유 동의 판 `2026-12-03`·가짜 솔라피 컨테이너 주소 바꾸기 수정 포함)다. macOS 26.6.2 한 대, JDK 25, PostgreSQL 18.6 컨테이너(새 DB), 가짜 솔라피(`python:3.13-slim` 컨테이너), 앱 `local` 프로필 jar로 `run-a-journey.sh`를 처음부터 끝까지 돌려 종료 0이었다(`main` 통과 58·`gate` 15·`after` 11·`photo` 1, 실패 0, `purge` 종료 0 `deleted=1 failed=0 remaining=0`, `verify-chain-all` 종료 0 `ok 2`). 아래 표의 상태는 이 회차에서도 같다. 통합 QA 환경(`hs-qa-pg`·8080·18998)과 겹치지 않는 이름·포트를 쓴다.
+
+**처음 회차(cheeerry0)**: 대상 커밋 `3299ff65`(dev, #864 로그인 동시 처리 제한·#794 포함), Windows 11 PC 한 대, JDK 25.0.1, PostgreSQL 18.6 컨테이너(새 DB), 가짜 솔라피(`python:3.13-slim` 컨테이너), 앱 `local` 프로필 jar(`FakePhotoService`, 아웃박스·결과 조회 작업자 켬). `run-a-journey.sh`로 처음부터 끝까지 종료 0. 12-02에 `e25c37ab`로 돌린 회차도 같은 결과(ID만 다름)
 
 | ID | 시나리오 | 조건 | 확인 범위 | 상태 | 근거 |
 |---|---|---|---|---|---|
@@ -49,7 +51,7 @@ infra/qa/run-a-journey.sh back/build/libs/back-0.0.1-SNAPSHOT.jar "$(mktemp -d)"
 | F1 | 점검 사진(가짜 창구) | 비용만 | 아래 표 | PASS(비용 기록) | `photo` F1 |
 | - | 사진 파일·`S3_DELETE` | 실제 버킷 | 가짜 창구는 `record.photo`를 만들지 않아 파기에서 `S3_DELETE` 0 | N/A(#849) | |
 
-**점검 사진 비용**(20번 순서대로, 부하 없음. 조회·커밋 수는 `pg_stat_user_tables`·`pg_stat_database` 차이 ÷ 20이라 작업자 잡음이 섞인다. 같은 조건 비교용)
+**점검 사진 비용**(처음 회차, Windows. 다시 돌린 회차 수치는 표 아래. 20번 순서대로, 부하 없음. 조회·커밋 수는 `pg_stat_user_tables`·`pg_stat_database` 차이 ÷ 20이라 작업자 잡음이 섞인다. 같은 조건 비교용)
 
 | 요청 | p50 | p95 | 조회/요청 | 커밋/요청 |
 |---|---|---|---|---|
@@ -59,6 +61,7 @@ infra/qa/run-a-journey.sh back/build/libs/back-0.0.1-SNAPSHOT.jar "$(mktemp -d)"
 | 점검 항목(표 10장 받기 + 항목) | 47ms | 80ms | 35.2 | 7.5 |
 | 부위 사진(표 10장 받기 + 붙이기) | 46ms | 54ms | 32.2 | 7.5 |
 
+- 다시 돌린 회차(macOS, 같은 조건): 업로드 표 1장 19/59ms·10장 20/46ms(조회 5.3, 커밋 3.6), 점검 항목(사진 0) 40/424ms(27.9, 5.0), 점검 항목(표 10장 받기 + 항목) 59/178ms(35.3, 7.9), 부위 사진 54/86ms(32.2, 8.1). p95 424ms·178ms는 20번 중 처음 몇 번이 튄 값이고(p50은 처음 회차와 비슷), 부하 없는 순서 측정이라 판정에 쓰지 않는다. 성능 판단은 기존 AWS 부하 시험에서 한다
 - 점검 항목(사진 10장) p95 80ms는 20번 중 한 번 튄 값이다(같은 조건 `e25c37ab` 회차 53ms). 부하 없는 순서 측정이라 판정에 쓰지 않는다
 - 업로드 표는 장 수와 상관없이 비슷하다(하루 한도 줄 하나). 사진 10장이 붙은 항목은 사진 없는 항목 + 표 한 번과 거의 같다(가짜 창구는 메모리라 사진 행·S3 비용이 없음)
 - 가짜 창구는 대상 한도(`photo.max.inspection` 40장, `JpaPhotoService`)를 세지 않아 한 점검에 40장 넘게 붙는다. 한도는 실제 창구 몫(#849)
