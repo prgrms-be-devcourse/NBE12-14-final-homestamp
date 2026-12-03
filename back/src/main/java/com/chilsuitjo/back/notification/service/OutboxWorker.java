@@ -440,6 +440,7 @@ public class OutboxWorker {
     Optional<String> phone;
     boolean memberWithoutPhone = false;
     boolean optedOut;
+    boolean optedOutWithoutPhone = false;
     Optional<String> address = Optional.empty();
     boolean linkUnsendable = false;
     boolean memberLink = false;
@@ -488,6 +489,14 @@ public class OutboxWorker {
       // 바꾸지 않음)
       optedOut = phone.isPresent() && smsOptOuts.isOptedOut(phone.get());
       UUID linkId = notice.get().getLinkId();
+      // 문자 그만 받기는 같은 번호로 초대된 자리의 번호를 비운다(03 K, #754). 그러면 위 검사가 번호 없음으로 끝나 수신 거부에 닿지 못하고, 통지가
+      // 발송 요청됨에 남아 보낸 쪽이 "곧 보낼게요"에 멈췄다(F-20). 번호가 빈 초대 자리면 링크가 받은 번호의 HMAC으로 수신 거부를 다시 본다.
+      // 다른 이유로 번호가 없는 자리(번호 없이 만든 자리·거절·받을 사람 없음)는 그대로 둔다. 조회가 실패하면 예외라 다시 시도로 둔다
+      optedOutWithoutPhone =
+          phone.isEmpty()
+              && recipient instanceof Recipient.InviteeWithoutPhone
+              && linkId != null
+              && inviteLinks.invitePhoneHmac(linkId).map(smsOptOuts::isOptedOutHmac).orElse(false);
       if (phone.isPresent() && !optedOut && linkId != null) {
         // 링크 주소는 업체를 부르기 직전에 이 통지의 링크로만 만든다(통지마다 한 통이라 다른 통지의 링크가 섞이지 않음). 받는 자리가 다르거나 그 사이 닫힌
         // 링크면 빈 값이라 보내지 않는다. 조회가 실패하면 예외라 다시 시도로 둔다
@@ -511,6 +520,10 @@ public class OutboxWorker {
     if (phone.isEmpty() && memberWithoutPhone && withoutPhone != null) {
       // 번호가 풀린 회원(#100): 문자를 끈 회원과 같이 서비스 안 알림 시각으로 세고 통지는 취소로 끝낸다
       withoutPhone.settle(outboxId, notice.get().getId());
+      return;
+    }
+    if (optedOutWithoutPhone) {
+      skipOptedOut(outboxId, notice.get().getId());
       return;
     }
     if (phone.isEmpty()) {
@@ -760,6 +773,7 @@ public class OutboxWorker {
    *
    * <p>연결된 회원의 번호 인증이 풀린 경우(다른 계정이 같은 번호를 인증, 불변식 8)는 여기로 오지 않고 {@link MemberWithoutPhoneNotices}가
    * 통지를 취소하고 서비스 안 알림 시각으로 센다(#100). 여기는 받을 회원이 없는 자리(번호 없는 초대 자리·거절·받을 사람 없음)와 그 처리가 없는 테스트 작업자다.
+   * 문자 그만 받기로 번호가 비워진 초대 자리는 여기로 오지 않고 {@link #skipOptedOut}으로 간다(F-20).
    *
    * <p>번호를 고쳐 다시 초대할 때 옛 링크의 보내지 않은 문자를 막는 것은 이 작업자가 아니다. room이 {@code save} 안에서 넘긴 링크 ID의 줄을
    * {@link SmsCancellation}으로 취소하고(03 K "보내기 전 취소", room 호출은 아직 없음), 작업자는 {@code PENDING}만 가져가서 취소된
