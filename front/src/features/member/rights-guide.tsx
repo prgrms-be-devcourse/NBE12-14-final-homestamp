@@ -66,7 +66,8 @@ export function RightsGuideBody() {
         </ul>
         {RIGHTS_CONTACT ? (
           <p className="m-0">
-            접수: {RIGHTS_CONTACT} · 받은 날부터 10일 안에 결과를 알려요.
+            접수: {RIGHTS_CONTACT} · 삭제·처리정지 요구는 받은 날부터 10일 안에
+            결과를 알려요.
           </p>
         ) : (
           <p className="muted m-0" data-testid="rights-contact-pending">
