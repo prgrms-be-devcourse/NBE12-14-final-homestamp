@@ -367,7 +367,8 @@ async function photo() {
   const s = load();
   const N = Number(process.env.PHOTO_N || 20);
   const lt = (await login(s.L.email, s.L.password)).body.accessToken;
-  const room = (await call('POST', '/api/rooms', { token: lt, key: k(), body: { side: 'LANDLORD', regionCode: REGION, alias: '사진 비용' } })).body.id;
+  const made = (await call('POST', '/api/rooms', { token: lt, key: k(), body: { side: 'LANDLORD', regionCode: REGION, alias: '사진 비용' } })).body;
+  const room = made.roomRecordId ?? made.id;
   const part = (await call('GET', `/api/rooms/${room}/parts`, { token: lt })).body.parts[0];
   const insp = (await call('POST', `/api/rooms/${room}/inspections`, { token: lt, key: k(), body: { kind: 'MOVE_IN', moveInDate: '2026-11-01' } })).body.id;
   const scans = () => Number(one('SELECT sum(seq_scan) + sum(coalesce(idx_scan, 0)) FROM pg_stat_user_tables'));
