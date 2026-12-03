@@ -249,9 +249,7 @@ test("주 메뉴는 4개 핵심 탭(홈·호실 상세·하자·수리·점검·
       .getByRole("button", { name: /^상대 연결$/ })
       .getAttribute("aria-current"),
   ).toBe("page")
-  expect(
-    await screen.findByText(/휴대폰 번호 인증으로 연결했다는 사실만 남아요/),
-  ).toBeTruthy()
+  expect(await screen.findByText(/인증한 휴대폰 ·/)).toBeTruthy()
   await expectHeadingFirst("연남하우스 302호")
   const management = screen.getByRole("button", { name: "호실 관리" })
   fireEvent.click(management)

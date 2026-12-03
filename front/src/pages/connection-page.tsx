@@ -55,9 +55,6 @@ export function ConnectionPage({
           )}
         </div>
       </div>
-      <p className="muted my-4 text-sm">
-        휴대폰 번호 인증으로 연결했다는 사실만 남아요.
-      </p>
       {!readOnly && (
         <>
           <NotReady
