@@ -1,15 +1,10 @@
-import { useState } from "react"
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Logo } from "@/components/common/blocks"
+import { RIGHTS_PATH } from "@/lib/rights-path"
 
 // 개인정보·권리 요청 안내(OPS-6). 관리자 화면·요청 DB 없이 정적 안내 하나예요.
-// 로그인 전·탈퇴한 사람(로그인·가입 화면), 회원(설정 약관 묶음), 링크 손님(링크 보기 화면 아래)이 같은 안내를 봐요.
+// 공개 주소 /rights 한 곳에 두고, 로그인·가입 화면, 설정 약관 묶음, 링크 보기 화면 아래 링크가 모두 여기로 와요.
+// 로그인 전·탈퇴한 사람·링크 손님·사진 속 다른 사람도 주소만으로 볼 수 있어요. 이 화면은 서버에서 아무것도 불러오지 않아요
+// (회원·호실·링크 토큰 없음). 문의 경로에 토큰이나 사람·호실 정보를 넣지 않아요.
 // 접수 창구 주소는 사용자가 정한 뒤 RIGHTS_CONTACT에 넣어요. 정하기 전에는 문의할 수 있는 것처럼 보이지 않게
 // 주소·버튼을 두지 않고 "정해지면 적어요"만 보여요(OPS-6 완료로 보지 않음)
 export const RIGHTS_CONTACT: string | null = null
@@ -23,7 +18,7 @@ const SELF_SERVICE = [
   // 상대 기록을 고쳐 달라는 따로 된 버튼은 없고, 그 기록에 이견을 남겨요(사실과 달라요)
   [
     "내 기록 고치기",
-    "내가 남긴 기록의 [고치기] · 고친 이력은 남아요. 상대가 남긴 기록은 고칠 수 없고, 그 기록에 이견(사실과 달라요)을 남겨요",
+    "내가 남긴 기록의 [고치기] · 고친 이력은 남아요. 상대가 남긴 기록은 고칠 수 없고, 그 기록에 이견(사실과 달라요)을 남겨요. 이것으로 안 되는 정정 요구는 아래 '요청해야 하는 것'으로 보내 주세요",
   ],
   // PHO-5: 내가 올린 사진만 지울 수 있어요(가리기는 #726·#733에서 없앴어요). 지운 사실은 기록에 남아요
   [
@@ -40,6 +35,7 @@ const SELF_SERVICE = [
 // 스스로 할 수 없어 사람이 처리하는 요청
 const BY_REQUEST = [
   "공동 기록의 삭제·처리정지 요구",
+  "앱에서 고칠 수 없는 내 정보의 정정 요구",
   "사진에 찍힌 다른 사람의 삭제 요청",
   "그 밖의 개인정보 문의",
 ] as const
@@ -85,39 +81,45 @@ export function RightsGuideBody() {
   )
 }
 
-// 주요 흐름을 막지 않는 아래쪽 보조 링크. 누르면 같은 안내를 창으로 열어요
+// 주요 흐름을 막지 않는 아래쪽 보조 링크. 공개 안내 주소를 새 탭으로 열어요(안내 내용은 한 벌)
 export function RightsGuideLink({ className }: { className?: string }) {
-  const [open, setOpen] = useState(false)
   return (
-    <>
-      <Button
-        type="button"
-        variant="link"
-        className={className ?? "h-auto p-0 text-[13px] text-sub"}
-        onClick={() => setOpen(true)}
-      >
-        개인정보·권리 요청 안내
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="app-dialog max-h-[85dvh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>개인정보·권리 요청</DialogTitle>
-            <DialogDescription>
-              내 정보와 기록에 대해 할 수 있는 일이에요.
-            </DialogDescription>
-          </DialogHeader>
-          <RightsGuideBody />
-          <div className="modal-footer">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setOpen(false)}
-            >
-              닫기
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <a
+      href={RIGHTS_PATH}
+      // 새 탭으로 열어요: 쓰던 가입·로그인 칸, 설정 창, 링크 화면(/l#토큰)이 그대로 남아요.
+      // noreferrer라 지금 주소(링크 화면이면 토큰 조각 포함 여부와 상관없이)를 넘기지 않아요
+      target="_blank"
+      rel="noopener noreferrer"
+      className={
+        className ?? "text-[13px] text-sub underline-offset-4 hover:underline"
+      }
+    >
+      개인정보·권리 요청 안내
+    </a>
+  )
+}
+
+// 공개 안내 화면(/rights). 로그인 여부와 상관없이 같은 내용이고, 서버를 부르지 않아요
+export function RightsPage() {
+  return (
+    <div className="guest-shell">
+      <header>
+        <Logo />
+      </header>
+      <main className="mt-6 space-y-4">
+        <div className="space-y-1">
+          <h1 className="m-0 text-xl font-bold text-ink">개인정보·권리 요청</h1>
+          <p className="muted m-0 text-sm">
+            내 정보와 기록에 대해 할 수 있는 일이에요.
+          </p>
+        </div>
+        <RightsGuideBody />
+        <p className="m-0 pt-2 text-sm">
+          <a href="/" className="text-sub underline underline-offset-4">
+            HomeStamp로 돌아가기
+          </a>
+        </p>
+      </main>
+    </div>
   )
 }

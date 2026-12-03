@@ -1,10 +1,12 @@
-import { describe, expect, test } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { describe, expect, test, vi } from "vitest"
+import { render, screen } from "@testing-library/react"
 import {
   RIGHTS_CONTACT,
   RightsGuideBody,
   RightsGuideLink,
+  RightsPage,
 } from "../src/features/member/rights-guide"
+import { isRightsPath } from "../src/lib/rights-path"
 
 // OPS-6: 정적 안내 하나. 접수 창구 주소가 정해지기 전에는 문의할 수 있는 것처럼 보이지 않아요
 describe("개인정보·권리 요청 안내", () => {
@@ -36,14 +38,43 @@ describe("개인정보·권리 요청 안내", () => {
     expect(container.textContent).not.toMatch(/@|10일 안에/)
   })
 
-  test("보조 링크를 누르면 같은 안내가 창으로 열린다", () => {
-    render(<RightsGuideLink />)
-    fireEvent.click(
-      screen.getByRole("button", { name: "개인정보·권리 요청 안내" }),
-    )
+  test("이견이 모든 정정 요구를 대신한다고 쓰지 않고, 그 밖의 정정은 창구로 잇는다", () => {
+    render(<RightsGuideBody />)
     expect(
-      screen.getByRole("dialog", { name: "개인정보·권리 요청" }),
+      screen.getByText(
+        /이것으로 안 되는 정정 요구는 아래 '요청해야 하는 것'으로/,
+      ),
+    ).toBeTruthy()
+    expect(
+      screen.getByText("앱에서 고칠 수 없는 내 정보의 정정 요구"),
+    ).toBeTruthy()
+  })
+
+  test("보조 링크는 토큰·사람 정보 없이 공개 주소 /rights로만 간다", () => {
+    render(<RightsGuideLink />)
+    const a = screen.getByRole("link", { name: "개인정보·권리 요청 안내" })
+    expect(a.getAttribute("href")).toBe("/rights")
+    // 쓰던 화면을 잃지 않게 새 탭, 지금 주소를 넘기지 않게 noreferrer
+    expect(a.getAttribute("target")).toBe("_blank")
+    expect(a.getAttribute("rel")).toContain("noreferrer")
+  })
+
+  test("공개 주소는 /rights와 /rights/만이다", () => {
+    expect(isRightsPath("/rights")).toBe(true)
+    expect(isRightsPath("/rights/")).toBe(true)
+    expect(isRightsPath("/rights/x")).toBe(false)
+    expect(isRightsPath("/l")).toBe(false)
+  })
+
+  test("공개 화면은 서버를 부르지 않고 같은 안내를 보인다", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    render(<RightsPage />)
+    expect(
+      screen.getByRole("heading", { name: "개인정보·권리 요청" }),
     ).toBeTruthy()
     expect(screen.getByText("스스로 할 수 있어요")).toBeTruthy()
+    expect(screen.getByTestId("rights-contact-pending")).toBeTruthy()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
   })
 })

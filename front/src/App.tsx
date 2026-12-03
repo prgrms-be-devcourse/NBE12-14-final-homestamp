@@ -46,6 +46,8 @@ import { RoomsPage } from "@/pages/rooms-page"
 import { RepairsPage } from "@/pages/repairs-page"
 import type { SharedKind } from "@/pages/share-page"
 import { isLinkViewPath } from "@/api/link-view"
+import { RightsPage } from "@/features/member/rights-guide"
+import { isRightsPath } from "@/lib/rights-path"
 import type { MemberLinkIntent } from "@/features/link/member-sms-link-page"
 
 const NotificationsPage = lazy(() =>
@@ -261,6 +263,8 @@ export default function App() {
   // 쓰는 중에 세션이 끝나 로그인 화면으로 보낼 때의 안내(LOGIN_REQUIRED·REFRESH_REUSED 문구)
   const [ended, setEnded] = useState<string>()
   useEffect(() => {
+    // 공개 안내(/rights)는 로그인과 상관없어 복원(refresh·me)을 부르지 않아요. 새 탭에서 refresh 토큰을 돌리지 않게요
+    if (isRightsPath()) return
     let alive = true
     auth.restore().then(
       (a) => {
@@ -305,6 +309,8 @@ export default function App() {
   }
   // 문자 링크는 로그인과 상관없는 공개 열람이라 로그인 복원을 기다리지 않고, 복원이 실패해도 열어요(#411 리뷰).
   // 복원이 끝나기 전에는 회원인지 몰라 가입·로그인 대신 확인 중이나 다시 불러오기를 보여요(누르면 복원 화면에 갇히지 않게)
+  // 개인정보·권리 요청 공개 안내(/rights, OPS-6). 로그인 복원과 상관없이 바로 열고 서버를 부르지 않아요
+  if (isRightsPath()) return <RightsPage />
   if (linkOpen && !authOpen)
     return (
       <Suspense fallback={<LoadingState label="링크를 여는 중이에요" />}>
