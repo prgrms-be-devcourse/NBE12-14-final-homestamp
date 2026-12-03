@@ -32,6 +32,18 @@ public interface ActionReader {
   List<ActionEntry> findByTargets(UUID roomRecordId, Collection<ActionTarget> targets);
 
   /**
+   * {@link #findByTargets}를 여러 호실에서 한 번에 읽는다(홈처럼 호실 여러 개의 줄을 만들 때, #679). 호실 안에서는 {@code room_seq}
+   * 순이고 호실끼리의 순서는 정하지 않는다. 호실이나 대상이 없으면 빈 목록.
+   */
+  default List<ActionEntry> findByTargetsIn(
+      Collection<UUID> roomRecordIds, Collection<ActionTarget> targets) {
+    return roomRecordIds.stream()
+        .distinct()
+        .flatMap(roomRecordId -> findByTargets(roomRecordId, targets).stream())
+        .toList();
+  }
+
+  /**
    * 이 회원이 이 호실들에서 직접 남긴 이 종류의 행동, 호실 안 {@code room_seq} 순. 측이나 자리가 아니라 {@code actor_member_id}로
    * 고르므로 같은 측 자리에 있던 다른 회원의 행동과 서버 행동은 빠진다(설정 공유 내역, #747). 호실이나 종류가 없으면 빈 목록.
    */

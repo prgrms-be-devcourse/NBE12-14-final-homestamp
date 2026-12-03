@@ -21,13 +21,13 @@ public interface RepairCaseRepository extends JpaRepository<RepairCase, UUID> {
   Optional<RepairCase> findByIdAndRoomRecordId(UUID id, UUID roomRecordId);
 
   /**
-   * 이 호실들 가운데 오래 멈춘 건의 후보 상태({@code StaleRule.reasonOf}: 처리 중, 또는 시작 전이면서 하자 보충 요청됨)인 수리 건이 있는 호실.
-   * 보이는 범위·기간은 보지 않는다(후보가 없는 호실을 건너뛰는 데만 쓴다).
+   * 이 호실들의 오래 멈춘 건 후보 상태({@code StaleRule.reasonOf}: 처리 중, 또는 시작 전이면서 하자 보충 요청됨)인 수리 건(홈, #679).
+   * 보이는 범위·기간은 보지 않는다(부르는 쪽이 거른다). 후보 상태는 {@code StaleRule.reasonOf}와 같아야 한다. 하나를 바꾸면 둘 다 바꾼다.
    */
   @Query(
-      "select distinct c.roomRecordId from RepairCase c where c.roomRecordId in :rooms"
+      "select c from RepairCase c where c.roomRecordId in :rooms"
           + " and (c.status = :inProgress or (c.status = :notStarted and c.defectAck = :needMore))")
-  List<UUID> findRoomsWithStaleCandidates(
+  List<RepairCase> findStaleCandidatesIn(
       @Param("rooms") Collection<UUID> roomRecordIds,
       @Param("inProgress") RepairStatus inProgress,
       @Param("notStarted") RepairStatus notStarted,
