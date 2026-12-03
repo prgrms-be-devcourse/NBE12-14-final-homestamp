@@ -3,6 +3,7 @@ package com.chilsuitjo.back.room.controller;
 import com.chilsuitjo.back.global.security.LoginMember;
 import com.chilsuitjo.back.room.dto.ResumeSharingPreview;
 import com.chilsuitjo.back.room.dto.ResumeSharingRequest;
+import com.chilsuitjo.back.room.dto.ShareConsentRequest;
 import com.chilsuitjo.back.room.dto.SharingChanged;
 import com.chilsuitjo.back.room.service.SharingService;
 import java.util.UUID;
@@ -54,6 +55,21 @@ public class SharingController {
             idempotencyKey,
             request == null ? null : request.consentVersion(),
             request == null ? null : request.seenRecordCount()));
+  }
+
+  /**
+   * 바뀐 문구로 다시 동의하기(CONS-2c). 본문 {@code {consentVersion}}. 버튼은 호실 상세 {@code availableActions}의
+   * {@code reconsent-sharing}이다.
+   */
+  @PostMapping("/api/rooms/{id}/share-consent")
+  public ResponseEntity<SharingChanged> reconsent(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @RequestBody(required = false) ShareConsentRequest request) {
+    return respond(
+        sharing.reconsent(
+            id, memberId, idempotencyKey, request == null ? null : request.consentVersion()));
   }
 
   private static ResponseEntity<SharingChanged> respond(SharingChanged.Result result) {

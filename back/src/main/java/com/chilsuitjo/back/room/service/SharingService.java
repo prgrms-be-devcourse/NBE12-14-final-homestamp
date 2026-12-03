@@ -18,10 +18,14 @@ import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.PartyStateStore;
 import com.chilsuitjo.back.room.rule.ConsentVersion;
 import com.chilsuitjo.back.room.rule.PartyState;
+import com.chilsuitjo.back.room.rule.PartyStatus;
 import com.chilsuitjo.back.room.rule.PartyTransitions;
 import com.chilsuitjo.back.room.rule.ResumePreview;
 import com.chilsuitjo.back.room.rule.RoomStatus;
+import com.chilsuitjo.back.room.rule.ShareReconsent;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -122,6 +126,45 @@ public class SharingService {
                     ActionType.RESUME_SHARING, done -> null, store.resuming(seenRecordCount), rules)
                 .record(ActionType.SHARE_CONSENT, Map.of("consentVersion", version)));
     return changed(roomRecordId, memberId, result);
+  }
+
+  /**
+   * 바뀐 문구로 다시 동의하기(03 6-2, CONS-2c, {@code POST /api/rooms/{id}/share-consent}). {@code
+   * SHARE_CONSENT} 한 줄(payload {@code consentVersion})만 남긴다. 상태 칸이 없는 행동이라 정산 완료 호실에서도 다른 기록 쓰기를 열지
+   * 않는다.
+   *
+   * <p>판이 없으면 {@code CONSENT_REQUIRED}(여기서 먼저). 처음 실행에서만(같은 키의 재생은 처음 결과) 호실을 잠근 뒤 본다: 지금 판이 아니면
+   * {@code VERSION_CONFLICT}(옛 판을 지금 판 동의로 보지 않는다), 다시 동의할 사람이 아니면({@link ShareReconsent#needed},
+   * 이미 지금 판이거나 공유 중이 아님) {@code INVALID_STATE}다. 잠근 뒤 보므로 다른 키로 동시에 와도 한 줄만 남는다.
+   */
+  public SharingChanged.Result reconsent(
+      UUID roomRecordId, UUID memberId, String idempotencyKey, String consentVersion) {
+    access.require(roomRecordId, memberId);
+    String version = ConsentVersion.require(consentVersion);
+    BatchResult result =
+        pipeline.executeAll(
+            ActionBatch.of(roomRecordId, Actor.member(memberId), idempotencyKey)
+                .firstRunCheck(() -> {
+                  termsVersions.requireCurrentShareConsent(version);
+                  requireReconsent(roomRecordId, memberId);
+                })
+                .record(ActionType.SHARE_CONSENT, Map.of("consentVersion", version)));
+    return changed(roomRecordId, memberId, result);
+  }
+
+  /** 지금 다시 동의할 사람인가. 호실 상세의 {@code reconsent-sharing}과 같은 판단이다. */
+  public boolean reconsentNeeded(UUID roomRecordId, UUID memberId, PartyStatus myStatus) {
+    return ShareReconsent.needed(
+        myStatus,
+        actions.findByMember(memberId, List.of(roomRecordId), Set.of(ActionType.SHARE_CONSENT)),
+        termsVersions.shareConsent());
+  }
+
+  private void requireReconsent(UUID roomRecordId, UUID memberId) {
+    if (!reconsentNeeded(
+        roomRecordId, memberId, access.require(roomRecordId, memberId).myStatus())) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
   }
 
   /** 저장이 커밋된 뒤 내 자리를 다시 읽어 결과를 만든다(거주 종료 결과와 같은 방식). 같은 키로 다시 온 요청이면 그사이 바뀐 상태일 수 있다. */

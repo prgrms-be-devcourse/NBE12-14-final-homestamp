@@ -9,6 +9,7 @@ import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.response.CursorPage;
+import com.chilsuitjo.back.member.service.TermsVersions;
 import com.chilsuitjo.back.room.dto.RoomDetail;
 import com.chilsuitjo.back.room.dto.RoomRegion;
 import com.chilsuitjo.back.room.dto.RoomSummary;
@@ -22,12 +23,14 @@ import com.chilsuitjo.back.room.rule.NextStep;
 import com.chilsuitjo.back.room.rule.PartyState;
 import com.chilsuitjo.back.room.rule.PartyTransitions;
 import com.chilsuitjo.back.room.rule.RoomStatus;
+import com.chilsuitjo.back.room.rule.ShareReconsent;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -89,6 +92,7 @@ public class RoomViewService {
   private final InspectionStartCheck inspectionStarts;
   private final RoomEndActions endActions;
   private final SharingEntry sharingEntry;
+  private final TermsVersions termsVersions;
 
   /**
    * 내가 당사자인 호실 기록, 새것부터 {@code size}개. 합류 전 기록도 쓴 사람에게는 보인다(03 3-1). {@code cursor}는 앞 쪽 응답의 {@code
@@ -157,6 +161,13 @@ public class RoomViewService {
     Party counterpart = seats.counterpartOf(mine);
     available.addAll(inviteActions(room, mine, counterpart, gate));
     available.addAll(sharingActions(gate, mine, counterpart, sharingEntry));
+    if (gate.rejection(ActionType.SHARE_CONSENT).isEmpty()
+        && ShareReconsent.needed(
+            mine.getStatus(),
+            actions.findByMember(memberId, List.of(roomRecordId), Set.of(ActionType.SHARE_CONSENT)),
+            termsVersions.shareConsent())) {
+      available.add(ShareReconsent.ACTION);
+    }
     // 행동 기록은 필요한 칸(공유 중단 뒤 입주일, 답한 거주 종료 요청, 거주 종료 이유)이 있을 때만 한 번 읽는다
     Supplier<List<ActionEntry>> roomActions = once(() -> actions.findByRoom(roomRecordId));
     Instant cutoff = seats.visibleCutoffFor(mine);
