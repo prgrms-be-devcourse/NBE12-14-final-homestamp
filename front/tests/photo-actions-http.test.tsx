@@ -704,3 +704,75 @@ describe("수리비 제안 표시(F-7)", () => {
     expect(repair.proposal?.round).toBeUndefined()
   })
 })
+
+// 서버가 준 사진 추가(photos)를 화면이 버리지 않아요. 빠져 있어 서버 호실에서 [수리 후 사진 추가]가 보이지 않았어요(REP-7g)
+describe("수리 건 사진 추가 버튼", () => {
+  const detail = (status: RepairCaseDetailBody["status"], actions: string[]) =>
+    repairFromDetail(
+      { ...body([card({ id: "p-1" })]), status, availableActions: actions },
+      new Map(),
+    )
+  test("서버가 준 photos는 화면 행동에 남는다", () => {
+    expect(detail("IN_PROGRESS", ["photos"]).availableActions).toContain(
+      "photos",
+    )
+    expect(detail("IN_PROGRESS", []).availableActions).not.toContain("photos")
+  })
+  const render_ = (
+    status: RepairCaseDetailBody["status"],
+    actions: string[],
+  ) => {
+    const onOpenModal = vi.fn()
+    const served = {
+      ...body([card({ id: "p-1" })]),
+      status,
+      availableActions: actions,
+    }
+    // 상세는 서버 응답(GET /api/repair-cases/{id})으로 그려요. SCREEN_ACTIONS 거르기까지 실제 경로로 지나가요
+    const api = fakeApi((method, path) =>
+      method === "GET" && path === endpoints.repairCase("c1")
+        ? served
+        : undefined,
+    )
+    const { repair } = repairFromDetail(served, new Map())
+    const db = createDemo()
+    const room = { ...db.rooms[0], id: repair.roomId }
+    render(
+      <ApiProvider api={api} accountId="dev-tenant">
+        <RepairDetailPage
+          r={repair}
+          onNotify={() => {}}
+          room={room as (typeof db.rooms)[0]}
+          role="임차인"
+          db={db}
+          onBack={() => {}}
+          onAction={() => {}}
+          onOpenModal={onOpenModal}
+          accountId="dev-tenant"
+          onRecur={() => {}}
+          onOpenRepair={() => {}}
+          onCopyShareLink={() => {}}
+          canAddRepair={false}
+          partPhotos={[]}
+          inspections={[]}
+          renderPartPhoto={() => null}
+          itemMasks={() => []}
+          onPrefillUsed={() => {}}
+        />
+      </ApiProvider>,
+    )
+    return onOpenModal
+  }
+  test("처리 중이고 서버가 photos를 주면 [수리 후 사진 추가]가 수리 후 사진 창을 연다", async () => {
+    const onOpenModal = render_("IN_PROGRESS", ["photos"])
+    fireEvent.click(
+      await screen.findByRole("button", { name: /수리 후 사진 추가/ }),
+    )
+    expect(onOpenModal).toHaveBeenCalledWith("after")
+  })
+  test("서버가 photos를 주지 않으면 사진 추가 버튼이 없다", async () => {
+    render_("IN_PROGRESS", [])
+    await screen.findByText("수전에서 물이 새요")
+    expect(screen.queryByRole("button", { name: /사진 추가/ })).toBeNull()
+  })
+})
