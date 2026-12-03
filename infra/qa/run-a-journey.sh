@@ -38,12 +38,13 @@ trap cleanup EXIT
 
 docker run -d --name hs-journey-pg -e POSTGRES_USER=homestamp -e POSTGRES_PASSWORD=homestamp -e POSTGRES_DB=homestamp \
   -p 127.0.0.1:55435:5432 postgres:18.6 >/dev/null
-# 가짜 솔라피: PC에 Python이 없어도 되게 컨테이너에서 같은 파일을 돌린다(컨테이너 안 0.0.0.0, 밖에는 127.0.0.1만, infra/load README)
+# 가짜 솔라피: PC에 Python이 없어도 되게 컨테이너에서 같은 파일을 돌린다(컨테이너 안 0.0.0.0, 밖에는 127.0.0.1만, infra/load README).
+# 묶는 줄은 지금 dev 모양과 #897 뒤 모양((host, port)) 둘 다 받는다. 파일 안 허용 주소 목록은 넓히지 않고 이 컨테이너 안에서만 바꾼다
 : >"$W/fake.jsonl"
 MSYS_NO_PATHCONV=1 docker run -d --name hs-journey-fake -p 127.0.0.1:18999:18999 -v "$(hostpath "$SRC/infra/load"):/s:ro" \
   -v "$(hostpath "$W"):/w" python:3.13-slim python -I -c "import sys; sys.argv=['fake_solapi.py','18999','/w/fake.jsonl']; \
-src=open('/s/fake_solapi.py').read(); old='(\"127.0.0.1\", port)'; \
-assert src.count(old)==1, 'fake_solapi.py bind line changed'; src=src.replace(old,'(\"0.0.0.0\", port)'); \
+src=open('/s/fake_solapi.py').read(); hits=[b for b in ('(\"127.0.0.1\", port)','(host, port)') if src.count(b)]; \
+assert len(hits)==1 and src.count(hits[0])==1, 'fake_solapi.py bind line changed'; src=src.replace(hits[0],'(\"0.0.0.0\", port)'); \
 exec(compile(src,'fake_solapi.py','exec'))" >/dev/null
 for _ in $(seq 1 30); do docker exec hs-journey-pg pg_isready -q -U homestamp -d homestamp && break; sleep 1; done
 sleep 2
