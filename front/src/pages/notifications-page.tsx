@@ -177,10 +177,10 @@ export function NotificationsPage({
             <Button
               size="sm"
               variant="outline"
-              aria-label={`${n.title} ${n.roomId ? "기록 보기" : "보기"}`}
+              aria-label={`${n.title} ${openLabel(n)}`}
               onClick={() => openNotice(n)}
             >
-              {n.roomId ? "기록 보기" : "보기"}
+              {openLabel(n)}
               <ChevronRight size={15} aria-hidden />
             </Button>
           </div>
@@ -193,4 +193,11 @@ export function NotificationsPage({
       )}
     </Panel>
   )
+}
+
+// 알림 줄 버튼 문구. 거주 종료 안내는 퇴거·정산 화면으로 가서 [정산 보기](08 부록 "거주 종료 안내", #821),
+// 그 밖의 호실 알림은 [기록 보기], 계정 알림은 [보기]예요. 갈 곳은 noticeDestination이 정해요
+function openLabel(n: Pick<Notice, "roomId" | "topic">) {
+  if (!n.roomId) return "보기"
+  return n.topic === "RESIDENCE_ENDED" ? "정산 보기" : "기록 보기"
 }

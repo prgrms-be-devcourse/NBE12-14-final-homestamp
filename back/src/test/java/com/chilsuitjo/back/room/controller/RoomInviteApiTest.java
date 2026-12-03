@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.room.ShareConsentTestVersion;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,8 +43,8 @@ class RoomInviteApiTest {
   /** {@code InvitationApiTest}와 같은 법정동(시·도 97). */
   private static final String REGION = "9799999901";
 
-  /** 지금 판({@code terms.version.share-consent} = {@code v1})이 아닌 판. 배포 전 화면이 보낸 옛 판과 같다. */
-  private static final String STALE_VERSION = "v0";
+  /** 지금 판({@code terms.version.share-consent})이 아닌 바로 앞 판. 배포 전 화면이 보낸 옛 판과 같다. */
+  private static final String STALE_VERSION = ShareConsentTestVersion.PREVIOUS;
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -69,7 +71,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(dashed(phone), "v1", null))
+    invite(room, me, key(), body(dashed(phone), CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(header().doesNotExist("Idempotent-Replayed"))
         .andExpect(jsonPath("$.partyId").value(counterpart.toString()))
@@ -79,7 +81,7 @@ class RoomInviteApiTest {
     assertThat(actions)
         .extracting(row -> row.get("type"))
         .containsExactly("SHARE_CONSENT", "INVITE");
-    assertThat(actions.get(0).get("consent_version")).isEqualTo("v1");
+    assertThat(actions.get(0).get("consent_version")).isEqualTo(CURRENT);
     assertThat(actions.get(1).get("party_id")).isEqualTo(counterpart);
     // 번호는 행동 기록에 남기지 않는다(05 action.payload "이름·번호 금지")
     assertThat(actions)
@@ -112,7 +114,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", me, "CONNECTED", null);
     UUID counterpart = seat(room, "TENANT", null, "NUMBER_ONLY", newPhone());
 
-    invite(room, me, key(), body(phone, "v1", null))
+    invite(room, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.partyId").value(counterpart.toString()));
 
@@ -128,9 +130,9 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
     String key = key();
-    invite(room, me, key, body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key, body(phone, CURRENT, null)).andExpect(status().isOk());
 
-    invite(room, me, key, body(phone, "v1", null))
+    invite(room, me, key, body(phone, CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(header().string("Idempotent-Replayed", "true"))
         .andExpect(jsonPath("$.partyId").value(counterpart.toString()))
@@ -152,7 +154,7 @@ class RoomInviteApiTest {
             room,
             me,
             key(),
-            body(phone, "v1", Map.of("kind", "INSPECTION", "id", inspection.toString())))
+            body(phone, CURRENT, Map.of("kind", "INSPECTION", "id", inspection.toString())))
         .andExpect(status().isOk());
 
     UUID link =
@@ -189,7 +191,7 @@ class RoomInviteApiTest {
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
     UUID inspection = inspection(room);
 
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
 
     UUID roomLink =
         jdbc.queryForObject(
@@ -345,7 +347,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", null, "EMPTY", null);
     inspection(room, "MOVE_IN", "DRAFT");
 
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
 
     assertThat(requests(room)).isEmpty();
     assertThat(notices(room))
@@ -362,7 +364,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", me, "CONNECTED", null);
     UUID counterpart = seat(room, "TENANT", null, "NUMBER_ONLY", phone);
 
-    invite(room, me, key(), body(null, "v1", null))
+    invite(room, me, key(), body(null, CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("INVITED"));
 
@@ -381,7 +383,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(" ", "v1", null))
+    invite(room, me, key(), body(" ", CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -394,7 +396,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     seat(room, "LANDLORD", null, "INVITED", phone);
 
-    invite(room, me, key(), body(null, "v1", null))
+    invite(room, me, key(), body(null, CURRENT, null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
   }
@@ -405,7 +407,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "NUMBER_ONLY", myPhone);
 
-    invite(room, me, key(), body(null, "v1", null))
+    invite(room, me, key(), body(null, CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.SELF_INVITE.name()));
 
@@ -424,7 +426,7 @@ class RoomInviteApiTest {
             room,
             me,
             key(),
-            body(phone, "v1", Map.of("kind", "INSPECTION", "id", otherInspection.toString())))
+            body(phone, CURRENT, Map.of("kind", "INSPECTION", "id", otherInspection.toString())))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
 
@@ -441,7 +443,7 @@ class RoomInviteApiTest {
             room,
             me,
             key(),
-            body(phone, "v1", Map.of("kind", "REPAIR_CASE", "id", UUID.randomUUID().toString())))
+            body(phone, CURRENT, Map.of("kind", "REPAIR_CASE", "id", UUID.randomUUID().toString())))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -454,7 +456,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(dashed(myPhone), "v1", null))
+    invite(room, me, key(), body(dashed(myPhone), CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.SELF_INVITE.name()));
 
@@ -470,7 +472,7 @@ class RoomInviteApiTest {
     String hmac = phoneHmacs.phoneHmac(phone);
     jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
     try {
-      invite(room, me, key(), body(dashed(phone), "v1", null))
+      invite(room, me, key(), body(dashed(phone), CURRENT, null))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_OPTED_OUT.name()));
 
@@ -541,7 +543,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
     String key = key();
-    invite(room, me, key, body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key, body(phone, CURRENT, null)).andExpect(status().isOk());
 
     // 처음 요청 뒤 판이 바뀐 것과 같다: 처음 실행 검사는 재생에서 부르지 않는다
     invite(room, me, key, body(phone, STALE_VERSION, null))
@@ -551,7 +553,7 @@ class RoomInviteApiTest {
 
     List<Map<String, Object>> actions = actions(room);
     assertThat(actions).hasSize(2);
-    assertThat(actions.get(0).get("consent_version")).isEqualTo("v1");
+    assertThat(actions.get(0).get("consent_version")).isEqualTo(CURRENT);
   }
 
   @Test
@@ -560,7 +562,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body("02-123-4567", "v1", null))
+    invite(room, me, key(), body("02-123-4567", CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -574,7 +576,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", creator, "CONNECTED", null);
     UUID mine = seat(room, "LANDLORD", me, "CONNECTED", null);
 
-    invite(room, me, key(), body(phone, "v1", null))
+    invite(room, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -594,7 +596,7 @@ class RoomInviteApiTest {
               seatStatus,
               null);
 
-      invite(room, me, key(), body(phone, "v1", null))
+      invite(room, me, key(), body(phone, CURRENT, null))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -616,10 +618,10 @@ class RoomInviteApiTest {
     seat(settled, "TENANT", me, "CONNECTED", null);
     UUID settledSeat = seat(settled, "LANDLORD", null, "EMPTY", null);
 
-    invite(ended, me, key(), body(phone, "v1", null))
+    invite(ended, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
-    invite(settled, me, key(), body(phone, "v1", null))
+    invite(settled, me, key(), body(phone, CURRENT, null))
         .andExpect(jsonPath("$.code").value(ErrorCode.SETTLED.name()));
 
     assertNothingSaved(ended, endedSeat);
@@ -633,10 +635,11 @@ class RoomInviteApiTest {
     seat(room, "TENANT", owner, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(phone, "v1", null))
+    invite(room, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
-    invite(UUID.randomUUID(), me, key(), body(phone, "v1", null)).andExpect(status().isNotFound());
+    invite(UUID.randomUUID(), me, key(), body(phone, CURRENT, null))
+        .andExpect(status().isNotFound());
 
     assertNothingSaved(room, counterpart);
   }
@@ -647,7 +650,7 @@ class RoomInviteApiTest {
             post("/api/rooms/{id}/invite", UUID.randomUUID())
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(body(phone, "v1", null)))
+                .content(body(phone, CURRENT, null)))
         .andExpect(status().isUnauthorized());
   }
 

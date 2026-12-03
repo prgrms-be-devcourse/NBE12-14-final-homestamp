@@ -1,0 +1,2 @@
+# terraform plan -out 파일(값이 들어 있을 수 있어 올리지 않는다)
+*.tfplan

@@ -63,6 +63,7 @@ import { MoreMenu } from "@/components/common/more-menu"
 import { PartField } from "@/components/common/part-field"
 import { ZONE_PART_ERROR } from "@/lib/record-commands"
 import { partLabel, splitPartLabel, type RoomPart } from "@/lib/room-parts"
+import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 export type OnInspectionAct = (
   request: RecordRequest,
@@ -575,6 +576,7 @@ export function InspectionItemCorrections({
           {photos.length > 0 && (
             <small className="muted">{photos.length}장 선택됨</small>
           )}
+          <PhotoPrivacyCheck photos={photos} />
         </div>
       </ActionDialog>
     </div>
@@ -695,6 +697,7 @@ export function MissingDefectDialog({
         {photos.length > 0 && (
           <small className="muted">{photos.length}장 선택됨</small>
         )}
+        <PhotoPrivacyCheck photos={photos} />
       </div>
       {error && (
         <p role="alert" className="form-error">

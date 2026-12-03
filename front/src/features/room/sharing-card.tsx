@@ -12,11 +12,25 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { Panel } from "@/components/common/blocks"
 import { ConsentList } from "@/components/common/consent-list"
 import { Button } from "@/components/ui/button"
+import {
+  SHARED_ITEMS,
+  SHARE_PERIOD,
+  SHARE_PURPOSE,
+  SHARE_STOP_ROW,
+} from "@/lib/share-consent"
 
 export const RESUME_FAILED =
   "다시 공유하지 못했어요. 잠시 뒤 다시 시도해 주세요."
 export const STOP_FAILED =
   "공유를 그만두지 못했어요. 잠시 뒤 다시 시도해 주세요."
+export const RECONSENT_FAILED =
+  "동의를 저장하지 못했어요. 화면을 다시 불러온 뒤 다시 시도해 주세요."
+// 바뀐 문구로 다시 동의(03 6-2 "문구가 바뀌면 그 호실 기록에서 다시 동의", CONS-2c). 다시 공유와 달리 그만둔 적이 없어
+// "그만둔 동안 남긴 기록도 보여요"는 넣지 않아요(03 6-2 다시 공유 문구)
+export const RECONSENT_INTRO =
+  "기록 공유 동의 문구가 바뀌었어요. 함께 보는 것에 지불·수리비 제안·정산 같은 돈 기록과 그 증빙 사진을 분명히 적었어요. 바뀐 문구를 보고 다시 동의해 주세요."
+export const RECONSENT_DECLINE =
+  "전에 한 동의가 그대로 남고 이 안내가 계속 보여요"
 
 type Preview =
   | { state: "loading" }
@@ -30,6 +44,9 @@ type Preview =
 export interface SharingButtonsProps {
   canStop: boolean
   canResume: boolean
+  // 바뀐 문구로 다시 동의(서버 availableActions의 reconsent-sharing). 없으면 버튼을 그리지 않아요
+  canReconsent?: boolean
+  onReconsent?: () => Promise<boolean>
   // 동의 칸의 "함께 볼 사람"
   counterpartName: string
   // 없으면(목업) 미리보기 없이 기록 수 0으로 보내요
@@ -43,7 +60,7 @@ export interface SharingButtonsProps {
 
 // 호실 홈의 공유 카드
 export function SharingCard(props: SharingButtonsProps) {
-  if (!props.canStop && !props.canResume) return null
+  if (!props.canStop && !props.canResume && !props.canReconsent) return null
   return (
     <Panel className="mb-5" title="공유">
       {props.canResume && (
@@ -64,15 +81,25 @@ export function SharingButtons({
   loadPreview,
   onStop,
   onResume,
+  canReconsent = false,
+  onReconsent,
   inlineDialog = false,
 }: SharingButtonsProps) {
   const [stopping, setStopping] = useState(false)
   const [resuming, setResuming] = useState(false)
-  if (!canStop && !canResume) return null
+  const [reconsenting, setReconsenting] = useState(false)
+  const reconsent = canReconsent && onReconsent ? onReconsent : undefined
+  if (!canStop && !canResume && !reconsent) return null
 
   return (
     <>
+      {reconsent && <p className="mb-3">{RECONSENT_INTRO}</p>}
       <div className="actions">
+        {reconsent && (
+          <Button type="button" onClick={() => setReconsenting(true)}>
+            바뀐 문구 보고 동의하기
+          </Button>
+        )}
         {canResume && (
           <Button type="button" onClick={() => setResuming(true)}>
             다시 공유하기
@@ -117,6 +144,29 @@ export function SharingButtons({
           </div>
         </dl>
       </ActionDialog>
+      {reconsent && (
+        <ActionDialog
+          open={reconsenting}
+          inline={inlineDialog}
+          title="바뀐 기록 공유 동의"
+          submitLabel="동의하고 계속 함께 보기"
+          onClose={() => setReconsenting(false)}
+          onSubmit={async () => {
+            if (!(await reconsent())) return RECONSENT_FAILED
+          }}
+        >
+          <ConsentList
+            rows={[
+              ["함께 볼 사람", counterpartName],
+              ["함께 보는 것", SHARED_ITEMS],
+              ["목적", SHARE_PURPOSE],
+              ["기간", SHARE_PERIOD],
+              ["동의하지 않으면", RECONSENT_DECLINE],
+              ["그만둘 수 있어요", SHARE_STOP_ROW],
+            ]}
+          />
+        </ActionDialog>
+      )}
       {resuming && (
         <ResumeDialog
           counterpartName={counterpartName}
@@ -223,11 +273,12 @@ function ResumeDialog({
               ["함께 볼 사람", counterpartName],
               [
                 "함께 보는 것",
-                "이 호실의 사진·설명·행동 기록 (그만둔 동안 남긴 기록 포함, 이름은 가려서)",
+                `${SHARED_ITEMS}. 그만둔 동안 남긴 기록도 보여요`,
               ],
-              ["목적", "집 상태와 수리 기록을 함께 확인하려고"],
-              ["기간", "정산 완료 뒤 1년까지"],
+              ["목적", SHARE_PURPOSE],
+              ["기간", SHARE_PERIOD],
               ["동의하지 않으면", "공유를 그만둔 상태 그대로예요"],
+              ["그만둘 수 있어요", SHARE_STOP_ROW],
             ]}
           />
         </>

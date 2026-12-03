@@ -500,9 +500,15 @@ function HomeStampApp({
     api.records.subscribe,
     api.records.getSnapshot,
   )
+  // 내 호실 목록을 이 계정으로 한 번 받았나(성공·실패 모두). 받기 전에는 주소의 호실이 목록에 없어도
+  // '찾을 수 없음' 대신 불러오는 중으로 보여요(F-4). 받은 뒤에도 없으면 지금처럼 '찾을 수 없음'이에요
+  const [roomsLoadedFor, setRoomsLoadedFor] = useState("")
   useEffect(() => {
     if (accountId)
-      api.records.load({ accountId }).catch((e) => toast(errorMessage(e)))
+      api.records
+        .load({ accountId })
+        .catch((e) => toast(errorMessage(e)))
+        .finally(() => setRoomsLoadedFor(accountId))
   }, [api, accountId])
   // 호실에 들어가면 그 호실 상세(입주일·availableActions)와 수리 건 목록을 새로 받아요(GET /api/rooms/{id}, /repair-cases).
   // 같은 호실 안에서는 수리 건 목록·홈에 들어갈 때만 다시 받아, 상세에서 행동한 뒤 돌아오면 바뀐 상태가 보여요.
@@ -655,6 +661,8 @@ function HomeStampApp({
   // 빼면 그 두 경우에 '찾을 수 없음'이 잠깐 떴다가 바뀌어서 남겨요(#364). 그동안 '내 차례'는 waiting 없이 상태로 셉니다(lib/turn)
   const serverOnlyRepair =
     page === "detail" && Boolean(routeRoom) && repairId !== "" && !repairListed
+  const roomsLoading =
+    roomsLoadedFor !== accountId && route.roomId !== "" && !routeRoom
   const routeMissing =
     Boolean(route.notFound) ||
     (route.roomId !== "" && !routeRoom) ||
@@ -747,6 +755,27 @@ function HomeStampApp({
       toast("다시 공유했어요.")
       // 다시 공유를 마친 화면: 그 호실의 확인할 것을 "확인할 것 N건"으로 보여요(06 CONS-3k, 08 "다시 공유를 마친 화면")
       setResumedRoomId(id)
+      return true
+    })
+  // 바뀐 공유 동의 문구로 다시 동의(03 6-2, CONS-2c). 기록은 더하지 않고 동의 한 줄만 남아요
+  const reconsentSharing = (id: string) =>
+    act(
+      post(endpoints.shareConsent(id), {
+        consentVersion: SHARE_CONSENT_VERSION,
+      }),
+      "기록 공유 동의(바뀐 문구)",
+      (d) => {
+        const r = d.rooms.find((r) => r.id === id)
+        if (r?.server?.availableActions)
+          r.server.availableActions = r.server.availableActions.filter(
+            (a) => a !== "reconsent-sharing",
+          )
+      },
+      false,
+      id,
+    ).then((made) => {
+      if (!made) return false
+      toast("바뀐 문구로 공유에 동의했어요.")
       return true
     })
   const sessionPhone = account?.phone ?? ""
@@ -1219,7 +1248,10 @@ function HomeStampApp({
     endView.kind === "waiting" ||
     endView.kind === "still-living" ||
     endDueSoon
-  const sharingAvailable = roomHas("stop-sharing") || roomHas("resume-sharing")
+  const sharingAvailable =
+    roomHas("stop-sharing") ||
+    roomHas("resume-sharing") ||
+    roomHas("reconsent-sharing")
   const roomEndCard = (
     <RoomEndCard
       view={endView}
@@ -1318,6 +1350,12 @@ function HomeStampApp({
             inlineDialog
             canStop={roomHas("stop-sharing")}
             canResume={roomHas("resume-sharing")}
+            canReconsent={roomHas("reconsent-sharing")}
+            onReconsent={async () => {
+              const saved = await reconsentSharing(roomId)
+              if (saved) closeModal()
+              return saved
+            }}
             counterpartName={role === "임차인" ? "집주인" : "세입자"}
             loadPreview={
               api.sharing ? () => api.sharing!.preview(roomId) : undefined
@@ -1433,6 +1471,7 @@ function HomeStampApp({
               : undefined,
             stop: stopSharing,
             resume: resumeSharing,
+            reconsent: reconsentSharing,
           }}
           onWithdraw={onWithdraw}
           onOpenRooms={() => {
@@ -1676,8 +1715,15 @@ function HomeStampApp({
                   onOpen={openReceivedInvite}
                 />
               )}
-              {route.notFound ||
-              (routeMissing && page !== "rooms" && page !== "notifications") ? (
+              {!route.notFound &&
+              roomsLoading &&
+              page !== "rooms" &&
+              page !== "notifications" ? (
+                <LoadingState label="기록을 불러오는 중이에요" />
+              ) : route.notFound ||
+                (routeMissing &&
+                  page !== "rooms" &&
+                  page !== "notifications") ? (
                 <NotFoundState
                   onHome={() =>
                     navigate((r) => ({
@@ -1820,6 +1866,13 @@ function HomeStampApp({
                             {roomHas("resume-sharing") && (
                               <HomeActionRow
                                 label="기록 다시 공유"
+                                opensDialog
+                                onClick={() => open("room-sharing")}
+                              />
+                            )}
+                            {roomHas("reconsent-sharing") && (
+                              <HomeActionRow
+                                label="공유 동의 문구가 바뀌었어요"
                                 opensDialog
                                 onClick={() => open("room-sharing")}
                               />
@@ -2015,6 +2068,7 @@ function HomeStampApp({
                               : undefined,
                             stop: stopSharing,
                             resume: resumeSharing,
+                            reconsent: reconsentSharing,
                           },
                         }}
                       />
