@@ -467,3 +467,63 @@ BCrypt 한 번이 약 52ms이고 로그인 시간의 대부분이다.
 A와 C가 작고 효과가 크다. B·D는 A 뒤에 다시 재서 정한다.
 
 **재지 않은 것**: 운영 서버(t3.small)·RDS 왕복(cpu2는 근사), nginx를 거친 로그인(IP별 제한 429는 운영 스모크에서 몇 번만), cpu2 지속 부하, 사진·S3(로그인·인증은 쓰지 않음), 실제 솔라피, 처리방침 판이 바뀐 직후의 첫 로그인(알림 행 INSERT)
+
+## 사진 5장 하자 등록 (`photo5.js`, NFR-PERF-2)
+
+대표 대상은 06 REP-1 하자 등록 `POST /api/rooms/{id}/repair-cases`(사진 1~10장 필수)다. 같은 업로드 경로를 쓰는 점검 항목·진행 상황 등은 따로 재지 않는다.
+
+```bash
+W=$(mktemp -d)   # room-seed와 같은 작업 폴더
+PG_CONTAINER=hs-load-pg PAIRS=<VUS 이상> node infra/load/room-seed.mjs 18300 "$W"   # 실제 S3(photo.service=jpa) 앱이면 NO_REPAIR=1을 앞에 붙인다
+node infra/load/photo5-files.mjs "$W"     # 원본 1200KB·썸네일 40KB × 5쌍(ORIGINAL_KB·THUMB_KB)
+docker run --rm -v "$PWD/infra/load:/s:ro" -v "$W:/w" grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e \
+  run -e VUS=1 -e ITER=1 /s/photo5.js
+PG_CONTAINER=hs-load-pg node infra/load/photo5-clean.mjs "$W"   # 개발용 버킷에 남은 photos/ 키 수(APPLY=1이면 지움)
+```
+
+| 지표 | 무엇 |
+|---|---|
+| `photo5_ticket` | 업로드 표 발급(5장) |
+| `photo5_upload` | 원본·썸네일 10개 presigned POST를 동시에, 모두 끝날 때까지(S3 직접, 앱을 거치지 않음) |
+| `photo5_register` = `http_req_duration{name:register}` | 서버 등록: 표 검사 → S3 머리·앞 64KB 읽기 → 복사 → 저장. **NFR-PERF-2 p95 ≤ 1s는 이 값** |
+| `photo5_flow` | ①~③ 벽시계(멱등 재전송·상세 확인은 넣지 않음) |
+| `photo5_upload_skipped` | 가짜 사진이라 건너뛴 업로드 수 |
+
+- 확인: 등록 201, 같은 멱등 키 재전송이 같은 ID + `Idempotent-Replayed: true`, 상세 사진 5장
+- **가짜 사진(local 기본)에서는** 업로드를 건너뛰고 등록도 검사·복사 없이 붙인다. 이때 숫자는 흐름이 돈다는 확인일 뿐 성능 근거가 아니다. 실제 값은 `photo.service=jpa` + 개발용 버킷(`infra/terraform-dev/photos`, 과정 허락·apply 뒤)에서만 잰다. 업로드 주소가 개발용 버킷이 아니면 스크립트가 멈춘다
+- **k6가 재지 않는 것**: 브라우저의 사진 다시 그리기(위치 정보 제거)·썸네일 만들기·SHA-256 계산·고르는 시간. 파일은 크기만 맞춘 가짜 JPEG다(48×24 이미지 + EOI 뒤 임의 바이트, 서버 `PhotoContentRules`로 통과 확인). 브라우저 체감은 개발자 도구 Performance로 [사진 고르기]부터 등록 응답까지를 따로 재서 k6 값과 나란히 적는다
+- 업로드 표 하루 한도 `upload.daily.member` 100(= 등록 20번/회원). 넘기면 429라 큰 회차는 앱 인자로 올리고 결과에 적는다
+- 실제 S3 업로드는 요청·저장 비용이 든다. 대량 회차(예: 사진 1,000장, 약 1.2GB)는 사용량 승인 뒤에만, 끝나면 `photo5-clean.mjs`로 지운다(`pending/`은 수명 규칙 1일)
+
+### 실제 S3 단일 흐름 2026-12-03 (도구 호환 확인, 성능 근거 아님)
+**조건**: dev `3299ff65` jar, `photo.service=jpa`, 버킷 `homestamp-photos-dev`(역할 `homestamp-photos-dev` 세션), 앱·DB는 D 노트북(서울 리전 S3까지 가정용 네트워크), VUS 1. 시드는 `NO_REPAIR=1 PAIRS=1`
+- 파일: 원본 1200KB·썸네일 40KB × 5쌍, presigned POST 10개 동시(`file` 마지막 칸, 체크섬·크기 조건 포함) → 모두 2xx
+- 확인: 표 200, 등록 201, 같은 키 재전송 같은 ID + `Idempotent-Replayed: true`, 상세 5장. 등록 뒤 버킷 `photos/` 10개, `pending/` 0개(복사 뒤 앱이 지움)
+- 시간(ms, 1회 + 이어서 3회): 등록 1,220(첫 요청) / 783~1,110, 업로드 10개 1,270~1,880, 흐름 2,100~3,240
+- 노트북→서울 S3 왕복이라 EC2(같은 리전)보다 느리다. NFR-PERF-2 판정은 RC에서 같은 리전으로 다시 잰다
+- 정리: `APPLY=1 photo5-clean.mjs` 뒤 팀 키 목록으로 `photos/` 10 → 0, 지운 키 HEAD 404 확인. 개발 역할로는 없는 키 HEAD가 403이고 S3 삭제는 없는 키도 204라, 삭제 확인은 팀 키 목록으로 한다
+
+## 아웃박스 적체·복구 (`outbox-watch.mjs`)
+
+보류 해제 뒤(또는 부하 중) 문자 아웃박스가 언제 비는지, 중복·누락이 없는지 시간 줄로 남긴다. 가짜 솔라피와 시험 DB만 읽는다.
+
+1. 앱을 하루 문자 한도를 올려 띄운다(`--sms.daily.total=1000000 --sms.daily.recipient=1000 --sms.daily.member=100000`, 밤이면 `--notice.quiet-hours.*`도). 결과 조회 간격·poller는 운영 값(`1m,5m,15m`, 30초)과 시험 값 중 무엇으로 쟀는지 적는다
+2. 보류 시작(`--sms-hold-start`, QA 가이드 "전체 문자 보류") → 문자가 생기는 행동을 N번(번호만 있는 자리에 요청 등) → `outbox_PENDING`이 N인지 본다
+3. `UNTIL_IDLE=1 PG_CONTAINER=… node infra/load/outbox-watch.mjs "$W"`를 켠 채 보류 해제(`--sms-hold-release=<ID>`)
+4. 요약: 최대 적체, 기한 지난 대기의 최대 나이, 적체 해소 시간, DONE 증가 ↔ 가짜 솔라피 접수 증가(다르면 중복·누락 의심), FAILED 증가, SENDING(업체 결과 불확정) 남은 수
+5. 요약의 중복·누락은 **의심**일 뿐이다(수만 비교하므로 측정 전후에 다른 문자가 섞이면 어긋난다). 결함으로 적으려면 같은 건을 행 단위로 대조해 확정한다
+   - 가짜 솔라피 기록 파일(실행 때 둘째 인자)의 `kind: send` 줄에는 `customFields.batchLeadId`(통지의 묶음 ID `state.notice.batch_lead_id`, 아웃박스 ID가 아님)와 `messageId`가 있다. 이 값과 통지 행을 맞춘다
+   - 중복: 같은 `batchLeadId`의 `send` 줄이 2개 이상(같은 묶음을 업체에 두 번 보냄)
+   - 누락: 통지가 `SENT`·`DELIVERED`인데 그 묶음 ID의 `send` 줄이 없음, 또는 보류 해제 뒤에도 기한 지난 대기가 줄지 않음(`oldest_due_s`가 계속 늘어남)
+   - 예(묶음 ID만 비교): `jq -r 'select(.kind=="send")|.customFields.batchLeadId' fake.jsonl | sort > sent.ids`, `SELECT DISTINCT batch_lead_id FROM state.notice WHERE status IN ('SENT','DELIVERED')` → `sort > notice.ids`, `uniq -d sent.ids`(중복), `comm -3 notice.ids <(sort -u sent.ids)`(한쪽에만 있음)
+   - 대조는 ID·상태·시각만 뽑아서 한다. 번호(`to`)·본문(`text`)은 출력하지 않는다
+- `outbox_PENDING`에는 아직 기한이 안 된 줄(밤 보류·한도로 미룬 줄)도 들어간다. 기한이 지났는데 남은 것은 `oldest_due_s`로 본다
+- 실패·불확정을 섞으려면 가짜 솔라피 모드(`POST /__fake/config`)를 번호별로 바꾼다. 403·429·5xx·응답 유실은 가짜 솔라피에 없다(back 단위 시험 몫)
+
+## 같은 시간대로 비교하기
+
+새 도구 없이 이미 있는 것을 같은 벽시계(UTC)로 맞춘다.
+- k6 → Prometheus 원격 쓰기(위 "action·repair" 실행 줄의 `-o experimental-prometheus-rw`), 앱 지표는 `infra/monitoring/local` Prometheus가 수집: `process_cpu_usage`, `jvm_memory_used_bytes`, `jvm_gc_pause_seconds`, `jvm_threads_live_threads`, `hikaricp_connections_active`·`_pending`, `http_server_requests_seconds`, `homestamp_sms_outbox_due`·`homestamp_sms_outbox_oldest_due_seconds`, `homestamp_action_room_lock_wait`
+- SQL·잠금: 회차 전 `SELECT pg_stat_statements_reset();`, 회차 뒤 `SELECT calls, mean_exec_time, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 15;`. 잠금 대기 세션 수는 `outbox-watch.mjs`의 `lock_wait`
+- 부하 발생기 자원: k6 컨테이너에 `--name hs-k6`를 주고 같은 시간에 `while docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' hs-k6 hs-load-pg 2>/dev/null | sed "s/^/$(date -u +%FT%TZ),/" >> "$W/stats.csv"; do sleep 1; done`. k6 CPU가 코어 수 × 80%를 넘으면 그 회차의 지연은 앱이 아니라 발생기 탓일 수 있다
+- 전후 비교는 같은 시드·같은 JVM(`-Xms768m -Xmx768m`)·같은 인자로, 바뀐 것 하나만

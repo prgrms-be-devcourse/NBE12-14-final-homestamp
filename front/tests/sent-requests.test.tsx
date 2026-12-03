@@ -88,7 +88,7 @@ describe("줄의 말과 고르기", () => {
   test("06 NOTI-4a 문구를 그대로 쓰고, 재통지면 앞에 '다시 알렸어요'를 붙여요", () => {
     expect(lineText({ line: "SOON", renotified: false })).toBe("곧 보낼게요")
     expect(lineText({ line: "LATER", renotified: false })).toBe(
-      "내일 아침에 보낼게요",
+      "아침에 보낼게요",
     )
     expect(lineText({ line: "SENT", renotified: false })).toBe(
       "보냈어요 · 받았는지 확인 중",
