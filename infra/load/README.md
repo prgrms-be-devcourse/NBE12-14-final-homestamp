@@ -4,7 +4,7 @@
 
 ## 지키는 것
 
-- **로컬 주소만**: `core.js`는 `BASE`가 `127.0.0.1`·`localhost`·`host.docker.internal`이 아니면 시작하지 않는다. `seed.py`는 `127.0.0.1`에만 요청한다. 가짜 솔라피는 `127.0.0.1`에서만 받는다
+- **로컬 주소만**: 아래 "기존 AWS 부하 시험"의 `aws.js`·`aws_seed.py`만 예외다(그 절의 조건). 나머지 스크립트는 AWS에서 검증하지 않았으므로 로컬 주소가 아니면 시작하지 않는다. `core.js`는 `BASE`가 `127.0.0.1`·`localhost`·`host.docker.internal`이 아니면 시작하지 않는다. `seed.py`는 `127.0.0.1`에만 요청한다. 가짜 솔라피는 `127.0.0.1`에서만 받는다
 - **실제 솔라피 금지**: 앱의 `app.sms.solapi.base-url`은 가짜 솔라피(`http://127.0.0.1:18998`)로, 키는 아무 글자로 둔다. 실제 키·발신번호·허용 목록·운영 DB 주소를 넣지 않는다
 - **가짜 번호**: 시험 번호는 `010100…`·`010200…`·`01030000000`~`01039999999`·`0109000…`(`home.py`) 범위의 만든 값이고, 실제로 보내지지 않는다(가짜 솔라피가 받기만 함). 토큰·결과 파일(`seed.json`·`fake.jsonl`)은 작업 폴더에만 두고 저장소에 넣지 않는다
 
@@ -527,3 +527,67 @@ PG_CONTAINER=hs-load-pg node infra/load/photo5-clean.mjs "$W"   # 개발용 버�
 - SQL·잠금: 회차 전 `SELECT pg_stat_statements_reset();`, 회차 뒤 `SELECT calls, mean_exec_time, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 15;`. 잠금 대기 세션 수는 `outbox-watch.mjs`의 `lock_wait`
 - 부하 발생기 자원: k6 컨테이너에 `--name hs-k6`를 주고 같은 시간에 `while docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' hs-k6 hs-load-pg 2>/dev/null | sed "s/^/$(date -u +%FT%TZ),/" >> "$W/stats.csv"; do sleep 1; done`. k6 CPU가 코어 수 × 80%를 넘으면 그 회차의 지연은 앱이 아니라 발생기 탓일 수 있다
 - 전후 비교는 같은 시드·같은 JVM(`-Xms768m -Xmx768m`)·같은 인자로, 바뀐 것 하나만
+
+## 기존 AWS 부하 시험 (`aws.js`, `aws_seed.py`)
+
+v0.3 시험 버전을 기존 AWS(웹 EC2·RDS·`homestamp-photos`)에 배포하고, **가짜 업체 시험 표시**(#897 `app.sms.solapi.fake-target`)를 켠 동안에만 돌린다. 실행·SSM 변경·초기화는 회차마다 사용자 승인을 받는다. 새 AWS 자원은 만들지 않는다.
+
+### 지키는 것
+- `aws.js` 대상은 로컬 주소 또는 `https://homestamp.cloud` + `TARGET_CONFIRM=existing-aws-fake-solapi`뿐이다. 다른 주소·확인 문구 없음이면 시작하지 않는다. `DUR`은 13분 이하
+- `aws_seed.py`는 앱 EC2 안에서 `http://127.0.0.1:8081|8082`(nginx를 거치지 않음)에만 요청한다. 가짜 업체는 `http://172.17.0.1:18998`(앱 컨테이너가 닿는 docker 다리 주소)만 받는다
+- 첫 문자를 보내기 전에 그 포트의 앱(`homestamp-app-blue|green`) 시작 로그에 `가짜 업체 시험 중`(SmsModeGuard가 표시를 받아들였을 때 남김)이 있는지 본다. 없으면 아무것도 보내지 않고 멈춘다. 계정마다 인증 문자를 보낸 뒤 가짜 업체 접수가 늘었는지도 확인한다
+- **시험 번호는 실제 누군가의 번호일 수 있다**(만든 `0109xxxxxxx`도 일반 가입자 대역이고, 국내 공식 시험 대역은 확인하지 못함). 그래서 오발송은 번호가 아니라 경로로 막는다: ① 시험 표시가 있으면 업체 주소는 가짜 업체 하나뿐(SmsModeGuard) ② SSM 솔라피 키는 업체가 발급한 적 없는 시험 값 ③ **허용 목록은 건드리지 않는다** — 시험 동안 받는 범위는 SSM `app.sms.solapi.recipients=all`(#897, 표시와 함께일 때만 받음)이고, 표시를 지우면 team-only + 기존 허용 목록이 시험 번호를 막는다. 번호로 실제 존재 여부를 확인하려고 문자·전화하지 않는다
+- 시험 동안 SSM의 솔라피 키·비밀·발신번호는 시험 값으로 둔다(가짜 업체로 가는 요청에도 키와 서명이 실린다). **실제 값을 다시 넣을 방법(재발급 등)을 사용자가 확인하기 전에는 덮어쓰지 않는다.** 값은 읽거나 출력하지 않는다
+- 사진은 배포 버킷 `homestamp-photos`에만 올린다(다른 업로드 주소면 멈춤). `aws-seed.json`(리프레시 토큰)·`fake.jsonl`(인증번호)은 저장소·S3·채팅에 올리지 않고, 시험 데이터 초기화 뒤 지운다(초기화하면 토큰도 쓸 수 없다)
+
+### 준비 순서(앱 EC2)
+1. 실제 솔라피 키를 다시 넣을 방법(콘솔 재발급·고정 IP 설정)을 사용자가 확인한다. 확인 전에는 다음 단계로 가지 않는다
+2. SSM에 시험 값(가짜 업체 표시 `app.sms.solapi.fake-target=true`, `app.sms.solapi.base-url=http://172.17.0.1:18998`, `app.sms.solapi.recipients=all`, 시험 키·비밀·발신번호, 늘린 `sms.daily.*`)을 넣는다. 허용 목록은 바꾸지 않는다. 한도는 `0 ≤ sms.daily.verify-reserve < sms.daily.total`이어야 시작한다(`SmsSendGate`)
+3. SSM 값은 앱이 시작할 때만 읽고 같은 이미지 배포는 noop이므로, **두 슬롯 모두** 다시 띄워(떠 있지 않은 슬롯은 그대로) 같은 설정인지 시작 로그 `가짜 업체 시험 중`으로 확인한다. 이전 설정으로 떠 있는 앱이 없어야 한다
+4. 가짜 업체를 `172.17.0.1`에 띄운다: `python3 -I fake_solapi.py 18998 <작업 폴더>/fake.jsonl 172.17.0.1`
+5. `python3 -I aws_seed.py <활성 포트> <작업 폴더>/fake.jsonl <번호 파일> <작업 폴더>` → 계정·혼자 쓰는 호실(`SOLO`)·짝 호실(`PAIRS`, 초대 → 연결)·호실마다 사진 1장 하자. AWS 통합 QA 시드는 `SOLO=1 PAIRS=1`, 번호 3개(초대만 한 상태는 화면에서 손으로)
+
+### 시나리오(`MODE`)
+| MODE | 하는 것 | 기대 |
+|---|---|---|
+| `read` | 혼자 쓰는 호실의 홈·호실 목록·상세·타임라인·수리 건 | 문자 0, 실패 0 |
+| `write-quiet` | 혼자 쓰는 호실에 진행 기록 | 문자 0 |
+| `write-notify` | **복합**: 업로드 표 → 배포 버킷에 사진 1장(원본·썸네일) → 짝 호실에 하자 등록 → 세입자 확인 요청 + 문자 | 등록 201. 지연은 업로드·S3 복사를 포함한 등록 시간으로 적는다(`photo5.js`의 5장 흐름과 다름) |
+| `race` | 같은 수리 건에 임대인·세입자가 동시에 진행 기록 | **둘 다 201**(진행 기록은 상태를 바꾸지 않아 충돌이 없다). 409·5xx는 결함. `race_created` = 늘어난 `record.action` 수, `room_seq` 빈틈 0. 상태 바꾸기 경합의 정상 409(`이미 상태가 바뀌었어요`)는 로컬 `room-race.js`가 본다 |
+
+진행 기록 `asksCheck=true`(상대 확인 요청)는 한 건에 7일 한 번이라 반복 부하에 쓰지 않는다.
+
+### 토큰과 시험 시간
+- 운영 액세스 토큰은 15분(`application.yml` `auth.access.ttl`, SSM으로 바꾸지 않음), 리프레시는 14일
+- `setup()`이 계정마다 리프레시를 한 번(차례대로) 받고, 실행 중에는 재발급하지 않는다(같은 계정을 여러 VU가 동시에 재발급하면 재사용으로 보아 그 계정 토큰이 모두 폐기될 수 있음). 그래서 한 회차는 `DUR` 13분 이하
+- 실행 중 401은 `auth_expired`로 세고 0이 아니면 회차 실패다. 끝나면 돌려받은 리프레시 토큰을 `aws-seed.json`에 다시 쓴다(다음 회차가 이어 씀)
+
+### 아웃박스·통지 판정(가짜 업체 접수 수만으로 판정하지 않는다)
+같은 사람에게 가는 문자는 묶여 보내지므로 **API 성공 수 ≠ 아웃박스 줄 수 ≠ 업체 접수 수**다. 회차 시작·끝 시각(UTC)을 적고 셋을 따로 본다.
+- 지표(모니터링 EC2 Prometheus, `METRICS_ADDRESS` 적용 뒤): `homestamp_sms_outbox_due`(기한 지난 대기 수), `homestamp_sms_outbox_oldest_due_seconds`(가장 오래 밀린 줄의 나이 = 처리 지연), `homestamp_sms_recipient_blocked_total`(허용 목록 밖으로 막힘), `homestamp_sms_daily_total_reached_total`(하루 전체 한도)
+- DB(사람 읽기 계정, 읽을 수 있는 칸만. AI 세션은 접속하지 않는다):
+  - `SELECT status, count(*) FROM state.outbox WHERE kind='SMS' AND created_at >= :start GROUP BY 1` → 생성·`DONE`·`FAILED`·`PENDING`·`SENDING`
+  - `SELECT count(*), max(now() - next_attempt_at) FROM state.outbox WHERE kind='SMS' AND status='PENDING' AND next_attempt_at < now()` → 밀린 줄과 지연
+  - `SELECT channel, status, count(*) FROM state.notice WHERE created_at >= :start GROUP BY 1, 2` → 전달 결과(`DELIVERED`·`FAILED`)와 앱 알림 대신 알림
+- 아웃박스 `DONE`은 "업체에 넘김"이지 전달이 아니다. 업체의 전달 실패는 통지 `FAILED`로 남고, 아웃박스 `FAILED`는 재시도 기한이 지나 포기했을 때만 생긴다. 가짜 업체 모드(`fail-recipient` 등)로 통지 실패를 섞을 수 있다
+- 끝: `PENDING`·`SENDING` 0이 될 때까지 기다린 뒤 다음 회차·초기화로 넘어간다(시험 문자가 실제 업체로 늦게 나가지 않게)
+
+### 로컬 검증 2026-12-03 (#897 브랜치 앱, 별도 시험 DB)
+`local` 프로필 앱(8081) + 별도 PostgreSQL + 가짜 업체(127.0.0.1), `team-only` + 시험 번호 6개 HMAC(로컬 키), 가짜 사진(S3 안 씀). 받는 범위 `all`(#897 추가분)은 back 시험(`SsmAppParameterMapperFakeTargetTest`·`ProdStartupIntegrationTest`)으로 확인. 노트북 한 대·짧은 회차라 지연 수치는 판정에 쓰지 않는다.
+| 항목 | 결과 |
+|---|---|
+| 시드 | 6명 가입(인증 문자 6통 가짜 업체), 혼자 12·짝 3, 사진 1장 하자 15 |
+| `read`·`write-quiet` | 실패 0, 문자 0 |
+| `write-notify` | 등록 201 151건 → 아웃박스 151줄 `DONE` → 가짜 업체 접수 9통(받는 사람별 묶음) |
+| `write-notify` + 세입자 `fail-recipient` | 아웃박스 24줄 `DONE` → 접수 3통 → 통지 SMS `FAILED` 24 + 앱 알림 24 |
+| `race` | 301회 × 2 = 602건 모두 201, `record.action` +602, `room_seq` 빈틈·역순 0 |
+| 토큰 | 회차 4번 이어서 `auth_expired` 0. 액세스 1분으로 줄인 회차는 `auth_expired` 151 → 회차 실패 |
+| 막힘 | 확인 문구 없는 원격·다른 주소·`DUR` 20m·짝 없는 `race`는 시작 전 멈춤 |
+
+### 끝내기(실제 솔라피로 돌아가기 전)
+1. `PENDING`·`SENDING` 0 확인 → 앱 멈춤(두 슬롯, 작업자·예약 작업 포함)
+2. 시험 데이터 초기화(같은 이미지로 `--migrate`·`--apply-grants` 일회성 실행, `deploy.sh`의 `run_once`와 같은 인자. 별도 승인)
+3. SSM 시험 키 삭제: `fake-target`·`base-url`·`recipients`·`sms.daily.*`. 하나라도 남으면 앱이 시작하지 않는다(표시 없는 시험 키 거절)
+4. 실제 솔라피 키·비밀 입력(사용자) → 두 슬롯 다시 띄움 → 소량 실제 발송 검증(별도 승인)
+5. 작업 폴더의 `aws-seed.json`·`fake.jsonl` 삭제, 배포 버킷의 시험 사진 정리(별도 승인)
+
