@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.repair.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -126,7 +127,11 @@ class RepairInviteRequestApiTest {
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content(
-                "{\"phone\":\"" + newPhone() + "\",\"consentVersion\":\"v1\",\"record\":null}"));
+                "{\"phone\":\""
+                    + newPhone()
+                    + "\",\"consentVersion\":\""
+                    + CURRENT
+                    + "\",\"record\":null}"));
   }
 
   /** 세입자가 상대 없이 남긴 수리 건. 지금 판 FK는 지연 검사라 수리 건과 판을 한 트랜잭션에 넣는다. */

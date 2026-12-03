@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -184,7 +185,7 @@ class InvitationConnectFollowUpTest {
             .with(loginAs(memberId))
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"consentVersion\":\"v1\",\"inviteId\":\"" + inviteId + "\"}"));
+            .content("{\"consentVersion\":\"" + CURRENT + "\",\"inviteId\":\"" + inviteId + "\"}"));
   }
 
   private int actionCount(UUID room) {

@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -165,7 +166,12 @@ class InvitationRejectApiTest {
                 .with(loginAs(invitee))
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"consentVersion\":\"v1\",\"inviteId\":\"" + f.inviteId() + "\"}"))
+                .content(
+                    "{\"consentVersion\":\""
+                        + CURRENT
+                        + "\",\"inviteId\":\""
+                        + f.inviteId()
+                        + "\"}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
   }
@@ -220,7 +226,8 @@ class InvitationRejectApiTest {
                 .with(loginAs(me))
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + invitePhone + "\",\"consentVersion\":\"v1\"}"))
+                .content(
+                    "{\"phone\":\"" + invitePhone + "\",\"consentVersion\":\"" + CURRENT + "\"}"))
         .andExpect(status().isOk());
     UUID link =
         jdbc.queryForObject(

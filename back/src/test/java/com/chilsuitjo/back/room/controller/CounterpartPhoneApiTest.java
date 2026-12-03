@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.room.ShareConsentTestVersion;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -47,8 +49,8 @@ class CounterpartPhoneApiTest {
   /** {@code InvitationApiTest}와 같은 법정동(시·도 97). */
   private static final String REGION = "9799999901";
 
-  /** 지금 판({@code terms.version.share-consent} = {@code v1})이 아닌 판. 배포 전 화면이 보낸 옛 판과 같다. */
-  private static final String STALE_VERSION = "v0";
+  /** 지금 판({@code terms.version.share-consent})이 아닌 바로 앞 판. 배포 전 화면이 보낸 옛 판과 같다. */
+  private static final String STALE_VERSION = ShareConsentTestVersion.PREVIOUS;
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -97,7 +99,7 @@ class CounterpartPhoneApiTest {
     UUID oldLink = onlyInviteLink(room);
     UUID oldNotice = noticeOf(oldLink);
 
-    change(room, me, key(), body(dashed(newPhone), "v1"))
+    change(room, me, key(), body(dashed(newPhone), CURRENT))
         .andExpect(status().isOk())
         .andExpect(header().doesNotExist("Idempotent-Replayed"))
         .andExpect(jsonPath("$.partyId").value(seat.toString()))
@@ -129,7 +131,7 @@ class CounterpartPhoneApiTest {
         .extracting(row -> row.get("type"))
         .containsExactly("SHARE_CONSENT", "INVITE", "SHARE_CONSENT", "CHANGE_INVITE_PHONE");
     assertThat(actions.get(3).get("party_id")).isEqualTo(seat);
-    assertThat(actions.get(2).get("consent_version")).isEqualTo("v1");
+    assertThat(actions.get(2).get("consent_version")).isEqualTo(CURRENT);
     // 번호는 행동 기록에 남기지 않는다(05 action.payload "이름·번호 금지")
     assertThat(actions)
         .allSatisfy(row ->
@@ -144,7 +146,7 @@ class CounterpartPhoneApiTest {
     UUID seat = invitedSeat(room);
     jdbc.update("UPDATE state.party SET status = 'REJECTED' WHERE id = ?", seat);
 
-    change(room, me, key(), body(newPhone, "v1"))
+    change(room, me, key(), body(newPhone, CURRENT))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("INVITED"));
 
@@ -159,7 +161,7 @@ class CounterpartPhoneApiTest {
     UUID newOwner = member(newPhone);
     String oldInviteId = String.valueOf(seatRow(seat).get("invite_id"));
 
-    change(room, me, key(), body(newPhone, "v1")).andExpect(status().isOk());
+    change(room, me, key(), body(newPhone, CURRENT)).andExpect(status().isOk());
 
     mvc.perform(get("/api/invitations").with(loginAs(oldOwner)))
         .andExpect(status().isOk())
@@ -177,7 +179,7 @@ class CounterpartPhoneApiTest {
             seat,
             oldOwner,
             "connect",
-            "{\"consentVersion\":\"v1\",\"inviteId\":\"" + oldInviteId + "\"}")
+            "{\"consentVersion\":\"" + CURRENT + "\",\"inviteId\":\"" + oldInviteId + "\"}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
     assertThat(seatRow(seat).get("status")).isEqualTo("INVITED");
@@ -190,8 +192,8 @@ class CounterpartPhoneApiTest {
     UUID x = member(oldPhone);
     String firstInviteId = String.valueOf(seatRow(seat).get("invite_id"));
 
-    change(room, me, key(), body(newPhone, "v1")).andExpect(status().isOk());
-    change(room, me, key(), body(oldPhone, "v1")).andExpect(status().isOk());
+    change(room, me, key(), body(newPhone, CURRENT)).andExpect(status().isOk());
+    change(room, me, key(), body(oldPhone, CURRENT)).andExpect(status().isOk());
 
     answer(seat, x, "reject", "{\"inviteId\":\"" + firstInviteId + "\"}")
         .andExpect(status().isConflict())
@@ -199,7 +201,11 @@ class CounterpartPhoneApiTest {
     assertThat(seatRow(seat).get("status")).isEqualTo("INVITED");
 
     String current = String.valueOf(seatRow(seat).get("invite_id"));
-    answer(seat, x, "connect", "{\"consentVersion\":\"v1\",\"inviteId\":\"" + current + "\"}")
+    answer(
+            seat,
+            x,
+            "connect",
+            "{\"consentVersion\":\"" + CURRENT + "\",\"inviteId\":\"" + current + "\"}")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CONNECTED"));
   }
@@ -209,9 +215,9 @@ class CounterpartPhoneApiTest {
     UUID room = room("LIVING");
     invitedSeat(room);
     String key = key();
-    change(room, me, key, body(newPhone, "v1")).andExpect(status().isOk());
+    change(room, me, key, body(newPhone, CURRENT)).andExpect(status().isOk());
 
-    change(room, me, key, body(newPhone, "v1"))
+    change(room, me, key, body(newPhone, CURRENT))
         .andExpect(status().isOk())
         .andExpect(header().string("Idempotent-Replayed", "true"))
         .andExpect(jsonPath("$.status").value("INVITED"));
@@ -225,7 +231,7 @@ class CounterpartPhoneApiTest {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room);
 
-    change(room, me, key(), body(dashed(oldPhone), "v1"))
+    change(room, me, key(), body(dashed(oldPhone), CURRENT))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -238,7 +244,7 @@ class CounterpartPhoneApiTest {
     UUID seat = invitedSeat(room);
     jdbc.update("UPDATE state.party SET status = 'REJECTED' WHERE id = ?", seat);
 
-    change(room, me, key(), body(oldPhone, "v1"))
+    change(room, me, key(), body(oldPhone, CURRENT))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
     assertThat(actions(room)).hasSize(2);
@@ -252,7 +258,7 @@ class CounterpartPhoneApiTest {
     jdbc.update(
         "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
         ended);
-    change(ended, me, key(), body(oldPhone, "v1"))
+    change(ended, me, key(), body(oldPhone, CURRENT))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -260,7 +266,7 @@ class CounterpartPhoneApiTest {
     UUID other = room("LIVING");
     seat(other, "TENANT", null, "INVITED", oldPhone);
     seat(other, "LANDLORD", landlord, "CONNECTED", null);
-    change(other, landlord, key(), body(oldPhone, "v1"))
+    change(other, landlord, key(), body(oldPhone, CURRENT))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
   }
@@ -271,7 +277,7 @@ class CounterpartPhoneApiTest {
     UUID seat = invitedSeat(room);
 
     for (String bad : new String[] {null, " ", "12345"}) {
-      change(room, me, key(), body(bad, "v1"))
+      change(room, me, key(), body(bad, CURRENT))
           .andExpect(status().isBadRequest())
           .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
     }
@@ -327,7 +333,7 @@ class CounterpartPhoneApiTest {
     UUID room = room("LIVING");
     invitedSeat(room);
     String key = key();
-    change(room, me, key, body(newPhone, "v1")).andExpect(status().isOk());
+    change(room, me, key, body(newPhone, CURRENT)).andExpect(status().isOk());
 
     // 처음 요청 뒤 판이 바뀐 것과 같다: 처음 실행 검사는 재생에서 부르지 않는다
     change(room, me, key, body(newPhone, STALE_VERSION))
@@ -344,7 +350,7 @@ class CounterpartPhoneApiTest {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room);
 
-    change(room, me, key(), body(myPhone, "v1"))
+    change(room, me, key(), body(myPhone, CURRENT))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.SELF_INVITE.name()));
 
@@ -358,7 +364,7 @@ class CounterpartPhoneApiTest {
     String hmac = phoneHmacs.phoneHmac(newPhone);
     jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
     try {
-      change(room, me, key(), body(newPhone, "v1"))
+      change(room, me, key(), body(newPhone, CURRENT))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_OPTED_OUT.name()));
 
@@ -377,12 +383,12 @@ class CounterpartPhoneApiTest {
     String hmac = phoneHmacs.phoneHmac(oldPhone);
     jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
     try {
-      change(room, me, key(), body(newPhone, "v1")).andExpect(status().isOk());
+      change(room, me, key(), body(newPhone, CURRENT)).andExpect(status().isOk());
       int links = count("state.link", room);
       int notices = count("state.notice", room);
 
       for (int i = 0; i < 2; i++) {
-        change(room, me, key(), body(oldPhone, "v1"))
+        change(room, me, key(), body(oldPhone, CURRENT))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_OPTED_OUT.name()));
       }
@@ -402,7 +408,7 @@ class CounterpartPhoneApiTest {
       UUID other = seatStatus.equals("CONNECTED") ? member(phone()) : null;
       seat(room, "LANDLORD", other, seatStatus, seatStatus.equals("NUMBER_ONLY") ? oldPhone : null);
 
-      change(room, me, key(), body(newPhone, "v1"))
+      change(room, me, key(), body(newPhone, CURRENT))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -418,7 +424,7 @@ class CounterpartPhoneApiTest {
     seat(other, "TENANT", null, "INVITED", oldPhone);
     seat(other, "LANDLORD", landlord, "CONNECTED", null);
 
-    change(other, landlord, key(), body(newPhone, "v1"))
+    change(other, landlord, key(), body(newPhone, CURRENT))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
     assertThat(actions(other)).isEmpty();
@@ -432,7 +438,7 @@ class CounterpartPhoneApiTest {
         "UPDATE state.room_record SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP WHERE id = ?",
         room);
 
-    change(room, me, key(), body(newPhone, "v1"))
+    change(room, me, key(), body(newPhone, CURRENT))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
     assertThat(seatRow(seat).get("invite_phone")).isEqualTo(oldPhone);
@@ -443,7 +449,7 @@ class CounterpartPhoneApiTest {
     UUID room = room("LIVING");
     invitedSeat(room);
 
-    change(room, member(phone()), key(), body(newPhone, "v1")).andExpect(status().isNotFound());
+    change(room, member(phone()), key(), body(newPhone, CURRENT)).andExpect(status().isNotFound());
   }
 
   @Test
@@ -452,7 +458,7 @@ class CounterpartPhoneApiTest {
             post("/api/rooms/{id}/counterpart-phone", UUID.randomUUID())
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(body(newPhone, "v1")))
+                .content(body(newPhone, CURRENT)))
         .andExpect(status().isUnauthorized());
   }
 
@@ -465,7 +471,7 @@ class CounterpartPhoneApiTest {
                 .with(loginAs(me))
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + oldPhone + "\",\"consentVersion\":\"v1\"}"))
+                .content("{\"phone\":\"" + oldPhone + "\",\"consentVersion\":\"" + CURRENT + "\"}"))
         .andExpect(status().isOk());
     return seat;
   }

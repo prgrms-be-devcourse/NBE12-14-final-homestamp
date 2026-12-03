@@ -254,7 +254,9 @@ terms:
     age14: v1
     terms: v1
     privacy-notice: v1
-    share-consent: v1
+    # 기록 공유 동의(CONS-2). 2026-12-03 문구(돈 기록·증빙 사진을 적음)로 바꿨다. 옛 판(v1) 동의 기록은 그대로 두고, 그 판으로 남은 사람에게는
+    # 호실에서 다시 동의를 묻는다(03 6-2, reconsent-sharing). 확인 항목이 아니라 위 "보기만" 막기는 걸리지 않는다. 프론트 SHARE_CONSENT_VERSION과 같은 배포에서 바꾼다
+    share-consent: "2026-12-03"
     # 처리방침(CONS-4c). 확인 대상이 아니라 다시 확인을 받지 않고, 판이 바뀌면 로그인·재발급 뒤 서비스 안 알림으로 알리기만 한다(member.privacy_policy_notified_version)
     privacy-policy: v1
 

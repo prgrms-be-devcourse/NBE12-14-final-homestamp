@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.inspection.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -199,7 +200,9 @@ class InspectionSoloReinviteApiTest {
             .content(
                 "{\"phone\":\""
                     + newPhone()
-                    + "\",\"consentVersion\":\"v1\",\"record\":"
+                    + "\",\"consentVersion\":\""
+                    + CURRENT
+                    + "\",\"record\":"
                     + record
                     + "}"));
   }
