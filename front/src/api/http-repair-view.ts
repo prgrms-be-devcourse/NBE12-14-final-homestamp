@@ -720,6 +720,9 @@ const SCREEN_ACTIONS: readonly RepairAction[] = [
   "ask-progress",
   "progress-notes",
   "corrections",
+  // 사진 추가(REP-7g, POST /api/repair-cases/{id}/photos). 수리 상세 사진 도구 바의 [수리 후 사진 추가]·[사진 추가]와
+  // 수리 후 사진 권장 안내가 이 행동을 봐요. 빠져 있어 서버 호실에서 수리 후 사진을 올릴 길이 없었어요
+  "photos",
 ]
 
 // 서버에서만 받는 수리 건을 상세로 열 때, 응답이 오기 전 화면에 넘기는 빈 값(화면은 응답 전에는 그리지 않아요)

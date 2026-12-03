@@ -761,9 +761,25 @@ main {
   font-weight: 400;
   color: var(--color-sub);
 }
-.upload-zone input {
-  width: 100%;
-  height: auto;
+/* 파일 칸은 sr-only로 숨겨요(칸 전체가 label). 키보드로 파일 칸에 오면 칸 전체에 초점 테를 그려요 */
+.upload-zone {
+  position: relative;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.upload-zone:hover {
+  border-color: var(--color-brand-line);
+}
+.upload-zone:has(input:focus-visible) {
+  outline: 3px solid color-mix(in srgb, var(--color-ring) 50%, transparent);
+  outline-offset: 2px;
+  border-color: var(--color-brand);
+}
+.upload-zone[data-full] {
+  cursor: not-allowed;
+  border-style: solid;
+  opacity: 0.7;
 }
 .preview-grid {
   display: flex;
@@ -783,6 +799,12 @@ main {
   position: absolute;
   right: 1px;
   top: 1px;
+}
+/* 빼기 단추는 24px로 보이되 손가락으로 누르는 자리는 40px로 넓혀요(사진 사이 10px 안에서만) */
+.preview-grid button::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 .modal-footer {
   display: flex;

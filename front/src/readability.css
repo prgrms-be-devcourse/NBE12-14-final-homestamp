@@ -383,10 +383,6 @@
   font-size: 14px;
   line-height: 1.75;
 }
-.upload-zone input {
-  font-size: 14px;
-  min-height: 40px;
-}
 .toast {
   font-size: 14px;
   align-items: flex-start;
