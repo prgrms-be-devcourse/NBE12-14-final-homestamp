@@ -39,6 +39,7 @@ class SsmAppParameterMapperFakeTargetTest {
     assertFalse(properties.containsKey("app.sms.solapi.fake-target"));
     assertFalse(properties.containsKey("app.sms.solapi.base-url"));
     assertFalse(properties.keySet().stream().anyMatch(key -> key.startsWith("sms.daily.")));
+    assertFalse(properties.containsKey("app.sms.solapi.recipients"));
   }
 
   @Test
@@ -62,6 +63,7 @@ class SsmAppParameterMapperFakeTargetTest {
   @ValueSource(
       strings = {
         "app.sms.solapi.base-url",
+        "app.sms.solapi.recipients",
         "sms.daily.total",
         "sms.daily.recipient",
         "sms.daily.member",
@@ -69,7 +71,13 @@ class SsmAppParameterMapperFakeTargetTest {
       })
   void 표시_없이_시험_키만_있으면_시작하지_않는다(String key) {
     List<SsmConfigParameter> parameters = base();
-    parameters.add(string(key, key.equals("app.sms.solapi.base-url") ? FAKE_URL : "100"));
+    String value =
+        switch (key) {
+          case "app.sms.solapi.base-url" -> FAKE_URL;
+          case "app.sms.solapi.recipients" -> "all";
+          default -> "100";
+        };
+    parameters.add(string(key, value));
     IllegalStateException error =
         assertThrows(IllegalStateException.class, () -> SsmAppParameterMapper.map(parameters));
     assertTrue(error.getMessage().contains(key), error.getMessage());
@@ -112,5 +120,26 @@ class SsmAppParameterMapperFakeTargetTest {
         new SsmConfigParameter(PREFIX + "app.sms.solapi.fake-target", "true", "SecureString"));
     parameters.add(string("app.sms.solapi.base-url", FAKE_URL));
     assertThrows(IllegalStateException.class, () -> SsmAppParameterMapper.map(parameters));
+  }
+
+  @Test
+  void 표시와_함께면_받는_범위_all을_받고_허용_목록은_그대로_둔다() {
+    List<SsmConfigParameter> parameters = fake();
+    parameters.add(string("app.sms.solapi.recipients", "all"));
+
+    SsmAppParameterMapper.Mapped mapped = SsmAppParameterMapper.map(parameters);
+
+    assertEquals("all", mapped.properties().get("app.sms.solapi.recipients"));
+    assertEquals(List.of(), mapped.ignoredKeys());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"team-only", "ALL", "all ", "everyone"})
+  void 시험_받는_범위는_all만_받는다(String value) {
+    List<SsmConfigParameter> parameters = fake();
+    parameters.add(string("app.sms.solapi.recipients", value));
+    IllegalStateException error =
+        assertThrows(IllegalStateException.class, () -> SsmAppParameterMapper.map(parameters));
+    assertTrue(error.getMessage().contains("app.sms.solapi.recipients"), error.getMessage());
   }
 }

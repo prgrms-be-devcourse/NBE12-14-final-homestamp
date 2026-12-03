@@ -96,6 +96,25 @@ class SmsModeGuardFakeTargetTest {
   }
 
   @Test
+  void 받는_범위_all이어도_표시가_있으면_주소는_가짜_업체_하나뿐이다() {
+    MockEnvironment all =
+        fake("http://172.17.0.1:18998")
+            .withProperty("app.sms.solapi.recipients", "all")
+            .withProperty("app.sms.solapi.allowlist", "");
+    assertThat(SmsModeGuard.check(all)).isEqualTo(SmsMode.SOLAPI);
+    for (String url : new String[] {"https://api.solapi.com", "https://api-static.solapi.com"}) {
+      MockEnvironment official =
+          fake(url)
+              .withProperty("app.sms.solapi.recipients", "all")
+              .withProperty("app.sms.solapi.allowlist", "");
+      assertThatThrownBy(() -> SmsModeGuard.check(official))
+          .as(url)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("app.sms.solapi.base-url");
+    }
+  }
+
+  @Test
   void 표시가_있어도_prod에서_앱_안_가짜_발송기는_막는다() {
     MockEnvironment environment =
         fake("http://172.17.0.1:18998").withProperty("app.sms.mode", "fake");

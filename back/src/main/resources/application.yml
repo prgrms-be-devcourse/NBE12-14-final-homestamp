@@ -322,12 +322,15 @@ spring:
     import: "homestamp-ssm:"
   flyway:
     enabled: false
-# prod 솔라피 공식 주소(SmsModeGuard가 이 주소만 받음). import와 같은 문서에 두어야 SSM의 가짜 업체 시험 주소
-# (app.sms.solapi.base-url, fake-target=true일 때만)가 덮을 수 있다. 아래 prod 문서에 두면 SSM 값보다 앞선다
+# prod 솔라피 공식 주소(SmsModeGuard가 이 주소만 받음)와 운영 문자 범위. import와 같은 문서에 두어야 SSM의 가짜 업체 시험 값
+# (app.sms.solapi.base-url·recipients, fake-target=true일 때만)이 덮을 수 있다. 아래 prod 문서에 두면 SSM 값보다 앞선다
 app:
   sms:
     solapi:
       base-url: https://api.solapi.com
+      # 운영 문자 범위(#588): team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만.
+      # SSM은 가짜 업체 시험 표시와 함께일 때만 all로 덮는다(시험 번호를 허용 목록에 넣지 않으려고)
+      recipients: team-only
 
 ---
 spring:
@@ -398,8 +401,7 @@ app:
     # 공식 주소는 위 import 문서에 있다. API Key·Secret·발신번호는 SSM
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
-      # 운영 문자 범위(#588): solapi일 때만 본다. team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만
-      recipients: team-only
+      # 운영 문자 범위(recipients)는 위 import 문서에 있다
       # 메시지 ID 없이 보낸 문자를 묶음 ID로 찾기(#686)는 기본 꺼짐 그대로 둔다(켜기 전 --sms-lookup-check, #725)
   # prod 솔라피는 아웃박스 작업자와 상관없이 전달 결과 조회가 켜져야 시작한다(SmsModeGuard, #653). 아웃박스는 기본(켜짐) 그대로다
   delivery:

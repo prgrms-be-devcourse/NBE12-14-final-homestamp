@@ -33,6 +33,12 @@ final class SsmAppParameterMapper {
 
   static final String FAKE_BASE_URL = "app.sms.solapi.base-url";
 
+  /**
+   * 시험 중 받는 범위. 시험 표시와 함께 {@code all}만 받는다. 시험 번호의 HMAC을 운영 허용 목록에 넣지 않으려는 것이다(허용 목록은 시험 동안에도 그대로라,
+   * 표시를 지운 뒤 team-only가 시험 번호를 막는다). 표시가 있으면 업체 주소는 가짜 업체 하나뿐이다({@code SmsModeGuard}).
+   */
+  static final String FAKE_RECIPIENTS = "app.sms.solapi.recipients";
+
   private static final Map<String, String> REQUIRED_TYPES =
       Map.ofEntries(
           Map.entry("spring.datasource.url", "String"),
@@ -62,6 +68,7 @@ final class SsmAppParameterMapper {
           // 기존 AWS 부하 시험(가짜 업체). FAKE_TARGET이 true일 때만 아래 시험 키를 받는다(SmsModeGuard가 주소를 다시 본다)
           Map.entry(FAKE_TARGET, "String"),
           Map.entry(FAKE_BASE_URL, "String"),
+          Map.entry(FAKE_RECIPIENTS, "String"),
           Map.entry("sms.daily.total", "String"),
           Map.entry("sms.daily.recipient", "String"),
           Map.entry("sms.daily.member", "String"),
@@ -71,6 +78,7 @@ final class SsmAppParameterMapper {
   private static final Set<String> FAKE_ONLY_KEYS =
       Set.of(
           FAKE_BASE_URL,
+          FAKE_RECIPIENTS,
           "sms.daily.total",
           "sms.daily.recipient",
           "sms.daily.member",
@@ -191,6 +199,11 @@ final class SsmAppParameterMapper {
       case FAKE_TARGET -> {
         if (!"true".equals(value)) {
           throw new SsmConfigException("가짜 업체 시험 표시는 true만 받는다: " + property);
+        }
+      }
+      case FAKE_RECIPIENTS -> {
+        if (!"all".equals(value)) {
+          throw new SsmConfigException("시험 받는 범위는 all만 받는다: " + property);
         }
       }
       case "sms.daily.total",

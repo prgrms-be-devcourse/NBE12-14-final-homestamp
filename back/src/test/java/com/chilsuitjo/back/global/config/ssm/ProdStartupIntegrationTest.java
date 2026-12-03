@@ -146,6 +146,41 @@ class ProdStartupIntegrationTest {
   }
 
   @Test
+  void 가짜_업체_시험_표시와_함께면_허용_목록_없이_받는_범위_all로_시작하고_주소는_가짜_업체뿐이다(CapturedOutput output) {
+    List<SsmConfigParameter> parameters = ssmParameters(trustedRoot);
+    String prefix = SsmAppParameterMapper.PARAMETER_PREFIX;
+    parameters.add(
+        new SsmConfigParameter(prefix + "app.sms.solapi.api-key", "test-key", "SecureString"));
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.api-secret", "test-secret", "SecureString"));
+    parameters.add(
+        new SsmConfigParameter(prefix + "app.sms.solapi.sender", "0200000000", "SecureString"));
+    parameters.add(new SsmConfigParameter(prefix + "app.sms.solapi.fake-target", "true", "String"));
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.base-url", "http://172.17.0.1:18998", "String"));
+    parameters.add(new SsmConfigParameter(prefix + "app.sms.solapi.recipients", "all", "String"));
+    SsmTestParameterSource.setParameters(parameters);
+
+    SpringApplication application = new SpringApplication(BackApplication.class);
+    application.setAdditionalProfiles("prod");
+    application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
+    try (ConfigurableApplicationContext context =
+        application.run(
+            "--server.port=0",
+            "--app.photo-erase.worker.enabled=true",
+            "--app.delivery.poller.enabled=true")) {
+      assertThat(context.getEnvironment().getProperty("app.sms.solapi.recipients"))
+          .isEqualTo("all");
+      assertThat(context.getEnvironment().getProperty("app.sms.solapi.allowlist")).isNull();
+      assertThat(context.getBean(SolapiSettings.class).baseUrl())
+          .hasToString("http://172.17.0.1:18998");
+      assertThat(output.getAll()).contains("가짜 업체 시험 중");
+    }
+  }
+
+  @Test
   void 사진_파일_삭제_작업자가_꺼진_prod는_트래픽을_받기_전에_시작하지_않는다() {
     SsmTestParameterSource.setParameters(ssmParameters(trustedRoot));
 
