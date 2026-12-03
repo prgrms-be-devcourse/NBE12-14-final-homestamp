@@ -5,6 +5,7 @@ import {
   transferDirection as transferDirectionOf,
   type RecordRequest,
 } from "@/api/records"
+import { settlementItemLine } from "@/lib/settlement-item-line"
 import { endpoints } from "@/api/endpoints"
 import { itemDirectionOf } from "@/api/http-settlement-view"
 import { useState, type FormEvent, type ReactNode } from "react"
@@ -1003,8 +1004,7 @@ export function RoomFinancials({
                           {signed(s)}
                         </b>
                         <small className="text-sm leading-[1.7] text-sub">
-                          현재 제안 {s.round || 1}회 · {sideText(s.by)} ·{" "}
-                          {s.reason}
+                          {settlementItemLine(s)}
                         </small>
                         {s.proposalReason && (
                           <p className="text-sm">{s.proposalReason}</p>

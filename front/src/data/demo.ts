@@ -432,6 +432,8 @@ export interface Settlement {
   disputeReason?: string
   disputeBy?: Role
   round?: number
+  // 서버가 제안한 측을 주지 않았어요(합의된 항목은 waiting·last가 비어 와요). 그때 by는 화면이 채운 값이라 보이지 않아요(F-18)
+  proposerUnknown?: boolean
   history?: Omit<Settlement, "history">[]
   // 수리 건에서 온 후보로 넣은 항목(출처: 수리 건), 원상복구 부위 연결
   repairId?: string
