@@ -53,6 +53,8 @@ import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
 import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
 import { PhotoField } from "@/components/common/photo-field"
+import { FormDialog } from "@/components/common/form-dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
@@ -62,6 +64,8 @@ type OnAction = (
 ) => Promise<boolean> | void
 
 // 수리 건의 고치기(제목·설명·부위)와 사진 추가 창. 버튼은 상세 화면의 행동 영역에 하나씩만 두고 여기서는 창과 확인 대기 요약만 그려요.
+const ADD_PHOTO_REQUIRED = "사진을 1장 이상 첨부해 주세요."
+
 export interface RepairCorrectionsHandle {
   openEdit: () => void
   openPhotos: () => void
@@ -94,6 +98,8 @@ export function RepairCorrections({
   const [mode, setMode] = useState<"edit" | "photos" | null>(null)
   const [photos, setPhotos] = useState<string[]>([])
   const [error, setError] = useState("")
+  const [photoError, setPhotoError] = useState("")
+  const [sendingPhotos, setSendingPhotos] = useState(false)
   const [pickedPart, setPickedPart] = useState<RoomPart>()
   const run = (
     request: RecordRequest,
@@ -118,7 +124,7 @@ export function RepairCorrections({
   }
   const openPhotos = () => {
     setPhotos([])
-    setError("")
+    setPhotoError("")
     setMode("photos")
   }
   useImperativeHandle(ref, () => ({ openEdit, openPhotos }))
@@ -264,41 +270,54 @@ export function RepairCorrections({
             : `${sideText(them)}이 아직 확인하기 전이라 바로 고쳐져요.`}
         </p>
       </ActionDialog>
-      <ActionDialog
+      {/* 사진 추가는 다른 사진 창(수리 후 사진 기록)과 같은 틀(FormDialog)이에요. 오류를 이 창이 들고 있어야
+          사진을 고르는 순간 "1장 이상" 안내만 지울 수 있어요(#909 리뷰). 개인정보 확인·주민등록번호 확인은 FormDialog가 해요 */}
+      <Dialog
         open={mode === "photos"}
-        title="사진 추가"
-        description="사진은 더하기만 해요. 잘못 올린 사진에는 ‘잘못 올린 사진’ 표시를 붙여요."
-        submitLabel="사진 추가"
-        onClose={() => setMode(null)}
-        onSubmit={async () => {
-          // 다른 사진 칸처럼 보내기 전에 1장 이상인지 봐요(빈 요청을 서버로 보내지 않아요)
-          if (!photos.length) {
-            const e = "사진을 1장 이상 첨부해 주세요."
-            setError(e)
-            return e
-          }
-          // 사진 추가는 수리 건 API로 보내요(POST /repair-cases/{id}/photos)
-          const e = await onCommand((api, sess) =>
-            api.addPhotos(sess, r.id, { photos }),
-          )
-          setError(e ?? "")
-          return e
-        }}
+        onOpenChange={(open) => !open && setMode(null)}
       >
-        {/* 다른 사진 칸(하자 등록·수리 후 기록)과 같은 부품을 써요: 올리기 영역·미리보기·하나씩 빼기(#909 리뷰) */}
-        <PhotoField
-          label="사진"
-          required
-          photos={photos}
-          onChange={setPhotos}
-          onError={setError}
-        />
-        {afterConfirm && (
-          <p className="fix-notice">
-            상대가 확인한 뒤라 ‘확인 뒤 추가’로 표시돼요.
-          </p>
-        )}
-      </ActionDialog>
+        <DialogContent className="app-dialog">
+          <FormDialog
+            title="사진 추가"
+            description="사진은 더하기만 해요. 잘못 올린 사진에는 ‘잘못 올린 사진’ 표시를 붙여요."
+            submitLabel={sendingPhotos ? "올리는 중" : "사진 추가"}
+            submitDisabled={sendingPhotos}
+            error={photoError}
+            onError={setPhotoError}
+            onCancel={() => setMode(null)}
+            onSubmit={() => {
+              if (sendingPhotos) return
+              // 다른 사진 칸처럼 보내기 전에 1장 이상인지 봐요(빈 요청을 서버로 보내지 않아요)
+              if (!photos.length) {
+                setPhotoError(ADD_PHOTO_REQUIRED)
+                return
+              }
+              setSendingPhotos(true)
+              // 사진 추가는 수리 건 API로 보내요(POST /repair-cases/{id}/photos)
+              onCommand((api, sess) => api.addPhotos(sess, r.id, { photos }))
+                .then((e) => {
+                  if (e) setPhotoError(e)
+                  else setMode(null)
+                })
+                .finally(() => setSendingPhotos(false))
+            }}
+          >
+            <PhotoField
+              label="사진"
+              required
+              photos={photos}
+              onChange={setPhotos}
+              onError={setPhotoError}
+              requiredMessage={ADD_PHOTO_REQUIRED}
+            />
+            {afterConfirm && (
+              <p className="fix-notice">
+                상대가 확인한 뒤라 ‘확인 뒤 추가’로 표시돼요.
+              </p>
+            )}
+          </FormDialog>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

@@ -19,6 +19,8 @@ const DESCRIPTION_MAX = 2000
 // 점검 기록 남기기(S-14, INSP).
 // 입주 점검: 하자가 없으면 '부위 사진'(상대 확인 없이 등록 시각만), 하자가 있으면 '하자 항목'.
 // 퇴거 점검: 하자 항목만. 하자 항목만으로는 확인 요청이 가지 않아요(점검 전체의 '점검 확인 요청'으로만).
+const PART_PHOTO_REQUIRED = "부위 사진을 한 장 이상 첨부해 주세요."
+
 export function InspectionItemForm({
   kind,
   room,
@@ -71,6 +73,7 @@ export function InspectionItemForm({
       photos={photos}
       onChange={setPhotos}
       onError={setError}
+      requiredMessage={PART_PHOTO_REQUIRED}
     />
   )
   const submit = (text: (name: string) => string) => {
@@ -84,7 +87,7 @@ export function InspectionItemForm({
     const where = partLabel(part)
     if (basicPhotoMode) {
       if (!photos.length) {
-        setError("부위 사진을 한 장 이상 첨부해 주세요.")
+        setError(PART_PHOTO_REQUIRED)
         return
       }
       const title = text("title") || where + " 입주 부위 사진"

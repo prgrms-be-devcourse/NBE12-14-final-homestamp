@@ -30,6 +30,8 @@ export interface RepairPrefill {
 // 하자 등록(S-11, REP-1). 수리 건 API로 보내요(POST /api/rooms/{id}/repair-cases).
 // 상대에게 알릴지는 등록한 뒤에 따로 물어요(06 S-10 "첫 초대 전 | 등록 뒤 …"). 그래서 이 창에서는 고르지 않아요.
 // 원인을 알면 접힌 칸에 남길 수 있고, 등록이 끝난 뒤 원인 설명 API로 이어서 보내요(REP-8, 없어도 돼요)
+const BEFORE_PHOTO_REQUIRED = "수리 전 사진을 1장 이상 첨부해 주세요."
+
 export function RepairCreateForm({
   room,
   accountId,
@@ -76,7 +78,7 @@ export function RepairCreateForm({
           return
         }
         if (!photos.length) {
-          setError("수리 전 사진을 1장 이상 첨부해 주세요.")
+          setError(BEFORE_PHOTO_REQUIRED)
           return
         }
         if (!accountId) return
@@ -179,6 +181,7 @@ export function RepairCreateForm({
         photos={photos}
         onChange={setPhotos}
         onError={setError}
+        requiredMessage={BEFORE_PHOTO_REQUIRED}
       />
       <Fold title="원인을 알면 남기기 · 선택">
         <div className="space-y-3">
