@@ -16,6 +16,7 @@ import {
 } from "@/components/common/supplement-request"
 // 화면은 표시용 값만 계산해요. 상태를 바꾸는 판단은 수리 건 API(목업·서버)가 해요.
 import {
+  afterPhotoHint,
   reaskWaitDays,
   hasAfterPhoto,
   roomSoloReason,
@@ -379,7 +380,8 @@ export function RepairActions({
       {needsAfterPhoto && (
         <p className="muted flex items-center gap-1.5 text-sm">
           <Camera size={14} className="shrink-0" aria-hidden />
-          <span>수리 완료에는 수리 후 사진 1장 이상이 필요해요.</span>
+          {/* 수리 후 사진은 권장이에요. 서버는 종료 요청·확인·혼자 종료에 사진을 요구하지 않아요(03 D·06 REP-5, OBS-1) */}
+          <span>{afterPhotoHint(solo === "상대 없음")}</span>
         </p>
       )}
       {error && (
