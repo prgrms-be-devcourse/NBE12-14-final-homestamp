@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.link.rule.LinkToken;
+import com.chilsuitjo.back.room.ShareConsentTestVersion;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,8 +43,8 @@ class InvitationAnswerApiTest {
   /** {@code InvitationApiTest}와 같은 법정동(시·도 97). */
   private static final String REGION = "9799999901";
 
-  /** 지금 판({@code terms.version.share-consent} = {@code v1})이 아닌 판. 배포 전 화면이 보낸 옛 판과 같다. */
-  private static final String STALE_VERSION = "v0";
+  /** 지금 판({@code terms.version.share-consent})이 아닌 바로 앞 판. 배포 전 화면이 보낸 옛 판과 같다. */
+  private static final String STALE_VERSION = ShareConsentTestVersion.PREVIOUS;
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -68,7 +70,7 @@ class InvitationAnswerApiTest {
     UUID seat = invitedSeat(room, phone);
     UUID link = inviteLink(room, seat);
 
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(status().isOk())
         .andExpect(header().doesNotExist("Idempotent-Replayed"))
         .andExpect(jsonPath("$.roomRecordId").value(room.toString()))
@@ -97,7 +99,7 @@ class InvitationAnswerApiTest {
         .containsExactly("CONNECT", "SHARE_CONSENT");
     assertThat(actions).allSatisfy(row -> assertThat(row.get("actor_side")).isEqualTo("LANDLORD"));
     assertThat(actions.get(0).get("party_id")).isEqualTo(seat);
-    assertThat(actions.get(1).get("consent_version")).isEqualTo("v1");
+    assertThat(actions.get(1).get("consent_version")).isEqualTo(CURRENT);
   }
 
   @Test
@@ -105,9 +107,9 @@ class InvitationAnswerApiTest {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
     String key = key();
-    connect(seat, me, key, "v1").andExpect(status().isOk());
+    connect(seat, me, key, CURRENT).andExpect(status().isOk());
 
-    connect(seat, me, key, "v1")
+    connect(seat, me, key, CURRENT)
         .andExpect(status().isOk())
         .andExpect(header().string("Idempotent-Replayed", "true"))
         .andExpect(jsonPath("$.roomRecordId").value(room.toString()))
@@ -123,9 +125,9 @@ class InvitationAnswerApiTest {
     UUID seat = invitedSeat(room, phone);
     String key = key();
 
-    connect(seat, me, key, "v1").andExpect(status().isOk());
-    connect(seat, me, key, "v1").andExpect(header().string("Idempotent-Replayed", "true"));
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key, CURRENT).andExpect(status().isOk());
+    connect(seat, me, key, CURRENT).andExpect(header().string("Idempotent-Replayed", "true"));
+    connect(seat, me, key(), CURRENT)
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
     assertThat(connectedNotices(inviter, room)).isEqualTo(1);
@@ -136,9 +138,9 @@ class InvitationAnswerApiTest {
   void 이미_연결했으면_다른_키로는_INVALID_STATE다() throws Exception {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
-    connect(seat, me, key(), "v1").andExpect(status().isOk());
+    connect(seat, me, key(), CURRENT).andExpect(status().isOk());
 
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
   }
@@ -148,7 +150,7 @@ class InvitationAnswerApiTest {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, newPhone());
 
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_MISMATCH.name()));
 
@@ -161,7 +163,7 @@ class InvitationAnswerApiTest {
     UUID seat = invitedSeat(room, phone);
     jdbc.update("UPDATE state.member SET phone = NULL, phone_verified_at = NULL WHERE id = ?", me);
 
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_MISMATCH.name()));
 
     assertNotAnswered(room, seat);
@@ -227,7 +229,7 @@ class InvitationAnswerApiTest {
     UUID seat = invitedSeat(room, phone);
     UUID inviteId = inviteIdOf(seat);
     String key = key();
-    connect(seat, inviteId, me, key, "v1").andExpect(status().isOk());
+    connect(seat, inviteId, me, key, CURRENT).andExpect(status().isOk());
 
     // 처음 요청 뒤 판이 바뀐 것과 같다: 처음 실행 검사는 재생에서 부르지 않는다
     connect(seat, inviteId, me, key, STALE_VERSION)
@@ -245,7 +247,7 @@ class InvitationAnswerApiTest {
       UUID room = room("LIVING");
       UUID seat = seat(room, "LANDLORD", null, seatStatus, phone);
 
-      connect(seat, me, key(), "v1")
+      connect(seat, me, key(), CURRENT)
           .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
       reject(seat, me, key()).andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -261,10 +263,10 @@ class InvitationAnswerApiTest {
     UUID settled = room("SETTLED");
     UUID settledSeat = invitedSeat(settled, phone);
 
-    connect(endedSeat, me, key(), "v1")
+    connect(endedSeat, me, key(), CURRENT)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CONNECTED"));
-    connect(settledSeat, me, key(), "v1")
+    connect(settledSeat, me, key(), CURRENT)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.SETTLED.name()));
 
@@ -281,7 +283,7 @@ class InvitationAnswerApiTest {
         joined);
     UUID seat = invitedSeat(joined, phone);
 
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(jsonPath("$.code").value(ErrorCode.JOINED_RECORD.name()));
     reject(seat, me, key()).andExpect(jsonPath("$.code").value(ErrorCode.JOINED_RECORD.name()));
 
@@ -290,7 +292,7 @@ class InvitationAnswerApiTest {
 
   @Test
   void 없는_자리면_NOT_FOUND다() throws Exception {
-    connect(UUID.randomUUID(), me, key(), "v1")
+    connect(UUID.randomUUID(), me, key(), CURRENT)
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
     reject(UUID.randomUUID(), me, key()).andExpect(status().isNotFound());
@@ -341,7 +343,7 @@ class InvitationAnswerApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID seat = seat(room, "LANDLORD", null, "INVITED", phone);
 
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -355,10 +357,10 @@ class InvitationAnswerApiTest {
   void 연결된_자리면_번호가_달라도_자리_상태가_먼저다() throws Exception {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
-    connect(seat, me, key(), "v1").andExpect(status().isOk());
+    connect(seat, me, key(), CURRENT).andExpect(status().isOk());
     UUID stranger = member(newPhone());
 
-    connect(seat, stranger, key(), "v1")
+    connect(seat, stranger, key(), CURRENT)
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
   }
 
@@ -386,7 +388,7 @@ class InvitationAnswerApiTest {
     UUID otherSeat = invitedSeat(otherRoom, newPhone());
     UUID other = inviteLink(otherRoom, otherSeat);
 
-    connect(seat, me, key(), "v1").andExpect(status().isOk());
+    connect(seat, me, key(), CURRENT).andExpect(status().isOk());
 
     assertThat(
             jdbc.queryForObject(
@@ -429,7 +431,7 @@ class InvitationAnswerApiTest {
         "UPDATE state.party SET status = 'INVITED', invite_phone = ? WHERE id = ?",
         otherPhone,
         seat);
-    connect(seat, other, key(), "v1")
+    connect(seat, other, key(), CURRENT)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.roomRecordId").value(room.toString()));
 
@@ -445,7 +447,7 @@ class InvitationAnswerApiTest {
     UUID room = room("LIVING");
     UUID seat = invitedSeat(room, phone);
 
-    connect(seat, null, me, key(), "v1")
+    connect(seat, null, me, key(), CURRENT)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
     mvc.perform(
@@ -476,13 +478,13 @@ class InvitationAnswerApiTest {
     reject(seat, first, me, key())
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
-    connect(seat, first, me, key(), "v1")
+    connect(seat, first, me, key(), CURRENT)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
     assertNotAnswered(room, seat);
 
     // 지금 회차로 보내면 연결된다
-    connect(seat, me, key(), "v1")
+    connect(seat, me, key(), CURRENT)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CONNECTED"));
   }
@@ -500,7 +502,7 @@ class InvitationAnswerApiTest {
         .andExpect(jsonPath("$[0].inviteId").value(seat.toString()));
     reject(seat, UUID.randomUUID(), me, key())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
-    connect(seat, seat, me, key(), "v1")
+    connect(seat, seat, me, key(), CURRENT)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CONNECTED"));
   }
@@ -511,7 +513,7 @@ class InvitationAnswerApiTest {
             post("/api/invitations/{id}/connect", UUID.randomUUID())
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"consentVersion\":\"v1\"}"))
+                .content("{\"consentVersion\":\"" + CURRENT + "\"}"))
         .andExpect(status().isUnauthorized());
     mvc.perform(
             post("/api/invitations/{id}/reject", UUID.randomUUID())

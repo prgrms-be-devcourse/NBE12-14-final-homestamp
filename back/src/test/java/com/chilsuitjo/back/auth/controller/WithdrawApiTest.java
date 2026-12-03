@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.auth.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -450,7 +451,10 @@ class WithdrawApiTest {
                 .with(loginAs(invitee))
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"consentVersion\":\"v1\",\"inviteId\":\"%s\"}".formatted(invited))),
+                .content(
+                    "{\"consentVersion\":\""
+                        + CURRENT
+                        + "\",\"inviteId\":\"%s\"}".formatted(invited))),
         ErrorCode.NOT_FOUND);
     expectProblem(
         mvc.perform(

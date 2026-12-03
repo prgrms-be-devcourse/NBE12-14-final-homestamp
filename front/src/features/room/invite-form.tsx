@@ -19,6 +19,13 @@ import {
   MOBILE_PHONE_MESSAGE,
   normalizePhone,
 } from "@/lib/phone"
+import {
+  SHARED_ITEMS,
+  SHARE_PERIOD,
+  SHARE_PURPOSE,
+  SHARE_STOP_NOTE,
+  SHARE_STOP_ROW,
+} from "@/lib/share-consent"
 
 type InviteFormProps = {
   room: Room
@@ -46,10 +53,11 @@ export const SHARE_ROWS = (
   shown: string,
 ): [string, string][] => [
   ["보여 줄 사람", `${counterpart} · ${shown}`],
-  ["보여 주는 것", "이 호실의 사진·설명·행동 기록 (내 이름은 가려서)"],
-  ["목적", "집 상태와 수리 기록을 함께 확인하려고"],
-  ["기간", "정산 완료 뒤 1년까지"],
+  ["보여 주는 것", SHARED_ITEMS],
+  ["목적", SHARE_PURPOSE],
+  ["기간", SHARE_PERIOD],
   ["동의하지 않으면", "나만 보는 기록으로 남아요"],
+  ["그만둘 수 있어요", SHARE_STOP_ROW],
 ]
 
 // 서버 호실의 초대(06 4-3 POST /api/rooms/{id}/invite).
@@ -176,7 +184,7 @@ function ServerInviteForm({
           typing ? maskPhone(phoneInput) || "번호 입력 후" : saved,
         )}
       />
-      <p className="muted">언제든 공유를 그만둘 수 있어요.</p>
+      <p className="muted">{SHARE_STOP_NOTE}</p>
     </FormDialog>
   )
 }
@@ -259,7 +267,7 @@ function DemoInviteForm({
           maskPhone(room.phone || invitePhone || "") || "번호 입력 후",
         )}
       />
-      <p className="muted">언제든 공유를 그만둘 수 있어요.</p>
+      <p className="muted">{SHARE_STOP_NOTE}</p>
     </FormDialog>
   )
 }

@@ -1,6 +1,7 @@
 package com.chilsuitjo.back;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -303,7 +304,12 @@ class OptOutOtherRoomSoloTest {
                 .with(loginAs(room.tenant()))
                 .header("Idempotency-Key", "invite-" + room.id())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + phone + "\",\"consentVersion\":\"v1\",\"record\":null}"))
+                .content(
+                    "{\"phone\":\""
+                        + phone
+                        + "\",\"consentVersion\":\""
+                        + CURRENT
+                        + "\",\"record\":null}"))
         .andExpect(status().isOk());
   }
 
