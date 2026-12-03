@@ -1418,7 +1418,10 @@ function HomeStampApp({
           moveInItems={visibleInspections.filter(
             (i) => i.roomId === room.id && i.kind === "in",
           )}
-          onManageParts={() => open("parts")}
+          manageParts={{
+            canEdit: roomHas("parts"),
+            lockedReason: partsLockedReason(room),
+          }}
           onCancel={closeModal}
           onCreated={(id, causeError) => {
             toast(causeError ?? "기록했어요.")
