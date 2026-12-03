@@ -9,8 +9,8 @@
 # (테이블 소유자 비밀번호 포함)을 꺼낼 수 있고, 그러면 고칠 수 없게 막은 기록도 고칠 수 있다(원칙 1, #41의 한계).
 # 팀은 셸을 운영 담당 1명만 사용하기로 약속하고, 다른 팀원은 포트 포워딩으로 접근한다. 이 약속은 IAM이 강제하지 못한다.
 #
-#   읽기(ops-read)  : 우리 EC2 자기 자신의 포트로만 포워딩(Actuator 등). 셸 없음.
-#                     RDS(사람별 읽기 전용 DB 계정)·Grafana로 가는 포워딩은 목적지를 고정한 전용 세션 문서를 만들 때 더한다(#41, 모니터링).
+#   읽기(ops-read)  : 우리 EC2 자기 자신의 포트로만 포워딩(Actuator 등) + RDS 5432 전용 문서(사람별 읽기 전용 DB 계정). 셸 없음.
+#                     Grafana로 가는 포워딩은 목적지를 고정한 전용 세션 문서를 만들 때 더한다(모니터링).
 #                     AWS-StartPortForwardingSessionToRemoteHost는 넣지 않는다: 목적지를 아무 주소나 줄 수 있어
 #                     서버 메타데이터(169.254.169.254)로 가면 셸 없이도 자격 증명을 꺼낼 수 있다.
 #   관리(ops-admin) : 셸 + 포트 포워딩. 장애 대응, 운영 명령(OPS-3·4), 첫 설정. RDS 마스터 Secret 하나 읽기(Bootstrap)
@@ -132,9 +132,11 @@ data "aws_iam_policy_document" "ops_read" {
     }
   }
   statement {
-    sid       = "PortForwardDocumentOnly"
-    actions   = ["ssm:StartSession"]
-    resources = [local.ops_port_forward]
+    sid     = "PortForwardDocumentOnly"
+    actions = ["ssm:StartSession"]
+    # RDS 5432 전용 문서(ssm_rds.tf): 사람별 읽기 DB 계정 조회용. 목적지 고정은 2026-12-02 관리 역할로 확인
+    # (host·portNumber 덮어쓰기 → InvalidParameters "not defined in the document", 세션 열리지 않음)
+    resources = [local.ops_port_forward, aws_ssm_document.rds_forward.arn]
   }
   # 파기 백업 담당만 기록 셸 문서를 쓴다(위 서버 문장과 함께여야 열림). 세션 이름 = aws:userid의 ":" 뒤
   statement {

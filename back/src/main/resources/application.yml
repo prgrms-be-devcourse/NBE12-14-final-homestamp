@@ -281,6 +281,7 @@ notice:
 photo:
   max:
     repair: 30
+    inspection: 40
   # 사진 속 다른 사람의 요청을 올린 측이 처리할 기한(06 0-1 photo.third-party.deadline, PHO-7). 받은 날 0시(app.zone)부터 센다
   third-party:
     deadline: 10d
@@ -309,7 +310,6 @@ upload:
     max: 10MB
   daily:
     member: 100
-    inspection: 40
 
 ---
 # prod 전용 조기 설정 공급. local·test는 이 import를 실행하지 않는다.
