@@ -116,5 +116,17 @@ class FakeSolapiTest(unittest.TestCase):
         self.assertNotIn('"3010"', src.split("OPERATIONAL_CODES =", 1)[1].split(";", 1)[0])
 
 
+
+class BindHostTest(unittest.TestCase):
+    def test_묶을_주소는_루프백과_Docker_기본_브리지만_받는다(self):
+        log = os.path.join(tempfile.mkdtemp(), "fake.jsonl")
+        for host in ("0.0.0.0", "", "172.17.0.2", "::", "localhost", "10.0.0.5"):
+            with self.assertRaises(ValueError, msg=host):
+                fs.serve(0, log, host)
+        fake, server = fs.serve(0, log)
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+        server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

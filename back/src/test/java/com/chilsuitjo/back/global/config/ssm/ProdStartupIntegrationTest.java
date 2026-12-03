@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chilsuitjo.back.BackApplication;
 import com.chilsuitjo.back.ProdTestSchema;
+import com.chilsuitjo.back.notification.repository.SolapiSettings;
 import com.chilsuitjo.back.photo.repository.S3UploadPostSigner;
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.charset.StandardCharsets;
@@ -101,6 +102,46 @@ class ProdStartupIntegrationTest {
           .isEqualTo(value(parameters, "photo.s3.bucket"));
       assertThat(context.getEnvironment().getActiveProfiles()).containsExactly("prod");
       assertThat(SsmTestParameterSource.calls()).isEqualTo(1);
+    }
+  }
+
+  @Test
+  void 가짜_업체_시험_표시가_있으면_yml_prod의_공식_주소와_한도를_SSM_값으로_바꿔_시작한다(CapturedOutput output) {
+    List<SsmConfigParameter> parameters = ssmParameters(trustedRoot);
+    String prefix = SsmAppParameterMapper.PARAMETER_PREFIX;
+    parameters.add(
+        new SsmConfigParameter(prefix + "app.sms.solapi.api-key", "test-key", "SecureString"));
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.api-secret", "test-secret", "SecureString"));
+    parameters.add(
+        new SsmConfigParameter(prefix + "app.sms.solapi.sender", "0200000000", "SecureString"));
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.allowlist", "a".repeat(64), "SecureString"));
+    parameters.add(new SsmConfigParameter(prefix + "app.sms.solapi.fake-target", "true", "String"));
+    parameters.add(
+        new SsmConfigParameter(
+            prefix + "app.sms.solapi.base-url", "http://172.17.0.1:18998", "String"));
+    parameters.add(new SsmConfigParameter(prefix + "sms.daily.total", "100000", "String"));
+    SsmTestParameterSource.setParameters(parameters);
+
+    // yml prod의 문자 설정(solapi·공식 주소·team-only)을 그대로 둔다: 문자 끈 판으로 덮지 않는다
+    SpringApplication application = new SpringApplication(BackApplication.class);
+    application.setAdditionalProfiles("prod");
+    application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
+    try (ConfigurableApplicationContext context =
+        application.run(
+            "--server.port=0",
+            "--app.photo-erase.worker.enabled=true",
+            "--app.delivery.poller.enabled=true")) {
+      assertThat(context.getEnvironment().getProperty("app.sms.mode")).isEqualTo("solapi");
+      assertThat(context.getEnvironment().getProperty("app.sms.solapi.recipients"))
+          .isEqualTo("team-only");
+      assertThat(context.getBean(SolapiSettings.class).baseUrl())
+          .hasToString("http://172.17.0.1:18998");
+      assertThat(context.getEnvironment().getProperty("sms.daily.total")).isEqualTo("100000");
+      assertThat(output.getAll()).contains("가짜 업체 시험 중");
     }
   }
 

@@ -7,6 +7,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,13 +25,21 @@ import org.springframework.core.env.Profiles;
  *       하나가 아니거나, prod에서 공식 주소({@code https://api.solapi.com}, 고정 IP용 {@code
  *       https://api-static.solapi.com})가 아님
  *   <li>prod에서 {@code fake}: 보내지 않은 문자를 보낸 것({@code SENT})으로 남기게 된다
+ *   <li>가짜 업체 시험 표시({@code app.sms.solapi.fake-target})가 {@code true}가 아니거나, 표시가 있는데 주소가 이 EC2의
+ *       Docker 브리지 안 가짜 업체({@code http://172.17.0.1:18998})가 아님
  * </ul>
+ *
+ * <p>가짜 업체 시험(기존 AWS 부하 시험): 앱 안의 가짜 발송기가 아니라 실제와 같은 {@code SolapiClient} HTTP 경로로 보내고, 받는 쪽만 같은
+ * EC2의 {@code infra/load/fake_solapi.py}로 바꾼다. 표시가 없으면 검사는 이전과 같다(공식 주소만). 표시가 있으면 공식 주소를 포함한 다른
+ * 주소는 모두 거절해서, 가짜 업체가 멈춰도 실제 업체로 넘어가지 않는다(주소는 하나뿐이고 대체 주소가 없다).
  *
  * <p>빈 후처리기 단계에서 검사해서, 문자 부품이 없어 {@code OutboxWorker}를 못 만드는 알기 어려운 오류보다 먼저 이유를 말하고 멈춘다. 오류 문구에 설정
  * 값을 그대로 넣지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
 public class SmsModeGuard {
+
+  private static final Logger log = LoggerFactory.getLogger(SmsModeGuard.class);
 
   @Bean
   static BeanFactoryPostProcessor smsModeCheck(Environment environment) {
@@ -63,6 +73,15 @@ public class SmsModeGuard {
 
   /** prod에서 받는 업체 주소. 키로 서명한 요청이 다른 곳으로 가지 않게 정해 둔다(공식 문서 start: 고정 IP용 주소 포함). */
   static final Set<String> PROD_SOLAPI_HOSTS = Set.of("api.solapi.com", "api-static.solapi.com");
+
+  /** 가짜 업체 시험 표시(SSM 선택 키). 값은 정확히 true만 받는다. */
+  static final String FAKE_TARGET = "app.sms.solapi.fake-target";
+
+  /** 가짜 업체를 둘 수 있는 유일한 곳: 앱 컨테이너가 닿는 이 EC2의 Docker 기본 브리지 게이트웨이(2026-12-03 확인 172.17.0.1/16). */
+  static final String FAKE_HOST = "172.17.0.1";
+
+  /** 가짜 업체 포트. 기존 시험(infra/load README, QA)과 같은 하나로 고정한다. */
+  static final int FAKE_PORT = 18998;
 
   static final String DELIVERY_POLLER = "app.delivery.poller.enabled";
 
@@ -117,6 +136,17 @@ public class SmsModeGuard {
       uri = null;
     }
     boolean prod = environment.acceptsProfiles(Profiles.of("prod"));
+    String fakeTarget = environment.getProperty(FAKE_TARGET);
+    if (fakeTarget != null) {
+      if (!"true".equals(fakeTarget)) {
+        throw new IllegalStateException("가짜 업체 시험 표시는 true만 받는다: " + FAKE_TARGET);
+      }
+      checkFakeTarget(uri);
+      log.warn("가짜 업체 시험 중: 문자는 실제 솔라피가 아니라 이 EC2의 가짜 업체로 간다({})", FAKE_TARGET);
+      checkPoller(environment, prod);
+      checkRecipients(environment);
+      return;
+    }
     if (uri == null
         || uri.getHost() == null
         || !("https".equals(uri.getScheme()) || (!prod && "http".equals(uri.getScheme())))
@@ -134,10 +164,29 @@ public class SmsModeGuard {
     // 결과 없이 기한 지남도 되지 않아 요청이 기다림·실패 어느 쪽으로도 끝나지 않는다. 아웃박스를 켰다 끈 판에도 SENT 줄은 남는다. 업무 문자를 멈추는
     // 길은 결과 조회를 끄는 것이 아니라 전체 신규 문자 보류(#639)이고, 보류 중에도 결과 조회는 돈다. 조회할 SENT 줄이 없으면(인증 문자만 쓰는 단계)
     // 켜 두는 비용은 거의 없다. 값은 정확히 true만 받는다
+    checkPoller(environment, prod);
+    checkRecipients(environment);
+  }
+
+  private static void checkPoller(Environment environment, boolean prod) {
     if (prod && !"true".equals(environment.getProperty(DELIVERY_POLLER))) {
       throw new IllegalStateException("prod에서 솔라피를 쓰려면 전달 결과 조회가 켜져 있어야 시작한다: " + DELIVERY_POLLER);
     }
-    checkRecipients(environment);
+  }
+
+  /** 가짜 업체 주소는 {@code http://172.17.0.1:18998} 하나다. 사용자 정보·경로·쿼리·조각이 붙으면 거절한다. */
+  private static void checkFakeTarget(URI uri) {
+    if (uri == null
+        || !"http".equals(uri.getScheme())
+        || !FAKE_HOST.equals(uri.getHost())
+        || uri.getPort() != FAKE_PORT
+        || uri.getRawUserInfo() != null
+        || !(uri.getRawPath() == null || uri.getRawPath().isEmpty())
+        || uri.getRawQuery() != null
+        || uri.getRawFragment() != null) {
+      throw new IllegalStateException(
+          "가짜 업체 시험 주소는 http://" + FAKE_HOST + ":" + FAKE_PORT + " 하나다: " + SOLAPI_BASE_URL);
+    }
   }
 
   /**
