@@ -21,6 +21,8 @@ const PG = process.env.PG_CONTAINER || 'hs-journey-pg';
 const FAKE_LOG = process.env.FAKE_LOG || path.join(workDir, 'fake.jsonl');
 const STATE = path.join(workDir, 'journey-state.json');
 const REGION = '1111010100';
+// 공유 동의 판(application.yml terms.version.share-consent, #881). 앱 설정을 바꿔 돌리면 SHARE_VERSION으로 맞춘다
+const SHARE_VERSION = process.env.SHARE_VERSION || '2026-12-03';
 const PW = 'Journey-Test-1234';
 const PW2 = 'Journey-Test-5678';
 
@@ -234,7 +236,7 @@ async function main() {
   check('J6', '초대 전 요청 0', requestsOf(room).length, 0);
 
   // ---- J7 초대 → 가입 전 링크 열람 (ROOM-7b: 혼자 끝낸 두 기록에 요청이 한 번에)
-  const inv = await call('POST', `/api/rooms/${room}/invite`, { token: tok, key: k(), body: { phone: T.phone, consentVersion: 'v1' } });
+  const inv = await call('POST', `/api/rooms/${room}/invite`, { token: tok, key: k(), body: { phone: T.phone, consentVersion: SHARE_VERSION } });
   check('J7', '초대 200 INVITED', [inv.status, inv.body?.status], [200, 'INVITED']);
   const reqAfterInvite = requestsOf(room);
   note('J7', 'ROOM-7b 초대 직후 요청', reqAfterInvite);
@@ -267,9 +269,9 @@ async function main() {
   const { partyId, inviteId } = invs[0];
   check('J8', '동의 없이 연결 → 400 CONSENT_REQUIRED', sc(await call('POST', `/api/invitations/${partyId}/connect`, { token: ttok, key: k(), body: { inviteId } })), '400 CONSENT_REQUIRED');
   const ck = k();
-  const con = await call('POST', `/api/invitations/${partyId}/connect`, { token: ttok, key: ck, body: { consentVersion: 'v1', inviteId } });
+  const con = await call('POST', `/api/invitations/${partyId}/connect`, { token: ttok, key: ck, body: { consentVersion: SHARE_VERSION, inviteId } });
   check('J8', '연결 200', con.status, 200);
-  const con2 = await call('POST', `/api/invitations/${partyId}/connect`, { token: ttok, key: ck, body: { consentVersion: 'v1', inviteId } });
+  const con2 = await call('POST', `/api/invitations/${partyId}/connect`, { token: ttok, key: ck, body: { consentVersion: SHARE_VERSION, inviteId } });
   check('J8', '같은 키 다시 → 200 + Idempotent-Replayed', [con2.status, con2.replayed], [200, true]);
   const tview = (await call('GET', `/api/rooms/${room}`, { token: ttok })).body;
   check('J8', '세입자가 본 호실: TENANT·연결됨', [tview.mySide, tview.myStatus], ['TENANT', 'CONNECTED']);
