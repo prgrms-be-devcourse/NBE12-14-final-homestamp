@@ -583,6 +583,9 @@ v0.3 시험 버전을 기존 AWS(웹 EC2·RDS·`homestamp-photos`)에 배포하�
 | `race` | 301회 × 2 = 602건 모두 201, `record.action` +602, `room_seq` 빈틈·역순 0 |
 | 토큰 | 회차 4번 이어서 `auth_expired` 0. 액세스 1분으로 줄인 회차는 `auth_expired` 151 → 회차 실패 |
 | 막힘 | 확인 문구 없는 원격·다른 주소·`DUR` 20m·짝 없는 `race`는 시작 전 멈춤 |
+| 받는 범위 `all`, 허용 목록 없음(#897 추가분과 같은 상태) | 번호 3개 `SOLO=1 PAIRS=1` 시드 → 인증 3통 가짜 업체. `write-notify` 등록 201 21건 → 아웃박스 DONE, 막힘 0. 요약 파일에 토큰(`setup_data`) 없음 |
+
+AWS 첫 시드에서 꼭 볼 것: 운영 프로필에서 SSM `recipients=all`이 실제로 적용됐는지(시작 로그 `가짜 업체 시험 중`, 첫 인증 문자가 가짜 업체에 접수, `homestamp_sms_recipient_blocked_total` 0). 로컬은 `local` 프로필 인자로 `all`을 줬으므로 SSM 경로는 #897 back 시험이 근거다
 
 ### 끝내기(실제 솔라피로 돌아가기 전)
 1. `PENDING`·`SENDING` 0 확인 → 앱 멈춤(두 슬롯, 작업자·예약 작업 포함)

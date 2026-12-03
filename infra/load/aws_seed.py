@@ -63,8 +63,10 @@ def call(method, path, body=None, token=None, base=APP, headers=None):
 
 
 def need(ok, what, status, body):
+    # 응답 본문(토큰·가린 이름 등)은 출력하지 않고 오류 코드만 남긴다
     if not ok:
-        sys.exit(f"{what} 실패 {status} {body}")
+        code = body.get("code") if isinstance(body, dict) else ("" if body is None else str(body)[:80])
+        sys.exit(f"{what} 실패 {status} {code}")
 
 
 def fake_accepted():
@@ -84,7 +86,7 @@ def code_for(phone):
                 if m:
                     return m.group(1)
         time.sleep(0.5)
-    sys.exit(f"가짜 업체 기록에 {phone} 인증 문자가 없어요. 앱이 가짜 업체 시험 중인지, 번호가 허용 목록에 있는지 보세요")
+    sys.exit(f"가짜 업체 기록에 {phone} 인증 문자가 없어요. 앱이 가짜 업체 시험 중인지, 받는 범위가 all인지(SSM recipients) 보세요")
 
 
 def refresh_cookie(headers):

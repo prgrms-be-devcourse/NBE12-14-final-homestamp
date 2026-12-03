@@ -144,7 +144,8 @@ export function run(data) {
 
 export function handleSummary(data) {
   const out = { 'stdout': JSON.stringify(data.metrics.http_req_duration ? { p95: data.metrics.http_req_duration.values['p(95)'] } : {}) + '\n' };
-  out[`/w/aws-summary-${MODE}-${Date.now()}.json`] = JSON.stringify(data);
+  // 요약 파일은 결과 근거로 옮길 수 있으니 setup_data(액세스·리프레시 토큰)를 빼고 쓴다. 토큰은 aws-seed.json에만 둔다
+  out[`/w/aws-summary-${MODE}-${Date.now()}.json`] = JSON.stringify(Object.assign({}, data, { setup_data: undefined }));
   if (data.setup_data && data.setup_data.sessions) {
     const next = Object.assign({}, seed, { accounts: data.setup_data.sessions.map(x => ({ email: x.email, refresh: x.refresh })) });
     out['/w/aws-seed.json'] = JSON.stringify(next);
