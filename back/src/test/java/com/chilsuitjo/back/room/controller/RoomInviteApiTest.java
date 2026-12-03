@@ -223,7 +223,7 @@ class RoomInviteApiTest {
     UUID room = room("LIVING", "TENANT");
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
 
     UUID caseId = registerDefect(room);
 
@@ -267,7 +267,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", null, "EMPTY", null);
     UUID caseId = registerDefect(room);
 
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
 
     // 초대 경로(InviteRequestLinker)만 통지하고 새 기록 경로가 같은 요청에 문자를 더 넣지 않는다
     List<Map<String, Object>> requestNotices =
@@ -286,13 +286,18 @@ class RoomInviteApiTest {
     UUID room = room("LIVING", "TENANT");
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
     mvc.perform(
             post("/api/rooms/{id}/counterpart-phone", room)
                 .with(loginAs(me))
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + dashed(newPhone()) + "\",\"consentVersion\":\"v1\"}"))
+                .content(
+                    "{\"phone\":\""
+                        + dashed(newPhone())
+                        + "\",\"consentVersion\":\""
+                        + CURRENT
+                        + "\"}"))
         .andExpect(status().isOk());
 
     UUID caseId = registerDefect(room);
@@ -319,14 +324,14 @@ class RoomInviteApiTest {
     UUID optedOut = room("LIVING", "TENANT");
     seat(optedOut, "TENANT", me, "CONNECTED", null);
     UUID optedOutSeat = seat(optedOut, "LANDLORD", null, "EMPTY", null);
-    invite(optedOut, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(optedOut, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
     // 링크에서 문자 그만 받기를 하면 초대 번호가 빈다(03 K, JpaCounterpartReader optedOut)
     jdbc.update("UPDATE state.party SET invite_phone = NULL WHERE id = ?", optedOutSeat);
 
     UUID invalid = room("LIVING", "TENANT");
     seat(invalid, "TENANT", me, "CONNECTED", null);
     seat(invalid, "LANDLORD", null, "EMPTY", null);
-    invite(invalid, me, key(), body(newPhone(), "v1", null)).andExpect(status().isOk());
+    invite(invalid, me, key(), body(newPhone(), CURRENT, null)).andExpect(status().isOk());
     // 번호 고치기 저장 안처럼 옛 초대 링크만 무효이고 새 초대 문자가 아직 없는 때. 그 저장의 초대 경로가 통지를 맡는다
     jdbc.update(
         "UPDATE state.link SET invalidated_at = CURRENT_TIMESTAMP, invalidated_reason = 'REINVITED'"
