@@ -1630,6 +1630,7 @@ function HomeStampApp({
   const sideMenu = (
     <SideMenu
       page={page}
+      showNav={hasRoomAccess}
       openCount={openCount}
       invitations={receivedInvitations.length}
       unread={unread}
