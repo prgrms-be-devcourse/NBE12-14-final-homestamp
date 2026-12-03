@@ -1,0 +1,154 @@
+// 기존 AWS 부하 시험(가짜 업체 시험 중인 https://homestamp.cloud, nginx·HTTPS 경로 그대로). 준비는 EC2에서 aws_seed.py, 실행법은 README "기존 AWS 부하 시험"
+//   MODE=read          문자 없는 조회: 홈·호실 목록·호실 상세·타임라인·수리 건 목록·상세(혼자 쓰는 호실)
+//   MODE=write-quiet   문자 없는 쓰기: 혼자 쓰는 호실에 진행 기록(asksCheck=false)
+//   MODE=write-notify  알림 포함 쓰기: 짝 호실에 사진 1장 하자 등록 → 세입자에게 확인 요청 + 문자(가짜 업체). 업로드 표 → (AWS면 배포 사진 버킷에 올림) → 등록
+//                      (진행 기록 asksCheck=true는 한 건에 7일 한 번이라 반복 부하에 쓰지 않는다. 같은 사람에게 가는 문자는 묶여 요청 수보다 적다)
+//   MODE=race          같은 행 경합: 짝 호실의 같은 수리 건에 임대인·세입자가 동시에 진행 기록. 기대 = 둘 다 201(진행 기록은 상태를 바꾸지 않아 충돌이 없다,
+//                      room-race.js notes와 같음). 409·5xx는 결함. 성공 수 race_created = 늘어난 record.action 수, room_seq 빈틈 0을 끝나고 확인한다
+//                      (상태 바꾸기 경합의 정상 409 '이미 상태가 바뀌었어요'는 로컬 room-race.js가 본다. AWS에서는 같은 행 잠금 부하만 본다)
+//   아웃박스·작업자 처리량은 write-notify를 돌리며 EC2에서 가짜 업체 /__fake/stats의 accepted 증가와 비교한다(API 2xx ≠ 작업자 완료)
+//   RATE 초당 반복(기본 5) · DUR 시간(기본 2m, 액세스 토큰 15분 안) · VUS 최대 가상 사용자(기본 50)
+// 토큰: setup()에서 계정마다 리프레시 1번(순서대로, 같은 계정 동시 재발급 없음) → 끝나면 handleSummary가 돌려받은 리프레시 토큰을
+// /w/aws-seed.json에 다시 쓴다(재발급하면 이전 토큰은 못 쓴다). 측정 요청은 kind 태그로 나누고, 재발급은 기준에서 뺀다
+import http from 'k6/http';
+import { check } from 'k6';
+import { Counter } from 'k6/metrics';
+import { b64decode } from 'k6/encoding';
+import crypto from 'k6/crypto';
+
+// 대상 주소: 로컬(검증용)이거나, 승인한 기존 AWS 한 곳 + 확인 문구(TARGET_CONFIRM)일 때만. 다른 infra/load 스크립트는 로컬 전용 그대로다
+const APPROVED_REMOTE = 'https://homestamp.cloud';
+const REMOTE_CONFIRM = 'existing-aws-fake-solapi';
+const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost|host\.docker\.internal):\d+$/;
+
+function base(fallback) {
+  const b = __ENV.BASE || fallback;
+  if (LOCAL.test(b)) return b;
+  if (b === APPROVED_REMOTE && __ENV.TARGET_CONFIRM === REMOTE_CONFIRM) return b;
+  if (b === APPROVED_REMOTE) {
+    throw new Error(`원격(${APPROVED_REMOTE})은 TARGET_CONFIRM=${REMOTE_CONFIRM}을 함께 줄 때만 받아요(가짜 업체 시험 중인지 먼저 확인)`);
+  }
+  throw new Error(`BASE는 로컬 주소(http://127.0.0.1·localhost·host.docker.internal:포트) 또는 ${APPROVED_REMOTE}만 받아요: ${b}`);
+}
+
+const B = base(APPROVED_REMOTE);
+const seed = JSON.parse(open('/w/aws-seed.json'));
+const MODE = __ENV.MODE || 'read';
+const RATE = Number(__ENV.RATE || 5);
+const KIND = { read: 'read', 'write-quiet': 'write', 'write-notify': 'write', race: 'write' }[MODE];
+if (!KIND) throw new Error('MODE는 read·write-quiet·write-notify·race 중 하나예요: ' + MODE);
+// 토큰은 setup()에서 한 번만 재발급한다(실행 중 재발급은 같은 계정을 여러 VU가 동시에 돌려 재사용 감지로 묶음이 폐기될 수 있음).
+// 그래서 한 회차는 액세스 토큰 수명(15분) 안이어야 한다. 넘는 시험은 회차를 나눈다
+const DUR = __ENV.DUR || '2m';
+const durSec = (/^(\d+)(s|m)$/.exec(DUR) || []).slice(1);
+if (!durSec.length || Number(durSec[0]) * (durSec[1] === 'm' ? 60 : 1) > 13 * 60) throw new Error('DUR은 13m 이하(예: 90s, 10m)만 받아요: ' + DUR);
+const expired = new Counter('auth_expired');   // 실행 중 401(토큰 만료·폐기). 0이어야 한다
+const created = new Counter('race_created'); // race에서 201로 남긴 진행 기록 수(늘어난 행동 수와 맞춘다)
+if ((MODE === 'write-notify' || MODE === 'race') && seed.pairs.length === 0) throw new Error('짝 호실이 없어요(PAIRS)');
+
+export const options = {
+  scenarios: { [MODE]: { executor: 'constant-arrival-rate', rate: RATE, timeUnit: '1s', duration: DUR, preAllocatedVUs: Math.min(20, Number(__ENV.VUS || 50)), maxVUs: Number(__ENV.VUS || 50), exec: 'run' } },
+  thresholds: {
+    'http_req_duration{kind:read}': ['p(95)<300'],
+    'http_req_duration{kind:write}': ['p(95)<1000'],
+    'http_req_failed{kind:read}': ['rate<0.01'],
+    'http_req_failed{kind:write}': ['rate<0.01'],
+    auth_expired: ['count==0'],
+  },
+  summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
+};
+
+const uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+const pick = a => a[Math.floor(Math.random() * a.length)];
+// photo5-files.mjs와 같은 위치 정보 없는 48×24 JPEG. 사진마다 지문이 다르게 뒤에 임의 바이트를 붙인다(서버 검사는 SOS에서 멈춤)
+const JPEG = new Uint8Array(b64decode('/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAYADADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAEBAQEBAQGBAQGCQYGBgkMCQkJCQwPDAwMDAwPEg8PDw8PDxISEhISEhISFRUVFRUVGRkZGRkcHBwcHBwcHBwc/9sAQwEEBQUHBwcMBwcMHRQQFB0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0d/90ABAAD/9oADAMBAAIRAxEAPwD5HkmkAO2Q5XnG0YxnHXr+lUd7/wB4/nVl+ZSPVD3z0yf6VUrVbkC73/vH86Xe/wDeP502imIdvf8AvH86cjOXUbj1Heo6cn31+ooA/9D5FZCJFlGCB1GP8PX2qBo1bbsXZzg/eP49Ku0Vqu5Bn+UcH64+6fz6UpiPzY5x0+U8/pV+imFigYjzz0H908/pTkiw68+h6H8ulXaKAsf/2Q=='));
+const UPLOAD_OK = /^https:\/\/homestamp-photos\.s3[.-]([a-z0-9-]+\.)?amazonaws\.com\/?$/;
+const FAKE_UPLOAD = /\.invalid\/?$/;
+function photo(extra) {
+  const b = new Uint8Array(JPEG.length + extra);
+  b.set(JPEG);
+  for (let i = JPEG.length; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
+  return b.buffer;
+}
+function multipart(fields, body) {
+  const boundary = '----k6' + uuid().replace(/-/g, '');
+  let head = '';
+  for (const [k, v] of Object.entries(fields)) head += `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`;
+  head += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="p.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`;
+  const tail = `\r\n--${boundary}--\r\n`;
+  const enc = str => { const a = new Uint8Array(str.length); for (let i = 0; i < str.length; i++) a[i] = str.charCodeAt(i); return a; };
+  const h = enc(head), t = enc(tail), m = new Uint8Array(body);
+  const out = new Uint8Array(h.length + m.length + t.length);
+  out.set(h); out.set(m, h.length); out.set(t, h.length + m.length);
+  return { body: out.buffer, contentType: 'multipart/form-data; boundary=' + boundary };
+}
+
+export function setup() {
+  const sessions = seed.accounts.map(a => {
+    const res = http.post(`${B}/api/auth/refresh`, null, { headers: { Origin: seed.origin, Cookie: 'refresh_token=' + a.refresh }, tags: { kind: 'auth', name: 'refresh' }, jar: new http.CookieJar() });
+    if (res.status !== 200) throw new Error(`재발급 ${res.status}(${a.email}): aws_seed.py를 다시 돌리거나 이전 회차의 /w/aws-seed.json을 쓰세요`);
+    const c = res.cookies.refresh_token;
+    return { email: a.email, access: res.json('accessToken'), refresh: c && c.length ? c[0].value : a.refresh };
+  });
+  return { sessions };
+}
+
+const opts = (t, name, idem, extra) => Object.assign({ headers: Object.assign({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, idem ? { 'Idempotency-Key': uuid() } : {}), tags: { kind: KIND, name } }, extra || {});
+const seen = res => { if (res.status === 401) expired.add(1); return res; };
+
+function read(s) {
+  const r = pick(seed.solo);
+  const t = s[r.owner].access;
+  const which = Math.floor(Math.random() * 6);
+  const [name, url] = [['home', '/api/me/home'], ['rooms', '/api/rooms'], ['room', `/api/rooms/${r.room}`], ['timeline', `/api/rooms/${r.room}/timeline`],
+    ['repairs', `/api/rooms/${r.room}/repair-cases`], ['repair', `/api/repair-cases/${r.repair}`]][which];
+  check(seen(http.get(B + url, opts(t, name))), { 'read 200': x => x.status === 200 });
+}
+
+function note(t, repair, asksCheck, name) {
+  return seen(http.post(`${B}/api/repair-cases/${repair}/progress-notes`, JSON.stringify({ text: 'aws ' + Date.now(), uploadTickets: [], asksCheck }), opts(t, name, true)));
+}
+
+export function run(data) {
+  const s = data.sessions;
+  if (MODE === 'read') return read(s);
+  if (MODE === 'write-quiet') {
+    const r = pick(seed.solo);
+    return check(note(s[r.owner].access, r.repair, false, 'note-quiet'), { 'note 2xx': x => x.status >= 200 && x.status < 300 });
+  }
+  const p = pick(seed.pairs);
+  if (MODE === 'write-notify') {
+    const t = s[p.landlord].access;
+    const original = photo(256), thumb = photo(64);
+    const sha = b => crypto.sha256(b, 'base64');
+    const tRes = seen(http.post(`${B}/api/rooms/${p.room}/upload-tickets`, JSON.stringify({ files: [{ originalBytes: original.byteLength, thumbBytes: thumb.byteLength, originalSha256: sha(original), thumbSha256: sha(thumb) }] }), opts(t, 'ticket')));
+    if (!check(tRes, { 'ticket 200': x => x.status === 200 })) return;
+    const slot = tRes.json('slots')[0];
+    for (const [form, body] of [[slot.original, original], [slot.thumb, thumb]]) {
+      if (FAKE_UPLOAD.test(form.url)) continue;
+      if (!UPLOAD_OK.test(form.url)) throw new Error('배포 사진 버킷이 아닌 업로드 주소라 멈춰요');
+      const m = multipart(form.fields, body);
+      if (!check(http.post(form.url, m.body, { headers: { 'Content-Type': m.contentType }, tags: { kind: 'upload', name: 's3-upload' } }), { 's3 2xx': x => x.status >= 200 && x.status < 300 })) return;
+    }
+    const r = seen(http.post(`${B}/api/rooms/${p.room}/repair-cases`, JSON.stringify({ roomPartId: p.part, title: '부하 ' + Date.now(), uploadTickets: [slot.ticket] }), opts(t, 'register-notify', true)));
+    return check(r, { 'register 201': x => x.status === 201 });
+  }
+  // race: 두 사람이 같은 수리 건에 동시에. 둘 다 201이어야 한다
+  const res = http.batch([
+    ['POST', `${B}/api/repair-cases/${p.repair}/progress-notes`, JSON.stringify({ text: 'L', uploadTickets: [], asksCheck: false }), opts(s[p.landlord].access, 'race-landlord', true)],
+    ['POST', `${B}/api/repair-cases/${p.repair}/progress-notes`, JSON.stringify({ text: 'T', uploadTickets: [], asksCheck: false }), opts(s[p.tenant].access, 'race-tenant', true)],
+  ]);
+  res.forEach(x => { seen(x); if (x.status === 201) created.add(1); });
+  check(res, { 'race 둘 다 201': rs => rs.every(y => y.status === 201) });
+}
+
+export function handleSummary(data) {
+  const out = { 'stdout': JSON.stringify(data.metrics.http_req_duration ? { p95: data.metrics.http_req_duration.values['p(95)'] } : {}) + '\n' };
+  // 요약 파일은 결과 근거로 옮길 수 있으니 setup_data(액세스·리프레시 토큰)를 빼고 쓴다. 토큰은 aws-seed.json에만 둔다
+  out[`/w/aws-summary-${MODE}-${Date.now()}.json`] = JSON.stringify(Object.assign({}, data, { setup_data: undefined }));
+  if (data.setup_data && data.setup_data.sessions) {
+    const next = Object.assign({}, seed, { accounts: data.setup_data.sessions.map(x => ({ email: x.email, refresh: x.refresh })) });
+    out['/w/aws-seed.json'] = JSON.stringify(next);
+  }
+  return out;
+}
