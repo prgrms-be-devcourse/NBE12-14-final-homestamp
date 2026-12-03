@@ -13,7 +13,6 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
-import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.Profiles;
 import org.springframework.core.env.PropertySource;
 
@@ -30,6 +29,8 @@ import org.springframework.core.env.PropertySource;
  *       spring.config.location} skipped {@code application.yml} and its import);
  *   <li>the value Spring resolves for an SSM key, the same way {@code @Value} and {@code
  *       ConfigurationProperties} binding resolve it, differs from the SSM value;
+ *   <li>{@code app.ssm.app-path} resolves, once every source is in place, to a path other than the
+ *       one the import read;
  *   <li>any source sets a database connection setting next to the three SSM ones. Hikari and Flyway
  *       settings such as {@code jdbc-url}, {@code data-source-properties.sslfactory} or {@code
  *       spring.flyway.url} would open a connection that bypasses the URL check.
@@ -71,10 +72,15 @@ public final class SsmProdSettingsGuard implements EnvironmentPostProcessor, Ord
       return;
     }
     PropertySource<?> ssm = environment.getPropertySources().get(SSM_SOURCE);
-    if (!(ssm instanceof EnumerablePropertySource<?> ssmSource)) {
+    if (!(ssm instanceof RedactedSsmPropertySource ssmSource)) {
       throw new SsmConfigException("prod 프로필인데 SSM 앱 설정을 불러오지 않았다");
     }
     Binder binder = Binder.get(environment);
+    // import 때 읽은 경로와 모든 설정 출처가 실린 뒤의 경로가 같아야 한다(늦게 읽힌 파일이 경로를 바꾼 경우를 막는다)
+    String configuredPath = binder.bind(SsmAppPath.PROPERTY, String.class).orElse(SsmAppPath.PROD);
+    if (!configuredPath.equals(ssmSource.appPath())) {
+      throw new SsmConfigException("SSM 앱 경로가 import 때 읽은 경로와 다르다: " + SsmAppPath.PROPERTY);
+    }
     for (String key : new TreeSet<>(List.of(ssmSource.getPropertyNames()))) {
       Object expected = ssmSource.getProperty(key);
       String resolved = environment.getProperty(key);

@@ -32,6 +32,20 @@ class AwsSsmParameterSourceTest {
   }
 
   @Test
+  void 성능_경로를_받으면_그_경로만_요청한다() {
+    SsmClient client = mock(SsmClient.class);
+    when(client.getParametersByPath(any(GetParametersByPathRequest.class)))
+        .thenReturn(GetParametersByPathResponse.builder().build());
+
+    new AwsSsmParameterSource(() -> client).loadAppParameters(SsmAppPath.PERF);
+
+    var requestCaptor = org.mockito.ArgumentCaptor.forClass(GetParametersByPathRequest.class);
+    verify(client).getParametersByPath(requestCaptor.capture());
+    assertEquals("/homestamp/perf/app/", requestCaptor.getValue().path());
+    assertEquals(false, requestCaptor.getValue().recursive());
+  }
+
+  @Test
   void 앱_경로를_복호화하여_페이지_끝까지_읽는다() {
     SsmClient client = mock(SsmClient.class);
     when(client.getParametersByPath(any(GetParametersByPathRequest.class)))
@@ -45,7 +59,7 @@ class AwsSsmParameterSourceTest {
                 .build());
 
     List<SsmConfigParameter> parameters =
-        new AwsSsmParameterSource(() -> client).loadAppParameters();
+        new AwsSsmParameterSource(() -> client).loadAppParameters(AwsSsmParameterSource.APP_PATH);
 
     assertEquals(2, parameters.size());
     assertEquals("/homestamp/prod/app/spring.datasource.url", parameters.getFirst().name());
@@ -70,7 +84,9 @@ class AwsSsmParameterSourceTest {
     IllegalStateException error =
         assertThrows(
             IllegalStateException.class,
-            () -> new AwsSsmParameterSource(() -> client).loadAppParameters());
+            () ->
+                new AwsSsmParameterSource(() -> client)
+                    .loadAppParameters(AwsSsmParameterSource.APP_PATH));
 
     assertEquals("SSM 앱 설정 페이지 토큰이 반복됐다", error.getMessage());
     verify(client, org.mockito.Mockito.times(2))
@@ -88,7 +104,9 @@ class AwsSsmParameterSourceTest {
     IllegalStateException error =
         assertThrows(
             IllegalStateException.class,
-            () -> new AwsSsmParameterSource(() -> client).loadAppParameters());
+            () ->
+                new AwsSsmParameterSource(() -> client)
+                    .loadAppParameters(AwsSsmParameterSource.APP_PATH));
 
     assertEquals("운영 앱 SSM 설정 조회 시간이 초과됐다", error.getMessage());
     org.junit.jupiter.api.Assertions.assertNull(error.getCause());
@@ -166,7 +184,7 @@ class AwsSsmParameterSourceTest {
                           throw new SsmConfigException(
                               "AWS 리전을 확인할 수 없다(AWS_REGION 또는 인스턴스 메타데이터 확인)");
                         })
-                    .loadAppParameters());
+                    .loadAppParameters(AwsSsmParameterSource.APP_PATH));
     assertTrue(region.getMessage().startsWith("AWS 리전을 확인할 수 없다"), region.getMessage());
   }
 
@@ -175,7 +193,9 @@ class AwsSsmParameterSourceTest {
     when(client.getParametersByPath(any(GetParametersByPathRequest.class))).thenThrow(sdkError);
     return assertThrows(
         SsmConfigException.class,
-        () -> new AwsSsmParameterSource(() -> client).loadAppParameters());
+        () ->
+            new AwsSsmParameterSource(() -> client)
+                .loadAppParameters(AwsSsmParameterSource.APP_PATH));
   }
 
   private static RuntimeException serviceError(String code, int status) {

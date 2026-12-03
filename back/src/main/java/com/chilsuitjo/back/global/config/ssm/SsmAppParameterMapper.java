@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  */
 final class SsmAppParameterMapper {
 
-  static final String PARAMETER_PREFIX = "/homestamp/prod/app/";
+  static final String PARAMETER_PREFIX = SsmAppPath.PROD;
 
   private static final Map<String, String> REQUIRED_TYPES =
       Map.ofEntries(
@@ -101,6 +101,11 @@ final class SsmAppParameterMapper {
   }
 
   static Mapped map(List<SsmConfigParameter> parameters) {
+    return map(PARAMETER_PREFIX, parameters);
+  }
+
+  /** Every parameter must sit directly under {@code appPath}; one outside it stops startup. */
+  static Mapped map(String appPath, List<SsmConfigParameter> parameters) {
     if (parameters == null) {
       throw new SsmConfigException("SSM 앱 설정 응답이 없다");
     }
@@ -110,10 +115,10 @@ final class SsmAppParameterMapper {
       if (parameter == null || parameter.name() == null) {
         throw new SsmConfigException("SSM 앱 설정에 이름이 없는 파라미터가 있다");
       }
-      if (!parameter.name().startsWith(PARAMETER_PREFIX)) {
+      if (!parameter.name().startsWith(appPath)) {
         throw new SsmConfigException("허용하지 않는 SSM 설정 경로: " + parameter.name());
       }
-      String property = parameter.name().substring(PARAMETER_PREFIX.length());
+      String property = parameter.name().substring(appPath.length());
       String expectedType =
           REQUIRED_TYPES.containsKey(property)
               ? REQUIRED_TYPES.get(property)

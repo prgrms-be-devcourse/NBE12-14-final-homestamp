@@ -61,6 +61,54 @@ class SsmConfigDataIntegrationTest {
   }
 
   @Test
+  void 성능_경로를_환경변수로_주면_그_경로의_값만_읽는다() {
+    SsmTestParameterSource.setParameters(underPath(SsmAppPath.PERF, requiredParameters()));
+
+    try (ConfigurableApplicationContext context =
+        run(withEnv("APP_SSM_APP_PATH", SsmAppPath.PERF), new String[0], "prod")) {
+      assertEquals("app-user", context.getBean(DriverManagerDataSource.class).getUsername());
+      assertEquals("https://homestamp.example", context.getBean(ProbeBean.class).origin());
+      assertEquals(1, SsmTestParameterSource.calls());
+    }
+  }
+
+  @Test
+  void 성능_경로인데_운영_경로_값이_오면_대신_쓰지_않고_시작을_중단한다() {
+    SsmTestParameterSource.setParameters(requiredParameters());
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () -> run(withEnv("APP_SSM_APP_PATH", SsmAppPath.PERF), new String[0], "prod"));
+
+    assertTrue(error.getMessage().contains("허용하지 않는 SSM 설정 경로"));
+    assertFalse(error.getMessage().contains("db-password-secret"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "/homestamp/dev/app/",
+        "/homestamp/prod/app",
+        "/homestamp/perf/app/../../prod/app/",
+        "/homestamp/",
+        "/",
+        " /homestamp/perf/app/"
+      })
+  void 허용하지_않는_경로는_SSM을_부르기_전에_시작을_중단한다(String path) {
+    SsmTestParameterSource.setParameters(requiredParameters());
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () -> run(withEnv("APP_SSM_APP_PATH", path), new String[0], "prod"));
+
+    assertTrue(rootMessages(error).contains("app.ssm.app-path"));
+    assertFalse(rootMessages(error).contains("/homestamp/dev/"));
+    assertEquals(0, SsmTestParameterSource.calls());
+  }
+
+  @Test
   void local과_test는_SSM_호출이_없다() {
     for (String profile : List.of("local", "test")) {
       SsmTestParameterSource.reset();
@@ -323,6 +371,36 @@ class SsmConfigDataIntegrationTest {
     application.setAdditionalProfiles(profiles);
     application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
     return application.run();
+  }
+
+  private static StandardEnvironment withEnv(String name, String value) {
+    StandardEnvironment environment = new StandardEnvironment();
+    environment
+        .getPropertySources()
+        .replace(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            new SystemEnvironmentPropertySource(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, Map.of(name, value)));
+    return environment;
+  }
+
+  private static List<SsmConfigParameter> underPath(
+      String path, List<SsmConfigParameter> parameters) {
+    return parameters.stream()
+        .map(parameter ->
+            new SsmConfigParameter(
+                path + parameter.name().substring(PREFIX.length()),
+                parameter.value(),
+                parameter.type()))
+        .toList();
+  }
+
+  private static String rootMessages(Throwable error) {
+    StringBuilder messages = new StringBuilder();
+    for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+      messages.append(cause.getMessage()).append('\n');
+    }
+    return messages.toString();
   }
 
   private static List<SsmConfigParameter> requiredParameters() {

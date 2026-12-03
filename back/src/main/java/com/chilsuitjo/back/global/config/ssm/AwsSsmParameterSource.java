@@ -18,10 +18,10 @@ import software.amazon.awssdk.services.ssm.SsmClient;
 import software.amazon.awssdk.services.ssm.model.GetParametersByPathRequest;
 import software.amazon.awssdk.services.ssm.model.Parameter;
 
-/** Reads the production app path through the SDK default credential chain. */
+/** Reads one app path ({@link SsmAppPath}) through the SDK default credential chain. */
 final class AwsSsmParameterSource implements SsmParameterSource {
 
-  static final String APP_PATH = "/homestamp/prod/app/";
+  static final String APP_PATH = SsmAppPath.PROD;
   private static final int PAGE_SIZE = 10;
   static final Duration API_CALL_ATTEMPT_TIMEOUT = Duration.ofSeconds(5);
   static final Duration API_CALL_TIMEOUT = Duration.ofSeconds(15);
@@ -37,7 +37,7 @@ final class AwsSsmParameterSource implements SsmParameterSource {
   }
 
   @Override
-  public List<SsmConfigParameter> loadAppParameters() {
+  public List<SsmConfigParameter> loadAppParameters(String appPath) {
     List<SsmConfigParameter> parameters = new ArrayList<>();
     Set<String> seenNextTokens = new HashSet<>();
     try (SsmClient client = clientSupplier.get()) {
@@ -45,7 +45,7 @@ final class AwsSsmParameterSource implements SsmParameterSource {
       do {
         var requestBuilder =
             GetParametersByPathRequest.builder()
-                .path(APP_PATH)
+                .path(appPath)
                 .recursive(false)
                 .withDecryption(true)
                 .maxResults(PAGE_SIZE);

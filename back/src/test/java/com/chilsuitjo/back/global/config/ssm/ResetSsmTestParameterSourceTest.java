@@ -21,8 +21,8 @@ class ResetSsmTestParameterSourceTest {
   @Order(1)
   void 앞_테스트가_상태를_남긴다() {
     SsmTestParameterSource.setParameters(SsmTestParameterSource.validParameters());
-    new SsmTestParameterSource().loadAppParameters();
-    new SsmTestParameterSource().loadAppParameters();
+    new SsmTestParameterSource().loadAppParameters(SsmAppParameterMapper.PARAMETER_PREFIX);
+    new SsmTestParameterSource().loadAppParameters(SsmAppParameterMapper.PARAMETER_PREFIX);
     SsmTestParameterSource.setFailure(new IllegalStateException("left behind"));
     assertEquals(2, SsmTestParameterSource.calls());
   }
@@ -31,7 +31,9 @@ class ResetSsmTestParameterSourceTest {
   @Order(2)
   void 다음_테스트는_빈_상태에서_시작한다() {
     assertEquals(0, SsmTestParameterSource.calls());
-    var parameters = assertDoesNotThrow(() -> new SsmTestParameterSource().loadAppParameters());
+    var parameters =
+        assertDoesNotThrow(() ->
+            new SsmTestParameterSource().loadAppParameters(SsmAppParameterMapper.PARAMETER_PREFIX));
     assertEquals(0, parameters.size());
   }
 }

@@ -25,9 +25,10 @@ public final class SsmConfigDataLocationResolver
     if (!location.getNonPrefixedValue(PREFIX).isEmpty()) {
       throw new IllegalStateException("SSM ConfigData 위치에는 추가 경로를 지정할 수 없다");
     }
+    String appPath = SsmAppPath.resolve(context.getBinder());
     context
         .getBootstrapContext()
         .registerIfAbsent(SsmParameterSource.class, ignored -> new AwsSsmParameterSource());
-    return List.of(new SsmConfigDataResource());
+    return List.of(new SsmConfigDataResource(appPath));
   }
 }

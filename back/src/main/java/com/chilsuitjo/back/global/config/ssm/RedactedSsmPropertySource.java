@@ -6,8 +6,16 @@ import org.springframework.core.env.EnumerablePropertySource;
 /** An SSM-backed property source that never prints its property values. */
 final class RedactedSsmPropertySource extends EnumerablePropertySource<Map<String, Object>> {
 
-  RedactedSsmPropertySource(Map<String, Object> properties) {
+  private final String appPath;
+
+  RedactedSsmPropertySource(String appPath, Map<String, Object> properties) {
     super("homestampSsmApp", properties);
+    this.appPath = appPath;
+  }
+
+  /** The Parameter Store path these values were read from. Not a property. */
+  String appPath() {
+    return appPath;
   }
 
   @Override

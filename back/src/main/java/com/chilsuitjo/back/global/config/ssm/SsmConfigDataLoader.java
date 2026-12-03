@@ -22,12 +22,15 @@ public final class SsmConfigDataLoader implements ConfigDataLoader<SsmConfigData
       throws IOException {
     try {
       SsmParameterSource source = context.getBootstrapContext().get(SsmParameterSource.class);
-      SsmAppParameterMapper.Mapped mapped = SsmAppParameterMapper.map(source.loadAppParameters());
+      SsmAppParameterMapper.Mapped mapped =
+          SsmAppParameterMapper.map(
+              resource.appPath(), source.loadAppParameters(resource.appPath()));
       if (!mapped.ignoredKeys().isEmpty()) {
         // Names only. The values of ignored parameters were never read.
         log.warn("허용 목록에 없는 SSM 앱 설정을 적용하지 않았다: " + mapped.ignoredKeys());
       }
-      return new ConfigData(List.of(new RedactedSsmPropertySource(mapped.properties())));
+      return new ConfigData(
+          List.of(new RedactedSsmPropertySource(resource.appPath(), mapped.properties())));
     } catch (SsmConfigException exception) {
       throw exception;
     } catch (RuntimeException exception) {

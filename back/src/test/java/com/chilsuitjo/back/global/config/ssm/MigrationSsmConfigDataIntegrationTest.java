@@ -26,7 +26,7 @@ class MigrationSsmConfigDataIntegrationTest {
     int calls;
 
     @Override
-    public List<SsmConfigParameter> loadAppParameters() {
+    public List<SsmConfigParameter> loadAppParameters(String appPath) {
       calls++;
       return SsmTestParameterSource.validParameters();
     }

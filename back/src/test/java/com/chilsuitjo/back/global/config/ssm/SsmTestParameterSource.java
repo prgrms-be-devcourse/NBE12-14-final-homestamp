@@ -118,7 +118,7 @@ public final class SsmTestParameterSource implements SsmParameterSource {
   }
 
   @Override
-  public List<SsmConfigParameter> loadAppParameters() {
+  public List<SsmConfigParameter> loadAppParameters(String appPath) {
     calls.incrementAndGet();
     if (failure != null) {
       throw failure;
