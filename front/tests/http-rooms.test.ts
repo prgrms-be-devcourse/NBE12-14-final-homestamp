@@ -683,6 +683,7 @@ describe("호실 경과(06 4장 timeline, #359)", () => {
         at: "2026-11-27T05:00:00Z",
         target: { kind: "repair", id: "c1" },
         ref: { kind: "REPAIR_CASE", id: "c1" },
+        action: { type: "NOT_YET", reason: "아직 물이 새요" },
       },
     ])
   })

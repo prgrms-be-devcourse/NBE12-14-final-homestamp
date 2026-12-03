@@ -261,8 +261,16 @@ export function RepairDetailPage({
           </>
         }
         gallery={
-          <>
-            <h3 className="mb-3 text-lg font-bold text-ink">수리 전 사진</h3>
+          <div className="repair-photo-groups">
+            {/* 수리 전·후는 단계별 묶음으로 위아래에 둬요. 장마다 짝이 아니라서 같은 줄에 맞추지 않아요(모바일 2열 격자) */}
+            <h3 className="mb-3 flex items-baseline gap-2 text-lg font-bold text-ink">
+              수리 전 사진
+              {r.photos.length > 0 && (
+                <span className="text-sm font-medium text-sub">
+                  {r.photos.length}장
+                </span>
+              )}
+            </h3>
             {!isGuest ||
             (!r.hidden &&
               !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
@@ -285,8 +293,11 @@ export function RepairDetailPage({
             )}
             {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
               <section>
-                <h3 className="mt-6 mb-3 text-lg font-bold text-ink">
+                <h3 className="mt-6 mb-3 flex items-baseline gap-2 text-lg font-bold text-ink">
                   수리 후 사진
+                  <span className="text-sm font-medium text-sub">
+                    {r.afterPhotos?.length}장
+                  </span>
                 </h3>
                 {serverAfterPhotos && (
                   <>
@@ -366,7 +377,7 @@ export function RepairDetailPage({
               readOnly={!canAct}
               onAction={onAction}
             />
-          </>
+          </div>
         }
         description={
           <>

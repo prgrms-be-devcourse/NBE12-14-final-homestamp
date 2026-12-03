@@ -195,6 +195,13 @@ export function eventsFromTimeline(
           }
         : {}),
       ...(it.target ? { ref: { kind: it.target.kind, id: it.target.id } } : {}),
+      action: {
+        type: it.type,
+        ...(typeof it.payload?.answer === "string"
+          ? { answer: it.payload.answer }
+          : {}),
+        ...(it.reason?.trim() ? { reason: it.reason.trim() } : {}),
+      },
     }
   })
 }

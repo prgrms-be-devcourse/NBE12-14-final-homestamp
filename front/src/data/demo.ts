@@ -21,6 +21,9 @@ export interface Event {
   subject?: string
   // 서버 경과의 원래 대상(06 4장 timeline target). 원인 설명·고친 내용 응답처럼 수리 건이 아닌 대상을 그 수리 건 경과에 붙일 때 써요
   ref?: { kind: string; id: string }
+  // 서버 경과의 원래 행동(06 4장 timeline type·payload.answer·reason). 글자(text)로 합치기 전 값이라
+  // 지금 걸린 요청의 사유처럼 행동 순서로 판단할 때 써요. 목업 경과에는 없어요
+  action?: { type: string; answer?: string; reason?: string }
 }
 export interface AmountOffer {
   id: string
