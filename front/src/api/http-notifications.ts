@@ -28,7 +28,7 @@ export interface InAppNotificationBody {
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
 const TARGET_NAME: Record<string, string> = {
   REPAIR_CASE: "수리 건",
-  CAUSE_NOTE: "원인 메모",
+  CAUSE_NOTE: "원인 설명",
   PROGRESS_NOTE: "진행 상황",
   PAYMENT: "지불 기록",
   // 입주·퇴거 점검이 같은 대상 종류라 "점검"이라고만 해요(F-14)

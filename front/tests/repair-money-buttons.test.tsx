@@ -120,7 +120,7 @@ test("수리비 역제안은 본 안 ID와 이견 사유를 한 요청으로 보
   )
 
   fireEvent.click(screen.getByRole("button", { name: "아니에요 · 다른 안" }))
-  fireEvent.change(screen.getByLabelText("이유 (필수)"), {
+  fireEvent.change(screen.getByLabelText("이유 · 필수"), {
     target: { value: "절반씩 부담하고 싶어요." },
   })
   fireEvent.click(screen.getByRole("checkbox", { name: /다른 안 제안하기/ }))
@@ -151,7 +151,7 @@ test("수리비 역제안은 본 안 ID와 이견 사유를 한 요청으로 보
     "기록을 보내지 못했어요",
   )
   expect(
-    (screen.getByLabelText("이유 (필수)") as HTMLTextAreaElement).value,
+    (screen.getByLabelText("이유 · 필수") as HTMLTextAreaElement).value,
   ).toBe("절반씩 부담하고 싶어요.")
 })
 
