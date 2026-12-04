@@ -64,7 +64,8 @@ export function FormDialog({
     if (!(result instanceof Promise)) return
     sending.current = true
     setPending(true)
-    // 실패도 각 창이 오류로 보여 줘요. 여기서는 버튼만 다시 풀어요
+    // 오류 표시는 각 창 책임이에요(자기 .catch에서 setError). 여기서는 거부를 삼키고 버튼만 다시 풀어요.
+    // 그래서 창이 .catch를 빠뜨리면 오류가 화면에도 콘솔에도 나오지 않아요
     result
       .catch(() => {})
       .finally(() => {
