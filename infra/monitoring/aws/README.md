@@ -30,7 +30,8 @@ terraform apply -input=false monitoring.tfplan                  # 승인 2
 4. Grafana 비밀 키(`/data/conf/grafana-secret-key`)도 처음 한 번만 만들어지고, 다시 실행해도 바뀌지 않아요. **이미 기본 키로 떠 있던 `/data/grafana`에 처음 적용할 때**(이 판 이전 `up.sh`로 띄운 서버)는 실행 뒤 아래를 확인해요. 로컬에서 같은 순서(기본 키로 띄움 → 새 키 + 연락처 → 재시작)로 오류 0건과 연락처 복호화를 확인했지만(Grafana 12.1.0), 실제 볼륨에서도 봐요
    ```sh
    sudo docker logs grafana 2>&1 | grep -ciE 'decrypt|cipher'        # 0
-   sudo sh -c 'curl -s -u "admin:$(cat /data/conf/grafana-admin)" http://127.0.0.1:3000/api/datasources/uid/prometheus/health' # "OK"
+   # 관리자 비밀번호는 명령 인자(프로세스 목록)에 두지 않고 curl 설정으로 표준 입력에 넘긴다
+   sudo sh -c 'printf "user = \"admin:%s\"\n" "$(cat /data/conf/grafana-admin)" | curl -s -K - http://127.0.0.1:3000/api/datasources/uid/prometheus/health' # "OK"
    ```
    0이 아니면 키 파일을 지우거나 바꾸지 말고 멈춰요(바꿀수록 풀 수 없는 값이 늘어요). 데이터 소스에는 비밀값이 없어서 다시 만들 것은 provisioning 파일뿐이에요
 
