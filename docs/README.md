@@ -17,7 +17,7 @@
 | 개발 | `rules/04-인프라-아키텍처.md` · `rules/09-프로젝트-구조.md` · `rules/07-WBS.md` | 인프라·배포 / 패키지·이름 / 일정 |
 
 - `decisions.md`: 결정 기록(유일). **왜 그렇게 정했는지**는 여기서 찾아요.
-- `runbooks/`: 운영 절차(유출 대응).
+- `runbooks/`: 운영 절차(유출 대응, 권리 요청 처리 등).
 - `guides/`: 개발할 때 따라 하는 안내서. 규칙은 `rules/`가 원본이고 안내서는 그것을 가리키기만 해요. `guides/action-pipeline.md`(상태를 바꾸는 요청 만들기), `guides/불변식-버그-넣기.md`(불변식마다 지키는 테스트와 버그 넣어 보기).
 - `setup.md`: AI 하네스(Claude·Codex), IDE 코드 서식, 로컬 실행 처음 설정.
 - `failure-memory.md`: AI가 반복한 실수 기록. 기록은 사람이 승인한 것만 더해요.
