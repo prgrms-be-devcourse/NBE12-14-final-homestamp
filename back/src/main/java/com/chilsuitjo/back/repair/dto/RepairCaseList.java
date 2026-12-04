@@ -69,9 +69,10 @@ public record RepairCaseList(Instant asOf, PartySide mySide, List<Item> items, S
    * 보이는 판의 요약.
    *
    * @param no 판 번호
+   * @param roomPartId 보이는 판의 부위(상세 {@code content.roomPartId}와 같은 값). 화면이 부위 목록의 구역과 잇는다(#916)
    * @param partName 부위 이름(지금 이름)
    */
-  public record Content(int no, String partName, String title) {}
+  public record Content(int no, UUID roomPartId, String partName, String title) {}
 
   /** 하자 인정. */
   public record Defect(AckState ack) {}

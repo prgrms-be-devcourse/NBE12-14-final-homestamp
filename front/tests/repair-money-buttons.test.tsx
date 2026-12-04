@@ -215,7 +215,8 @@ describe("확인 전 지불 기록이 있을 때 수리비 제안 불가 원인 
     const money: ServerMoney = {
       status: "UNDECIDED",
       confirmedTotal: 0,
-      payments: [pendingPayment],
+      // 서버는 확인할 사람에게 이 지불의 respond를 줘요
+      payments: [{ ...pendingPayment, availableActions: ["respond"] }],
       availableActions: ["payments"],
     }
     const { repair } = repairFromDetail(body(money))
@@ -235,6 +236,28 @@ describe("확인 전 지불 기록이 있을 때 수리비 제안 불가 원인 
         /위 지불 기록에서 먼저 확인해 주시면 50,000원에 대해 수리비를 제안할 수 있어요/,
       ),
     ).toBeTruthy()
+  })
+
+  test("공유를 그만둬 서버가 respond를 주지 않으면 '먼저 확인해 주시면'으로 보내지 않는다(막다른 안내 없음)", () => {
+    const money: ServerMoney = {
+      status: "UNDECIDED",
+      confirmedTotal: 0,
+      payments: [pendingPayment],
+      availableActions: [],
+    }
+    const { repair } = repairFromDetail(body(money))
+
+    render(
+      <CostAgreement
+        repair={repair}
+        room={createDemo().rooms[0]}
+        role="임차인"
+        readOnly={false}
+        onAction={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByText(/위 지불 기록에서 먼저 확인해 주시면/)).toBeNull()
   })
 
   test("지불 기록이 아예 없을 때 비용 부담 제안을 열면 먼저 지불을 기록하고 확인받아야 한다고 안내한다", async () => {

@@ -220,7 +220,8 @@ export function InspectionItemForm({
           {hasDefect ? (
             <>
               <div className="field">
-                <label htmlFor="description">상태 설명</label>
+                {/* 서버가 비어 있으면 받지 않아요(06 4-7 items description 필수, @NotBlank) */}
+                <label htmlFor="description">상태 설명 · 필수</label>
                 <Textarea
                   id="description"
                   name="description"
@@ -241,7 +242,8 @@ export function InspectionItemForm({
         <>
           {partField}
           <div className="field">
-            <label htmlFor="description">상태 설명</label>
+            {/* 서버가 비어 있으면 받지 않아요(06 4-7 items description 필수, @NotBlank) */}
+            <label htmlFor="description">상태 설명 · 필수</label>
             <Textarea
               id="description"
               name="description"

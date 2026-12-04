@@ -501,7 +501,8 @@ export interface RepairCaseListItemBody {
   id: string
   registeredBy: ServerSide
   createdAt: string
-  content: { no: number; partName: string; title: string }
+  // roomPartId: 보이는 판의 부위(상세와 같은 값, #916). 이 칸 전의 서버는 보내지 않아요
+  content: { no: number; roomPartId?: string; partName: string; title: string }
   status: RepairCaseDetailBody["status"]
   lastActionAt: string
   closeRequestedBy: ServerSide | null
@@ -780,14 +781,23 @@ function repairBase(
 
 // 목록 한 줄 → 화면 모델. 설명·원인 설명은 목록에 없어 상세에서 받아요.
 // 사진은 대표 사진 한 장만(coverPhotoId), urls는 그 썸네일 주소예요(http-repair-cases가 view-urls로 받아 넘겨요)
+// parts: 호실 부위 목록. 상세처럼 부위 ID로 "구역 · 부위"를 찾아요(평면도·목록 이름표, #916).
+// 이름으로 구역을 추정하지 않아요(같은 이름이 여러 구역에 있어요). 목록·ID가 없거나 못 찾으면 서버의 partName 그대로예요
 export function repairFromListItem(
   b: RepairCaseListItemBody,
   roomId: string,
   urls: PhotoUrls = new Map(),
+  parts?: readonly RoomPart[],
 ): Repair {
   const cover = b.coverPhotoId ? urls.get(b.coverPhotoId) : undefined
   return {
     ...repairBase(b, roomId),
+    ...(b.content.roomPartId
+      ? {
+          roomPartId: b.content.roomPartId,
+          zone: partLabelOf(parts, b.content.roomPartId, b.content.partName),
+        }
+      : {}),
     photos: typeof cover === "string" ? [cover] : [],
     lastActionAt: b.lastActionAt,
     waiting: (b.waiting ?? []).map(waitOf),

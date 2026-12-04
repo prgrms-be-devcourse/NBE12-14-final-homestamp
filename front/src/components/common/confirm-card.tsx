@@ -82,6 +82,7 @@ export function HomeConfirmCard({
   suspended,
   responseNotices,
   onOpenNotice,
+  recordName,
 }: {
   accountId: string
   roomId?: string
@@ -95,6 +96,8 @@ export function HomeConfirmCard({
   suspended?: boolean
   responseNotices?: readonly Notice[]
   onOpenNotice?: (n: Notice) => void
+  // 줄 제목 뒤에 붙일 기록 이름(하자 제목 등). 없으면 종류 이름만 보여요(UX 후보 2)
+  recordName?: (card: AnswerCard) => string | undefined
 }) {
   const api = useApi()
   const [state, setState] =
@@ -129,12 +132,16 @@ export function HomeConfirmCard({
 
   const visibleCards = useMemo(
     () =>
-      !state
+      (!state
         ? []
         : roomId
           ? state.cards.filter((c) => c.roomId === roomId)
-          : state.cards,
-    [state, roomId],
+          : state.cards
+      ).map((c) => {
+        const name = recordName?.(c)
+        return name ? { ...c, title: `${c.title} · ${name}` } : c
+      }),
+    [state, roomId, recordName],
   )
   const visibleNotices = useMemo(
     () =>

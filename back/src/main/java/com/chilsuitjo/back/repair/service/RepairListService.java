@@ -489,7 +489,7 @@ public class RepairListService {
     return result;
   }
 
-  /** 목록 한 줄과 그 줄의 보이는 판 부위. 부위 ID는 목록 응답에 없어 나란히 보기에만 쓴다. */
+  /** 목록 한 줄과 그 줄의 보이는 판 부위(목록 응답 {@code content.roomPartId}와 같은 값, 나란히 보기도 쓴다). */
   private record Line(RepairCaseList.Item item, UUID roomPartId) {}
 
   /**
@@ -638,7 +638,8 @@ public class RepairListService {
             row.getId(),
             row.getCreatedBySide(),
             row.getCreatedAt(),
-            new RepairCaseList.Content(content.getNo(), partName, content.getTitle()),
+            new RepairCaseList.Content(
+                content.getNo(), content.getRoomPartId(), partName, content.getTitle()),
             replayed == null ? row.getStatus() : replayed.status(),
             lastActionAt,
             replayed == null
