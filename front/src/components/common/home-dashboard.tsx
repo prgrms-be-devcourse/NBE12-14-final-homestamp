@@ -172,15 +172,15 @@ export function RepairListItem({
     return (
       <button
         type="button"
-        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-line bg-white px-[7px] py-2 text-left shadow-[0_1px_2px_#1f2a3308] transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]"
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-line bg-white px-3 py-2 text-left shadow-[0_1px_2px_#1f2a3308] transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
         aria-label={label}
         onClick={onOpen}
       >
-        <span className="hidden sm:block" aria-hidden />
-        <strong className="min-w-0 truncate text-sm font-semibold text-ink sm:text-center">
+        {/* 제목은 왼쪽에서 남는 너비만 쓰고 넘치면 말줄임, 꼬리표는 오른쪽에 제 너비로(가운데 정렬 때 꼬리표가 제목을 가렸음) */}
+        <strong className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
           {r.title}
         </strong>
-        <span className="flex min-w-0 items-center justify-end gap-1.5 justify-self-end">
+        <span className="flex flex-none items-center gap-1.5">
           <StatusTag
             raw
             tone={lead.tone}
