@@ -88,10 +88,13 @@ test("탈퇴가 확인 한도로 막히면 칸 아래에 알리고 넣은 비밀
 
 // 가짜 서버는 다음 날 0시(실행하는 곳의 시간대)까지 Retry-After를 줘요. 화면은 한 시간 이상이면 "내일 다시"를, 그보다 짧으면 서버 문구를 써요
 // (password-check-text.ts). 실제 시각에 맡기면 자정 전 한 시간에만 결과가 달라지니 시각을 고정해 두 경우를 각각 봐요
-const limitedOnPasswordChangeAt = async (now: Date) => {
+// 시계는 기대 문구가 그려진 뒤에 풀어요. 저장 처리 안에 await가 더 생겨 횟수 계산이 늦게 돌아도 고정한 시각으로 세요(#933 리뷰)
+const limitedOnPasswordChangeAt = async (now: Date, expected: string) => {
   vi.useFakeTimers({ now, shouldAdvanceTime: true })
   try {
-    return await passwordChangeUntilLimited()
+    const shown = await passwordChangeUntilLimited()
+    await within(shown.dialog).findByText(expected)
+    return shown
   } finally {
     vi.useRealTimers()
   }
@@ -101,6 +104,7 @@ test("내 계정 창의 비밀번호 바꾸기가 한도로 막히면 내일 다
   // 낮 12시: 다음 날 0시까지 12시간
   const { dialog, currentField } = await limitedOnPasswordChangeAt(
     new Date(2026, 11, 3, 12, 0, 0),
+    PASSWORD_CHECK_LIMITED,
   )
   expect(await within(dialog).findByText(PASSWORD_CHECK_LIMITED)).toBeTruthy()
   expect(currentField().value).toBe("aaaa1111")
@@ -110,6 +114,7 @@ test("자정 전 한 시간 안에 한도로 막히면 내일이 곧이라 서�
   // 밤 11시 30분: 다음 날 0시까지 30분
   const { dialog, currentField } = await limitedOnPasswordChangeAt(
     new Date(2026, 11, 3, 23, 30, 0),
+    "잠시 뒤에 다시 해 주세요",
   )
   expect(
     await within(dialog).findByText("잠시 뒤에 다시 해 주세요"),
