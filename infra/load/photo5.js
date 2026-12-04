@@ -17,7 +17,8 @@ import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
-const pairs = JSON.parse(open('/w/room-seed.json')).pairs;
+const seed = JSON.parse(open('/w/room-seed.json'));
+const rooms = [...(seed.solos || []), ...seed.pairs];
 const files = JSON.parse(open('/w/photo5/files.json')).files.map(f => ({
   ...f,
   originalBody: open('/w/photo5/' + f.original, 'b'),
@@ -32,7 +33,7 @@ const UPLOAD_OK = /^https:\/\/homestamp-photos-dev\.s3[.-]([a-z0-9-]+\.)?amazona
 const FAKE = /\.invalid\/?$/;
 const VUS = Number(__ENV.VUS || 1);
 const ITER = Number(__ENV.ITER || 1);
-if (VUS > pairs.length) throw new Error('짝 호실이 ' + pairs.length + '개뿐이에요(room-seed.mjs PAIRS를 늘려요)');
+if (VUS > rooms.length) throw new Error('시험 호실이 ' + rooms.length + '개뿐이에요(room-seed.mjs의 SOLOS 또는 PAIRS를 늘려요)');
 
 export const options = {
   scenarios: { photo5: { executor: 'per-vu-iterations', vus: VUS, iterations: ITER, maxDuration: '30m' } },
@@ -66,7 +67,7 @@ function multipart(fields, body) {
 }
 
 export default function () {
-  const p = pairs[__VU - 1];
+  const p = rooms[__VU - 1];
   const tok = p.landlord;
   const start = Date.now();
 

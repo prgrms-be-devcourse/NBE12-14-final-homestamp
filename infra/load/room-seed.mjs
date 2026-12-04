@@ -1,6 +1,7 @@
 // action·repair 부하 시험 준비(#814). 로컬 전용. 실행법·결과는 같은 폴더 README.md
 // 사용: node infra/load/room-seed.mjs <앱 포트> <작업 폴더>  → <작업 폴더>/room-seed.json
 //   PAIRS       현실·동시성 검증용 짝 호실 수(임대인·세입자 둘이 연결된 호실, 기본 200)
+//   SOLOS       사진 조회 시험용 단독 호실 수(각기 다른 임대인, 기본 0)
 //   RUSH_SETS   한계 검증용 혼자 쓰는 호실 묶음 수(몰림 1 + 나눔 SPREAD_ROOMS, 기본 0)
 //   NO_REPAIR=1 짝 호실에 처리 중 수리 건을 만들지 않는다(실제 사진 photo.service=jpa로 띄운 앱용)
 //   READ_SIZES  읽기 호실의 행동 수(쉼표, 기본 없음. 예: 100,500,1000,2000)
@@ -22,6 +23,8 @@ if (!/^\d+$/.test(port ?? '') || !workDir) {
 const BASE = `http://127.0.0.1:${port}`;
 const PG = process.env.PG_CONTAINER || 'hs-load-pg';
 const PAIRS = Number(process.env.PAIRS ?? 200);
+const SOLOS = Number(process.env.SOLOS ?? 0);
+if (!Number.isSafeInteger(SOLOS) || SOLOS < 0) throw new Error('SOLOS는 0 이상의 정수예요');
 const NO_REPAIR = process.env.NO_REPAIR === '1';
 const SPREAD_ROOMS = Number(process.env.SPREAD_ROOMS || 40);
 // 한계 검증은 회차마다 새 호실을 쓴다: 같은 호실을 이어 쓰면 기록이 쌓여 요청 하나가 느려져 동시성 효과와 섞인다
@@ -118,6 +121,18 @@ async function room(tok, alias, tenant) {
   return { room: id, part, repair };
 }
 
+const solos = [];
+if (SOLOS > 0) {
+  // 사진은 photo5.js가 실제 업로드로 붙인다. 단독 호실은 초대 없이 준비한다.
+  if (!NO_REPAIR) throw new Error('사진 시험의 SOLOS에는 NO_REPAIR=1을 설정하세요');
+  const landlords = await members(SOLOS);
+  solos.push(...await all(landlords, async (landlord, i) => ({
+    ...(await room(landlord.token, `사진${i}`)),
+    landlord: landlord.token,
+  })));
+  console.log(`사진 시험용 단독 호실 ${solos.length}개`);
+}
+
 const actions = roomId => Number(psql(`SELECT count(*) FROM record.action WHERE room_record_id = '${roomId}'`));
 
 // 현실·동시성 검증: 임대인·세입자 짝 호실. 세입자 번호는 실제로 쓰지 않는 0109… 범위에서 만든다
@@ -162,5 +177,5 @@ if (READ_SIZES.length) {
   }
 }
 
-fs.writeFileSync(path.join(workDir, 'room-seed.json'), JSON.stringify({ pairs, rush, read }, null, 2));
+fs.writeFileSync(path.join(workDir, 'room-seed.json'), JSON.stringify({ pairs, solos, rush, read }, null, 2));
 console.log('→', path.join(workDir, 'room-seed.json'));

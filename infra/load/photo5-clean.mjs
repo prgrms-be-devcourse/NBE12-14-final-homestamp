@@ -15,7 +15,9 @@ if (!workDir) {
   process.exit(2);
 }
 const PG = process.env.PG_CONTAINER || 'hs-load-pg';
-const rooms = JSON.parse(readFileSync(join(workDir, 'room-seed.json'), 'utf8')).pairs.map(p => p.room);
+const seed = JSON.parse(readFileSync(join(workDir, 'room-seed.json'), 'utf8'));
+const rooms = [...(seed.solos || []), ...seed.pairs].map(p => p.room);
+if (!rooms.length) throw new Error('room-seed.json에 시험 호실이 없어요');
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 if (!rooms.every(r => uuidRe.test(r))) throw new Error('room-seed.json의 호실 ID 모양이 아니에요');
 
