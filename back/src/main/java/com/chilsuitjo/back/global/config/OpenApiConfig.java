@@ -1,5 +1,7 @@
 package com.chilsuitjo.back.global.config;
 
+import com.chilsuitjo.back.global.security.LoginMember;
+import com.chilsuitjo.back.global.security.SecurityConfig;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -9,7 +11,9 @@ import io.swagger.v3.oas.models.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.utils.SpringDocUtils;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,11 +36,14 @@ public class OpenApiConfig {
   private static final Map<String, Tag> TAGS = new LinkedHashMap<>();
 
   static {
+    // @LoginMember 회원 ID는 토큰에서 오므로 요청 값 칸에 보이지 않게 한다
+    SpringDocUtils.getConfig().addAnnotationsToIgnore(LoginMember.class);
+
     tag("auth", "가입·로그인", "가입, 로그인, 토큰 갱신, 휴대폰 인증, 비밀번호, 탈퇴");
     tag("member", "내 정보", "내 정보, 약관 확인");
     tag("room", "호실", "호실 만들기·초대·부위·거주 종료·공유 그만두기");
     tag("inspection", "점검", "입주·퇴거 점검(INSP)");
-    tag("repair", "수리", "하자 등록부터 수리 끝까지, 원인 메모·진행 상황(REP)");
+    tag("repair", "수리", "하자 등록부터 수리 끝까지, 원인 설명·진행 상황(REP)");
     tag("correction", "고친 내용", "남긴 기록을 고치고 상대가 확인(03 G)");
     tag("proposal", "비용 제안", "수리 비용 부담 제안(MONEY)");
     tag("payment", "지불", "지불 기록과 확인(MONEY)");
@@ -84,6 +91,23 @@ public class OpenApiConfig {
         operation.setTags(List.of(tag.getName()));
       }
       return operation;
+    };
+  }
+
+  // 문서 전체에 건 토큰 요구를 로그인 없이 여는 API(SecurityConfig permitAll과 같은 목록)에서만 뺀다
+  @Bean
+  OpenApiCustomizer publicApiWithoutToken() {
+    return openApi -> {
+      if (openApi.getPaths() == null) {
+        return;
+      }
+      openApi
+          .getPaths()
+          .forEach((path, item) -> {
+            if (item.getPost() != null && SecurityConfig.isPublicPost(path)) {
+              item.getPost().setSecurity(List.of());
+            }
+          });
     };
   }
 
