@@ -479,16 +479,19 @@ export function RepairDetailPage({
           <>
             {!isGuest && (r.notifyLog?.length || r.linkViews) ? (
               <div className="note mb-4">
-                <strong>보낸 알림 상태</strong>
+                <strong>상대에게 보낸 문자</strong>
                 {r.notifyLog?.map((n, k) => (
                   <p key={k}>
                     ● {plainText(n.label)} · {n.at}
                   </p>
                 ))}
-                <p>{r.ack === "확인됨" ? "● 확인" : "○ 확인 · 대기 중"}</p>
+                <p>
+                  {r.ack === "확인됨"
+                    ? "● 상대가 확인했어요"
+                    : "○ 상대 확인 기다리는 중"}
+                </p>
                 <small className="muted block">
-                  링크로 본 횟수 {r.linkViews || 0}회 · ‘보냈어요’는 문자 업체가
-                  받았다는 뜻이고 상대가 읽었다는 보장은 아니에요.
+                  링크로 {r.linkViews || 0}번 봤어요
                 </small>
               </div>
             ) : null}
