@@ -23,6 +23,7 @@ export function NotificationsPage({
   visible = () => true,
   onRead = () => {},
   onOpen,
+  recordName = () => undefined,
   resume,
 }: {
   accountId: string
@@ -33,6 +34,8 @@ export function NotificationsPage({
   // 읽음을 보낸 뒤(성공·실패 모두) 앱 상태를 맞춰요
   onRead?: () => void
   onOpen: (n: Notice) => void
+  // 줄에 붙일 기록 이름(같은 호실의 다른 수리 건을 구분). 화면이 이미 받아 둔 기록에서만 찾고, 못 찾으면 이름 없이 호실만
+  recordName?: (n: Notice) => string | undefined
   // 자동 마감 예고의 [다시 공유하기]. 없으면 그리지 않아요
   resume?: {
     load: () => Promise<SharingRoom[]>
@@ -145,7 +148,9 @@ export function NotificationsPage({
               </strong>
               <small>
                 {n.roomId
-                  ? rooms.find((r) => r.id === n.roomId)?.name
+                  ? [rooms.find((r) => r.id === n.roomId)?.name, recordName(n)]
+                      .filter(Boolean)
+                      .join(" · ")
                   : "내 계정"}
               </small>
               {resume &&

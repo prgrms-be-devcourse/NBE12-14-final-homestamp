@@ -723,7 +723,8 @@ public class RepairStateStore {
     /**
      * 하자 인정을 바꾸고(수리 진행은 그대로, REP-2a) 응답한 판에 도장을 찍는다(03 1-3 "[맞아요]·보류·이견 모두 도장", #157 리뷰). 열린 하자 확인
      * 요청이 있으면 "답함"으로 닫는다. 늦은 답이나 요청 없이 먼저 답한 경우에는 notification이 아무것도 하지 않는다({@code
-     * WaitService#answered}). 내용 지문은 서비스가 넘긴 본 판이다. 등록한 측에게 가는 서비스 안 알림은 알리기 PR에서 붙인다.
+     * WaitService#answered}). 내용 지문은 서비스가 넘긴 본 판이다. 등록한 측(답한 측의 상대)에게 답을 알려 준다(03 D 334·335 "서비스 안
+     * 알림", 문자 없음).
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
@@ -732,6 +733,10 @@ public class RepairStateStore {
       row.stampCurrent();
       waits.answered(defectRequest(command), RequestKind.DEFECT_CONFIRM, command.actor().side());
       answerProgressCheck(command);
+      answerTopic(next.defectAck())
+          .ifPresent(topic ->
+              notifyCounterpart(
+                  command.roomRecordId(), command.actor().side(), topic, row.getId()));
       return SavedState.unchanged();
     }
   }
@@ -792,7 +797,8 @@ public class RepairStateStore {
     /**
      * 수리 진행만 바꾼다(하자 인정은 그대로). 종료 확인 요청은 종료를 요청한 측이 연 요청이고, 받는 쪽이 답하면 닫힌다. 판을 보지 않는 행동이라 내용 지문은
      * 없다(안내서 3-3). 보류·이견이 열린 채 시작·종료하면 강행 표시를 payload에 남긴다({@code
-     * RepairTransitions.openObjection}). 수리 시작·종료 확인·아직 안 됐어요의 서비스 안 알림은 알리기 PR에서 붙인다.
+     * RepairTransitions.openObjection}). 수리 시작, 종료 확인(늦게 종료 확인 포함), 아직 안 됐어요(종료 확인 대기·혼자 종료 뒤 이견)는
+     * 상대에게 알려 준다(03 D "서비스 안 알림").
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
@@ -822,11 +828,61 @@ public class RepairStateStore {
         default -> {}
       }
       answerProgressCheck(command);
+      switch (command.type()) {
+        case START_REPAIR ->
+            notifyCounterpart(
+                command.roomRecordId(), side, InAppTopic.REPAIR_STARTED, command.target().id());
+        case NOT_YET ->
+            notifyCounterpart(
+                command.roomRecordId(), side, InAppTopic.REPAIR_NOT_DONE, command.target().id());
+        case CONFIRM_CLOSE ->
+            notifyCounterpart(
+                command.roomRecordId(),
+                side,
+                InAppTopic.REPAIR_CLOSE_CONFIRMED,
+                command.target().id());
+        default -> {}
+      }
       SavedState saved = SavedState.unchanged();
       return RepairTransitions.openObjection(command.type(), next)
           .map(ack -> saved.withPayload(RepairTransitions.WHILE_OPEN_OBJECTION, ack.name()))
           .orElse(saved);
     }
+  }
+
+  /** 하자 답의 알려 줌 주제. 확인 없음(서버가 정함)처럼 사람이 답한 것이 아니면 없다. */
+  private static Optional<InAppTopic> answerTopic(AckState answer) {
+    return switch (answer) {
+      case ACK -> Optional.of(InAppTopic.DEFECT_CONFIRMED);
+      case NEED_MORE -> Optional.of(InAppTopic.DEFECT_MORE_REQUESTED);
+      case DISPUTE -> Optional.of(InAppTopic.DEFECT_DISPUTED);
+      default -> Optional.empty();
+    };
+  }
+
+  /**
+   * 행동한 측의 상대에게 그 수리 건을 가리키는 알려 줌을 남긴다(03 K, 문자 없음). 원인 행동의 {@code save} 안에서 불러 같은 트랜잭션에 저장한다. 상대가
+   * 연결된 회원일 때만 보내고(초대만·상대 없음·탈퇴·링크 손님은 받지 않음), 어느 쪽이든 공유 중단 제한이 살아 있으면 보내지 않는다(사진 추가 알림과 같은 조건, 불변식
+   * 18). 측을 모르는 행동(운영 명령 등)은 보내지 않는다.
+   */
+  void notifyCounterpart(UUID roomRecordId, PartySide side, InAppTopic topic, UUID repairCaseId) {
+    if (side == null) {
+      return;
+    }
+    RoomParties room = parties.read(roomRecordId, side);
+    PartyFacts counterpart = room.counterpart();
+    if (counterpart.presence() != PartyPresence.CONNECTED
+        || counterpart.memberId() == null
+        || room.mySharingStoppedApplies()
+        || room.counterpartSharingStoppedApplies()) {
+      return;
+    }
+    inApp.notify(
+        new InfoCommand(
+            counterpart.memberId(),
+            roomRecordId,
+            topic,
+            RequestTarget.of(TargetKind.REPAIR_CASE, repairCaseId)));
   }
 
   private static RequestTarget closeRequest(ActionCommand command) {

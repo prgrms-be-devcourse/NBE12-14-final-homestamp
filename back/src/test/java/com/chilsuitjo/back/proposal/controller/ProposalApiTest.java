@@ -181,6 +181,33 @@ class ProposalApiTest {
   // ---- 이견 ----
 
   @Test
+  void 수리비_안에_이견을_남기면_안을_낸_측에게만_REPAIR_COST_DISPUTED가_수리_건을_가리켜_간다() throws Exception {
+    UUID proposal = landlordProposes(82_000);
+    waits.open(
+        new OpenRequestCommand(room, RequestKind.PROPOSAL, agendaRequest(), PartySide.LANDLORD));
+
+    dispute(proposal, tenant, "d1", "제 잘못이 아니에요").andExpect(status().isOk());
+    // 같은 키 재시도는 처음 결과라 알림이 늘지 않는다
+    dispute(proposal, tenant, "d1", "제 잘못이 아니에요").andExpect(status().isOk());
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT member_id, topic, target_kind, target_id FROM state.in_app_notification"
+                    + " WHERE room_record_id = ?",
+                room))
+        .containsExactly(
+            Map.of(
+                "member_id",
+                landlord,
+                "topic",
+                "REPAIR_COST_DISPUTED",
+                "target_kind",
+                "REPAIR_CASE",
+                "target_id",
+                repair));
+  }
+
+  @Test
   void 상대가_사유와_함께_이견을_남기면_이견이_되고_사유는_행동에_남는다() throws Exception {
     UUID proposal = landlordProposes(82_000);
     waits.open(

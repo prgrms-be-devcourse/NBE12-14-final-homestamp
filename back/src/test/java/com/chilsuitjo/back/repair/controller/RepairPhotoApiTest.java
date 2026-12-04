@@ -243,7 +243,9 @@ class RepairPhotoApiTest {
 
     add(caseId, landlord, "l1", tickets(1)).andExpect(status().isOk());
 
+    // 하자 맞아요 알려 줌(DEFECT_CONFIRMED, #G1)과 섞이지 않게 사진 추가 주제만 본다
     assertThat(sentTo(tenant))
+        .filteredOn(s -> s.topic() == InAppTopic.REPAIR_PHOTO_ADDED)
         .singleElement()
         .satisfies(s ->
             assertThat(s.target()).isEqualTo(RequestTarget.of(TargetKind.REPAIR_CASE, caseId)));

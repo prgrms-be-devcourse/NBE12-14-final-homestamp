@@ -34,5 +34,5 @@ test("점검 확인 요청 카드와 알림은 입주 점검이라고 하지 않
       kind: "RESPONSE",
       target: { kind: "INSPECTION", id: "i1" },
     } as Parameters<typeof noticeTitle>[0]),
-  ).toBe("점검에 확인할 일이 있어요")
+  ).toBe("점검 확인 요청이 왔어요")
 })
