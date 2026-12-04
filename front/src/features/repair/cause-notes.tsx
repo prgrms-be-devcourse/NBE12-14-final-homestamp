@@ -12,7 +12,8 @@ import { sideName } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
 import { History, Pencil, Plus } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
-import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
+// 서버 시각(ISO)은 다른 기록 카드와 같은 한국 시각 글자로 보여요. 저장 값은 그대로예요
+import { CAUSE_BASES as BASES, recordTimeText } from "@/lib/repair-rules"
 
 // 원인 설명(REP-8, 08 5-3). 고치면 언제나 새 설명으로 남아요(decisions 2026-11-13)
 // 누구에게 들었는지는 06 4-6 원인 설명 본문에 칸이 없어 서버에 남지 않아요. 저장된 것처럼 보였다 사라지지 않게
@@ -41,7 +42,7 @@ function ClaimView({ c, children }: { c: CauseClaim; children?: ReactNode }) {
         </span>
       </div>
       <small className="muted">
-        {c.at}
+        {recordTimeText(c.at)}
         {c.edits?.length ? " · 문장 고침" : ""}
       </small>
       <RecordDescription text={c.text} />
@@ -69,12 +70,12 @@ function ClaimView({ c, children }: { c: CauseClaim; children?: ReactNode }) {
             {[...c.responses].reverse().map((x, i) => (
               <p key={"r" + i} className="muted text-sm">
                 {sideName(x.by)} · {x.agree ? "동의" : `이견 · ${x.reason}`} ·{" "}
-                {x.at}
+                {recordTimeText(x.at)}
               </p>
             ))}
             {[...(c.edits || [])].reverse().map((e, i) => (
               <p key={"e" + i} className="muted text-sm">
-                이전 문장({e.at}): {e.text}
+                이전 문장({recordTimeText(e.at)}): {e.text}
               </p>
             ))}
           </div>

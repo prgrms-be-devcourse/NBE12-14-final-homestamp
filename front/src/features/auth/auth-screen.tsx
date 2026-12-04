@@ -1,3 +1,4 @@
+import { RightsGuideLink } from "@/features/member/rights-guide"
 import { useEffect, useState, type FormEvent } from "react"
 import { ArrowLeft, ArrowRight, CircleCheck, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -170,6 +171,10 @@ export function AuthScreen({
           )}
         </CardContent>
       </Card>
+      {/* 로그인 전·탈퇴한 사람도 개인정보·권리 요청 안내를 볼 수 있어요(OPS-6). 로그인·가입을 막지 않는 아래 보조 링크 */}
+      <div className="mt-4 text-center">
+        <RightsGuideLink />
+      </div>
     </div>
   )
 }
