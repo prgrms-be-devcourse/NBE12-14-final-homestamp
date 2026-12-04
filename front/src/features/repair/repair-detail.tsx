@@ -116,6 +116,8 @@ export function RepairDetail(p: RepairDetailProps) {
       : []),
     { id: "progress", label: "진행·이력", dot: progressTurn },
   ]
+  // 알림에서 연 탭(수리비 등)이 이 건에 없으면 하자 기록으로 보여요
+  const shownTab = tabs.some((t) => t.id === tab) ? tab : "record"
 
   return (
     <div className="flex flex-col gap-6">
@@ -269,7 +271,7 @@ export function RepairDetail(p: RepairDetailProps) {
             className="inline-grid max-w-full auto-cols-fr grid-flow-col gap-1 overflow-x-auto self-start rounded-xl border border-line bg-white p-1 [scrollbar-width:none] max-md:grid max-md:w-full [&::-webkit-scrollbar]:hidden"
           >
             {tabs.map((t) => {
-              const active = tab === t.id
+              const active = shownTab === t.id
               return (
                 <button
                   key={t.id}
@@ -301,7 +303,7 @@ export function RepairDetail(p: RepairDetailProps) {
             })}
           </div>
 
-          {tab === "record" && (
+          {shownTab === "record" && (
             <div
               id="repair-panel-record"
               role="tabpanel"
@@ -352,7 +354,7 @@ export function RepairDetail(p: RepairDetailProps) {
             </div>
           )}
 
-          {tab === "money" && (p.money || p.payments) && (
+          {shownTab === "money" && (p.money || p.payments) && (
             <div
               id="repair-panel-money"
               role="tabpanel"
@@ -382,7 +384,7 @@ export function RepairDetail(p: RepairDetailProps) {
             </div>
           )}
 
-          {tab === "progress" && (
+          {shownTab === "progress" && (
             <div
               id="repair-panel-progress"
               role="tabpanel"

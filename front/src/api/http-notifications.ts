@@ -96,8 +96,10 @@ export function residenceEndedText(b: InAppNotificationBody): string {
 
 export function noticeTitle(b: InAppNotificationBody): string {
   if (b.kind === "RESPONSE") {
+    // 알림은 만료까지 남고 목록에 요청 상태가 없어요(03 K, 06 NOTI-7). 답했거나 닫힌 뒤에도 지금 할 일처럼 읽히지 않게
+    // 일어난 일(요청이 왔어요)로 말해요. 지금 할 일은 홈 '확인할 일'과 상세 '내 차례'가 서버 기준으로 보여요
     const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
-    return `${name}에 확인할 일이 있어요`
+    return `${name} 확인 요청이 왔어요`
   }
   // 상대가 개인정보 때문에 사진을 지웠어요(03 6-1 PHO-5, 06 NOTI-7b). 같은 날 같은 호실이면 한 줄에 개수만 늘어요
   if (b.topic === "PHOTO_ERASED") {

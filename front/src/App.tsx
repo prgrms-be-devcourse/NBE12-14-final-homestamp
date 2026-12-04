@@ -38,7 +38,12 @@ import {
   LoadingState,
   NotFoundState,
 } from "@/components/common/states"
-import { noticeDestination } from "@/lib/notice-destination"
+import {
+  noticeDestination,
+  noticeDetailTab,
+  noticeRecordName,
+} from "@/lib/notice-destination"
+import type { DetailTab } from "@/features/repair/repair-detail"
 import { SentRequestsProvider } from "@/components/common/sent-line"
 import { HomePage } from "@/pages/home-page"
 import { CounterpartNotice } from "@/components/common/counterpart-notice"
@@ -507,6 +512,11 @@ function HomeStampApp({
     (c: AnswerCard) => answerRecordName(c, allRepairs),
     [allRepairs],
   )
+  // 알림 줄의 기록 이름도 같은 규칙(lib/notice-destination noticeRecordName)
+  const noticeName = useCallback(
+    (n: InAppNotice) => noticeRecordName(n, allRepairs),
+    [allRepairs],
+  )
   // 내 호실 목록을 이 계정으로 한 번 받았나(성공·실패 모두). 받기 전에는 주소의 호실이 목록에 없어도
   // '찾을 수 없음' 대신 불러오는 중으로 보여요(F-4). 받은 뒤에도 없으면 지금처럼 '찾을 수 없음'이에요
   const [roomsLoadedFor, setRoomsLoadedFor] = useState("")
@@ -630,6 +640,11 @@ function HomeStampApp({
   const [inviteAskRoomId, setInviteAskRoomId] = useState("")
   // 홈 [수리 건에서 기록하기]가 넘긴 지불 창 미리 채움. 그 수리 건 상세에만 넘기고(다른 수리 건에서 앞 금액으로 열리지 않게),
   // 상세가 서버 수리비 칸을 받으면 열었든 못 열었든 다 쓴 것으로 버려요(#772)
+  // 알림에서 연 수리 건의 처음 탭(원인 설명 응답 → 진행·이력, 수리비 이견 → 수리비). 그 건 상세에 한 번만 넘겨요
+  const [noticeTab, setNoticeTab] = useState<{
+    repairId: string
+    tab: DetailTab
+  }>()
   const [moneyPrefill, setMoneyPrefill] = useState<{
     repairId: string
     from: Role
@@ -1006,6 +1021,12 @@ function HomeStampApp({
     } else if (target) {
       if (target.kind === "INSPECTION" || target.kind === "INSPECTION_ITEM")
         setKind("in")
+      const tab = noticeDetailTab(n.topic)
+      setNoticeTab(
+        tab && target.kind === "REPAIR_CASE"
+          ? { repairId: target.id, tab }
+          : undefined,
+      )
       navigate((r) =>
         parsePath(pathOfOpened({ roomRecordId: roomId, target }), r),
       )
@@ -1653,6 +1674,8 @@ function HomeStampApp({
         moneyPrefill?.repairId === repairId ? moneyPrefill : undefined
       }
       onPrefillUsed={() => setMoneyPrefill(undefined)}
+      initialTab={noticeTab?.repairId === repairId ? noticeTab.tab : undefined}
+      onInitialTabUsed={() => setNoticeTab(undefined)}
       serverOnly={!isGuest && serverOnlyRepair}
     />
   )
@@ -2083,6 +2106,7 @@ function HomeStampApp({
                             .catch(() => {})
                         }
                         onOpen={openNotice}
+                        recordName={noticeName}
                         resume={{
                           // 같은 함수를 넘겨 다시 그려져도 알림이 바뀔 때만 다시 받아요
                           load: auth.sharingHistory,
