@@ -7,6 +7,9 @@
 #   SOLO   계정마다 상대 번호 없는 호실 수(기본 2, 문자 없음)
 #   PAIRS  짝 호실 수(기본 계정 수의 절반, 임대인 i → 세입자 i+1, 초대 문자 1통씩 가짜 업체로)
 #   REGION 법정동 코드(기본 1111010100) · CONSENT 공유 동의 판(application.yml app.terms.share-consent)
+#   MONEY  짝 호실 수리 건마다 쌓을 수리비 제안 수(쉼표, 짝 호실 순서대로 돌려 씀. 예: 0,1,5,20 · 0은 지불만 있는 대조군(제안 수만 달라지게) · 기본 없음 = 돈 시드 안 함)
+#   MONEY_PAYMENTS 제안을 쌓는 수리 건의 지불 수(기본 20). 임대인이 남기고 세입자가 [맞아요]로 확인해 나누기 금액에 들어간다
+#     제안은 임대인 안 하나 + [바꾸기] N-1번(06 4-6 proposals, 같은 확인 요청에 묶임). 지불마다 세입자에게 금액 확인 요청이 열리고 답하면 닫힌다
 import base64, hashlib, json, os, re, sys, time, urllib.error, urllib.request, uuid
 
 if len(sys.argv) != 5 or sys.argv[1] not in ("8081", "8082"):
@@ -44,6 +47,12 @@ bad = [p for p in phones if not re.fullmatch(r"0109\d{7}", p)]
 if bad or not phones or len(set(phones)) != len(phones):
     sys.exit("번호 파일은 서로 다른 0109xxxxxxx(만든 번호)만 받아요")
 PAIRS = int(os.environ.get("PAIRS", str(len(phones) // 2)))
+MONEY = [int(x) for x in os.environ.get("MONEY", "").split(",") if x.strip()]
+MONEY_PAYMENTS = int(os.environ.get("MONEY_PAYMENTS", "20"))
+if any(n < 0 or n > 50 for n in MONEY) or not 1 <= MONEY_PAYMENTS <= 50:
+    sys.exit("MONEY는 0~50 정수(쉼표), MONEY_PAYMENTS는 1~50이에요")
+if MONEY and PAIRS < 1:
+    sys.exit("MONEY에는 짝 호실이 필요해요(PAIRS)")
 
 
 def call(method, path, body=None, token=None, base=APP, headers=None):
@@ -183,6 +192,34 @@ def room(owner, alias, tenant=None):
     return {"room": rid, "part": part, "repair": b["id"]}
 
 
+def money(pair, land, ten, n):
+    """짝 호실 수리 건에 지불 MONEY_PAYMENTS건(세입자 확인)과 제안 n개를 쌓는다. 정상 API만 쓴다."""
+    rid = pair["repair"]
+    paid_on = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 9 * 3600))  # 한국 날짜(미래 날짜는 거절)
+    total = 0
+    for k in range(MONEY_PAYMENTS):
+        amount = 10000 + k  # 금액이 모두 달라 같은 지불 안내(DUPLICATE_PAYMENT)에 걸리지 않는다
+        s, b, _ = call("POST", f"/api/repair-cases/{rid}/payments", {"payer": {"kind": "LANDLORD"}, "payee": {"kind": "VENDOR"},
+                       "amount": amount, "paidOn": paid_on, "similarConfirmed": True}, land["access"])
+        need(s == 201, "지불 기록", s, b)
+        s, b, _ = call("POST", f"/api/payments/{b['id']}/respond", {"answer": "ACK", "seenVersionNo": 1}, ten["access"])
+        need(s == 200, "지불 확인(세입자 맞아요)", s, b)
+        total += amount
+    seen = None
+    for k in range(n):
+        landlord = total // 2 + k  # 안마다 금액을 조금씩 달리한다. 줄 합 = 확인된 지불 합(SUM_MISMATCH 방지)
+        body = {"lines": [{"kind": "LANDLORD", "amount": landlord}, {"kind": "TENANT", "amount": total - landlord}], "noCost": False}
+        if seen:
+            body["seenProposalId"] = seen  # 기다리는 안이 내 안이면 [바꾸기] = 새 제안 행
+        s, b, _ = call("POST", f"/api/repair-cases/{rid}/proposals", body, land["access"])
+        need(s == 201, "수리비 제안", s, b)
+        seen = b["id"]
+    s, d, _ = call("GET", f"/api/repair-cases/{rid}", token=land["access"])
+    need(s == 200 and ((d.get("money") or {}).get("waiting") or {}).get("proposalId") == seen, "제안 확인(마지막 안이 기다리는 안, 0개면 없음)", s, d)
+    need(len(d["money"].get("payments") or []) >= MONEY_PAYMENTS, "지불 수 확인", s, d)
+    return {"proposals": n, "payments": MONEY_PAYMENTS}
+
+
 os.makedirs(out_dir, mode=0o700, exist_ok=True)
 start = fake_accepted()
 accounts = [account(i, p) for i, p in enumerate(phones)]
@@ -190,10 +227,14 @@ solo = [dict(room(a, f"solo-{RUN}-{i}-{k}"), owner=i) for i, a in enumerate(acco
 pairs = []
 for i in range(min(PAIRS, len(accounts) // 2)):
     land, ten = accounts[2 * i], accounts[2 * i + 1]
-    pairs.append(dict(room(land, f"pair-{RUN}-{i}", ten), landlord=2 * i, tenant=2 * i + 1))
+    pair = dict(room(land, f"pair-{RUN}-{i}", ten), landlord=2 * i, tenant=2 * i + 1)
+    if MONEY:
+        pair["money"] = money(pair, land, ten, MONEY[i % len(MONEY)])
+    pairs.append(pair)
 out = os.path.join(out_dir, "aws-seed.json")
 fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump({"run": RUN, "origin": ORIGIN, "accounts": [{k: a[k] for k in ("email", "refresh")} for a in accounts],
                "solo": solo, "pairs": pairs, "seededAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, f)
-print(f"계정 {len(accounts)} · 혼자 쓰는 호실 {len(solo)} · 짝 호실 {len(pairs)} · 가짜 업체 접수 {fake_accepted() - start}통 → {out}")
+tiers = sorted({p["money"]["proposals"] for p in pairs if "money" in p})
+print(f"계정 {len(accounts)} · 혼자 쓰는 호실 {len(solo)} · 짝 호실 {len(pairs)}" + (f" · 돈 시드 제안 {tiers}개·지불 {MONEY_PAYMENTS}건" if MONEY else "") + f" · 가짜 업체 접수 {fake_accepted() - start}통 → {out}")
