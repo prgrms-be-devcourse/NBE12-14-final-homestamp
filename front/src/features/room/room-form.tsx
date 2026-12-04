@@ -2,7 +2,8 @@ import { useState } from "react"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FormDialog } from "@/components/common/form-dialog"
-import { post, roomSide } from "@/api/records"
+import { post, roomSide, withKey } from "@/api/records"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { endpoints } from "@/api/endpoints"
 
 import type { Account } from "@/api/auth"
@@ -37,6 +38,7 @@ export function RoomForm({
 }) {
   const [side, setSide] = useState<Role>(initialSide)
   const [error, setError] = useState("")
+  const { key } = useSubmitKey()
   return (
     <FormDialog
       title="새 호실 만들기"
@@ -69,15 +71,18 @@ export function RoomForm({
         const name = text("title"),
           address = text("address"),
           since = text("date")
-        void send(
+        return send(
           // 서버 모양(06 4-3, CreateRoomRequest). 비운 번호는 보내지 않아요(서버는 빈 자리 EMPTY로 만들어요).
-          post(endpoints.rooms, {
-            side: roomSide(side),
-            regionCode: text("regionCode"),
-            alias: name,
-            moveInDate: since || undefined,
-            counterpartPhone: phone || undefined,
-          }),
+          withKey(
+            post(endpoints.rooms, {
+              side: roomSide(side),
+              regionCode: text("regionCode"),
+              alias: name,
+              moveInDate: since || undefined,
+              counterpartPhone: phone || undefined,
+            }),
+            key,
+          ),
           side,
           "새 호실 기록 만들기",
           (d) => {

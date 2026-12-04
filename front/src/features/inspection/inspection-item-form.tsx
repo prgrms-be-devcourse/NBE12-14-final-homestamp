@@ -5,7 +5,8 @@ import { Notice } from "@/components/common/notice"
 import { FormDialog } from "@/components/common/form-dialog"
 import { PartField } from "@/components/common/part-field"
 import { PhotoField } from "@/components/common/photo-field"
-import { inspectionIdIn, postWithPhotos } from "@/api/records"
+import { inspectionIdIn, postWithPhotos, withKey } from "@/api/records"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { endpoints } from "@/api/endpoints"
 import { uid, type Role, type Room } from "@/data/demo"
 import { ensureAuthor } from "@/lib/inspection-rules"
@@ -44,6 +45,8 @@ export function InspectionItemForm({
   // 사진 올리기 · 항목 저장을 기다리는 동안은 다시 보내지 않아요(같은 하자가 두 번 남지 않게, #405 리뷰).
   // 성공하면 App이 창을 닫고, 실패하면 쓴 내용을 그대로 두고 다시 보낼 수 있게 풀어요
   const [sending, setSending] = useState(false)
+  // 이 창의 키. 부위 사진과 하자 항목은 다른 행동이라 키 끝을 달리해요(같은 키면 서버가 앞 행동의 결과를 돌려줘서)
+  const { key } = useSubmitKey()
   const send: Commit = (...args) => {
     const saved = commit(...args)
     if (!saved) return
@@ -92,11 +95,17 @@ export function InspectionItemForm({
       }
       const title = text("title") || where + " 입주 부위 사진"
       // 서버 본문은 {roomPartId, description(메모, 선택), uploadTickets 1~10}(06 4-7 part-photos). 누구든 점검이 있는 동안 남겨요
-      send(
-        postWithPhotos(
-          endpoints.inspectionAction(inspectionIdIn(room, "in"), "part-photos"),
-          { roomPartId, description: text("photoMemo") || undefined },
-          photos,
+      return send(
+        withKey(
+          postWithPhotos(
+            endpoints.inspectionAction(
+              inspectionIdIn(room, "in"),
+              "part-photos",
+            ),
+            { roomPartId, description: text("photoMemo") || undefined },
+            photos,
+          ),
+          `${key}-p`,
         ),
         "입주 부위 사진 · " + title + " 등록",
         (d) => {
@@ -123,7 +132,6 @@ export function InspectionItemForm({
         roomId,
         role,
       )
-      return
     }
     const inspectionId = uid()
     // 서버 본문은 {roomPartId, description, uploadTickets}(06 4-7). 사진 메모는 설명 뒤에 붙여요
@@ -138,11 +146,14 @@ export function InspectionItemForm({
       return
     }
     const title = text("title") || where
-    send(
-      postWithPhotos(
-        endpoints.inspectionAction(inspectionIdIn(room, kind), "items"),
-        { roomPartId, description },
-        photos,
+    return send(
+      withKey(
+        postWithPhotos(
+          endpoints.inspectionAction(inspectionIdIn(room, kind), "items"),
+          { roomPartId, description },
+          photos,
+        ),
+        `${key}-i`,
       ),
       `${kind === "in" ? "입주" : "퇴거"} 점검 · ${title} 등록${room.connection === "연결 전" ? " · 혼자 남긴 기록(상대 확인 없음)" : ""}`,
       (d) => {
