@@ -206,6 +206,12 @@ export function RepairDetailPage({
   )
   const canAct = !isGuest && !readOnly
   const before = beforePhotos(r, isGuest)
+  // 사진 장 수는 그 사람이 실제로 보는 장 수로 세요. 링크 손님에게 전체 장 수를 보이면 숨긴 사진이 몇 장인지 드러나요(#922 리뷰)
+  const beforeCount = isGuest
+    ? r.hidden
+      ? 0
+      : before.main.length + before.wrong.length
+    : r.photos.length
   const serverAfterPhotos =
     r.serverPhotos && r.afterPhotos
       ? splitWrong(
@@ -218,6 +224,13 @@ export function RepairDetailPage({
           ),
         )
       : undefined
+  const afterCount =
+    isGuest && !serverAfterPhotos && r.afterRecords?.length
+      ? r.afterRecords.reduce(
+          (n, record) => n + visibleAfter(r, record.id, record.photos).length,
+          0,
+        )
+      : (r.afterPhotos?.length ?? 0)
   const sameZoneItems = inspections.filter(
     (i) => i.roomId === room.id && i.kind === "in" && i.zone === r.zone,
   )
@@ -272,8 +285,16 @@ export function RepairDetailPage({
           </>
         }
         gallery={
-          <>
-            <h3 className="mb-3 text-lg font-bold text-ink">수리 전 사진</h3>
+          <div className="repair-photo-groups">
+            {/* 수리 전·후는 단계별 묶음으로 위아래에 둬요. 장마다 짝이 아니라서 같은 줄에 맞추지 않아요(모바일 2열 격자) */}
+            <h3 className="mb-3 flex items-baseline gap-2 text-lg font-bold text-ink">
+              수리 전 사진
+              {beforeCount > 0 && (
+                <span className="text-sm font-medium text-sub">
+                  {beforeCount}장
+                </span>
+              )}
+            </h3>
             {!isGuest ||
             (!r.hidden &&
               !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
@@ -296,8 +317,11 @@ export function RepairDetailPage({
             )}
             {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
               <section>
-                <h3 className="mt-6 mb-3 text-lg font-bold text-ink">
+                <h3 className="mt-6 mb-3 flex items-baseline gap-2 text-lg font-bold text-ink">
                   수리 후 사진
+                  <span className="text-sm font-medium text-sub">
+                    {afterCount}장
+                  </span>
                 </h3>
                 {serverAfterPhotos && (
                   <>
@@ -377,7 +401,7 @@ export function RepairDetailPage({
               readOnly={!canAct}
               onAction={onAction}
             />
-          </>
+          </div>
         }
         description={
           <>

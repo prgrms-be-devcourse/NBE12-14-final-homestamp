@@ -527,6 +527,23 @@
 .gallery-strip .photo-trigger {
   height: 230px;
 }
+/* 수리 건 상세의 수리 전·후 묶음: 모바일에서 한 줄에 한 장(230px)씩 길게 내려가지 않게 2열 격자로 둬요.
+   묶음마다 따로라 전·후가 같은 줄의 짝처럼 보이지 않아요(UX, #918 다음 작업) */
+@media (max-width: 767px) {
+  .repair-photo-groups .gallery-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 0 12px;
+  }
+  .repair-photo-groups .gallery-strip .photo-trigger {
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+}
+/* 묶음 제목에 장 수가 있어 첫 칸의 "사진 N장" 배지는 겹쳐요. 수리 상세 묶음 안에서만 숨겨요 */
+.repair-photo-groups .photo-count {
+  display: none;
+}
 .gallery-compact {
   flex-shrink: 0;
   width: 78px;

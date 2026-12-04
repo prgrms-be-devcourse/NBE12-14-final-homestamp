@@ -23,6 +23,7 @@ import { NotReady } from "@/components/common/not-ready"
 import { SentLine } from "@/components/common/sent-line"
 import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
+import { currentReasons, type CurrentReason } from "@/lib/current-reasons"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
 import type { DetailTab } from "@/lib/repair-rules"
@@ -99,6 +100,8 @@ export function RepairDetail(p: RepairDetailProps) {
   const [showPhotos, setShowPhotos] = useState(false)
 
   const s = repairSummary(r, role, room, events)
+  // 지금 걸린 상대의 사유를 그 상태 줄 바로 아래에 둬요(상태와 사유를 한 자리에, 06 S-12). 링크 손님에게는 보이지 않아요
+  const reasons = p.isGuest ? {} : currentReasons(r, events)
   const turn = p.isGuest || p.readOnly ? undefined : nextForMe(r, role)
   const moneyTurn = isMoneyTurn(turn)
   const progressTurn = turn === "진행 상황 답하기" || turn === "바뀐 상황 확인"
@@ -172,6 +175,12 @@ export function RepairDetail(p: RepairDetailProps) {
                     ? `${ackText(r.ack)} · 72시간 경과`
                     : ackText(r.ack)}
                 </StatusTag>
+                {reasons.defect && (
+                  <ReasonLine
+                    label={r.ack === "이견" ? "이견 사유" : "더 필요한 것"}
+                    reason={reasons.defect}
+                  />
+                )}
                 <SentLine
                   kind="DEFECT_CONFIRM"
                   target={{ kind: "REPAIR_CASE", id: r.id }}
@@ -203,6 +212,9 @@ export function RepairDetail(p: RepairDetailProps) {
               </div>
               {!p.isGuest && (r.closeUnconfirmed || r.soloClosed) && s.body && (
                 <p className="m-0 text-sm text-sub">{s.body}</p>
+              )}
+              {reasons.notYet && (
+                <ReasonLine label="아직 안 됐어요" reason={reasons.notYet} />
               )}
               <SentLine
                 kind="CLOSE_CONFIRM"
@@ -415,5 +427,23 @@ export function RepairDetail(p: RepairDetailProps) {
         </div>
       )}
     </div>
+  )
+}
+
+// 상태 줄 아래의 지금 사유 한 줄: 누가 · 무엇을 · 사유
+function ReasonLine({
+  label,
+  reason,
+}: {
+  label: string
+  reason: CurrentReason
+}) {
+  return (
+    <p className="m-0 basis-full rounded-lg bg-soft px-3 py-2 text-sm text-ink [overflow-wrap:anywhere]">
+      <span className="font-semibold">
+        {sideName(reason.by)} · {label}
+      </span>
+      <span className="mt-0.5 block">{reason.reason}</span>
+    </p>
   )
 }
