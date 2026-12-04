@@ -63,6 +63,7 @@ function card(
     onConfirm: () => void
     onReject: (r: string) => void | Promise<boolean>
   }> = {},
+  endsNow?: boolean,
 ) {
   const room = roomFromDetail(b, "me")
   const has = (a: string) => room.server!.availableActions!.includes(a)
@@ -77,6 +78,7 @@ function card(
       onMoveOut={handlers.onMoveOut ?? (() => {})}
       onConfirm={handlers.onConfirm ?? (() => {})}
       onReject={handlers.onReject ?? (() => {})}
+      endsNow={endsNow}
     />,
   )
 }
@@ -313,6 +315,43 @@ describe("거주 종료 카드", () => {
     card(body({ availableActions: ["move-out"] }), "임차인", { onMoveOut })
     fireEvent.click(screen.getByRole("button", { name: "이사했어요" }))
     expect(onMoveOut).toHaveBeenCalled()
+  })
+})
+
+// UX 후보 3: 거주 종료 창에서 누르면 무엇이 되는지 알려요. 버튼·상태 전이는 그대로예요(03 4장 이사함 기록)
+describe("거주 종료 창의 결과 안내", () => {
+  const hint = () => screen.queryByText(/거주 종료돼요|확인 요청이 가요/)
+  test("집주인 + 답할 세입자 있음: 바로 끝나지 않고 확인 요청이 간다고 알린다", () => {
+    card(body({ availableActions: ["move-out"] }), "임대인", {}, false)
+    expect(hint()!.textContent).toMatch(
+      /바로 끝나지 않고 세입자에게 거주 종료 확인 요청이 가요/,
+    )
+    expect(hint()!.textContent).toMatch(
+      /아직 살고 있어요\]로 답하면 거주 중 그대로/,
+    )
+  })
+  test("집주인 + 답할 세입자 없음: 바로 거주 종료라고 알린다", () => {
+    card(body({ availableActions: ["move-out"] }), "임대인", {}, true)
+    expect(hint()!.textContent).toMatch(
+      /답할 세입자가 없어 \[이사함\]을 누르면 바로 거주 종료돼요/,
+    )
+  })
+  test("세입자: 보이는 버튼 이름으로 바로 거주 종료라고 알린다", () => {
+    card(
+      body({
+        availableActions: ["move-out", "move-out-confirm", "move-out-reject"],
+      }),
+      "임차인",
+      {},
+      true,
+    )
+    expect(hint()!.textContent).toMatch(
+      /^\[맞아요\]나 \[이사했어요\]를 누르면 바로 거주 종료돼요/,
+    )
+  })
+  test("거주 종료 창이 아니면(호실 화면 한 줄 카드) 안내를 두지 않는다", () => {
+    card(body({ availableActions: ["move-out"] }), "임대인")
+    expect(hint()).toBeNull()
   })
 })
 

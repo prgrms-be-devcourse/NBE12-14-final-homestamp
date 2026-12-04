@@ -120,7 +120,12 @@ export function CostAgreement({
   const confirmedTotal = server ? server.confirmedTotal : confirmedWorkTotal(r)
   const pendingPayments = pendingWorkPayments(r)
   const pendingTotal = pendingWorkTotal(r)
-  const needMyPaymentConfirm = pendingPayments.some((x) => x.by !== role)
+  // 서버가 이 지불의 행동을 줬으면 답하기(respond)가 있을 때만 내 확인이 필요해요(공유를 그만둬 닫혔으면 없음)
+  const needMyPaymentConfirm = pendingPayments.some(
+    (x) =>
+      x.by !== role &&
+      (x.availableActions ? x.availableActions.includes("respond") : true),
+  )
   const needTheirPaymentConfirm = pendingPayments.some((x) => x.by === role)
   const counterpart = sideName(other(role))
   const counterpartSubject = counterpart.endsWith("자")

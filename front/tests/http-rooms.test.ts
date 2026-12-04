@@ -225,6 +225,8 @@ describe("HTTP 기록 API의 호실 받기", () => {
         return { items: [summary()], nextCursor: null }
       if (isRepairPage(path)) return emptyRepairs
       if (path.endsWith("/timeline")) return emptyTimeline
+      // 호실 부위 목록(수리 건 줄의 구역 찾기, #916): 상세 호출 수에 섞이지 않게 따로 답해요
+      if (path.endsWith("/parts")) return { asOf: null, parts: [] }
       // 호실의 정산(#442): 아직 열지 않음
       if (path.endsWith("/settlement"))
         throw new ApiError({ status: 404, code: "NOT_FOUND" })
