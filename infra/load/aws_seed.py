@@ -7,7 +7,7 @@
 #   SOLO   계정마다 상대 번호 없는 호실 수(기본 2, 문자 없음)
 #   PAIRS  짝 호실 수(기본 계정 수의 절반, 임대인 i → 세입자 i+1, 초대 문자 1통씩 가짜 업체로)
 #   REGION 법정동 코드(기본 1111010100) · CONSENT 공유 동의 판(application.yml app.terms.share-consent)
-#   MONEY  짝 호실 수리 건마다 쌓을 수리비 제안 수(쉼표, 짝 호실 순서대로 돌려 씀. 예: 0,1,5,20 · 0은 돈 없음 대조군 · 기본 없음 = 돈 시드 안 함)
+#   MONEY  짝 호실 수리 건마다 쌓을 수리비 제안 수(쉼표, 짝 호실 순서대로 돌려 씀. 예: 0,1,5,20 · 0은 지불만 있는 대조군(제안 수만 달라지게) · 기본 없음 = 돈 시드 안 함)
 #   MONEY_PAYMENTS 제안을 쌓는 수리 건의 지불 수(기본 20). 임대인이 남기고 세입자가 [맞아요]로 확인해 나누기 금액에 들어간다
 #     제안은 임대인 안 하나 + [바꾸기] N-1번(06 4-6 proposals, 같은 확인 요청에 묶임). 지불마다 세입자에게 금액 확인 요청이 열리고 답하면 닫힌다
 import base64, hashlib, json, os, re, sys, time, urllib.error, urllib.request, uuid
@@ -195,8 +195,6 @@ def room(owner, alias, tenant=None):
 def money(pair, land, ten, n):
     """짝 호실 수리 건에 지불 MONEY_PAYMENTS건(세입자 확인)과 제안 n개를 쌓는다. 정상 API만 쓴다."""
     rid = pair["repair"]
-    if n == 0:
-        return {"proposals": 0, "payments": 0}
     paid_on = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 9 * 3600))  # 한국 날짜(미래 날짜는 거절)
     total = 0
     for k in range(MONEY_PAYMENTS):
@@ -217,7 +215,7 @@ def money(pair, land, ten, n):
         need(s == 201, "수리비 제안", s, b)
         seen = b["id"]
     s, d, _ = call("GET", f"/api/repair-cases/{rid}", token=land["access"])
-    need(s == 200 and (d.get("money") or {}).get("waiting", {}).get("proposalId") == seen, "제안 확인(마지막 안이 기다리는 안)", s, d)
+    need(s == 200 and ((d.get("money") or {}).get("waiting") or {}).get("proposalId") == seen, "제안 확인(마지막 안이 기다리는 안, 0개면 없음)", s, d)
     need(len(d["money"].get("payments") or []) >= MONEY_PAYMENTS, "지불 수 확인", s, d)
     return {"proposals": n, "payments": MONEY_PAYMENTS}
 
