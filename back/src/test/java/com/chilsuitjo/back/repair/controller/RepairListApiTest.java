@@ -92,6 +92,7 @@ class RepairListApiTest {
         .andExpect(jsonPath("$.items[1].registeredBy").value("TENANT"))
         .andExpect(jsonPath("$.items[1].createdAt").value(createdAt(older)))
         .andExpect(jsonPath("$.items[1].content.no").value(1))
+        .andExpect(jsonPath("$.items[1].content.roomPartId").value(part.toString()))
         .andExpect(jsonPath("$.items[1].content.partName").value("천장"))
         .andExpect(jsonPath("$.items[1].content.title").value("천장 누수"))
         .andExpect(jsonPath("$.items[1].content.description").doesNotExist())
@@ -204,6 +205,39 @@ class RepairListApiTest {
     list(tenant)
         .andExpect(jsonPath("$.items[0].lastActionAt").value(answeredAt))
         .andExpect(jsonPath("$.items[0].content.title").value("천장 물샘"));
+  }
+
+  @Test
+  void 줄마다_보이는_판의_부위_ID를_주어_이름이_같은_다른_구역_부위와_구분된다() throws Exception {
+    // #916: 이름만 있으면 화면이 구역을 잇지 못해 평면도에서 '기타'로 보였다. 같은 이름(천장)이 방·욕실에 함께 있다
+    UUID roomCeiling = part;
+    UUID roomCase = register(tenant, "방 천장 얼룩");
+    UUID bathCeiling = templatePart("욕실", "천장");
+    part = bathCeiling;
+    UUID bathCase = register(tenant, "욕실 천장 곰팡이");
+
+    list(tenant)
+        .andExpect(jsonPath("$.items[0].id").value(bathCase.toString()))
+        .andExpect(jsonPath("$.items[0].content.roomPartId").value(bathCeiling.toString()))
+        .andExpect(jsonPath("$.items[0].content.partName").value("천장"))
+        .andExpect(jsonPath("$.items[1].id").value(roomCase.toString()))
+        .andExpect(jsonPath("$.items[1].content.roomPartId").value(roomCeiling.toString()))
+        .andExpect(jsonPath("$.items[1].content.partName").value("천장"));
+    // 상세와 같은 값이다(06 4-6 "칸 이름과 값은 상세와 같다")
+    mvc.perform(get("/api/repair-cases/{id}", bathCase).with(loginAs(tenant)))
+        .andExpect(jsonPath("$.content.roomPartId").value(bathCeiling.toString()));
+  }
+
+  @Test
+  void 직접_더한_부위의_건도_그_부위_ID를_준다() throws Exception {
+    UUID custom = customPart("주방", "수납장");
+    part = custom;
+    UUID caseId = register(tenant, "수납장 문 처짐");
+
+    list(landlord)
+        .andExpect(jsonPath("$.items[0].id").value(caseId.toString()))
+        .andExpect(jsonPath("$.items[0].content.roomPartId").value(custom.toString()))
+        .andExpect(jsonPath("$.items[0].content.partName").value("수납장"));
   }
 
   @Test
@@ -655,6 +689,37 @@ class RepairListApiTest {
   }
 
   /** 기본 목록(V7)에서 복사된 "방 › 천장". */
+  private UUID templatePart(String zone, String name) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        SELECT ?, ?, t.id, t.zone, t.name, t.sort_order, CURRENT_TIMESTAMP, 0
+        FROM state.part_template t WHERE t.zone = ? AND t.name = ?
+        """,
+        id,
+        room,
+        zone,
+        name);
+    return id;
+  }
+
+  private UUID customPart(String zone, String name) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        VALUES (?, ?, NULL, ?, ?, 100, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        zone,
+        name);
+    return id;
+  }
+
   private UUID part() {
     UUID id = UUID.randomUUID();
     jdbc.update(

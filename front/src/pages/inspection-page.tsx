@@ -84,7 +84,7 @@ import {
   ReaskWait,
   SupplementRequest,
 } from "@/components/common/supplement-request"
-import { sideBySideRows } from "@/lib/side-by-side-photos"
+import { groupByMark, sideBySideRows } from "@/lib/side-by-side-photos"
 
 type Commit = (
   request: RecordRequest,
@@ -621,11 +621,26 @@ export function InspectionPage({
             {/* 퇴거 점검 마침(06 S-14, INSP-3): 세입자는 바로 거주 종료, 집주인은 세입자에게 거주 종료 요청.
                 점검 전체 행동 버튼(확인 요청·혼자 완료·모두 확인·퇴거 완료)을 패널 상단 한 자리에 고정해요. */}
             {page === "checkout" && has("finish") && (
-              <Button type="button" onClick={() => setFinishing(true)}>
+              // 서버는 finish를 거주 중에만 줘요(호실의 move-out과 같은 판단, 06 4-7). 거주 종료 뒤에는 이 버튼이 아예 없어요.
+              // 되돌릴 수 없는 거주 종료로 이어지는 큰 전환이라 늘 보조(외곽선)로 둬요. 뜻·전이·확인 창은 그대로예요
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setFinishing(true)}
+              >
                 퇴거 점검 완료
               </Button>
             )}
           </div>
+          {page === "checkout" && has("finish") && (
+            // 누르기 전에 결과를 알려요. 확인 창 문구와 같은 판단(moveOutEndsNow)이에요
+            <p className="muted m-0 text-sm">
+              [퇴거 점검 완료]:{" "}
+              {moveOutEndsNow(room, role)
+                ? "거주 종료가 되고 되돌릴 수 없어요."
+                : "세입자에게 거주 종료 확인을 요청해요."}
+            </p>
+          )}
           <div className="space-y-1.5 empty:hidden [&>small]:block [&>small]:rounded-[12px] [&>small]:bg-soft [&>small]:px-3.5 [&>small]:py-2.5">
             {/* 내가 보낸 점검 확인 요청의 통지 상태 한 줄과 [다시 보내기](06 NOTI-4a·6b, #736). 기다림·미확인일 때만 보여요 */}
             <InspectionSentLine session={session} />
@@ -748,60 +763,79 @@ export function InspectionPage({
                       ? [<div key={i.id}>{inspectionContent(i, true)}</div>]
                       : []
                   })
-                return serverRows.map((p) => (
-                  <ComparisonRow
-                    key={p.roomPartId}
-                    zone={p.partName}
-                    columns={[
-                      {
-                        key: "in",
-                        label: "입주",
-                        hint:
-                          p.mark === "PREEXISTING"
-                            ? "입주 기존 하자"
-                            : undefined,
-                        items: [
-                          ...p.moveInPhotos.map((x) => (
-                            <div key={x.id}>{photoContent(x)}</div>
-                          )),
-                          ...items(p.moveInItemIds),
-                        ],
-                        empty: "입주 점검에 기록 없음",
-                      },
-                      {
-                        key: "repair",
-                        label: "수리",
-                        hint:
-                          p.mark === "DURING_STAY" ? "거주 중 하자" : undefined,
-                        items: p.repairCaseIds.flatMap((id) => {
-                          const x = repairs.find((r) => r.id === id)
-                          return x
-                            ? [
-                                <RepairListItem
-                                  key={x.id}
-                                  r={x}
-                                  role={role}
-                                  onOpen={() => detail(x.id)}
-                                />,
-                              ]
-                            : []
-                        }),
-                        empty: "수리 기록 없음",
-                      },
-                      {
-                        key: "out",
-                        label: "퇴거",
-                        items: [
-                          ...p.moveOutPhotos.map((x) => (
-                            <div key={x.id}>{photoContent(x)}</div>
-                          )),
-                          ...items(p.moveOutItemIds),
-                        ],
-                        empty: "퇴거 점검에 기록 없음",
-                      },
-                    ]}
-                  />
-                ))
+                // 서버 표시(mark)로만 묶어요(lib groupByMark). 표시가 없으면 제목 없이 한 목록이에요
+                const groups = groupByMark(serverRows)
+                return groups.flatMap((g) => [
+                  ...(g.title
+                    ? [
+                        <h3
+                          key={`group-${g.key}`}
+                          className="mt-2 mb-0 flex items-baseline gap-2 text-[15px] font-bold text-ink first:mt-0"
+                        >
+                          {g.title}
+                          <span className="text-sm font-medium text-sub">
+                            {g.rows.length}곳
+                          </span>
+                        </h3>,
+                      ]
+                    : []),
+                  ...g.rows.map((p) => (
+                    <ComparisonRow
+                      key={p.roomPartId}
+                      zone={p.partName}
+                      columns={[
+                        {
+                          key: "in",
+                          label: "입주",
+                          hint:
+                            p.mark === "PREEXISTING"
+                              ? "입주 기존 하자"
+                              : undefined,
+                          items: [
+                            ...p.moveInPhotos.map((x) => (
+                              <div key={x.id}>{photoContent(x)}</div>
+                            )),
+                            ...items(p.moveInItemIds),
+                          ],
+                          empty: "입주 점검에 기록 없음",
+                        },
+                        {
+                          key: "repair",
+                          label: "수리",
+                          hint:
+                            p.mark === "DURING_STAY"
+                              ? "거주 중 하자"
+                              : undefined,
+                          items: p.repairCaseIds.flatMap((id) => {
+                            const x = repairs.find((r) => r.id === id)
+                            return x
+                              ? [
+                                  <RepairListItem
+                                    key={x.id}
+                                    r={x}
+                                    role={role}
+                                    onOpen={() => detail(x.id)}
+                                  />,
+                                ]
+                              : []
+                          }),
+                          empty: "수리 기록 없음",
+                        },
+                        {
+                          key: "out",
+                          label: "퇴거",
+                          items: [
+                            ...p.moveOutPhotos.map((x) => (
+                              <div key={x.id}>{photoContent(x)}</div>
+                            )),
+                            ...items(p.moveOutItemIds),
+                          ],
+                          empty: "퇴거 점검에 기록 없음",
+                        },
+                      ]}
+                    />
+                  )),
+                ])
               }
               const zones = Array.from(
                 new Set([

@@ -1,5 +1,6 @@
 import type { Notice } from "@/data/demo"
 import { seoulDate } from "./http-rooms"
+import { RIGHTS_CONTACT } from "@/lib/rights-path"
 
 // 서비스 안 알림(06 4-1 GET /api/me/notifications, NOTI-7, #473). 서버는 문구를 저장하지 않아요(#116):
 // 화면이 kind·topic·target으로 문구를 골라요(06 S-04 "답할 것"·"알려 드려요"·"서비스 안내").
@@ -129,8 +130,16 @@ function monthDay(iso: string): string {
   return `${Number(month)}월 ${Number(day)}일`
 }
 
-export function sharingStoppedTitle(createdAt: string): string {
-  return `이 호실 기록 공유를 그만뒀어요 · ${monthDay(createdAt)}까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · 다른 의견은 권리 요청 창구로 보내 주세요(10일 안에 답해요)`
+// 다른 의견의 갈 곳(03 926). 창구가 정해지기 전에는 없는 창구를 가리키지 않고 공개 안내(/rights)를 보라고만 해요.
+// 정해진 뒤에도 알림에는 기한을 적지 않아요: 10일은 삭제·처리정지 요구의 결과 통지에만 해당해(03 969) 안내 화면의 접수 줄이 말해요
+export function sharingStoppedTitle(
+  createdAt: string,
+  contact: string | null = RIGHTS_CONTACT,
+): string {
+  const objection = contact
+    ? "다른 의견은 설정(내 계정)의 개인정보·권리 요청 안내에 있는 창구로 보내 주세요"
+    : "다른 의견이 있으면 설정(내 계정)의 개인정보·권리 요청 안내를 봐 주세요"
+  return `이 호실 기록 공유를 그만뒀어요 · ${monthDay(createdAt)}까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · ${objection}`
 }
 
 export function toNotice(b: InAppNotificationBody): Notice {

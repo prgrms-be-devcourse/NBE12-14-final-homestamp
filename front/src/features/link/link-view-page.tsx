@@ -1,3 +1,4 @@
+import { RightsGuideLink } from "@/features/member/rights-guide"
 import { useEffect, useState, useSyncExternalStore } from "react"
 import { ImageOff, Link2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -136,6 +137,10 @@ export function LinkViewPage({
         />
       )}
       {token && <StopSms key={token} token={token} />}
+      {/* 링크 손님도 개인정보·권리 요청 안내를 볼 수 있어요(OPS-6). 주요 흐름을 막지 않는 맨 아래 보조 링크 */}
+      <footer className="mt-6 text-center">
+        <RightsGuideLink />
+      </footer>
     </div>
   )
 }

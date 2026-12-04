@@ -7,6 +7,7 @@ import { ApiError } from "../src/api/errors"
 import { endpoints } from "../src/api/endpoints"
 import { isConnected } from "../src/api/connected"
 import {
+  sharingStoppedTitle,
   toNotices,
   type InAppNotificationBody,
 } from "../src/api/http-notifications"
@@ -114,6 +115,16 @@ describe("서버 알림 → 화면 알림", () => {
       expect(n.repairId).toBe("case-9")
     }
   })
+  test("공유 중단 결과 알림은 접수 창구가 정해지면 창구로 안내하되 일반 의견에 기한을 약속하지 않는다", () => {
+    expect(
+      sharingStoppedTitle("2026-11-29T16:00:00Z", "privacy@example.test"),
+    ).toBe(
+      "이 호실 기록 공유를 그만뒀어요 · 11월 30일까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · 다른 의견은 설정(내 계정)의 개인정보·권리 요청 안내에 있는 창구로 보내 주세요",
+    )
+    expect(
+      sharingStoppedTitle("2026-11-29T16:00:00Z", "privacy@example.test"),
+    ).not.toMatch(/10일/)
+  })
   test("비밀번호가 바뀌면 호실 없는 계정 알림 문구이고 이동할 기록은 없다", () => {
     const [n] = toNotices([
       body({
@@ -187,7 +198,8 @@ describe("서버 알림 → 화면 알림", () => {
       ]).map((n) => n.title),
     ).toEqual([
       // 16:00Z는 한국 날짜로 다음 날이에요
-      "이 호실 기록 공유를 그만뒀어요 · 11월 30일까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · 다른 의견은 권리 요청 창구로 보내 주세요(10일 안에 답해요)",
+      // 접수 창구가 정해지기 전이라 창구·기한을 약속하지 않고 공개 안내로 보내요(OPS-6)
+      "이 호실 기록 공유를 그만뒀어요 · 11월 30일까지 함께 본 기록은 보관 기간까지 상대에게 남아요 · 다른 의견이 있으면 설정(내 계정)의 개인정보·권리 요청 안내를 봐 주세요",
       "상대가 이 호실 기록 공유를 그만뒀어요 · 지금까지 함께 본 기록은 그대로 볼 수 있고, 지금부터 남기는 기록은 다시 공유되면 보여요",
       "상대가 이 호실 기록을 다시 공유했어요 · 그만둔 동안의 기록도 보여요",
       "상대가 탈퇴했어요 · 공유를 그만뒀던 동안 남긴 기록도 이제 보여요",

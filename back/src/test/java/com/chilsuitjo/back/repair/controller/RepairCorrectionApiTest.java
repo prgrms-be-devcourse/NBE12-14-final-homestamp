@@ -616,6 +616,33 @@ class RepairCorrectionApiTest {
   }
 
   @Test
+  void 공유를_그만둔_뒤_상대가_제목을_고쳐도_그만둔_쪽의_목록과_상세는_그만둔_시각의_제목이다() throws Exception {
+    // 알림 줄·확인할 일의 기록 이름은 이 목록 제목에서 찾는다(#913, 알림 기록 이름). 그만둔 뒤 정보가 이름으로 새지 않는지 목록에서 본다
+    // 도장 전이라 등록한 측의 고치기가 바로 지금 판이 된다(도장 뒤에는 상대 확인 전까지 판이 바뀌지 않아 제목이 그대로다).
+    // 집주인이 공유를 그만둔 뒤 하자를 등록한 세입자가 제목을 고친다(등록한 측의 고치기는 공유 중단 중에도 된다)
+    jdbc.update(
+        "UPDATE state.party SET status = 'SHARING_STOPPED', sharing_stopped_at = ?"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        java.sql.Timestamp.from(java.time.Instant.now()),
+        room);
+    correct(tenant, "c-after", "{\"field\":\"title\",\"newValue\":\"천장 물샘\"}", "오타")
+        .andExpect(status().is2xxSuccessful());
+
+    // 그만둔 쪽(집주인): 목록·상세 모두 그만둔 시각의 제목
+    mvc.perform(get("/api/rooms/{id}/repair-cases", room).with(loginAs(landlord)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.asOf").isNotEmpty())
+        .andExpect(jsonPath("$.items[0].id").value(caseId.toString()))
+        .andExpect(jsonPath("$.items[0].content.title").value("천장 누수"));
+    detail(landlord).andExpect(jsonPath("$.content.title").value("천장 누수"));
+    // 남은 쪽(세입자)은 자기가 고친 제목을 본다(자기 행동은 보임)
+    mvc.perform(get("/api/rooms/{id}/repair-cases", room).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].content.title").value("천장 물샘"));
+    detail(tenant).andExpect(jsonPath("$.content.title").value("천장 물샘"));
+  }
+
+  @Test
   void 도장_전에_고친_수리_건도_공유를_그만둔_뒤_상세를_볼_수_있다() throws Exception {
     correct(tenant, "c1", "{\"field\":\"title\",\"newValue\":\"천장 물샘\"}", null)
         .andExpect(status().isOk());

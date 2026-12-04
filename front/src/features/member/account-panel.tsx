@@ -1,3 +1,4 @@
+import { RightsGuideLink } from "@/features/member/rights-guide"
 import { useState } from "react"
 import { Loader2, LogOut } from "lucide-react"
 import { ApiError, errorMessage } from "@/api/errors"
@@ -384,6 +385,8 @@ export function AccountPanel({
               다시 확인
             </Button>
           )}
+          {/* 06 S-18 약관 묶음 안의 개인정보·권리 요청 안내(OPS-6) */}
+          <RightsGuideLink />
         </section>
         <Button
           type="button"

@@ -55,7 +55,8 @@ test("지불 기록: 증빙 종류(영수증)는 선택이지만 증빙 사진�
   )
   fireEvent.click(screen.getAllByRole("button", { name: /지불 기록/ })[0])
   expect(screen.getByText("증빙 종류 · 선택 (영수증 없어도 돼요)")).toBeTruthy()
-  expect(screen.getByText("증빙 사진 · 필수 (1장 이상)")).toBeTruthy()
+  // 공통 사진 칸(PhotoField)의 필수 표시(후보 5)
+  expect(screen.getByText("필수 · 1~10장")).toBeTruthy()
   fireEvent.change(screen.getByLabelText("금액 (원)"), {
     target: { value: "50000" },
   })
