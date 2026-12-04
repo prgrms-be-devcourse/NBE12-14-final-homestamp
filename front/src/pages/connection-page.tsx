@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Panel, Status } from "@/components/common/blocks"
 import { maskPhone } from "@/lib/phone"
 import { other, type Role, type Room } from "@/data/demo"
-import { activeInviteLinks, connectionText } from "@/lib/workflows"
+import { activeInviteLinks } from "@/lib/workflows"
 import { sideText } from "@/lib/words"
 import type { RoomAction } from "@/api/actions"
 import { READY } from "@/api/connected"
@@ -27,13 +27,14 @@ export function ConnectionPage({
 }) {
   // 서버 호실은 상대 번호를 가린 모양으로만 줘요(06 4-3 counterpartMaskedPhone, 내가 만든 측일 때만)
   const masked = room.server?.counterpartMaskedPhone ?? undefined
+  const { mine, theirs } = cardStatus(room)
   return (
     <Panel title="상대 연결">
       <div className="connection-flow">
         <div className="person-card">
           <span className="avatar">나</span>
           <h3>{sideText(role)} (나)</h3>
-          <Status>연결됨</Status>
+          <Status>{mine}</Status>
           <p>인증한 휴대폰 · {maskPhone(sessionPhone)}</p>
         </div>
         <div className="connection-line" aria-hidden>
@@ -42,9 +43,9 @@ export function ConnectionPage({
         <div className="person-card">
           <span className="avatar counterpart">상대</span>
           <h3>{sideText(other(role))}</h3>
-          <Status>{connectionText(room)}</Status>
+          <Status>{theirs}</Status>
           <p>
-            {connectionText(room) === "상대 탈퇴"
+            {theirs === "상대 탈퇴"
               ? "탈퇴한 계정 · 함께 남긴 기록은 그대로 남아요"
               : room.connection === "연결됨"
                 ? "휴대폰 인증 후 연결된 계정"
@@ -105,4 +106,24 @@ export function ConnectionPage({
       )}
     </Panel>
   )
+}
+
+// 두 카드에 각자 자기 상태만 붙여요. 호실 한 줄(connectionText)은 "내가 그만둠"을 먼저 보여 줘서 상대 카드에 쓰면
+// 내가 그만둔 사실이 상대 칸에 붙어요. 공유 중단이 하나라도 있으면 "연결됨(함께 보는 중)"을 쓰지 않아요(03 6-6 9번, 양방향).
+// 상대가 그만둔 것은 서버가 상태로만 알려요(SharingHistory, 시각은 주지 않음). 새 값을 만들지 않고 받은 상태만 나눠 그려요
+function cardStatus(room: Room): { mine: string; theirs: string } {
+  const s = room.server
+  const iStopped = s?.myStatus === "SHARING_STOPPED"
+  const left = room.counterpartLeft || s?.counterpartStatus === "WITHDRAWN"
+  const theyStopped = !left && s?.counterpartStatus === "SHARING_STOPPED"
+  const stopped = iStopped || theyStopped
+  const mine = iStopped ? "공유 그만둠" : stopped ? "공유 중" : "연결됨"
+  const theirs = left
+    ? "상대 탈퇴"
+    : theyStopped
+      ? "상대가 공유 그만둠"
+      : stopped && room.connection === "연결됨"
+        ? "공유 중"
+        : room.connection
+  return { mine, theirs }
 }

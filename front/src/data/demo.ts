@@ -271,6 +271,8 @@ export interface Repair {
     | "이견 유지 중 수리 시작"
   soloReason?: SoloReason
   recurrenceOf?: string
+  // 공유를 그만둔 뒤 보이는 범위를 고정한 시각(서버 상세 asOf, 03 6-6 9번). 없으면 기준 없음
+  asOf?: string
   corrections?: FactCorrection<string>[]
   // 사진별 '링크에서 숨김'. 키: b:<수리 전 순번>, a:<수리 후 기록 id>:<순번>, l:<이전 형식 수리 후 순번>
   hiddenPhotos?: string[]

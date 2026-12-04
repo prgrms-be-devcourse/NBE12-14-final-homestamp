@@ -14,6 +14,7 @@ import {
 import { Empty, Status, Timeline } from "@/components/common/blocks"
 import { Fold } from "@/components/common/fold"
 import { Notice } from "@/components/common/notice"
+import { monthDay } from "@/lib/words"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import type {
@@ -273,6 +274,12 @@ export function RepairDetailPage({
               }
               onOpenRepair={isGuest ? undefined : onOpenRepair}
             />
+            {/* 공유를 그만둔 뒤에는 그 시각까지의 기록으로 보여요(03 6-6 9번, 06 4-6 asOf). 문장은 수리 목록과 같아요 */}
+            {!isGuest && r.asOf && (
+              <Notice>
+                {`${monthDay(r.asOf)} 기준 기록이에요. 공유를 그만둔 뒤 상대가 남긴 것은 보이지 않아요.`}
+              </Notice>
+            )}
             {/* 돈·정산 기록을 이어 갈 수 있는 것은 거주 종료(정산 전)일 때만이에요. 정산 완료 뒤에는 읽기와 내려받기만(08 465, F-12) */}
             {!isGuest && room.status === "거주 종료" && (
               <Notice>
