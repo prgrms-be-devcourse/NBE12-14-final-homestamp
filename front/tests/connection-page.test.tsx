@@ -109,3 +109,73 @@ describe("연결 화면 번호 고쳐 다시 초대", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 })
+
+// 두 카드는 각자 자기 상태만 보여요. 공유 중단이 있으면 어느 카드에도 '함께 보는 중'이 없어요(03 6-6 9번)
+describe("연결 화면 공유 중단 표시", () => {
+  const cards = (myStatus: PartyStatus, counterpartStatus: PartyStatus) => {
+    const base = roomFromSummary(
+      {
+        id: "r1",
+        alias: "302호",
+        region: {
+          code: "3611010100",
+          sido: "세종특별자치시",
+          sigungu: null,
+          dong: "반곡동",
+        },
+        status: "LIVING",
+        mySide: "TENANT",
+        counterpartStatus,
+        joinedAway: false,
+        nextStep: "NONE",
+        createdAt: "2026-11-25T01:02:03Z",
+      },
+      "me",
+    )
+    const { container } = render(
+      <ConnectionPage
+        room={{ ...base, server: { ...base.server!, myStatus } }}
+        role="임차인"
+        readOnly
+        sessionPhone="01012345678"
+        roomHas={() => false}
+        open={() => {}}
+      />,
+    )
+    const [me, them] = container.querySelectorAll(".person-card")
+    return { me: me.textContent ?? "", them: them.textContent ?? "" }
+  }
+
+  test("내가 그만뒀으면 내 카드가 공유 그만둠이고 상대 카드에 붙지 않는다", () => {
+    const { me, them } = cards("SHARING_STOPPED", "CONNECTED")
+    expect(me).toContain("공유 그만둠")
+    expect(them).toContain("공유 유지")
+    expect(them).not.toContain("그만둠")
+    expect(me + them).not.toContain("함께 보는 중")
+  })
+
+  test("상대가 그만뒀으면 상대 카드가 상대가 공유 그만둠이다", () => {
+    const { me, them } = cards("CONNECTED", "SHARING_STOPPED")
+    expect(them).toContain("상대가 공유 그만둠")
+    expect(me).toContain("공유 유지")
+    expect(me).not.toContain("그만둠")
+    expect(me + them).not.toContain("함께 보는 중")
+  })
+
+  test("둘 다 그만뒀으면 각자 카드에 붙는다", () => {
+    const { me, them } = cards("SHARING_STOPPED", "SHARING_STOPPED")
+    expect(me).toContain("공유 그만둠")
+    expect(them).toContain("상대가 공유 그만둠")
+  })
+
+  test("함께 공유 중이면 두 카드 모두 함께 보는 중이다", () => {
+    const { me, them } = cards("CONNECTED", "CONNECTED")
+    expect(me).toContain("함께 보는 중")
+    expect(them).toContain("함께 보는 중")
+  })
+
+  test("상대가 탈퇴했으면 상대 카드는 상대 탈퇴다", () => {
+    const { them } = cards("SHARING_STOPPED", "WITHDRAWN")
+    expect(them).toContain("상대 탈퇴")
+  })
+})

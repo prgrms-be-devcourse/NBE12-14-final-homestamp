@@ -14,6 +14,7 @@ import {
 import { Empty, Status, Timeline } from "@/components/common/blocks"
 import { Fold } from "@/components/common/fold"
 import { Notice } from "@/components/common/notice"
+import { monthDay } from "@/lib/words"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import type {
@@ -273,6 +274,12 @@ export function RepairDetailPage({
               }
               onOpenRepair={isGuest ? undefined : onOpenRepair}
             />
+            {/* 공유를 그만둔 뒤에는 그 시각까지의 기록으로 보여요(03 6-6 9번, 06 4-6 asOf). 문장은 수리 목록과 같아요 */}
+            {!isGuest && r.asOf && (
+              <Notice>
+                {`${monthDay(r.asOf)} 기준 기록이에요. 공유를 그만둔 뒤 상대가 남긴 것은 보이지 않아요.`}
+              </Notice>
+            )}
             {/* 돈·정산 기록을 이어 갈 수 있는 것은 거주 종료(정산 전)일 때만이에요. 정산 완료 뒤에는 읽기와 내려받기만(08 465, F-12) */}
             {!isGuest && room.status === "거주 종료" && (
               <Notice>
@@ -485,13 +492,16 @@ export function RepairDetailPage({
                     ● {plainText(n.label)} · {n.at}
                   </p>
                 ))}
-                <p>
-                  {r.ack === "확인됨"
-                    ? "● 상대가 확인했어요"
-                    : "○ 상대 확인 기다리는 중"}
-                </p>
+                {/* 상대가 보충 요청·이견으로 이미 답했으면 기다리는 중이 아니에요. 그 답은 하자 줄 상태가 보여요 */}
+                {r.ack === "확인됨" ? (
+                  <p>● 상대가 확인했어요</p>
+                ) : r.ack === "확인 대기" || r.ack === "상대 미확인" ? (
+                  <p>○ 상대 확인 기다리는 중</p>
+                ) : null}
+                {/* 보냈어요는 문자 업체에 넘겼다는 사실이고 읽었다는 보장은 아니에요(00 개요, 06 사용자 말 표) */}
                 <small className="muted block">
-                  링크로 {r.linkViews || 0}번 봤어요
+                  링크로 {r.linkViews || 0}번 봤어요 · 보냈어요는 문자가
+                  나갔다는 뜻이고, 읽었는지는 알 수 없어요.
                 </small>
               </div>
             ) : null}

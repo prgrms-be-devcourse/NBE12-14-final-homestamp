@@ -635,9 +635,9 @@ export function InspectionPage({
           {page === "checkout" && has("finish") && (
             // 누르기 전에 결과를 알려요. 확인 창 문구와 같은 판단(moveOutEndsNow)이에요
             <p className="muted m-0 text-sm">
-              [퇴거 점검 완료]:{" "}
+              [퇴거 점검 완료]를 누르면{" "}
               {moveOutEndsNow(room, role)
-                ? "거주 종료가 되고 되돌릴 수 없어요."
+                ? "거주가 끝나고 되돌릴 수 없어요."
                 : "세입자에게 거주 종료 확인을 요청해요."}
             </p>
           )}

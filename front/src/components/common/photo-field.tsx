@@ -94,11 +94,10 @@ export function PhotoField({
         />
       </label>
       <small id={countId} className="muted" aria-live="polite">
+        {/* 고른 뒤에는 얼굴·이름·주소를 바로 아래 개인정보 확인(체크 필수)이 물어서 그 말은 한 번만 둬요 */}
         {photos.length
-          ? `${photos.length}/${MAX_PHOTOS}장 선택됨`
-          : "아직 고른 사진이 없어요"}
-        {" · "}
-        계약서·신분증·통장 사진은 올리지 마세요. 얼굴·우편물도 확인해 주세요.
+          ? `${photos.length}/${MAX_PHOTOS}장 선택됨 · 계약서·신분증·통장 사진은 올리지 마세요.`
+          : "아직 고른 사진이 없어요 · 계약서·신분증·통장 사진은 올리지 마세요. 얼굴·우편물도 확인해 주세요."}
       </small>
       <div className="preview-grid">
         {photos.map((p, i) => (

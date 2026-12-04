@@ -822,6 +822,7 @@ export function repairFromDetail(
     roomPartId: b.content.roomPartId,
     zone,
     ...(b.previousCaseId ? { recurrenceOf: b.previousCaseId } : {}),
+    ...(b.asOf ? { asOf: b.asOf } : {}),
     description: b.content.description ?? "",
     supplements: supplementsOf(b.defect.supplements),
     ...(b.defect.nextRerequestAt
