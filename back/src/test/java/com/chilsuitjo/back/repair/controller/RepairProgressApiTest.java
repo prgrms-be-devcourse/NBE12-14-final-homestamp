@@ -342,9 +342,11 @@ class RepairProgressApiTest {
     detail(caseId, tenant)
         .andExpect(jsonPath("$.status").value("DONE"))
         .andExpect(jsonPath("$.closeRequestedBy").doesNotExist())
-        .andExpect(jsonPath("$.availableActions.length()").value(3))
+        // 처리 완료(양측)면 같은 곳 재발(recur)이 더해진다(REP-5d, #918)
+        .andExpect(jsonPath("$.availableActions.length()").value(4))
         .andExpect(jsonPath("$.availableActions[0]").value("progress-notes"))
-        .andExpect(jsonPath("$.availableActions[1]").value("cause-notes"));
+        .andExpect(jsonPath("$.availableActions[1]").value("cause-notes"))
+        .andExpect(jsonPath("$.availableActions[3]").value("recur"));
   }
 
   @Test

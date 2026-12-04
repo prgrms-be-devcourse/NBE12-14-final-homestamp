@@ -30,12 +30,15 @@ export function PartField({
   onChange,
   pickPart = true,
   defaultPart,
+  onLoaded,
 }: {
   roomId: string
   value: string
   onChange: (part: RoomPart | undefined) => void
   pickPart?: boolean
   defaultPart?: { id?: string; zone: string; name: string }
+  // 부위 목록을 받으면 알려요(같은 목록을 다시 받지 않게). 재발 창이 이전 부위를 고를 수 없는지 볼 때 써요(#918)
+  onLoaded?: (parts: readonly RoomPart[]) => void
 }) {
   const {
     parts: loaded,
@@ -46,6 +49,9 @@ export function PartField({
     show,
     toggle,
   } = useRoomParts(roomId)
+  useEffect(() => {
+    if (loaded) onLoaded?.(loaded)
+  }, [loaded, onLoaded])
   // 방금 더하거나 다시 켠 부위는 목록을 다시 받기 전에도 고른 것으로 보여요
   const [added, setAdded] = useState<RoomPart>()
   const parts =

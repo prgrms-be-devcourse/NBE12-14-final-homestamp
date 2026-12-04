@@ -41,6 +41,7 @@ import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.ProgressNote;
 import com.chilsuitjo.back.repair.entity.RepairCase;
 import com.chilsuitjo.back.repair.entity.RepairContent;
+import com.chilsuitjo.back.repair.rule.ClosedBy;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.RepairStatus;
@@ -101,12 +102,17 @@ public class RepairStateStore {
    * @param uploadTickets 붙일 사진의 업로드 표 1~10개(장수는 서비스·요청 본문이 먼저 본다)
    */
   public StateStore<RepairState> registering(
-      UUID roomPartId, String title, String description, List<String> uploadTickets) {
+      UUID roomPartId,
+      String title,
+      String description,
+      List<String> uploadTickets,
+      UUID previousCaseId) {
     return new Registering(
         Objects.requireNonNull(roomPartId, "roomPartId"),
         Objects.requireNonNull(title, "title"),
         description,
-        List.copyOf(uploadTickets));
+        List.copyOf(uploadTickets),
+        previousCaseId);
   }
 
   /** 하자 응답(06 REP-2a~d·f)의 저장 방법. 하자 인정만 바꾸고 하자 확인 요청을 "답함"으로 닫는다. */
@@ -604,13 +610,19 @@ public class RepairStateStore {
     private final String title;
     private final String description;
     private final List<String> uploadTickets;
+    private final UUID previousCaseId;
 
     private Registering(
-        UUID roomPartId, String title, String description, List<String> uploadTickets) {
+        UUID roomPartId,
+        String title,
+        String description,
+        List<String> uploadTickets,
+        UUID previousCaseId) {
       this.roomPartId = roomPartId;
       this.title = title;
       this.description = description;
       this.uploadTickets = uploadTickets;
+      this.previousCaseId = previousCaseId;
     }
 
     @Override
@@ -629,6 +641,9 @@ public class RepairStateStore {
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
       UUID roomRecordId = command.roomRecordId();
+      if (previousCaseId != null) {
+        requireRecurrable(roomRecordId, command.actor().side());
+      }
       // 남의 부위·없는 부위는 NOT_FOUND(RoomQueryService). 숨긴 부위는 목록에서 빠지니 새 기록을 받지 않는다(06 ROOM-3a).
       // 꺼 둔 설비·가전은 "이 집에 없음"이라 새 하자를 받지 않는다. 켠 뒤 등록한다(06 ROOM-3d, #182). 이미 있는 수리 건은 끄더라도 그대로다.
       // 공유를 그만둔 뒤에는 등록하는 사람에게 보이는 부위 상태로 본다: 그 뒤 상대가 바꾼 부위가 드러나지 않게(03 6-6 9번, 불변식 18, #183)
@@ -642,7 +657,7 @@ public class RepairStateStore {
       UUID caseId = Uuids.v7();
       UUID contentId = Uuids.v7();
 
-      RepairCase head = new RepairCase(caseId, roomRecordId, contentId, side, null, at);
+      RepairCase head = new RepairCase(caseId, roomRecordId, contentId, side, previousCaseId, at);
       if (counterpartSeesNow(roomRecordId, side)) {
         head.markShown(at);
       }
@@ -657,6 +672,45 @@ public class RepairStateStore {
       return new SavedState(ActionTarget.repairCase(caseId), digest(first))
           .withPhotos(photos.attach(command, caseId, uploadTickets));
     }
+
+    /**
+     * 재발의 이전 건 검사(06 REP-5d, 03 상태표 "재발", #918). 호실을 잠근 뒤 부르므로 상태가 그사이 바뀌지 않는다.
+     *
+     * <ul>
+     *   <li>없는 건·다른 호실·등록하는 사람에게 보이지 않는 건은 {@code NOT_FOUND}(상세와 같음, 있는지 드러내지 않음)
+     *   <li>처리 완료(양측)가 아니면 {@code INVALID_STATE}(끝나지 않은 건은 그 건에서 이어 가고, 혼자 종료 뒤에는 이견으로 남긴다)
+     *   <li>부위가 이전 건과 다르면 {@code VALIDATION_FAILED}(다른 곳은 일반 하자 등록). 이전 부위가 숨김·꺼짐이면 뒤의 부위 검사가 하자
+     *       등록과 같게 막는다(다른 부위로 바꿔 잇지 않음)
+     * </ul>
+     *
+     * 이전 건의 내용·사진·돈·행동은 읽기만 한다. 같은 이전 건에서 재발을 여러 번 만들 수 있다.
+     */
+    private void requireRecurrable(UUID roomRecordId, PartySide side) {
+      RepairCase previous =
+          cases
+              .findByIdAndRoomRecordId(previousCaseId, roomRecordId)
+              .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+      RepairState state = current(previous);
+      if (state.hiddenFromCounterpartKnown() && side != state.registeredBy()) {
+        throw new BusinessException(ErrorCode.NOT_FOUND);
+      }
+      if (!recurrable(previous)) {
+        throw new BusinessException(ErrorCode.INVALID_STATE);
+      }
+      UUID previousPart =
+          contents
+              .findById(previous.getCurrentContentId())
+              .orElseThrow(() -> new IllegalStateException("지금 판이 없어요: " + previous.getId()))
+              .getRoomPartId();
+      if (!previousPart.equals(roomPartId)) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+    }
+  }
+
+  /** 재발할 수 있는 상태: 처리 완료(양측 확인)만(03 상태표 "재발", 06 화면표 S-12). 상세의 {@code recur} 버튼도 이 판단을 쓴다. */
+  public static boolean recurrable(RepairCase row) {
+    return row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH;
   }
 
   private final class Responding implements StateStore<RepairState> {

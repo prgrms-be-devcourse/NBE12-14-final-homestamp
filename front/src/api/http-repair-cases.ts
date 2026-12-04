@@ -114,8 +114,8 @@ export function createHttpRepairCases(
     closeAlone: (_s, id) => act(id, "close-alone"),
     // 다시 열기는 없앴어요(decisions 2026-11-25). 서버에 API가 없어 보내지 않아요
     reopen: () => Promise.reject(notConnected()),
-    // 06 4-6 하자 등록: {roomPartId, title, description, uploadTickets}. 사진은 먼저 그 호실에 올려 업로드 표로 보내요(PHO-1).
-    // 재발(recurrenceOf)은 서버 본문에 칸이 없어 보내지 않아요(서버도 재발 버튼 recur를 주지 않아요)
+    // 06 4-6 하자 등록: {roomPartId, title, description, uploadTickets, previousCaseId?}. 사진은 먼저 그 호실에 올려 업로드 표로 보내요(PHO-1).
+    // 같은 곳 재발이면 이전 수리 건을 previousCaseId로 보내요(REP-5d, #918). 일반 등록에는 칸을 넣지 않아요
     create: async (_s, roomId, b) => {
       const uploadTickets = b.photos.length
         ? await photoUploads.upload(roomId, b.photos)
@@ -129,6 +129,7 @@ export function createHttpRepairCases(
             title: b.title,
             description: b.description,
             uploadTickets,
+            ...(b.recurrenceOf ? { previousCaseId: b.recurrenceOf } : {}),
           },
         },
       )
