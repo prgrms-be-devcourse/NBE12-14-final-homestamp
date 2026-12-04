@@ -503,6 +503,61 @@ PG_CONTAINER=hs-load-pg node infra/load/photo5-clean.mjs "$W"   # 개발용 버�
 - 노트북→서울 S3 왕복이라 EC2(같은 리전)보다 느리다. NFR-PERF-2 판정은 RC에서 같은 리전으로 다시 잰다
 - 정리: `APPLY=1 photo5-clean.mjs` 뒤 팀 키 목록으로 `photos/` 10 → 0, 지운 키 HEAD 404 확인. 개발 역할로는 없는 키 HEAD가 403이고 S3 삭제는 없는 키도 204라, 삭제 확인은 팀 키 목록으로 한다
 
+## 사진 및 지불 조회 부하 (`photo-query.js`)
+
+로컬 앱을 `--photo.service=jpa`로 띄우고 [개발용 S3](../terraform-dev/photos/README.md#팀원-연결-로컬-백엔드--실제-s3)를 연결한다. 각 가상 사용자가 별도 계정으로 자기 호실을 조회한다. 업로드와 지불 등록은 준비 단계에서만 한다.
+
+| `MODE` | 측정 |
+|---|---|
+| `photos` | 같은 호실의 사진 여러 장에 대해 한 번에 `POST /api/photos/view-urls` 호출 → 실제 S3 이미지 내려받기. `VARIANT=THUMB`(기본)과 `ORIGINAL`을 따로 실행한다. |
+| `room` | 사진이 있는 호실 상세 → 수리 건 목록 → 대표 썸네일 주소 발급과 내려받기. 호실 상세, 수리 목록, 주소 발급, S3를 따로 볼 수 있다. |
+| `money` | 지불이 누적된 수리 건 상세. `RepairMoneyReader`가 만드는 `money.payments`가 설정한 건수 이상인지 확인한다. 제안 이력이나 정산이 많이 쌓인 사례는 이 시드에 포함되지 않는다. |
+
+저장소 루트에서 작은 회차로 확인한다. 아래 준비는 계정 2개, 계정마다 수리 건 2개와 사진 10장을 만든다. 사진 파일은 원본 64KB와 썸네일 8KB로 맞춘다. `photo5.js`의 검사에 모두 성공하고 등록 시간 기준만 초과하면 사진 시드는 이미 만들어진 상태다.
+
+```sh
+PHOTO_W=$(mktemp -d /private/tmp/homestamp-photo-query.XXXXXXXX)
+NO_REPAIR=1 PAIRS=0 SOLOS=2 PG_CONTAINER=hs-load-pg node infra/load/room-seed.mjs 18300 "$PHOTO_W"
+ORIGINAL_KB=64 THUMB_KB=8 node infra/load/photo5-files.mjs "$PHOTO_W"
+
+photo_k6() {
+  docker run --rm -v "$PWD/infra/load:/s:ro" -v "$PHOTO_W:/w:ro" \
+    grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e run "$@"
+}
+photo_k6 -e VUS=2 -e ITER=2 /s/photo5.js
+MIN_PAYMENTS=5 node infra/load/payment-read-seed.mjs 18300 "$PHOTO_W"
+
+photo_k6 -e MODE=photos -e VUS=2 -e ITER=3 -e CASES=2 -e PHOTOS=10 /s/photo-query.js
+photo_k6 -e MODE=room   -e VUS=2 -e ITER=3 -e CASES=2 /s/photo-query.js
+photo_k6 -e MODE=money  -e VUS=2 -e ITER=3 -e CASES=2 -e MIN_PAYMENTS=5 /s/photo-query.js
+```
+
+- `SOLOS`는 각자 호실을 가진 시험 계정 수다. `VUS`는 그중 동시에 조회하는 계정 수, `ITER`는 계정별 반복 횟수다. `CASES`와 `PHOTOS`는 각각 호실에서 읽을 수리 건 수와 한 번에 주소를 요청할 사진 수다(각 1~50, 준비한 수 이내). `MIN_PAYMENTS`는 최신 수리 건에 필요한 최소 지불 수다. 시드 스크립트로 실제 지불을 먼저 채운다.
+- `http_req_duration{name:...}`으로 앱 API별 p95를 보고, `photo_download_batch`로 사진 묶음 전송, `read_flow`로 회차당 전체 시간을 본다. S3는 HTTP 성공과 이미지 응답을 확인한다. 브라우저 캐시·이미지 렌더링은 측정 범위 밖이다. 소규모 회차의 수치는 기능 확인용이다.
+- **판정 기준**: `photos` 모드의 p95 300ms 미만 기준은 `photo-sign`(주소 발급)에 적용한다. `photo_download_batch`와 `read_flow`는 측정 지표다. 기준을 건 앱 API나 실패율·검사 성공률이 기준을 벗어나면 k6는 종료 코드 99를 반환한다. 회차 기록에는 어떤 기준을 넘었는지 남긴다.
+- **SQL 비용**: `pg_stat_statements`를 켠 시험 DB에서 `money` 실행 전후에 아래 조회를 저장한다. 같은 쿼리의 `calls`·`total_exec_time` 차이를 비교한다. 추가로 `MIN_PAYMENTS`를 높여 시드를 채운 뒤 같은 k6 설정으로 실행하면 지불 건수에 따른 차이를 볼 수 있다. 백그라운드 요청의 SQL도 들어갈 수 있다.
+
+```sql
+SELECT queryid, calls, rows, round(total_exec_time::numeric, 2) AS total_ms, query
+FROM pg_stat_statements
+WHERE query ~* 'payment(_version)?|proposal(_line)?'
+ORDER BY total_exec_time DESC, queryid;
+```
+
+`PG_CONTAINER=hs-load-pg node infra/load/photo5-clean.mjs "$PHOTO_W"`로 시험 호실의 사진 객체 수를 확인한다. 정리할 때는 개발 사진 역할을 맡은 셸에서 같은 명령 앞에 `APPLY=1`을 붙이면 그 시드에 속한 사진 객체만 삭제한다.
+
+### 로컬 측정 결과 2026-12-04
+
+- **사진 조회**: 노트북의 로컬 앱과 서울 리전 개발용 S3에서 8계정이 각자 썸네일 50장(8KB)을 30번씩 조회했다. 두 회차의 주소 발급 p95는 **27.12ms·21.11ms**, 전체 `read_flow` p95는 **611.25ms·622.44ms**였다. HTTP 실패율은 두 회차 모두 0%였다. 같은 조건으로 다시 잴 때는 `SOLOS=8`로 시드를 만들고 `photo5.js`를 `VUS=8 ITER=10`으로 실행한 뒤 `photo-query.js`에서 `MODE=photos VUS=8 ITER=30 CASES=10 PHOTOS=50`을 설정한다.
+- **지불 버전과 제안 줄 조회**: `pg_stat_statements`를 켠 복제 시험 DB에서 상세 API를 회차당 80회 호출했다. SQL 통계에는 준비용 상세 조회 2회가 포함된다.
+
+| 바꾼 데이터 | SQL | 회차당 호출 수 | 상세 조회당 호출 수 |
+|---|---|---:|---:|
+| 지불 5건 → 20건 | `record.payment_version WHERE id IN (...)` | 82 → 82 | 1 → 1 |
+| 제안 1개 → 5개 → 20개 | `record.proposal_line WHERE proposal_id = $1` | 82 → 410 → 1,640 | 1 → 5 → 20 |
+
+지불 버전의 배치 조회는 호출 수가 유지됐고, 제안 줄 조회는 제안 수만큼 호출이 늘었다. 제안 회차는 지불을 20건으로 고정하고 수리 건에 일반 제안과 제안당 줄 하나를 시험 DB에 넣은 결과다. 후속 N+1 개선의 수정 전 기준으로 사용한다.
+
 ## 아웃박스 적체·복구 (`outbox-watch.mjs`)
 
 보류 해제 뒤(또는 부하 중) 문자 아웃박스가 언제 비는지, 중복·누락이 없는지 시간 줄로 남긴다. 가짜 솔라피와 시험 DB만 읽는다.
