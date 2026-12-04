@@ -36,7 +36,7 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n).toMatchObject({
       id: "n1",
       roomId: "room-1",
-      title: "수리 건에 확인할 일이 있어요",
+      title: "수리 건 확인 요청이 왔어요",
       read: false,
       kind: "RESPONSE",
       repairId: "case-1",
@@ -133,7 +133,7 @@ describe("서버 알림 → 화면 알림", () => {
     expect(list.map((n) => n.title)).toEqual([
       "새 소식이 있어요",
       "서비스 안내가 있어요",
-      "기록에 확인할 일이 있어요",
+      "기록 확인 요청이 왔어요",
     ])
   })
   test("사진 지우기 알림은 하루 묶음 개수를 보이고, 개수가 없으면 한 장 문구다", () => {
@@ -284,7 +284,7 @@ describe("확인 카드 서버 연결 전의 홈", () => {
     {
       id: "n1",
       roomId: "room-1",
-      title: "수리 건에 확인할 일이 있어요",
+      title: "수리 건 확인 요청이 왔어요",
       read: false,
       kind: "RESPONSE",
       repairId: "case-1",
@@ -304,10 +304,10 @@ describe("확인 카드 서버 연결 전의 홈", () => {
       />,
     )
     expect(screen.queryByText("0")).toBeNull()
-    expect(screen.getByText("수리 건에 확인할 일이 있어요")).toBeTruthy()
+    expect(screen.getByText("수리 건 확인 요청이 왔어요")).toBeTruthy()
     fireEvent.click(
       screen.getByRole("button", {
-        name: "수리 건에 확인할 일이 있어요 기록 보기",
+        name: "수리 건 확인 요청이 왔어요 기록 보기",
       }),
     )
     expect(onOpenNotice).toHaveBeenCalledWith(notices[0])

@@ -1,7 +1,7 @@
 import type { RecordRequest } from "@/api/records"
 import { useShownOnDisplay } from "@/features/link/use-shown-on-display"
 import { isAlone } from "@/lib/repair-rules"
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ClipboardCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -99,6 +99,10 @@ export interface RepairDetailPageProps {
   renderPartPhoto: (p: PartPhoto) => ReactNode
   itemMasks: (i: Inspection) => ReturnType<typeof maskOf>[]
   moneyPrefill?: { from: Role; to: Role; amount: number }
+  // 알림에서 열 때 처음 보일 탭(원인 설명 응답 → 진행·이력, 수리비 이견 → 수리비). 없으면 하자 기록
+  initialTab?: DetailTab
+  // 처음 탭을 한 번 쓰면 버려요(다음에 이 건을 다른 곳에서 열면 하자 기록부터)
+  onInitialTabUsed?: () => void
   onPrefillUsed: () => void
   // 화면 기록에 없고 서버에서만 받는 수리 건(http 모드, 수리 건 목록 연결 전 #264). 받기 전에는 불러오는 중, 404면 '찾을 수 없음'
   serverOnly?: boolean
@@ -126,12 +130,19 @@ export function RepairDetailPage({
   renderPartPhoto,
   itemMasks,
   moneyPrefill,
+  initialTab,
+  onInitialTabUsed,
   onPrefillUsed,
   serverOnly = false,
 }: RepairDetailPageProps) {
   const correctionsRef = useRef<RepairCorrectionsHandle>(null)
   // 상세 탭(지불 기록 미리 채움으로 들어오면 바로 수리비·지불 탭으로)
-  const [tab, setTab] = useState<DetailTab>(moneyPrefill ? "money" : "record")
+  const [tab, setTab] = useState<DetailTab>(
+    moneyPrefill ? "money" : (initialTab ?? "record"),
+  )
+  useEffect(() => {
+    if (initialTab) onInitialTabUsed?.()
+  }, [initialTab, onInitialTabUsed])
   // 진행 상황 남기기 창 열기 신호와 수리 시작 뒤 이어서 묻기(테스트 피드백 12)
   const [noteToken, setNoteToken] = useState(0)
   const [askNote, setAskNote] = useState(false)
