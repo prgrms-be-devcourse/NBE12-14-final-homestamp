@@ -17,4 +17,7 @@ public interface ProposalLineRepository extends JpaRepository<ProposalLine, UUID
 
   /** 이 제안의 줄(만든 순서). 요약({@code ProposalService.brief})에 줄 종류를 싣는다. */
   List<ProposalLine> findByProposalIdOrderByCreatedAtAscIdAsc(UUID proposalId);
+
+  /** 여러 제안의 줄을 한 번에 읽는다. 같은 제안 안에서는 단건 조회와 같은 순서다. */
+  List<ProposalLine> findByProposalIdInOrderByCreatedAtAscIdAsc(List<UUID> proposalIds);
 }
