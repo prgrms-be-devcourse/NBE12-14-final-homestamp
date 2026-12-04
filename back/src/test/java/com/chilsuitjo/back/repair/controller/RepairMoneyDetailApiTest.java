@@ -15,18 +15,25 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
+import com.chilsuitjo.back.proposal.service.ProposalService;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -56,6 +63,7 @@ class RepairMoneyDetailApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PaymentFixtures payments;
+  @Autowired private ProposalService proposals;
   @Autowired private PlatformTransactionManager transactionManager;
 
   private MoneyAgendaFixture f;
@@ -67,6 +75,58 @@ class RepairMoneyDetailApiTest {
   void setUp() {
     f = new MoneyAgendaFixture(mvc, jdbc, transactionManager);
     repair = f.repair;
+  }
+
+  @Test
+  void 제안이_여러_개여도_상세와_요약은_각각_줄_목록을_한_번만_읽는다() throws Exception {
+    payments.confirmed(f.room, f.repair, f.tenant, f.landlord, 82_000);
+    UUID first = proposed(f.landlord, "p1", split(82_000, 0));
+    UUID latest = proposed(f.landlord, "p2", seen(split(60_000, 22_000), first));
+    var expectedBriefs =
+        List.of(
+            proposals.brief(f.room, first).orElseThrow(),
+            proposals.brief(f.room, latest).orElseThrow());
+
+    Logger logger = (Logger) LoggerFactory.getLogger("org.hibernate.SQL");
+    Level previousLevel = logger.getLevel();
+    ListAppender<ILoggingEvent> sql = new ListAppender<>();
+    sql.start();
+    logger.addAppender(sql);
+    logger.setLevel(Level.DEBUG);
+    try {
+      detail(f.tenant)
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.money.waiting.proposalId").value(latest.toString()))
+          .andExpect(jsonPath("$.money.waiting.lines[*].kind", contains("LANDLORD", "TENANT")))
+          .andExpect(jsonPath("$.money.waiting.lines[*].amount", contains(60_000, 22_000)));
+      assertThat(proposalLineSelects(sql)).isEqualTo(1);
+
+      synchronized (sql) {
+        sql.list.clear();
+      }
+      assertThat(proposals.briefs(f.room, f.agenda())).isEqualTo(expectedBriefs);
+      assertThat(proposalLineSelects(sql)).isEqualTo(1);
+    } finally {
+      logger.setLevel(previousLevel);
+      logger.detachAppender(sql);
+      sql.stop();
+    }
+  }
+
+  /**
+   * 버튼 판단에 쓰는 SUM은 빼고 제안 줄 목록을 읽는 SQL만 센다. 스케줄러 같은 다른 스레드도 같은 appender에 쓰므로, {@code doAppend}와 같은
+   * 잠금을 잡고 복사본을 센다.
+   */
+  private long proposalLineSelects(ListAppender<ILoggingEvent> sql) {
+    List<ILoggingEvent> events;
+    synchronized (sql) {
+      events = List.copyOf(sql.list);
+    }
+    return events.stream()
+        .filter(event -> event.getThreadName().equals(Thread.currentThread().getName()))
+        .map(ILoggingEvent::getFormattedMessage)
+        .filter(query -> query.contains(" from record.proposal_line ") && !query.contains("sum("))
+        .count();
   }
 
   @Test
@@ -252,6 +312,8 @@ class RepairMoneyDetailApiTest {
         .andExpect(jsonPath("$.money.waiting.noCost").value(true))
         .andExpect(jsonPath("$.money.waiting.lines", empty()))
         .andExpect(jsonPath("$.money.waiting.availableActions", contains("withdraw")));
+    assertThat(proposals.briefs(f.room, f.agenda()))
+        .containsExactly(proposals.brief(f.room, proposal).orElseThrow());
   }
 
   @Test
