@@ -1,3 +1,4 @@
+import { PhotoField } from "@/components/common/photo-field"
 import {
   erasePhotoRequest,
   inspectionIdIn,
@@ -682,24 +683,13 @@ export function MissingDefectDialog({
         <label htmlFor="im-desc">상태 설명</label>
         <Textarea id="im-desc" name="description" maxLength={2000} required />
       </div>
-      <div className="field">
-        <label htmlFor="im-photos">사진 · 선택</label>
-        <Input
-          id="im-photos"
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          multiple
-          onChange={(e) =>
-            readPhotos(e.target.files, photos.length)
-              .then((p) => setPhotos((o) => [...o, ...p]))
-              .catch((err) => setError(err.message))
-          }
-        />
-        {photos.length > 0 && (
-          <small className="muted">{photos.length}장 선택됨</small>
-        )}
-        <PhotoPrivacyCheck photos={photos} />
-      </div>
+      <PhotoField
+        label="사진"
+        required={false}
+        photos={photos}
+        onChange={setPhotos}
+        onError={setError}
+      />
       {error && (
         <p role="alert" className="form-error">
           {error}
