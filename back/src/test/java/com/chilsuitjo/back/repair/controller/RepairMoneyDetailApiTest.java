@@ -99,11 +99,13 @@ class RepairMoneyDetailApiTest {
           .andExpect(jsonPath("$.money.waiting.proposalId").value(latest.toString()))
           .andExpect(jsonPath("$.money.waiting.lines[*].kind", contains("LANDLORD", "TENANT")))
           .andExpect(jsonPath("$.money.waiting.lines[*].amount", contains(60_000, 22_000)));
-      assertThat(proposalLineSelects(sql.list)).isEqualTo(1);
+      assertThat(proposalLineSelects(sql)).isEqualTo(1);
 
-      sql.list.clear();
+      synchronized (sql) {
+        sql.list.clear();
+      }
       assertThat(proposals.briefs(f.room, f.agenda())).isEqualTo(expectedBriefs);
-      assertThat(proposalLineSelects(sql.list)).isEqualTo(1);
+      assertThat(proposalLineSelects(sql)).isEqualTo(1);
     } finally {
       logger.setLevel(previousLevel);
       logger.detachAppender(sql);
@@ -111,12 +113,19 @@ class RepairMoneyDetailApiTest {
     }
   }
 
-  /** 버튼 판단에 쓰는 SUM은 빼고 제안 줄 목록을 읽는 SQL만 센다. */
-  private long proposalLineSelects(List<ILoggingEvent> events) {
+  /**
+   * 버튼 판단에 쓰는 SUM은 빼고 제안 줄 목록을 읽는 SQL만 센다. 스케줄러 같은 다른 스레드도 같은 appender에 쓰므로, {@code doAppend}와 같은
+   * 잠금을 잡고 복사본을 센다.
+   */
+  private long proposalLineSelects(ListAppender<ILoggingEvent> sql) {
+    List<ILoggingEvent> events;
+    synchronized (sql) {
+      events = List.copyOf(sql.list);
+    }
     return events.stream()
         .filter(event -> event.getThreadName().equals(Thread.currentThread().getName()))
         .map(ILoggingEvent::getFormattedMessage)
-        .filter(sql -> sql.contains(" from record.proposal_line ") && !sql.contains("sum("))
+        .filter(query -> query.contains(" from record.proposal_line ") && !query.contains("sum("))
         .count();
   }
 
