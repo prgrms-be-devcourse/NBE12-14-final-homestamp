@@ -113,7 +113,7 @@ import { MoreMenu } from "@/components/common/more-menu"
 import { RequestsShownDialog } from "@/components/common/requests-shown-dialog"
 import { clearAllDrafts } from "@/lib/answer-draft"
 import { WITHDRAWN_MESSAGE } from "@/features/member/withdraw-text"
-import { recordRoute } from "@/lib/answer-cards"
+import { answerRecordName, recordRoute } from "@/lib/answer-cards"
 import { repairStub } from "@/api/http-repair-view"
 import {
   rejectInvitation,
@@ -500,6 +500,12 @@ function HomeStampApp({
   const db = useSyncExternalStore(
     api.records.subscribe,
     api.records.getSnapshot,
+  )
+  // 확인할 일 줄의 기록 이름(하자 제목). 받아 둔 수리 건에서만 찾아요(UX 후보 2, lib/answer-cards)
+  const allRepairs = db.repairs
+  const answerName = useCallback(
+    (c: AnswerCard) => answerRecordName(c, allRepairs),
+    [allRepairs],
   )
   // 내 호실 목록을 이 계정으로 한 번 받았나(성공·실패 모두). 받기 전에는 주소의 호실이 목록에 없어도
   // '찾을 수 없음' 대신 불러오는 중으로 보여요(F-4). 받은 뒤에도 없으면 지금처럼 '찾을 수 없음'이에요
@@ -1262,6 +1268,8 @@ function HomeStampApp({
       view={endView}
       bare
       inlineDialog={modal === "room-end"}
+      // 결과 안내는 거주 종료 창에서만 보여요(호실 화면의 한 줄 카드는 그대로)
+      endsNow={modal === "room-end" ? moveOutEndsNow(room, role) : undefined}
       role={role}
       canMoveOut={roomHas("move-out")}
       canConfirm={roomHas("move-out-confirm")}
@@ -1871,6 +1879,7 @@ function HomeStampApp({
                               )}
                               onOpenNotice={openNotice}
                               onOpenRecord={openAnswerRecord}
+                              recordName={answerName}
                             />
                           )
                         }
@@ -1960,6 +1969,7 @@ function HomeStampApp({
                                 )}
                                 onOpenNotice={openNotice}
                                 onOpenRecord={openAnswerRecord}
+                                recordName={answerName}
                               />
                             )}
                             <ReceivedInvitations

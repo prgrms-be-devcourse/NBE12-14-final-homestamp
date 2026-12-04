@@ -9,6 +9,7 @@ import {
   dayCount,
   endSoloText,
   monthDay,
+  moveOutHint,
   timeLeft,
   type RoomEndView,
 } from "@/lib/room-end"
@@ -31,6 +32,7 @@ export function RoomEndCard({
   onReject,
   bare = false,
   inlineDialog = false,
+  endsNow,
 }: {
   view: RoomEndView
   role: Role
@@ -44,9 +46,15 @@ export function RoomEndCard({
   onReject: (reason: string) => void | Promise<boolean>
   bare?: boolean
   inlineDialog?: boolean
+  // 거주 종료 창에서만 넘겨요. 버튼을 누르면 바로 끝나는지(lib/room-end moveOutEndsNow)에 맞춰 결과를 한 줄로 알려요
+  endsNow?: boolean
 }) {
   const [rejecting, setRejecting] = useState(false)
   const hasButton = canMoveOut || canConfirm || canReject
+  const hint =
+    endsNow === undefined
+      ? undefined
+      : moveOutHint(role, endsNow, { moveOut: canMoveOut, confirm: canConfirm })
   if (view.kind === "none" && !hasButton) return null
 
   const line = (() => {
@@ -90,6 +98,7 @@ export function RoomEndCard({
           {line}
         </p>
       )}
+      {hint && <p className="muted m-0 mb-3 text-sm">{hint}</p>}
       {hasButton && (
         <div className="actions">
           {canConfirm && (
