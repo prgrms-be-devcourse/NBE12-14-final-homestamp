@@ -3,6 +3,7 @@
 //   MODE=write-quiet   문자 없는 쓰기: 혼자 쓰는 호실에 진행 기록(asksCheck=false)
 //   MODE=write-notify  알림 포함 쓰기: 짝 호실에 사진 1장 하자 등록 → 세입자에게 확인 요청 + 문자(가짜 업체). 업로드 표 → (AWS면 배포 사진 버킷에 올림) → 등록
 //                      (진행 기록 asksCheck=true는 한 건에 7일 한 번이라 반복 부하에 쓰지 않는다. 같은 사람에게 가는 문자는 묶여 요청 수보다 적다)
+//   MODE=money         돈 조회만: aws_seed.py MONEY로 제안·지불을 쌓은 짝 호실 수리 건 상세(GET /api/repair-cases/{id}). TIER=<제안 수>로 단계를 골라 회차를 나눈다
 //   MODE=race          같은 행 경합: 짝 호실의 같은 수리 건에 임대인·세입자가 동시에 진행 기록. 기대 = 둘 다 201(진행 기록은 상태를 바꾸지 않아 충돌이 없다,
 //                      room-race.js notes와 같음). 409·5xx는 결함. 성공 수 race_created = 늘어난 record.action 수, room_seq 빈틈 0을 끝나고 확인한다
 //                      (상태 바꾸기 경합의 정상 409 '이미 상태가 바뀌었어요'는 로컬 room-race.js가 본다. AWS에서는 같은 행 잠금 부하만 본다)
@@ -35,8 +36,8 @@ const B = base(APPROVED_REMOTE);
 const seed = JSON.parse(open('/w/aws-seed.json'));
 const MODE = __ENV.MODE || 'read';
 const RATE = Number(__ENV.RATE || 5);
-const KIND = { read: 'read', 'write-quiet': 'write', 'write-notify': 'write', race: 'write' }[MODE];
-if (!KIND) throw new Error('MODE는 read·write-quiet·write-notify·race 중 하나예요: ' + MODE);
+const KIND = { read: 'read', money: 'read', 'write-quiet': 'write', 'write-notify': 'write', race: 'write' }[MODE];
+if (!KIND) throw new Error('MODE는 read·money·write-quiet·write-notify·race 중 하나예요: ' + MODE);
 // 토큰은 setup()에서 한 번만 재발급한다(실행 중 재발급은 같은 계정을 여러 VU가 동시에 돌려 재사용 감지로 묶음이 폐기될 수 있음).
 // 그래서 한 회차는 액세스 토큰 수명(15분) 안이어야 한다. 넘는 시험은 회차를 나눈다
 const DUR = __ENV.DUR || '2m';
@@ -45,6 +46,9 @@ if (!durSec.length || Number(durSec[0]) * (durSec[1] === 'm' ? 60 : 1) > 13 * 60
 const expired = new Counter('auth_expired');   // 실행 중 401(토큰 만료·폐기). 0이어야 한다
 const created = new Counter('race_created'); // race에서 201로 남긴 진행 기록 수(늘어난 행동 수와 맞춘다)
 if ((MODE === 'write-notify' || MODE === 'race') && seed.pairs.length === 0) throw new Error('짝 호실이 없어요(PAIRS)');
+// money: 돈 시드가 있는 짝 호실만(제안 0개 대조군 포함). TIER로 한 제안 수만 고를 수 있다(예: TIER=20)
+const moneyPairs = seed.pairs.filter(p => p.money && (__ENV.TIER === undefined || p.money.proposals === Number(__ENV.TIER)));
+if (MODE === 'money' && moneyPairs.length === 0) throw new Error('돈 시드가 있는 짝 호실이 없어요(aws_seed.py MONEY, TIER)');
 
 export const options = {
   scenarios: { [MODE]: { executor: 'constant-arrival-rate', rate: RATE, timeUnit: '1s', duration: DUR, preAllocatedVUs: Math.min(20, Number(__ENV.VUS || 50)), maxVUs: Number(__ENV.VUS || 50), exec: 'run' } },
@@ -54,6 +58,8 @@ export const options = {
     'http_req_failed{kind:read}': ['rate<0.01'],
     'http_req_failed{kind:write}': ['rate<0.01'],
     auth_expired: ['count==0'],
+    // money: 제안 수 단계마다 따로 요약에 나오게(name 태그 하위 지표는 기준이 있어야 요약에 남는다)
+    ...(MODE === 'money' ? Object.fromEntries([...new Set(moneyPairs.map(p => p.money.proposals))].map(n => [`http_req_duration{name:money-p${n}}`, ['p(95)<300']])) : {}),
   },
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
 };
@@ -109,9 +115,16 @@ function note(t, repair, asksCheck, name) {
   return seen(http.post(`${B}/api/repair-cases/${repair}/progress-notes`, JSON.stringify({ text: 'aws ' + Date.now(), uploadTickets: [], asksCheck }), opts(t, name, true)));
 }
 
+function money(s) {
+  const p = pick(moneyPairs);
+  const res = seen(http.get(`${B}/api/repair-cases/${p.repair}`, opts(s[p.landlord].access, 'money-p' + p.money.proposals)));
+  check(res, { 'money 200': x => x.status === 200 && (x.json('money.payments') || []).length >= p.money.payments });
+}
+
 export function run(data) {
   const s = data.sessions;
   if (MODE === 'read') return read(s);
+  if (MODE === 'money') return money(s);
   if (MODE === 'write-quiet') {
     const r = pick(seed.solo);
     return check(note(s[r.owner].access, r.repair, false, 'note-quiet'), { 'note 2xx': x => x.status >= 200 && x.status < 300 });
