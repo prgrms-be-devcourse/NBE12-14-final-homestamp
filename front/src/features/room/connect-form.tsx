@@ -4,7 +4,8 @@ import { Choice } from "@/components/common/blocks"
 import { FormDialog } from "@/components/common/form-dialog"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { ConsentList } from "@/components/common/consent-list"
-import { post } from "@/api/records"
+import { post, withKey } from "@/api/records"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { endpoints } from "@/api/endpoints"
 import {
   inviteIdOf,
@@ -80,6 +81,7 @@ export function ConnectForm({
   }, [confirmingReject])
   const [sameHouseId, setSameHouseId] = useState("")
   const [error, setError] = useState("")
+  const { key } = useSubmitKey()
   const accountId = account?.id
   const sessionPhone = account?.phone ?? ""
   const phoneMatched = Boolean(
@@ -134,11 +136,14 @@ export function ConnectForm({
         const accountPhone = account.phone,
           me = account.id
         // 서버 본문은 공유 동의 문구 판과 초대 회차예요(06 4-3 connect, #437). 같은 집 합류는 목업만 update로 해요(ROOM-6은 별도 작업)
-        void act(
-          post(endpoints.connect(sharedRoom.id), {
-            consentVersion: SHARE_CONSENT_VERSION,
-            inviteId: inviteIdOf(sharedRoom),
-          } satisfies ConnectBody),
+        return act(
+          withKey(
+            post(endpoints.connect(sharedRoom.id), {
+              consentVersion: SHARE_CONSENT_VERSION,
+              inviteId: inviteIdOf(sharedRoom),
+            } satisfies ConnectBody),
+            key,
+          ),
           "호실 연결 수락 · 번호 일치 확인 및 기록 공유 동의",
           (d) => {
             const target = d.rooms.find((r) => r.id === sharedRoom.id)!

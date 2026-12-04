@@ -406,6 +406,8 @@ describe("점검 기록", () => {
         description: "천장에 물 자국이 있어요\n\n사진 메모: 왼쪽 모서리",
       },
       photos: [],
+      // 창 하나의 키(다시 보내도 서버가 같은 항목으로 알아봄, 06 4-0)
+      idempotencyKey: expect.stringMatching(/-i$/),
     })
     expect(text).toMatch(/^입주 점검 · 욕실 · 천장 등록/)
   })
@@ -467,6 +469,11 @@ describe("점검 기록", () => {
       roomPartId: "part-ceiling",
       description: "천장에 금이 있어요",
     })
+    // 응답을 못 받고 다시 보내도 같은 키라 서버가 항목을 두 번 만들지 않아요(06 4-0). 연결이 끊긴 사이 앞 요청이
+    // 늦게 도착해 하자가 두 번 남았던 일(운영 시험 2026-12-04)
+    const [first] = commit.mock.calls[0] as unknown as [ApiRequest]
+    expect(again.idempotencyKey).toBeTruthy()
+    expect(again.idempotencyKey).toBe(first.idempotencyKey)
   })
 })
 

@@ -3,6 +3,7 @@ import { FormDialog } from "@/components/common/form-dialog"
 import { PhotoField } from "@/components/common/photo-field"
 import { useApi } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
+import { useSubmitKey } from "@/lib/use-submit-key"
 
 // 서버의 사진 추가(06 4-6 `{uploadTickets}`)에는 수리 후 기록 제목·설명 칸이 없어요. 적어도 남지 않으니 사진만 받아요
 
@@ -23,6 +24,7 @@ export function RepairAfterForm({
   const api = useApi()
   const [photos, setPhotos] = useState<string[]>([])
   const [error, setError] = useState("")
+  const { key } = useSubmitKey()
   return (
     <FormDialog
       title="수리 후 사진 기록"
@@ -35,14 +37,19 @@ export function RepairAfterForm({
           return
         }
         if (!accountId) return
-        api.repairCases
-          .addPhotos({ accountId }, repairId, {
-            photos,
-            afterRecord: {
-              title: text("title") || "수리 후 사진",
-              description: text("description"),
+        return api.repairCases
+          .addPhotos(
+            { accountId },
+            repairId,
+            {
+              photos,
+              afterRecord: {
+                title: text("title") || "수리 후 사진",
+                description: text("description"),
+              },
             },
-          })
+            key,
+          )
           .then(onDone)
           .catch((e) => setError(errorMessage(e)))
       }}

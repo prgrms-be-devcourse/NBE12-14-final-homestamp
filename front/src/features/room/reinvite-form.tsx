@@ -3,7 +3,8 @@ import { Input } from "@/components/ui/input"
 import { Notice } from "@/components/common/notice"
 import { FormDialog } from "@/components/common/form-dialog"
 import { ConsentList } from "@/components/common/consent-list"
-import { post } from "@/api/records"
+import { post, withKey } from "@/api/records"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { endpoints } from "@/api/endpoints"
 import { SHARE_CONSENT_VERSION } from "@/api/http-invitations"
 import { SHARE_ROWS } from "@/features/room/invite-form"
@@ -44,6 +45,8 @@ export function ReinviteForm({
 }: ReinviteFormProps) {
   const [phoneInput, setPhoneInput] = useState("")
   const [error, setError] = useState("")
+  // 번호를 고치면 새 키로 보내요(같은 키면 서버가 앞 번호의 결과를 돌려줄 수 있어서)
+  const { key, renew } = useSubmitKey()
   const counterpart = other(role) === "임대인" ? "집주인" : "세입자"
   const rejected = room.server
     ? room.server.counterpartStatus === "REJECTED"
@@ -77,8 +80,8 @@ export function ReinviteForm({
           consentVersion: SHARE_CONSENT_VERSION,
         }
         // 행동 기록에는 번호 값을 남기지 않아요. 서버 호실은 서버에서 다시 받고, 목업 호실만 화면이 대신 바꿔요
-        commit(
-          post(endpoints.counterpartPhone(room.id), body),
+        return commit(
+          withKey(post(endpoints.counterpartPhone(room.id), body), key),
           "상대 번호 고치기 · 이전 초대 링크 무효 · 새 번호로 다시 초대",
           (d) => {
             if (room.server) return
@@ -103,7 +106,10 @@ export function ReinviteForm({
           type="tel"
           inputMode="numeric"
           value={phoneInput}
-          onChange={(e) => setPhoneInput(e.target.value)}
+          onChange={(e) => {
+            setPhoneInput(e.target.value)
+            renew()
+          }}
           placeholder="01012345678"
           required
         />
