@@ -21,12 +21,16 @@ import java.util.UUID;
  * @param description 설명. 없어도 된다. 최대 2,000자(06 4-6)
  * @param uploadTickets 올린 사진의 업로드 표 1~10개(06 4-0 업로드). 목록 위치(0부터)가 사진 번호({@code photoIndex})다. 10개를
  *     넘으면 {@code VALIDATION_FAILED}
+ * @param previousCaseId 재발이면 이전 수리 건(06 REP-5d, 03 상태표 "재발"). 없으면 일반 하자 등록이다. 같은 호실에서 보는 사람에게 보이는
+ *     건이 아니면 {@code NOT_FOUND}, 처리 완료(양측)가 아니면 {@code INVALID_STATE}, 부위가 이전 건과 다르면 {@code
+ *     VALIDATION_FAILED}(다른 곳은 일반 하자 등록, #918)
  */
 public record RegisterRepairRequest(
     @NotNull UUID roomPartId,
     @NotBlank @Size(max = 100) String title,
     @Size(max = 2000) String description,
-    @Size(max = 10) List<@NotBlank String> uploadTickets) {
+    @Size(max = 10) List<@NotBlank String> uploadTickets,
+    UUID previousCaseId) {
 
   public RegisterRepairRequest {
     title = title == null ? null : title.strip();

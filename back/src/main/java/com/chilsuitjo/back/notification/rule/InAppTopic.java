@@ -137,7 +137,48 @@ public enum InAppTopic {
    * 회원(공유를 그만둔 회원 포함, 탈퇴·연결 전 자리는 빼고)에게 한 번 남기는 호실 알림이고 대상 기록은 없다. 서비스 안내라 문자는 없다. 문장은 저장하지 않고 알림
    * 목록이 자동 마감 예정일·내가 요청했다가 거주 종료로 닫힌 확인 요청 수를 채워 준다({@code RoomEndNotices}).
    */
-  RESIDENCE_ENDED(InAppKind.SERVICE, true);
+  RESIDENCE_ENDED(InAppKind.SERVICE, true),
+
+  /*
+   * 상대의 답·상태 변경 알려 줌(03 K "알려 줌: 열람·확인·이견, 상태 변경", 03 D·E 표에서 문자 칸이 "- (서비스 안 알림)"인 행동, #G1).
+   * 모두 행동한 측의 상대(연결된 회원) 한 사람에게 가는 호실 알림이고 대상은 그 수리 건이다(누르면 수리 상세의 지금 사유). 어느 쪽이든 공유 중단
+   * 제한이 살아 있으면 만들지 않는다(사진 추가 알림과 같은 조건, 불변식 18). 사유 글은 담지 않는다(#116). 원인 행동과 같은 트랜잭션에 저장한다.
+   * 이 줄들은 V48이 CHECK에 더한다.
+   */
+
+  /** 상대가 내가 등록한 하자에 [맞아요]로 답했다(03 D 334, {@code RESPOND_DEFECT} ACK). */
+  DEFECT_CONFIRMED(InAppKind.INFO, true),
+
+  /** 상대가 내가 등록한 하자에 [더 필요해요](보류)로 답했다(03 D 335, {@code RESPOND_DEFECT} NEED_MORE). 다음 할 일은 보충이다. */
+  DEFECT_MORE_REQUESTED(InAppKind.INFO, true),
+
+  /** 상대가 내가 등록한 하자에 [사실과 달라요](이견)로 답했다(03 D 335, {@code RESPOND_DEFECT} DISPUTE). */
+  DEFECT_DISPUTED(InAppKind.INFO, true),
+
+  /** 상대가 수리를 시작했다(03 D 366, {@code START_REPAIR}). 요청 없는 상태 변경이다. */
+  REPAIR_STARTED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 [아직 안 됐어요]를 남겼다(03 D 372 종료 확인 대기에서, 376 혼자 종료 뒤 이견, 같은 {@code NOT_YET}). 받는 사람은 종료를 요청했거나
+   * 혼자 종료한 측이다.
+   */
+  REPAIR_NOT_DONE(InAppKind.INFO, true),
+
+  /**
+   * 상대가 종료를 확인했다(03 D 종료 확인·늦게 종료 확인, {@code CONFIRM_CLOSE}). 받는 사람은 종료를 요청했거나 혼자 종료한 측이다. 아직 안
+   * 됐어요와 짝이라 확인 요청의 답이 긍정이든 부정이든 요청한 측이 안다(사용자 결정 2026-12-03). 같은 요청에 하자 맞아요도 남으면 {@link
+   * #DEFECT_CONFIRMED}가 따로 한 줄 더 간다.
+   */
+  REPAIR_CLOSE_CONFIRMED(InAppKind.INFO, true),
+
+  /** 상대가 내 원인 설명에 답했다(03 D 388 "응답 필요가 아니라서 서비스 안 알림만", {@code RESPOND_CAUSE}). 대상은 상위 수리 건이다. */
+  CAUSE_NOTE_ANSWERED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 내 수리비 나누기 안에 이견을 남겼다(03 E 433, {@code DISPUTE_PROPOSAL}, 안건이 수리비 부담일 때만). 대상은 그 수리 건이다.
+   * 역제안은 응답 필요라 여기 들지 않는다.
+   */
+  REPAIR_COST_DISPUTED(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;

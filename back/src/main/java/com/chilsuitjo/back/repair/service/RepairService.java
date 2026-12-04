@@ -102,12 +102,16 @@ public class RepairService {
                 null,
                 null,
                 null,
-                Map.of()),
+                // 재발 연결은 행동 기록에도 남겨 상태 행 없이 다시 계산할 수 있게 한다(REP-10, #918)
+                request.previousCaseId() == null
+                    ? Map.of()
+                    : Map.of("previousCaseId", request.previousCaseId().toString())),
             store.registering(
                 request.roomPartId(),
                 request.title(),
                 request.description(),
-                request.uploadTickets()),
+                request.uploadTickets(),
+                request.previousCaseId()),
             rules,
             () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
     if (!result.action().replayed()) {

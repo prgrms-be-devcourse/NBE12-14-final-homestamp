@@ -99,6 +99,9 @@ export const recordTimeText = (text?: string) => {
   return Number.isNaN(ms) ? text : koreanRecordTime(ms, true)
 }
 
+// 수리 상세의 탭(하자 기록·수리비·진행·이력). 알림에서 처음 열 탭을 고르는 lib/notice-destination도 써서 lib에 둬요(#940 리뷰)
+export type DetailTab = "record" | "money" | "progress"
+
 export interface PendingRequest {
   key: string
   label: string

@@ -36,7 +36,7 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n).toMatchObject({
       id: "n1",
       roomId: "room-1",
-      title: "수리 건에 확인할 일이 있어요",
+      title: "수리 건 확인 요청이 왔어요",
       read: false,
       kind: "RESPONSE",
       repairId: "case-1",
@@ -92,6 +92,29 @@ describe("서버 알림 → 화면 알림", () => {
     expect(n.repairId).toBeUndefined()
     expect(n.title).toBe("상대가 연결했어요 · 이제 함께 확인할 수 있어요")
   })
+  test("상대의 답·상태 변경 알림은 주제마다 문구가 있고 누르면 그 수리 건으로 간다(사유 글은 없음)", () => {
+    const titles: Record<string, string> = {
+      DEFECT_CONFIRMED: "상대가 하자에 맞아요로 답했어요",
+      DEFECT_MORE_REQUESTED: "상대가 하자에 더 필요한 게 있다고 답했어요",
+      DEFECT_DISPUTED: "상대가 하자가 사실과 다르다고 답했어요",
+      REPAIR_STARTED: "상대가 수리를 시작했어요",
+      REPAIR_NOT_DONE: "상대가 아직 안 됐다고 답했어요",
+      REPAIR_CLOSE_CONFIRMED: "상대가 수리 종료를 확인했어요",
+      CAUSE_NOTE_ANSWERED: "상대가 원인 설명에 답했어요",
+      REPAIR_COST_DISPUTED: "상대가 수리비 나누기 안에 이견을 남겼어요",
+    }
+    for (const [topic, title] of Object.entries(titles)) {
+      const [n] = toNotices([
+        body({
+          kind: "INFO",
+          topic,
+          target: { kind: "REPAIR_CASE", id: "case-9" },
+        }),
+      ])
+      expect(n.title).toBe(title)
+      expect(n.repairId).toBe("case-9")
+    }
+  })
   test("공유 중단 결과 알림은 접수 창구가 정해지면 창구로 안내하되 일반 의견에 기한을 약속하지 않는다", () => {
     expect(
       sharingStoppedTitle("2026-11-29T16:00:00Z", "privacy@example.test"),
@@ -133,7 +156,7 @@ describe("서버 알림 → 화면 알림", () => {
     expect(list.map((n) => n.title)).toEqual([
       "새 소식이 있어요",
       "서비스 안내가 있어요",
-      "기록에 확인할 일이 있어요",
+      "기록 확인 요청이 왔어요",
     ])
   })
   test("사진 지우기 알림은 하루 묶음 개수를 보이고, 개수가 없으면 한 장 문구다", () => {
@@ -284,7 +307,7 @@ describe("확인 카드 서버 연결 전의 홈", () => {
     {
       id: "n1",
       roomId: "room-1",
-      title: "수리 건에 확인할 일이 있어요",
+      title: "수리 건 확인 요청이 왔어요",
       read: false,
       kind: "RESPONSE",
       repairId: "case-1",
@@ -304,10 +327,10 @@ describe("확인 카드 서버 연결 전의 홈", () => {
       />,
     )
     expect(screen.queryByText("0")).toBeNull()
-    expect(screen.getByText("수리 건에 확인할 일이 있어요")).toBeTruthy()
+    expect(screen.getByText("수리 건 확인 요청이 왔어요")).toBeTruthy()
     fireEvent.click(
       screen.getByRole("button", {
-        name: "수리 건에 확인할 일이 있어요 기록 보기",
+        name: "수리 건 확인 요청이 왔어요 기록 보기",
       }),
     )
     expect(onOpenNotice).toHaveBeenCalledWith(notices[0])

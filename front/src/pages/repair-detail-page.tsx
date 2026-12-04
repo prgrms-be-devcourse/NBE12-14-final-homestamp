@@ -1,7 +1,7 @@
 import type { RecordRequest } from "@/api/records"
 import { useShownOnDisplay } from "@/features/link/use-shown-on-display"
 import { isAlone } from "@/lib/repair-rules"
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ClipboardCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -99,6 +99,10 @@ export interface RepairDetailPageProps {
   renderPartPhoto: (p: PartPhoto) => ReactNode
   itemMasks: (i: Inspection) => ReturnType<typeof maskOf>[]
   moneyPrefill?: { from: Role; to: Role; amount: number }
+  // 알림에서 열 때 처음 보일 탭(원인 설명 응답 → 진행·이력, 수리비 이견 → 수리비). 없으면 하자 기록
+  initialTab?: DetailTab
+  // 처음 탭을 한 번 쓰면 버려요(다음에 이 건을 다른 곳에서 열면 하자 기록부터)
+  onInitialTabUsed?: () => void
   onPrefillUsed: () => void
   // 화면 기록에 없고 서버에서만 받는 수리 건(http 모드, 수리 건 목록 연결 전 #264). 받기 전에는 불러오는 중, 404면 '찾을 수 없음'
   serverOnly?: boolean
@@ -126,12 +130,19 @@ export function RepairDetailPage({
   renderPartPhoto,
   itemMasks,
   moneyPrefill,
+  initialTab,
+  onInitialTabUsed,
   onPrefillUsed,
   serverOnly = false,
 }: RepairDetailPageProps) {
   const correctionsRef = useRef<RepairCorrectionsHandle>(null)
   // 상세 탭(지불 기록 미리 채움으로 들어오면 바로 수리비·지불 탭으로)
-  const [tab, setTab] = useState<DetailTab>(moneyPrefill ? "money" : "record")
+  const [tab, setTab] = useState<DetailTab>(
+    moneyPrefill ? "money" : (initialTab ?? "record"),
+  )
+  useEffect(() => {
+    if (initialTab) onInitialTabUsed?.()
+  }, [initialTab, onInitialTabUsed])
   // 진행 상황 남기기 창 열기 신호와 수리 시작 뒤 이어서 묻기(테스트 피드백 12)
   const [noteToken, setNoteToken] = useState(0)
   const [askNote, setAskNote] = useState(false)
@@ -195,6 +206,12 @@ export function RepairDetailPage({
   )
   const canAct = !isGuest && !readOnly
   const before = beforePhotos(r, isGuest)
+  // 사진 장 수는 그 사람이 실제로 보는 장 수로 세요. 링크 손님에게 전체 장 수를 보이면 숨긴 사진이 몇 장인지 드러나요(#922 리뷰)
+  const beforeCount = isGuest
+    ? r.hidden
+      ? 0
+      : before.main.length + before.wrong.length
+    : r.photos.length
   const serverAfterPhotos =
     r.serverPhotos && r.afterPhotos
       ? splitWrong(
@@ -207,6 +224,13 @@ export function RepairDetailPage({
           ),
         )
       : undefined
+  const afterCount =
+    isGuest && !serverAfterPhotos && r.afterRecords?.length
+      ? r.afterRecords.reduce(
+          (n, record) => n + visibleAfter(r, record.id, record.photos).length,
+          0,
+        )
+      : (r.afterPhotos?.length ?? 0)
   const sameZoneItems = inspections.filter(
     (i) => i.roomId === room.id && i.kind === "in" && i.zone === r.zone,
   )
@@ -261,8 +285,16 @@ export function RepairDetailPage({
           </>
         }
         gallery={
-          <>
-            <h3 className="mb-3 text-lg font-bold text-ink">수리 전 사진</h3>
+          <div className="repair-photo-groups">
+            {/* 수리 전·후는 단계별 묶음으로 위아래에 둬요. 장마다 짝이 아니라서 같은 줄에 맞추지 않아요(모바일 2열 격자) */}
+            <h3 className="mb-3 flex items-baseline gap-2 text-lg font-bold text-ink">
+              수리 전 사진
+              {beforeCount > 0 && (
+                <span className="text-sm font-medium text-sub">
+                  {beforeCount}장
+                </span>
+              )}
+            </h3>
             {!isGuest ||
             (!r.hidden &&
               !(r.photos.length > 0 && !visibleBefore(r).length)) ? (
@@ -285,8 +317,11 @@ export function RepairDetailPage({
             )}
             {(!isGuest || !r.hidden) && Boolean(r.afterPhotos?.length) && (
               <section>
-                <h3 className="mt-6 mb-3 text-lg font-bold text-ink">
+                <h3 className="mt-6 mb-3 flex items-baseline gap-2 text-lg font-bold text-ink">
                   수리 후 사진
+                  <span className="text-sm font-medium text-sub">
+                    {afterCount}장
+                  </span>
                 </h3>
                 {serverAfterPhotos && (
                   <>
@@ -366,7 +401,7 @@ export function RepairDetailPage({
               readOnly={!canAct}
               onAction={onAction}
             />
-          </>
+          </div>
         }
         description={
           <>

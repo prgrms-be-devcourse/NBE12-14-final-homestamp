@@ -23,9 +23,12 @@ import { NotReady } from "@/components/common/not-ready"
 import { SentLine } from "@/components/common/sent-line"
 import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
+import { currentReasons, type CurrentReason } from "@/lib/current-reasons"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
-export type DetailTab = "record" | "money" | "progress"
+import type { DetailTab } from "@/lib/repair-rules"
+
+export type { DetailTab }
 
 // 하자 줄의 상태 표시(문구는 공통 ackText, 08-화면-기본-틀 1장). 기다림·보충 요청은 노랑(아직 안 끝남),
 // 이견·확인 없음은 색 없이 글로만 보여요
@@ -97,6 +100,8 @@ export function RepairDetail(p: RepairDetailProps) {
   const [showPhotos, setShowPhotos] = useState(false)
 
   const s = repairSummary(r, role, room, events)
+  // 지금 걸린 상대의 사유를 그 상태 줄 바로 아래에 둬요(상태와 사유를 한 자리에, 06 S-12). 링크 손님에게는 보이지 않아요
+  const reasons = p.isGuest ? {} : currentReasons(r, events)
   const turn = p.isGuest || p.readOnly ? undefined : nextForMe(r, role)
   const moneyTurn = isMoneyTurn(turn)
   const progressTurn = turn === "진행 상황 답하기" || turn === "바뀐 상황 확인"
@@ -116,6 +121,8 @@ export function RepairDetail(p: RepairDetailProps) {
       : []),
     { id: "progress", label: "진행·이력", dot: progressTurn },
   ]
+  // 알림에서 연 탭(수리비 등)이 이 건에 없으면 하자 기록으로 보여요
+  const shownTab = tabs.some((t) => t.id === tab) ? tab : "record"
 
   return (
     <div className="flex flex-col gap-6">
@@ -168,6 +175,12 @@ export function RepairDetail(p: RepairDetailProps) {
                     ? `${ackText(r.ack)} · 72시간 경과`
                     : ackText(r.ack)}
                 </StatusTag>
+                {reasons.defect && (
+                  <ReasonLine
+                    label={r.ack === "이견" ? "이견 사유" : "더 필요한 것"}
+                    reason={reasons.defect}
+                  />
+                )}
                 <SentLine
                   kind="DEFECT_CONFIRM"
                   target={{ kind: "REPAIR_CASE", id: r.id }}
@@ -199,6 +212,9 @@ export function RepairDetail(p: RepairDetailProps) {
               </div>
               {!p.isGuest && (r.closeUnconfirmed || r.soloClosed) && s.body && (
                 <p className="m-0 text-sm text-sub">{s.body}</p>
+              )}
+              {reasons.notYet && (
+                <ReasonLine label="아직 안 됐어요" reason={reasons.notYet} />
               )}
               <SentLine
                 kind="CLOSE_CONFIRM"
@@ -269,7 +285,7 @@ export function RepairDetail(p: RepairDetailProps) {
             className="inline-grid max-w-full auto-cols-fr grid-flow-col gap-1 overflow-x-auto self-start rounded-xl border border-line bg-white p-1 [scrollbar-width:none] max-md:grid max-md:w-full [&::-webkit-scrollbar]:hidden"
           >
             {tabs.map((t) => {
-              const active = tab === t.id
+              const active = shownTab === t.id
               return (
                 <button
                   key={t.id}
@@ -301,7 +317,7 @@ export function RepairDetail(p: RepairDetailProps) {
             })}
           </div>
 
-          {tab === "record" && (
+          {shownTab === "record" && (
             <div
               id="repair-panel-record"
               role="tabpanel"
@@ -352,7 +368,7 @@ export function RepairDetail(p: RepairDetailProps) {
             </div>
           )}
 
-          {tab === "money" && (p.money || p.payments) && (
+          {shownTab === "money" && (p.money || p.payments) && (
             <div
               id="repair-panel-money"
               role="tabpanel"
@@ -382,7 +398,7 @@ export function RepairDetail(p: RepairDetailProps) {
             </div>
           )}
 
-          {tab === "progress" && (
+          {shownTab === "progress" && (
             <div
               id="repair-panel-progress"
               role="tabpanel"
@@ -411,5 +427,23 @@ export function RepairDetail(p: RepairDetailProps) {
         </div>
       )}
     </div>
+  )
+}
+
+// 상태 줄 아래의 지금 사유 한 줄: 누가 · 무엇을 · 사유
+function ReasonLine({
+  label,
+  reason,
+}: {
+  label: string
+  reason: CurrentReason
+}) {
+  return (
+    <p className="m-0 basis-full rounded-lg bg-soft px-3 py-2 text-sm text-ink [overflow-wrap:anywhere]">
+      <span className="font-semibold">
+        {sideName(reason.by)} · {label}
+      </span>
+      <span className="mt-0.5 block">{reason.reason}</span>
+    </p>
   )
 }

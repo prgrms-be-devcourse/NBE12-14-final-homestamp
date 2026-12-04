@@ -16,6 +16,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.RepairCase;
 import com.chilsuitjo.back.repair.rule.CauseBasis;
@@ -322,14 +323,23 @@ public class CauseNoteStateStore {
       return responseState(note);
     }
 
-    /** 응답은 행동 기록에만 남는다. 상대가 물어 둔 부모 수리 건의 진행 상황 묻기는 이 응답으로 닫힌다(06 REP-6c). */
+    /**
+     * 응답은 행동 기록에만 남는다. 상대가 물어 둔 부모 수리 건의 진행 상황 묻기는 이 응답으로 닫힌다(06 REP-6c). 설명을 쓴 측(답한 측의 상대)에게는 응답
+     * 필요가 아니라 알려 줌만 남긴다(03 D 388, 대상은 상위 수리 건).
+     */
     @Override
     public SavedState save(ActionCommand command, CauseNoteState next) {
       notes
           .findById(command.target().id())
-          .ifPresent(note ->
-              repairs.answerProgressCheck(
-                  command.roomRecordId(), note.getRepairCaseId(), command.actor().side()));
+          .ifPresent(note -> {
+            repairs.answerProgressCheck(
+                command.roomRecordId(), note.getRepairCaseId(), command.actor().side());
+            repairs.notifyCounterpart(
+                command.roomRecordId(),
+                command.actor().side(),
+                InAppTopic.CAUSE_NOTE_ANSWERED,
+                note.getRepairCaseId());
+          });
       return SavedState.unchanged();
     }
   }

@@ -8,6 +8,7 @@ import com.chilsuitjo.back.action.dto.DigestInput;
 import com.chilsuitjo.back.action.dto.PhotoDigest;
 import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
@@ -41,6 +42,7 @@ import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.ProgressNote;
 import com.chilsuitjo.back.repair.entity.RepairCase;
 import com.chilsuitjo.back.repair.entity.RepairContent;
+import com.chilsuitjo.back.repair.rule.ClosedBy;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import com.chilsuitjo.back.repair.rule.RepairStatus;
@@ -94,6 +96,7 @@ public class RepairStateStore {
   private final CorrectionCloser corrections;
   private final CorrectionReader correctionReader;
   private final InAppNotifier inApp;
+  private final RepairTransitions rules;
 
   /**
    * 하자 등록(06 REP-1)의 저장 방법. 같은 키로 다시 온 요청이면 pipeline이 만든 수리 건을 {@code load}로 다시 읽는다.
@@ -101,12 +104,17 @@ public class RepairStateStore {
    * @param uploadTickets 붙일 사진의 업로드 표 1~10개(장수는 서비스·요청 본문이 먼저 본다)
    */
   public StateStore<RepairState> registering(
-      UUID roomPartId, String title, String description, List<String> uploadTickets) {
+      UUID roomPartId,
+      String title,
+      String description,
+      List<String> uploadTickets,
+      UUID previousCaseId) {
     return new Registering(
         Objects.requireNonNull(roomPartId, "roomPartId"),
         Objects.requireNonNull(title, "title"),
         description,
-        List.copyOf(uploadTickets));
+        List.copyOf(uploadTickets),
+        previousCaseId);
   }
 
   /** 하자 응답(06 REP-2a~d·f)의 저장 방법. 하자 인정만 바꾸고 하자 확인 요청을 "답함"으로 닫는다. */
@@ -604,13 +612,19 @@ public class RepairStateStore {
     private final String title;
     private final String description;
     private final List<String> uploadTickets;
+    private final UUID previousCaseId;
 
     private Registering(
-        UUID roomPartId, String title, String description, List<String> uploadTickets) {
+        UUID roomPartId,
+        String title,
+        String description,
+        List<String> uploadTickets,
+        UUID previousCaseId) {
       this.roomPartId = roomPartId;
       this.title = title;
       this.description = description;
       this.uploadTickets = uploadTickets;
+      this.previousCaseId = previousCaseId;
     }
 
     @Override
@@ -629,6 +643,9 @@ public class RepairStateStore {
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
       UUID roomRecordId = command.roomRecordId();
+      if (previousCaseId != null) {
+        requireRecurrable(roomRecordId, command.actor().side());
+      }
       // 남의 부위·없는 부위는 NOT_FOUND(RoomQueryService). 숨긴 부위는 목록에서 빠지니 새 기록을 받지 않는다(06 ROOM-3a).
       // 꺼 둔 설비·가전은 "이 집에 없음"이라 새 하자를 받지 않는다. 켠 뒤 등록한다(06 ROOM-3d, #182). 이미 있는 수리 건은 끄더라도 그대로다.
       // 공유를 그만둔 뒤에는 등록하는 사람에게 보이는 부위 상태로 본다: 그 뒤 상대가 바꾼 부위가 드러나지 않게(03 6-6 9번, 불변식 18, #183)
@@ -642,7 +659,7 @@ public class RepairStateStore {
       UUID caseId = Uuids.v7();
       UUID contentId = Uuids.v7();
 
-      RepairCase head = new RepairCase(caseId, roomRecordId, contentId, side, null, at);
+      RepairCase head = new RepairCase(caseId, roomRecordId, contentId, side, previousCaseId, at);
       if (counterpartSeesNow(roomRecordId, side)) {
         head.markShown(at);
       }
@@ -657,6 +674,67 @@ public class RepairStateStore {
       return new SavedState(ActionTarget.repairCase(caseId), digest(first))
           .withPhotos(photos.attach(command, caseId, uploadTickets));
     }
+
+    /**
+     * 재발의 이전 건 검사(06 REP-5d, 03 상태표 "재발", #918). 호실을 잠근 뒤 부르므로 상태가 그사이 바뀌지 않는다.
+     *
+     * <ul>
+     *   <li>없는 건·다른 호실·등록하는 사람에게 보이지 않는 건은 {@code NOT_FOUND}(상세와 같음, 있는지 드러내지 않음)
+     *   <li>처리 완료(양측)가 아니면 {@code INVALID_STATE}(끝나지 않은 건은 그 건에서 이어 가고, 혼자 종료 뒤에는 이견으로 남긴다)
+     *   <li>부위가 이전 건과 다르면 {@code VALIDATION_FAILED}(다른 곳은 일반 하자 등록). 이전 부위가 숨김·꺼짐이면 뒤의 부위 검사가 하자
+     *       등록과 같게 막는다(다른 부위로 바꿔 잇지 않음)
+     * </ul>
+     *
+     * 이전 건의 내용·사진·돈·행동은 읽기만 한다. 같은 이전 건에서 재발을 여러 번 만들 수 있다.
+     */
+    private void requireRecurrable(UUID roomRecordId, PartySide side) {
+      RepairCase previous =
+          cases
+              .findByIdAndRoomRecordId(previousCaseId, roomRecordId)
+              .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+      RepairState state = current(previous);
+      if (state.hiddenFromCounterpartKnown() && side != state.registeredBy()) {
+        throw new BusinessException(ErrorCode.NOT_FOUND);
+      }
+      if (!recurrable(previous, side)) {
+        throw new BusinessException(ErrorCode.INVALID_STATE);
+      }
+      UUID previousPart =
+          contents
+              .findById(previous.getCurrentContentId())
+              .orElseThrow(() -> new IllegalStateException("지금 판이 없어요: " + previous.getId()))
+              .getRoomPartId();
+      if (!previousPart.equals(roomPartId)) {
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      }
+    }
+  }
+
+  /**
+   * 재발할 수 있는 상태: 처리 완료(양측 확인)만(03 상태표 "재발", 06 화면표 S-12). 상세의 {@code recur} 버튼도 이 판단을 쓴다.
+   *
+   * <p>공유를 그만둔 뒤(어느 쪽이든, 제한이 살아 있을 때)에는 보는 사람에게 보이는 상태, 곧 그 시각까지의 행동과 보는 사람 자신의 행동으로 다시 계산한 상태로
+   * 본다(03 6-6 9번, 불변식 18, 상세 {@code shown}과 같음). 지금 상태 행으로 보면 그만둔 뒤 상대가 종료를 확인한 사실이 버튼과 등록 성공으로
+   * 드러난다(#941 리뷰).
+   */
+  public boolean recurrable(RepairCase row, PartySide viewer) {
+    RepairSight sight = sightFor(row, viewer);
+    if (sight.asOf() == null) {
+      return recurrable(row.getStatus(), row.getClosedBy());
+    }
+    RepairState shown =
+        Replay.fold(
+            rules,
+            actions.findByTarget(ActionTarget.repairCase(row.getId())).stream()
+                .filter(entry -> sight.sees(entry.actorSide(), entry.createdAt()))
+                .sorted(java.util.Comparator.comparingLong(ActionEntry::roomSeq))
+                .toList());
+    return recurrable(shown.status(), shown.closedBy());
+  }
+
+  /** 보이는 상태로 이미 다시 계산했을 때(상세). */
+  public static boolean recurrable(RepairStatus status, ClosedBy closedBy) {
+    return status == RepairStatus.DONE && closedBy == ClosedBy.BOTH;
   }
 
   private final class Responding implements StateStore<RepairState> {
@@ -669,7 +747,8 @@ public class RepairStateStore {
     /**
      * 하자 인정을 바꾸고(수리 진행은 그대로, REP-2a) 응답한 판에 도장을 찍는다(03 1-3 "[맞아요]·보류·이견 모두 도장", #157 리뷰). 열린 하자 확인
      * 요청이 있으면 "답함"으로 닫는다. 늦은 답이나 요청 없이 먼저 답한 경우에는 notification이 아무것도 하지 않는다({@code
-     * WaitService#answered}). 내용 지문은 서비스가 넘긴 본 판이다. 등록한 측에게 가는 서비스 안 알림은 알리기 PR에서 붙인다.
+     * WaitService#answered}). 내용 지문은 서비스가 넘긴 본 판이다. 등록한 측(답한 측의 상대)에게 답을 알려 준다(03 D 334·335 "서비스 안
+     * 알림", 문자 없음).
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
@@ -678,6 +757,10 @@ public class RepairStateStore {
       row.stampCurrent();
       waits.answered(defectRequest(command), RequestKind.DEFECT_CONFIRM, command.actor().side());
       answerProgressCheck(command);
+      answerTopic(next.defectAck())
+          .ifPresent(topic ->
+              notifyCounterpart(
+                  command.roomRecordId(), command.actor().side(), topic, row.getId()));
       return SavedState.unchanged();
     }
   }
@@ -738,7 +821,8 @@ public class RepairStateStore {
     /**
      * 수리 진행만 바꾼다(하자 인정은 그대로). 종료 확인 요청은 종료를 요청한 측이 연 요청이고, 받는 쪽이 답하면 닫힌다. 판을 보지 않는 행동이라 내용 지문은
      * 없다(안내서 3-3). 보류·이견이 열린 채 시작·종료하면 강행 표시를 payload에 남긴다({@code
-     * RepairTransitions.openObjection}). 수리 시작·종료 확인·아직 안 됐어요의 서비스 안 알림은 알리기 PR에서 붙인다.
+     * RepairTransitions.openObjection}). 수리 시작, 종료 확인(늦게 종료 확인 포함), 아직 안 됐어요(종료 확인 대기·혼자 종료 뒤 이견)는
+     * 상대에게 알려 준다(03 D "서비스 안 알림").
      */
     @Override
     public SavedState save(ActionCommand command, RepairState next) {
@@ -768,11 +852,61 @@ public class RepairStateStore {
         default -> {}
       }
       answerProgressCheck(command);
+      switch (command.type()) {
+        case START_REPAIR ->
+            notifyCounterpart(
+                command.roomRecordId(), side, InAppTopic.REPAIR_STARTED, command.target().id());
+        case NOT_YET ->
+            notifyCounterpart(
+                command.roomRecordId(), side, InAppTopic.REPAIR_NOT_DONE, command.target().id());
+        case CONFIRM_CLOSE ->
+            notifyCounterpart(
+                command.roomRecordId(),
+                side,
+                InAppTopic.REPAIR_CLOSE_CONFIRMED,
+                command.target().id());
+        default -> {}
+      }
       SavedState saved = SavedState.unchanged();
       return RepairTransitions.openObjection(command.type(), next)
           .map(ack -> saved.withPayload(RepairTransitions.WHILE_OPEN_OBJECTION, ack.name()))
           .orElse(saved);
     }
+  }
+
+  /** 하자 답의 알려 줌 주제. 확인 없음(서버가 정함)처럼 사람이 답한 것이 아니면 없다. */
+  private static Optional<InAppTopic> answerTopic(AckState answer) {
+    return switch (answer) {
+      case ACK -> Optional.of(InAppTopic.DEFECT_CONFIRMED);
+      case NEED_MORE -> Optional.of(InAppTopic.DEFECT_MORE_REQUESTED);
+      case DISPUTE -> Optional.of(InAppTopic.DEFECT_DISPUTED);
+      default -> Optional.empty();
+    };
+  }
+
+  /**
+   * 행동한 측의 상대에게 그 수리 건을 가리키는 알려 줌을 남긴다(03 K, 문자 없음). 원인 행동의 {@code save} 안에서 불러 같은 트랜잭션에 저장한다. 상대가
+   * 연결된 회원일 때만 보내고(초대만·상대 없음·탈퇴·링크 손님은 받지 않음), 어느 쪽이든 공유 중단 제한이 살아 있으면 보내지 않는다(사진 추가 알림과 같은 조건, 불변식
+   * 18). 측을 모르는 행동(운영 명령 등)은 보내지 않는다.
+   */
+  void notifyCounterpart(UUID roomRecordId, PartySide side, InAppTopic topic, UUID repairCaseId) {
+    if (side == null) {
+      return;
+    }
+    RoomParties room = parties.read(roomRecordId, side);
+    PartyFacts counterpart = room.counterpart();
+    if (counterpart.presence() != PartyPresence.CONNECTED
+        || counterpart.memberId() == null
+        || room.mySharingStoppedApplies()
+        || room.counterpartSharingStoppedApplies()) {
+      return;
+    }
+    inApp.notify(
+        new InfoCommand(
+            counterpart.memberId(),
+            roomRecordId,
+            topic,
+            RequestTarget.of(TargetKind.REPAIR_CASE, repairCaseId)));
   }
 
   private static RequestTarget closeRequest(ActionCommand command) {

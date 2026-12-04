@@ -28,7 +28,7 @@ export interface InAppNotificationBody {
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
 const TARGET_NAME: Record<string, string> = {
   REPAIR_CASE: "수리 건",
-  CAUSE_NOTE: "원인 메모",
+  CAUSE_NOTE: "원인 설명",
   PROGRESS_NOTE: "진행 상황",
   PAYMENT: "지불 기록",
   // 입주·퇴거 점검이 같은 대상 종류라 "점검"이라고만 해요(F-14)
@@ -75,6 +75,16 @@ const TOPIC_TITLE: Record<string, string> = {
   // 정산 자동 마감 30일·7일 전 예고(06 KEEP-2b, 03 A, #537). 공유를 그만둔 사람도 받아요. 알림에 마감 날짜가 담기지 않아 날짜 없이 써요.
   // [다시 공유하기]는 알림 목록이 지금 서버 판단(공유 내역 availableActions)으로 붙여요(pages/notifications-page)
   AUTOCLOSE_SOON: "정산이 곧 지금 상태 그대로 마감돼요",
+  // 상대의 답·상태 변경(03 K "알려 줌", 03 D·E "서비스 안 알림", #G1). 대상은 수리 건이라 누르면 수리 상세로 가고, 사유는 상세의 지금 사유에서 봐요.
+  // 사유 글은 알림에 담지 않아요(#116)
+  DEFECT_CONFIRMED: "상대가 하자에 맞아요로 답했어요",
+  DEFECT_MORE_REQUESTED: "상대가 하자에 더 필요한 게 있다고 답했어요",
+  DEFECT_DISPUTED: "상대가 하자가 사실과 다르다고 답했어요",
+  REPAIR_STARTED: "상대가 수리를 시작했어요",
+  REPAIR_NOT_DONE: "상대가 아직 안 됐다고 답했어요",
+  REPAIR_CLOSE_CONFIRMED: "상대가 수리 종료를 확인했어요",
+  CAUSE_NOTE_ANSWERED: "상대가 원인 설명에 답했어요",
+  REPAIR_COST_DISPUTED: "상대가 수리비 나누기 안에 이견을 남겼어요",
 }
 
 // 거주 종료 안내(03 A 204, 08 부록 "거주 종료 안내", #821). 날짜는 호실의 거주 종료 시각(endedAt)을, 없을 때만 알림 시각을 한국 날짜로 써요.
@@ -97,8 +107,10 @@ export function residenceEndedText(b: InAppNotificationBody): string {
 
 export function noticeTitle(b: InAppNotificationBody): string {
   if (b.kind === "RESPONSE") {
+    // 알림은 만료까지 남고 목록에 요청 상태가 없어요(03 K, 06 NOTI-7). 답했거나 닫힌 뒤에도 지금 할 일처럼 읽히지 않게
+    // 일어난 일(요청이 왔어요)로 말해요. 지금 할 일은 홈 '확인할 일'과 상세 '내 차례'가 서버 기준으로 보여요
     const name = (b.target && TARGET_NAME[b.target.kind]) || "기록"
-    return `${name}에 확인할 일이 있어요`
+    return `${name} 확인 요청이 왔어요`
   }
   // 상대가 개인정보 때문에 사진을 지웠어요(03 6-1 PHO-5, 06 NOTI-7b). 같은 날 같은 호실이면 한 줄에 개수만 늘어요
   if (b.topic === "PHOTO_ERASED") {

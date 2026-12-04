@@ -95,7 +95,7 @@ async function choose(name: string, option: string) {
 async function fillAndSubmit() {
   await choose("구역", "욕실")
   await choose("부위", "천장")
-  fireEvent.change(screen.getByLabelText("상태 설명"), {
+  fireEvent.change(screen.getByLabelText("상태 설명 · 필수"), {
     target: { value: "천장에 금이 있어요" },
   })
   fireEvent.change(fileInput(), {
@@ -114,7 +114,7 @@ describe("빠뜨린 하자 더하기 창", () => {
     expect(zone.textContent).toMatch(/^구역 선택/)
     expect(screen.queryByRole("combobox", { name: "부위" })).toBeNull()
 
-    fireEvent.change(screen.getByLabelText("상태 설명"), {
+    fireEvent.change(screen.getByLabelText("상태 설명 · 필수"), {
       target: { value: "천장에 금이 있어요" },
     })
     fireEvent.change(fileInput(), {
@@ -138,7 +138,7 @@ describe("빠뜨린 하자 더하기 창", () => {
     expect(act).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
     expect(
-      (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
+      (screen.getByLabelText("상태 설명 · 필수") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
     expect(screen.getByText(/1\/10장 선택됨/)).toBeTruthy()
 
@@ -188,7 +188,7 @@ describe("빠뜨린 하자 더하기 창", () => {
     )
     expect(onClose).not.toHaveBeenCalled()
     expect(
-      (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
+      (screen.getByLabelText("상태 설명 · 필수") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
     expect(screen.getByText(/1\/10장 선택됨/)).toBeTruthy()
 

@@ -224,7 +224,13 @@ export function RepairActions({
       key: "start",
       label: "수리 시작",
       icon: Wrench,
-      outline: has("respond"),
+      // 수리 시작이 주 버튼인 것은 하자가 확인됐을 때예요(06 화면표 S-12 "하자 맞아요 · 수리 시작 전").
+      // 내가 답할 하자가 있거나, 보충 요청·이견을 받았거나(주 버튼은 [보충하고 다시 확인 요청]), 상대 확인을 기다리는 중이면 보조로 내려요
+      outline:
+        has("respond") ||
+        has("supplement") ||
+        (solo !== "상대 없음" &&
+          (r.ack === "확인 대기" || r.ack === "보충 요청" || r.ack === "이견")),
       onClick: () =>
         exec((api, s) => api.start(s, r.id)).then((e) => {
           if (!e) onStarted?.()
@@ -290,7 +296,8 @@ export function RepairActions({
   if (has("recur"))
     acts.push({
       key: "recur",
-      label: "재발 하자 등록",
+      // 06 화면표 S-12 버튼 이름과 같게. 재발 창 제목도 같은 이름이에요
+      label: "같은 곳 재발 · 새 수리 건",
       outline: true,
       onClick: () => onRecur(r),
     })
@@ -380,6 +387,13 @@ export function RepairActions({
           <h2 className="m-0 text-xs font-bold text-sub">할 수 있는 일</h2>
           {renderActions(availableActions)}
         </div>
+      )}
+      {has("recur") && (
+        // 끝난 건은 다시 열지 않아요(06 REP-5d). 이 건의 기록은 그대로 두고 새 수리 건이 이 건을 가리켜요
+        <p className="muted m-0 text-sm">
+          이 건은 다시 열지 않아요. 같은 곳이 또 고장 나면 새 수리 건으로 남기고
+          이 건과 이어요.
+        </p>
       )}
       {needsAfterPhoto && (
         <p className="muted flex items-center gap-1.5 text-sm">

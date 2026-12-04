@@ -230,7 +230,8 @@ class SharingStopFlowTest {
     }
 
     // 결과 알림은 그만둔 사람에게, 상대 알림은 연결된 상대에게(03 B·6-2, #314 7308035785)
-    assertThat(topics(landlord)).containsExactly("SHARING_STOPPED");
+    // 그만두기 전 세입자의 수리 시작은 집주인에게 알려 줌으로 이미 갔다(REPAIR_STARTED, #G1)
+    assertThat(topics(landlord)).containsExactlyInAnyOrder("REPAIR_STARTED", "SHARING_STOPPED");
     assertThat(topics(tenant)).containsExactly("COUNTERPART_SHARING_STOPPED");
   }
 

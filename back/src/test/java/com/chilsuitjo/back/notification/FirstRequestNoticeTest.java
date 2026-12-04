@@ -277,7 +277,8 @@ class FirstRequestNoticeTest {
                 caseId))
         .isZero();
     assertThat(roomNotices()).hasSize(before);
-    assertThat(inbox(landlord)).hasSize(1); // 공유를 그만두기 전에 연 하자 확인 알림뿐
+    // 공유를 그만두기 전에 연 하자 확인 알림과 수리 시작 알려 줌(REPAIR_STARTED, #G1)뿐
+    assertThat(inbox(landlord)).hasSize(2);
   }
 
   @Test

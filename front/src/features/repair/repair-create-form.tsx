@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice } from "@/components/common/blocks"
@@ -20,7 +20,12 @@ import { useApi } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
 import type { Inspection, Room } from "@/data/demo"
 import { ZONE_PART_ERROR } from "@/lib/record-commands"
-import { partLabel, splitPartLabel, type RoomPart } from "@/lib/room-parts"
+import {
+  isPickable,
+  partLabel,
+  splitPartLabel,
+  type RoomPart,
+} from "@/lib/room-parts"
 import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
 
 // 하자 등록 창을 미리 채워 여는 값. 같은 곳 재발이면 이전 수리 건과 그 부위로(상태와 규칙 D 재발),
@@ -40,6 +45,9 @@ export interface RepairPrefill {
 // 상대에게 알릴지는 등록한 뒤에 따로 물어요(06 S-10 "첫 초대 전 | 등록 뒤 …"). 그래서 이 창에서는 고르지 않아요.
 // 원인을 알면 접힌 칸에 남길 수 있고, 등록이 끝난 뒤 원인 설명 API로 이어서 보내요(REP-8, 없어도 돼요)
 const BEFORE_PHOTO_REQUIRED = "수리 전 사진을 1장 이상 첨부해 주세요."
+// 재발은 이전 건과 같은 부위만(서버 VALIDATION_FAILED와 같은 판단, #918)
+export const RECUR_SAME_PART =
+  "재발은 이전 건과 같은 부위로만 남길 수 있어요. 다른 곳이면 일반 하자 등록으로 남겨 주세요."
 
 export function RepairCreateForm({
   room,
@@ -69,6 +77,20 @@ export function RepairCreateForm({
   // 부위를 고르지 않고 저장하면 부위 칸 바로 아래에 알려요(창 아래 오류는 모바일에서 화면 밖이라 안 보여요)
   const [partError, setPartError] = useState("")
   const [managing, setManaging] = useState(false)
+  // 같은 곳 재발은 이전 건과 같은 부위만 받아요(서버도 VALIDATION_FAILED로 막아요, #918). 다른 곳은 일반 하자 등록이에요.
+  // 부위 ID가 없는 이전 기록(데모의 옛 기록)만 지금처럼 부위 칸에서 골라요
+  const fixedPart = prefill?.recurrenceOf ? prefill.roomPartId : undefined
+  const locked = !!fixedPart && part?.id === fixedPart
+  // 이전 부위를 고를 수 없는지는 부위 목록을 받은 뒤에만 알아요(불러오는 중에는 안내하지 않음)
+  const [previousBlocked, setPreviousBlocked] = useState(false)
+  const onPartsLoaded = useCallback(
+    (parts: readonly RoomPart[]) => {
+      if (!fixedPart) return
+      const prev = parts.find((p) => p.id === fixedPart)
+      setPreviousBlocked(!prev || !isPickable(prev))
+    },
+    [fixedPart],
+  )
   const samePart = part
     ? moveInItems.filter(
         (i) =>
@@ -80,7 +102,10 @@ export function RepairCreateForm({
     : []
   return (
     <FormDialog
-      title="새 하자 기록"
+      // 재발이면 06 화면표 버튼 이름과 같게(S-12 "[같은 곳 재발 · 새 수리 건]")
+      title={
+        prefill?.recurrenceOf ? "같은 곳 재발 · 새 수리 건" : "새 하자 기록"
+      }
       error={error}
       onError={setError}
       onCancel={onCancel}
@@ -88,6 +113,12 @@ export function RepairCreateForm({
         if (!part) {
           setError("")
           setPartError(ZONE_PART_ERROR)
+          return
+        }
+        // 다른 부위로 바꿔 잇지 않아요(이전 부위가 숨김·꺼짐이어도 같은 이름의 다른 부위로 대체하지 않음, #402·#918)
+        if (fixedPart && part.id !== fixedPart) {
+          setError("")
+          setPartError(RECUR_SAME_PART)
           return
         }
         setPartError("")
@@ -129,7 +160,8 @@ export function RepairCreateForm({
       {prefill?.recurrenceOf && (
         <Notice>
           이전 수리 건 「{prefill.recurrenceTitle}」 이후 재발로 새 수리 건을
-          등록해요. 이전 건은 다시 열지 않고 참조만 해요.
+          등록해요. 이전 건은 다시 열지 않고 참조만 해요. 상대도 이 건을
+          처음부터 다시 확인해요.
         </Notice>
       )}
       {prefill?.fromInspectionTitle && (
@@ -138,29 +170,48 @@ export function RepairCreateForm({
           건이에요. 입주 점검 기록은 그날의 기록으로 그대로 남아요.
         </Notice>
       )}
-      <PartField
-        roomId={room.id}
-        value={part?.id ?? ""}
-        // 구역을 골라도 첫 부위를 골라 두지 않고 직접 고르게 해요(UX-6, 입주 점검 항목과 같은 방식).
-        // 재발·입주 점검 항목에서 넘어온 부위는 defaultPart로 따로 골라 둬요
-        pickPart={false}
-        onChange={(p) => {
-          setPart(p)
-          if (p) setPartError("")
-        }}
-        // 문맥이 있을 때(재발·입주 점검 항목)만 그 부위를 골라 둬요. 문맥 없는 새 기록은 고정 기본값 없이 직접 고르게 해요
-        defaultPart={
-          prefill
-            ? { ...splitPartLabel(prefill.zone), id: prefill.roomPartId }
-            : undefined
-        }
-      />
+      {locked ? (
+        // 같은 곳 재발이고 이전 부위를 고를 수 있으면 구역·부위를 바꾸지 않게 글자로만 보여요(#918)
+        <div className="grid gap-1" data-testid="recur-part">
+          <span className="text-sm font-medium">부위</span>
+          <p className="m-0 text-[15px]">{partLabel(part)}</p>
+          <p className="muted m-0 text-[13px]">
+            이전 건과 같은 곳이에요. 다른 곳이면 일반 하자 등록으로 남겨 주세요.
+          </p>
+        </div>
+      ) : (
+        <PartField
+          roomId={room.id}
+          value={part?.id ?? ""}
+          // 구역을 골라도 첫 부위를 골라 두지 않고 직접 고르게 해요(UX-6, 입주 점검 항목과 같은 방식).
+          // 재발·입주 점검 항목에서 넘어온 부위는 defaultPart로 따로 골라 둬요
+          pickPart={false}
+          onLoaded={onPartsLoaded}
+          onChange={(p) => {
+            setPart(p)
+            if (p) setPartError("")
+          }}
+          // 문맥이 있을 때(재발·입주 점검 항목)만 그 부위를 골라 둬요. 문맥 없는 새 기록은 고정 기본값 없이 직접 고르게 해요
+          defaultPart={
+            prefill
+              ? { ...splitPartLabel(prefill.zone), id: prefill.roomPartId }
+              : undefined
+          }
+        />
+      )}
+      {fixedPart && !locked && previousBlocked && (
+        // 목록을 받은 뒤 이전 부위가 숨김·꺼 둠·없음일 때만 보여요(불러오는 중에는 아님). 다른 부위로 바꿔 잇지 않아요
+        <p className="muted -mt-2 mb-0 text-[13px]">
+          이전 건의 부위({prefill?.zone})를 숨겼거나 꺼 뒀으면 다시 보이게(켜)
+          한 뒤 골라 주세요. 다른 곳이면 일반 하자 등록으로 남겨 주세요.
+        </p>
+      )}
       {partError && (
         <p role="alert" className="form-error -mt-2">
           {partError}
         </p>
       )}
-      {manageParts && (
+      {manageParts && !locked && (
         <button
           type="button"
           className="-mt-2 self-start text-[13px] text-brand underline-offset-2 hover:underline"
