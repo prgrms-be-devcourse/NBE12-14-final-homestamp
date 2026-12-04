@@ -186,6 +186,24 @@ class RepairRecurrenceApiTest {
   }
 
   @Test
+  void 끝나기_전에_공유를_그만두면_그_뒤_상대가_종료를_확인해도_그만둔_사람에게는_재발_버튼이_없고_INVALID_STATE다() throws Exception {
+    // #941 리뷰: 재발 판단은 그만둔 사람에게 보이는 상태(그 시각으로 고정)로 한다(03 6-6 9번, 불변식 18).
+    // 지금 상태 행으로 보면 그만둔 뒤 상대가 종료를 확인한 사실이 버튼과 등록 성공으로 드러난다
+    UUID closing = register(tenant, part);
+    respond(closing, landlord).andExpect(status().isOk());
+    act(closing, tenant, "start").andExpect(status().isOk());
+    act(closing, tenant, "request-close").andExpect(status().isOk());
+    stopSharing(PartySide.TENANT, Timestamp.from(Instant.now()));
+    act(closing, landlord, "confirm-close").andExpect(status().isOk());
+
+    detail(closing, tenant)
+        .andExpect(jsonPath("$.status").value("CLOSE_WAIT"))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("recur"))));
+    recur(tenant, closing, part).andExpect(status().isConflict()).andCode("INVALID_STATE");
+    org.junit.jupiter.api.Assertions.assertEquals(1, casesInRoom());
+  }
+
+  @Test
   void 상대가_공유를_그만둔_뒤_등록한_건은_재발의_이전_건으로_쓸_수_없다() throws Exception {
     // 보이지 않는 건은 있는지 드러내지 않는다(NOT_FOUND, 상세와 같음)
     stopSharing(PartySide.TENANT, Timestamp.from(Instant.now()));

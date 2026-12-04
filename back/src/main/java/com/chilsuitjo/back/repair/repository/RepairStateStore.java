@@ -8,6 +8,7 @@ import com.chilsuitjo.back.action.dto.DigestInput;
 import com.chilsuitjo.back.action.dto.PhotoDigest;
 import com.chilsuitjo.back.action.dto.SavedState;
 import com.chilsuitjo.back.action.rule.ActionType;
+import com.chilsuitjo.back.action.rule.Replay;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.action.service.ActionRequestContext;
 import com.chilsuitjo.back.action.service.StateStore;
@@ -95,6 +96,7 @@ public class RepairStateStore {
   private final CorrectionCloser corrections;
   private final CorrectionReader correctionReader;
   private final InAppNotifier inApp;
+  private final RepairTransitions rules;
 
   /**
    * 하자 등록(06 REP-1)의 저장 방법. 같은 키로 다시 온 요청이면 pipeline이 만든 수리 건을 {@code load}로 다시 읽는다.
@@ -694,7 +696,7 @@ public class RepairStateStore {
       if (state.hiddenFromCounterpartKnown() && side != state.registeredBy()) {
         throw new BusinessException(ErrorCode.NOT_FOUND);
       }
-      if (!recurrable(previous)) {
+      if (!recurrable(previous, side)) {
         throw new BusinessException(ErrorCode.INVALID_STATE);
       }
       UUID previousPart =
@@ -708,9 +710,31 @@ public class RepairStateStore {
     }
   }
 
-  /** 재발할 수 있는 상태: 처리 완료(양측 확인)만(03 상태표 "재발", 06 화면표 S-12). 상세의 {@code recur} 버튼도 이 판단을 쓴다. */
-  public static boolean recurrable(RepairCase row) {
-    return row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH;
+  /**
+   * 재발할 수 있는 상태: 처리 완료(양측 확인)만(03 상태표 "재발", 06 화면표 S-12). 상세의 {@code recur} 버튼도 이 판단을 쓴다.
+   *
+   * <p>공유를 그만둔 뒤(어느 쪽이든, 제한이 살아 있을 때)에는 보는 사람에게 보이는 상태, 곧 그 시각까지의 행동과 보는 사람 자신의 행동으로 다시 계산한 상태로
+   * 본다(03 6-6 9번, 불변식 18, 상세 {@code shown}과 같음). 지금 상태 행으로 보면 그만둔 뒤 상대가 종료를 확인한 사실이 버튼과 등록 성공으로
+   * 드러난다(#941 리뷰).
+   */
+  public boolean recurrable(RepairCase row, PartySide viewer) {
+    RepairSight sight = sightFor(row, viewer);
+    if (sight.asOf() == null) {
+      return recurrable(row.getStatus(), row.getClosedBy());
+    }
+    RepairState shown =
+        Replay.fold(
+            rules,
+            actions.findByTarget(ActionTarget.repairCase(row.getId())).stream()
+                .filter(entry -> sight.sees(entry.actorSide(), entry.createdAt()))
+                .sorted(java.util.Comparator.comparingLong(ActionEntry::roomSeq))
+                .toList());
+    return recurrable(shown.status(), shown.closedBy());
+  }
+
+  /** 보이는 상태로 이미 다시 계산했을 때(상세). */
+  public static boolean recurrable(RepairStatus status, ClosedBy closedBy) {
+    return status == RepairStatus.DONE && closedBy == ClosedBy.BOTH;
   }
 
   private final class Responding implements StateStore<RepairState> {

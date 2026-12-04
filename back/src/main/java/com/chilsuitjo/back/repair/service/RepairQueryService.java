@@ -270,7 +270,8 @@ public class RepairQueryService {
     // 호실 단위 거절(거주 종료·정산 완료·공유를 그만둔 사람)과 부위 검사(숨김·꺼짐은 새 기록을 받지 않음)를 실제 요청과 같게 본다
     if (gate.side() != null
         && gate.rejection(ActionType.REGISTER).isEmpty()
-        && RepairStateStore.recurrable(row)) {
+        // 공유를 그만둔 뒤에는 보이는 상태(shown)로 본다. 실제 요청(requireRecurrable)과 같은 기준이다(#941 리뷰)
+        && RepairStateStore.recurrable(shown.status(), shown.closedBy())) {
       if (!seenPart.hidden() && seenPart.enabled()) {
         actions.add(RECUR);
       }
