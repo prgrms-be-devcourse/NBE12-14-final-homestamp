@@ -149,6 +149,7 @@ describe("연결 화면 공유 중단 표시", () => {
   test("내가 그만뒀으면 내 카드가 공유 그만둠이고 상대 카드에 붙지 않는다", () => {
     const { me, them } = cards("SHARING_STOPPED", "CONNECTED")
     expect(me).toContain("공유 그만둠")
+    expect(them).toContain("공유 유지")
     expect(them).not.toContain("그만둠")
     expect(me + them).not.toContain("함께 보는 중")
   })
@@ -156,6 +157,7 @@ describe("연결 화면 공유 중단 표시", () => {
   test("상대가 그만뒀으면 상대 카드가 상대가 공유 그만둠이다", () => {
     const { me, them } = cards("CONNECTED", "SHARING_STOPPED")
     expect(them).toContain("상대가 공유 그만둠")
+    expect(me).toContain("공유 유지")
     expect(me).not.toContain("그만둠")
     expect(me + them).not.toContain("함께 보는 중")
   })

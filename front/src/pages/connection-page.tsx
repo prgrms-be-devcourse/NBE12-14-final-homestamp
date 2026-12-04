@@ -110,6 +110,7 @@ export function ConnectionPage({
 
 // 두 카드에 각자 자기 상태만 붙여요. 호실 한 줄(connectionText)은 "내가 그만둠"을 먼저 보여 줘서 상대 카드에 쓰면
 // 내가 그만둔 사실이 상대 칸에 붙어요. 공유 중단이 하나라도 있으면 "연결됨(함께 보는 중)"을 쓰지 않아요(03 6-6 9번, 양방향).
+// 그만두지 않은 쪽은 "공유 유지": 자리 상태가 그만둠이 아니라는 사실만 말해요(서로 보인다는 뜻이 아님)
 // 상대가 그만둔 것은 서버가 상태로만 알려요(SharingHistory, 시각은 주지 않음). 새 값을 만들지 않고 받은 상태만 나눠 그려요
 function cardStatus(room: Room): { mine: string; theirs: string } {
   const s = room.server
@@ -117,13 +118,13 @@ function cardStatus(room: Room): { mine: string; theirs: string } {
   const left = room.counterpartLeft || s?.counterpartStatus === "WITHDRAWN"
   const theyStopped = !left && s?.counterpartStatus === "SHARING_STOPPED"
   const stopped = iStopped || theyStopped
-  const mine = iStopped ? "공유 그만둠" : stopped ? "공유 중" : "연결됨"
+  const mine = iStopped ? "공유 그만둠" : stopped ? "공유 유지" : "연결됨"
   const theirs = left
     ? "상대 탈퇴"
     : theyStopped
       ? "상대가 공유 그만둠"
       : stopped && room.connection === "연결됨"
-        ? "공유 중"
+        ? "공유 유지"
         : room.connection
   return { mine, theirs }
 }

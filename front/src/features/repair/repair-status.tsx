@@ -442,7 +442,7 @@ export function RepairActions({
       <ActionDialog
         open={mode === "close-ack"}
         title="수리 완료 확인"
-        description="완료된 뒤에는 수리 건이 잠기므로, 아직 비어 있는 하자 인정도 함께 물어요."
+        description="하자 확인이 아직 남아 있어요. 수리 완료를 확인하면서 하자에도 답할 수 있어요."
         submitLabel="수리 완료 확인"
         submitDisabled={!closeAck}
         onClose={() => setMode(null)}

@@ -160,8 +160,8 @@ export function RepairCreateForm({
       {prefill?.recurrenceOf && (
         <Notice>
           이전 수리 건 「{prefill.recurrenceTitle}」 이후 재발로 새 수리 건을
-          등록해요. 이전 건은 다시 열지 않고 참조만 해요. 상대도 이 건을
-          처음부터 다시 확인해요.
+          등록해요. 이전 건은 다시 열지 않고, 새 수리 건에 연결해요. 상대도 이
+          건을 처음부터 다시 확인해요.
         </Notice>
       )}
       {prefill?.fromInspectionTitle && (

@@ -14,6 +14,12 @@ const answerWord: Record<Exclude<RespondAnswer, "ACK">, string> = {
   DISPUTE: "사실과 달라요",
 }
 
+// 확인 창 제목. 버튼 말을 그대로 붙이지 않고 문장으로 물어요(확정 버튼은 "맞아요 확인"·"받았어요 확인" 그대로)
+const ACK_TITLES: Record<string, string> = {
+  맞아요: "내용이 맞다고 확인할까요?",
+  받았어요: "받았다고 확인할까요?",
+}
+
 export function RespondButtons({
   onRespond,
   answered,
@@ -87,7 +93,7 @@ export function RespondButtons({
       {note && <p className="muted text-sm">{note}</p>}
       <ActionDialog
         open={ackOpen}
-        title={`${ackLabel}로 확인할까요?`}
+        title={ACK_TITLES[ackLabel] ?? `${ackLabel}로 확인할까요?`}
         description={`${note ? `${note} ` : ""}확인한 뒤에는 되돌릴 수 없어요.`}
         submitLabel={`${ackLabel} 확인`}
         onClose={() => setAckOpen(false)}
@@ -99,7 +105,7 @@ export function RespondButtons({
       </ActionDialog>
       <ActionDialog
         open={open}
-        title="어떤 건가요?"
+        title="어떤 점이 다르거나 더 필요한가요?"
         description="원래 기록은 그대로 두고, 고른 답과 사유가 옆에 나란히 남아요."
         submitLabel="보내기"
         onClose={() => setOpen(false)}

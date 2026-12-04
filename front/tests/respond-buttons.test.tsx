@@ -45,7 +45,7 @@ describe("최초 [맞아요] 확인창", () => {
     )
     fireEvent.click(screen.getByRole("button", { name: "맞아요" }))
     expect(onRespond).not.toHaveBeenCalled()
-    expect(screen.getByText("맞아요로 확인할까요?")).toBeTruthy()
+    expect(screen.getByText("내용이 맞다고 확인할까요?")).toBeTruthy()
     expect(screen.getByText(/확인한 뒤에는 되돌릴 수 없어요/)).toBeTruthy()
   })
 

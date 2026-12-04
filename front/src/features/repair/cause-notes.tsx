@@ -202,7 +202,7 @@ export function CauseNotes({
         description={
           mine
             ? "고친 설명은 새 설명으로 남고, 상대에게 다시 확인받아요."
-            : "쪽마다 하나씩 남겨요. 근거 종류는 필수예요."
+            : "집주인과 세입자가 하나씩 남길 수 있어요."
         }
         submitLabel="원인 설명 남기기"
         onClose={() => setMode(null)}
@@ -248,7 +248,7 @@ export function CauseNotes({
       <ActionDialog
         open={mode === "dispute"}
         title="원인 설명에 이견"
-        description="서비스 안 알림만 가요(문자·기다림 타이머 없음)."
+        description="상대에게는 앱 알림만 가요. 문자는 보내지 않아요."
         submitLabel="이견 남기기"
         onClose={() => setMode(null)}
         onSubmit={(f) => {
