@@ -80,6 +80,10 @@ function renderDialog(onAct: () => Promise<boolean>) {
   return { onClose, act }
 }
 
+// 사진은 공통 사진 칸(PhotoField)이에요. 파일 입력은 감춰 두고 칸 전체가 label이라 입력을 바로 찾아요(후보 5)
+const fileInput = () =>
+  document.querySelector('input[type="file"]') as HTMLInputElement
+
 async function choose(name: string, option: string) {
   fireEvent.click(await screen.findByRole("combobox", { name }))
   const o = await screen.findByRole("option", { name: option })
@@ -94,10 +98,10 @@ async function fillAndSubmit() {
   fireEvent.change(screen.getByLabelText("상태 설명"), {
     target: { value: "천장에 금이 있어요" },
   })
-  fireEvent.change(screen.getByLabelText("사진 · 선택"), {
+  fireEvent.change(fileInput(), {
     target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] },
   })
-  await screen.findByText("1장 선택됨")
+  await screen.findByText(/1\/10장 선택됨/)
   // 고른 사진의 개인정보 확인(PHO-4a, F-3)
   fireEvent.click(screen.getByRole("checkbox", { name: "확인했어요" }))
   fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))
@@ -113,10 +117,10 @@ describe("빠뜨린 하자 더하기 창", () => {
     fireEvent.change(screen.getByLabelText("상태 설명"), {
       target: { value: "천장에 금이 있어요" },
     })
-    fireEvent.change(screen.getByLabelText("사진 · 선택"), {
+    fireEvent.change(fileInput(), {
       target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] },
     })
-    await screen.findByText("1장 선택됨")
+    await screen.findByText(/1\/10장 선택됨/)
     fireEvent.click(screen.getByRole("checkbox", { name: "확인했어요" }))
     const submit = () =>
       fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))
@@ -136,7 +140,7 @@ describe("빠뜨린 하자 더하기 창", () => {
     expect(
       (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
-    expect(screen.getByText("1장 선택됨")).toBeTruthy()
+    expect(screen.getByText(/1\/10장 선택됨/)).toBeTruthy()
 
     await choose("부위", "천장")
     submit()
@@ -186,7 +190,7 @@ describe("빠뜨린 하자 더하기 창", () => {
     expect(
       (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
-    expect(screen.getByText("1장 선택됨")).toBeTruthy()
+    expect(screen.getByText(/1\/10장 선택됨/)).toBeTruthy()
 
     // 그대로 다시 보내면 같은 설명·사진이 다시 가요
     fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))
