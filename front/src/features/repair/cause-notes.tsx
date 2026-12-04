@@ -1,3 +1,4 @@
+import { PhotoField } from "@/components/common/photo-field"
 import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -7,12 +8,12 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import type { CauseClaim, Repair, Role } from "@/data/demo"
-import { readPhotos } from "@/lib/photos"
 import { sideName } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
-import { History } from "lucide-react"
+import { History, Pencil, Plus } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
-import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
+// 서버 시각(ISO)은 다른 기록 카드와 같은 한국 시각 글자로 보여요. 저장 값은 그대로예요
+import { CAUSE_BASES as BASES, recordTimeText } from "@/lib/repair-rules"
 
 // 원인 설명(REP-8, 08 5-3). 고치면 언제나 새 설명으로 남아요(decisions 2026-11-13)
 // 누구에게 들었는지는 06 4-6 원인 설명 본문에 칸이 없어 서버에 남지 않아요. 저장된 것처럼 보였다 사라지지 않게
@@ -41,7 +42,7 @@ function ClaimView({ c, children }: { c: CauseClaim; children?: ReactNode }) {
         </span>
       </div>
       <small className="muted">
-        {c.at}
+        {recordTimeText(c.at)}
         {c.edits?.length ? " · 문장 고침" : ""}
       </small>
       <RecordDescription text={c.text} />
@@ -69,12 +70,12 @@ function ClaimView({ c, children }: { c: CauseClaim; children?: ReactNode }) {
             {[...c.responses].reverse().map((x, i) => (
               <p key={"r" + i} className="muted text-sm">
                 {sideName(x.by)} · {x.agree ? "동의" : `이견 · ${x.reason}`} ·{" "}
-                {x.at}
+                {recordTimeText(x.at)}
               </p>
             ))}
             {[...(c.edits || [])].reverse().map((e, i) => (
               <p key={"e" + i} className="muted text-sm">
-                이전 문장({e.at}): {e.text}
+                이전 문장({recordTimeText(e.at)}): {e.text}
               </p>
             ))}
           </div>
@@ -139,20 +140,13 @@ export function CauseNotes({
     )
   }
   return (
-    <Panel title="왜 생겼나 · 각 쪽의 원인 설명">
-      <p className="muted text-sm mb-3">
-        각자의 설명만 남겨요. HomeStamp는 원인을 판정하지 않아요.
-      </p>
+    <Panel title="원인 설명" bare>
       {active.map((c) => (
         <ClaimView key={c.id} c={c}>
           {/* 응답 버튼은 서버가 이 설명에 응답할 수 있다고 할 때만(canRespond, 08 0장 원칙 6) */}
           {!readOnly && c.by !== role && c.canRespond !== false && (
             <div className="actions">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => respond(c, true)}
-              >
+              <Button size="sm" onClick={() => respond(c, true)}>
                 동의
               </Button>
               <Button
@@ -169,7 +163,7 @@ export function CauseNotes({
           )}
         </ClaimView>
       ))}
-      {!active.length && <p className="muted">아직 남긴 원인 설명이 없어요.</p>}
+      {!active.length && <p className="muted">원인 설명 없음</p>}
       {past.length > 0 && (
         <Fold
           title="이전 설명"
@@ -182,17 +176,20 @@ export function CauseNotes({
         </Fold>
       )}
       {!readOnly && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            setBasis(mine?.basis || "내 추측")
-            setPhotos([])
-            setError("")
-            setMode("write")
-          }}
-        >
-          {mine ? "내 설명 고치기" : "원인 설명 남기기"}
-        </Button>
+        <div className="actions mt-3">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setBasis(mine?.basis || "내 추측")
+              setPhotos([])
+              setError("")
+              setMode("write")
+            }}
+          >
+            {mine ? <Pencil /> : <Plus />}
+            {mine ? "원인 설명 고치기" : "원인 설명 남기기"}
+          </Button>
+        </div>
       )}
       {error && (
         <p role="alert" className="form-error">
@@ -201,11 +198,11 @@ export function CauseNotes({
       )}
       <ActionDialog
         open={mode === "write"}
-        title={mine ? "내 원인 설명 고치기" : "원인 설명 남기기"}
+        title={mine ? "원인 설명 고치기" : "원인 설명 남기기"}
         description={
           mine
             ? "고친 설명은 새 설명으로 남고, 상대에게 다시 확인받아요."
-            : "쪽마다 하나씩 남겨요. 근거 종류는 필수예요."
+            : "집주인과 세입자가 하나씩 남길 수 있어요."
         }
         submitLabel="원인 설명 남기기"
         onClose={() => setMode(null)}
@@ -240,30 +237,18 @@ export function CauseNotes({
             required
           />
         </div>
-        <div className="field">
-          <label htmlFor="cause-photos">
-            근거 자료 사진 · 선택 (소견서·견적서·현장 사진)
-          </label>
-          <Input
-            id="cause-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => setPhotos((old) => [...old, ...p]))
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 && (
-            <small className="muted">새 사진 {photos.length}장 선택됨</small>
-          )}
-        </div>
+        <PhotoField
+          label="근거 자료 사진 (소견서·견적서·현장 사진)"
+          required={false}
+          photos={photos}
+          onChange={setPhotos}
+          onError={setError}
+        />
       </ActionDialog>
       <ActionDialog
         open={mode === "dispute"}
         title="원인 설명에 이견"
-        description="서비스 안 알림만 가요(문자·기다림 타이머 없음)."
+        description="상대에게는 앱 알림만 가요. 문자는 보내지 않아요."
         submitLabel="이견 남기기"
         onClose={() => setMode(null)}
         onSubmit={(f) => {

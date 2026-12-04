@@ -1,0 +1,24 @@
+# 알림 정책: 같은 규칙은 한 묶음, 4시간마다만 다시 알린다. 개발 중에는 자동 일정 밖 시간(평일 10~19시 KST 밖)만 묵음(06 SLO "개발 중")
+policies:
+  - orgId: 1
+    receiver: homestamp-slack
+    group_by: [alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+    routes:
+      - receiver: homestamp-slack
+        object_matchers: [[severity, "!=", test]]
+        mute_time_intervals: [off-schedule]
+      - receiver: homestamp-slack
+        object_matchers: [[severity, "=", test]]
+        repeat_interval: 1h
+muteTimes:
+  - orgId: 1
+    name: off-schedule
+    time_intervals:
+      - weekdays: [saturday, sunday]
+        location: Asia/Seoul
+      - weekdays: [monday:friday]
+        times: [{ start_time: "00:00", end_time: "10:00" }, { start_time: "19:00", end_time: "24:00" }]
+        location: Asia/Seoul

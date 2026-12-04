@@ -44,6 +44,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -395,16 +396,18 @@ public class JpaProposalService implements ProposalService {
   /** {@inheritDoc} 비용 없음 안은 줄이 없어 합이 0이다. */
   @Override
   public Optional<ProposalBrief> brief(UUID roomRecordId, UUID proposalId) {
-    return proposalRepository.findByIdAndRoomRecordId(proposalId, roomRecordId).map(this::briefOf);
+    return proposalRepository
+        .findByIdAndRoomRecordId(proposalId, roomRecordId)
+        .map(p -> briefOf(p, lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId())));
   }
 
   /** {@inheritDoc} 호실의 제안은 많지 않아 호실 단위로 읽고 안건으로 거른다. */
   @Override
   public List<ProposalBrief> briefs(UUID roomRecordId, AgendaRef agenda) {
-    return proposalRepository.findByRoomRecordId(roomRecordId).stream()
-        .filter(p -> p.agenda().equals(agenda))
-        .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
-        .map(this::briefOf)
+    List<Proposal> proposals = proposalsOf(roomRecordId, agenda);
+    Map<UUID, List<ProposalLine>> linesById = linesByProposalId(proposals);
+    return proposals.stream()
+        .map(p -> briefOf(p, linesById.getOrDefault(p.getId(), List.of())))
         .toList();
   }
 
@@ -419,15 +422,15 @@ public class JpaProposalService implements ProposalService {
   /** {@inheritDoc} 호실 단위로 읽고 안건으로 거르는 것은 {@link #briefs}와 같다. */
   @Override
   public List<ProposalView> views(UUID roomRecordId, AgendaRef agenda) {
-    return proposalRepository.findByRoomRecordId(roomRecordId).stream()
-        .filter(p -> p.agenda().equals(agenda))
-        .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
+    List<Proposal> proposals = proposalsOf(roomRecordId, agenda);
+    Map<UUID, List<ProposalLine>> linesById = linesByProposalId(proposals);
+    return proposals.stream()
         .map(p ->
             new ProposalView(
                 p.getId(),
                 p.getProposedBySide(),
                 p.getRound(),
-                lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId()).stream()
+                linesById.getOrDefault(p.getId(), List.of()).stream()
                     .map(line ->
                         new MoneyLine(
                             line.getLineKind(), line.getThirdPartyLabel(), line.getAmount()))
@@ -438,8 +441,23 @@ public class JpaProposalService implements ProposalService {
         .toList();
   }
 
-  private ProposalBrief briefOf(Proposal p) {
-    List<ProposalLine> rows = lines.findByProposalIdOrderByCreatedAtAscIdAsc(p.getId());
+  private List<Proposal> proposalsOf(UUID roomRecordId, AgendaRef agenda) {
+    return proposalRepository.findByRoomRecordId(roomRecordId).stream()
+        .filter(p -> p.agenda().equals(agenda))
+        .sorted(Comparator.comparing(Proposal::getCreatedAt).thenComparing(Proposal::getId))
+        .toList();
+  }
+
+  private Map<UUID, List<ProposalLine>> linesByProposalId(List<Proposal> proposals) {
+    if (proposals.isEmpty()) {
+      return Map.of();
+    }
+    List<UUID> proposalIds = proposals.stream().map(Proposal::getId).toList();
+    return lines.findByProposalIdInOrderByCreatedAtAscIdAsc(proposalIds).stream()
+        .collect(Collectors.groupingBy(ProposalLine::getProposalId));
+  }
+
+  private ProposalBrief briefOf(Proposal p, List<ProposalLine> rows) {
     long total = rows.stream().mapToLong(ProposalLine::getAmount).sum();
     LineKind kind = rows.size() == 1 ? rows.get(0).getLineKind() : null;
     return new ProposalBrief(

@@ -76,6 +76,51 @@ describe("useRepairCase 행동 뒤 호실 다시 받기", () => {
   })
 })
 
+// F-17: 충돌로 거절되면 수리 건과 호실(열린 응답 요청 '내 차례')을 성공 때와 같이 다시 받아요
+describe("useRepairCase 충돌 뒤 다시 받기", () => {
+  test.each(["ACK_FINAL", "VERSION_CONFLICT", "INVALID_STATE"])(
+    "%s면 안내를 돌려주고 수리 건과 호실을 다시 받아요",
+    async (code) => {
+      const api = fakeApi()
+      const loaded: string[] = []
+      let gets = 0
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <ApiProvider
+          api={{
+            ...api,
+            records: {
+              ...api.records,
+              loadRoom: async (_s: unknown, roomId: string) => {
+                loaded.push(roomId)
+              },
+            },
+            repairCases: {
+              ...api.repairCases,
+              get: () => {
+                gets++
+                return Promise.resolve(null as never)
+              },
+            },
+          }}
+        >
+          {children}
+        </ApiProvider>
+      )
+      const { result } = renderHook(
+        () => useRepairCase("c1", { accountId: "a1" }, undefined, 0, "room1"),
+        { wrapper },
+      )
+      await waitFor(() => expect(gets).toBe(1))
+      const message = await result.current.run(async () => {
+        throw new ApiError({ status: 409, code, detail: "다시 불러올게요" })
+      })
+      expect(message).toBe("다시 불러올게요")
+      expect(loaded).toEqual(["room1"])
+      await waitFor(() => expect(gets).toBe(2))
+    },
+  )
+})
+
 // 다시 받는 동안 앞 수리 건의 사진·내용이 보이지 않아야 해요(#371 리뷰)
 describe("useRepairCase 수리 건 전환", () => {
   test("다른 수리 건으로 바꾸면 새 응답이 올 때까지 앞 건의 상세를 돌려주지 않아요", async () => {

@@ -7,9 +7,9 @@ import { toRole, type ServerRegion, type ServerSide } from "./http-rooms"
 
 // 받은 초대·연결·거절(06 4-3 /api/invitations, ROOM-5, S-08)과 초대(ROOM-4)의 서버 모양.
 
-// 기록 공유 동의 문구 판(06 CONS-2, 2장 설정 terms.version.share-consent). 서버에 지금 판을 주는 곳이 아직 없어
-// 가입 확인 항목(ACK_TEXT_VERSIONS)처럼 v1로 보내요. 판을 정식으로 관리하는 일은 CONS-4에서 해요
-export const SHARE_CONSENT_VERSION = "v1"
+// 기록 공유 동의 문구 판(06 CONS-2, 0-1 설정 terms.version.share-consent). lib/share-consent의 문구와 짝이라
+// 문구를 바꾸면 새 판(YYYY-MM-DD, decisions 2026-11-27)으로 바꾸고 서버 설정과 같은 배포에 넣어요. 옛 판은 서버가 VERSION_CONFLICT로 거절해요
+export const SHARE_CONSENT_VERSION = "2026-12-03"
 
 // GET /api/invitations 한 줄(InvitationSummary). 연결 전이라 호실 기록 ID·별칭·번호는 주지 않아요
 export interface InvitationSummaryBody {

@@ -24,7 +24,7 @@ import java.util.UUID;
  * @param viewedAt 링크·알림을 연 시각
  * @param failedAt 최종 실패 시각
  * @param cancelledAt 보내기 전 취소 시각(Q9). 그 칸 전에 취소된 통지는 null
- * @param deferred 발송 요청됨인데 밤·한도로 미뤘다("내일 아침에 보낼게요")
+ * @param deferred 발송 요청됨인데 밤·한도로 미뤘다("아침에 보낼게요")
  */
 public record NoticeStep(
     UUID noticeId,

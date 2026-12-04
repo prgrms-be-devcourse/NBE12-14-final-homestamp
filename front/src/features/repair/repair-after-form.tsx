@@ -7,6 +7,8 @@ import { errorMessage } from "@/api/errors"
 // 서버의 사진 추가(06 4-6 `{uploadTickets}`)에는 수리 후 기록 제목·설명 칸이 없어요. 적어도 남지 않으니 사진만 받아요
 
 // 수리 후 사진 기록(REP-7). 수리 건 API로 보내요(POST /api/repair-cases/{id}/photos).
+const AFTER_PHOTO_REQUIRED = "수리 후 사진을 1장 이상 첨부해 주세요."
+
 export function RepairAfterForm({
   repairId,
   accountId,
@@ -29,7 +31,7 @@ export function RepairAfterForm({
       onCancel={onCancel}
       onSubmit={(text) => {
         if (!photos.length) {
-          setError("수리 후 사진을 1장 이상 첨부해 주세요.")
+          setError(AFTER_PHOTO_REQUIRED)
           return
         }
         if (!accountId) return
@@ -51,6 +53,7 @@ export function RepairAfterForm({
         photos={photos}
         onChange={setPhotos}
         onError={setError}
+        requiredMessage={AFTER_PHOTO_REQUIRED}
       />
     </FormDialog>
   )

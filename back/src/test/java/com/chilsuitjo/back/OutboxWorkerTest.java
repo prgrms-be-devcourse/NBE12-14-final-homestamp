@@ -35,6 +35,8 @@ import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.SmsRecipientScope;
 import com.chilsuitjo.back.notification.service.SmsSendGate;
 import com.chilsuitjo.back.notification.service.SmsSendHold;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -108,6 +110,7 @@ class OutboxWorkerTest {
   @Autowired private SmsOptOuts smsOptOuts;
   @Autowired private PhoneHmacs phoneHmacs;
   @Autowired private JpaSmsSendHold sendHold;
+  @Autowired private MeterRegistry meters;
 
   private UUID room;
   private UUID party;
@@ -1090,6 +1093,65 @@ class OutboxWorkerTest {
     assertThat(notice(noticeId).get("status")).isEqualTo("REQUESTED");
   }
 
+  /**
+   * F-20: 문자 그만 받기가 같은 번호로 초대된 자리의 번호를 비운 뒤 미뤄 둔 문자가 돌면, 번호 없음(최종 실패 아님·통지 발송 요청됨)이 아니라 수신 거부로 보내기
+   * 전 취소한다(03 K). 보낸 쪽 한 줄이 "곧 보낼게요"에 멈추지 않는다. 링크가 받은 번호가 거부가 아니면 예전처럼 번호 없음으로 끝난다.
+   */
+  @Test
+  void 그만_받기로_번호가_비워진_초대_자리의_미룬_문자는_보내기_전_취소로_끝낸다() {
+    String phone = "010-2222-0303";
+    String hmac = phoneHmacs.phoneHmac(phone);
+    recipients.seedRecipient(party, new Recipient.InviteeWithoutPhone());
+    UUID optedOut = enqueueWithLink(inviteLinkFor(hmac));
+    jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
+    try {
+      worker.runOnce();
+    } finally {
+      jdbc.update("DELETE FROM state.sms_opt_out WHERE phone_hmac = ?", hmac);
+    }
+
+    assertThat(gateway.sentBatchIds()).doesNotContain(optedOut);
+    assertThat(outboxStatus(optedOut)).isEqualTo("CANCELLED");
+    assertThat(notice(optedOut).get("status")).isEqualTo("CANCELLED");
+    assertThat(notice(optedOut).get("failed_at")).isNull();
+
+    // 거부가 아닌 번호의 링크면 예전과 같다(줄은 실패, 통지는 발송 요청됨)
+    UUID notOptedOut = enqueueWithLink(inviteLinkFor(phoneHmacs.phoneHmac("010-2222-0404")));
+    worker.runOnce();
+
+    assertThat(outboxStatus(notOptedOut)).isEqualTo("FAILED");
+    assertThat(notice(notOptedOut).get("status")).isEqualTo("REQUESTED");
+  }
+
+  /** 이 호실·자리의 유효한 초대 링크. 받은 번호의 HMAC을 함께 둔다(V23). */
+  private UUID inviteLinkFor(String phoneHmac) {
+    UUID member = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO member (id, status, created_at, version)"
+            + " VALUES (?, 'ACTIVE', CURRENT_TIMESTAMP, 0)",
+        member);
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO link (id, room_record_id, kind, party_id, token_hash, issued_by_member_id,
+          phone_hmac, created_at, version)
+        VALUES (?, ?, 'INVITE', ?, ?, ?, ?, CURRENT_TIMESTAMP, 0)
+        """,
+        id,
+        room,
+        party,
+        "hash-" + id,
+        member,
+        phoneHmac);
+    return id;
+  }
+
+  private UUID enqueueWithLink(UUID linkId) {
+    return transaction.execute(status ->
+        noticeOutbox.enqueueSms(
+            new SmsNoticeCommand(room, party, NoticeKind.REQUEST, null, linkId)));
+  }
+
   /** 번호가 없으면 수신 거부를 묻지 않고, 거부가 아니면 그 번호로 보낸다. */
   @Test
   void 수신_거부는_보낼_번호가_있을_때만_묻고_거부가_아니면_보낸다() {
@@ -1187,6 +1249,131 @@ class OutboxWorkerTest {
   @Test
   void 작업자를_끄면_예약_실행_부품이_없다() {
     assertThat(context.getBeanNamesForType(OutboxPoller.class)).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"SENT", "UNKNOWN", "REJECTED", "RETRY", "NOT_SENT", "HELD"})
+  void 보낸_결과를_결과별로_센다(String outcome) {
+    String result =
+        Map.of(
+                "SENT", "sent",
+                "UNKNOWN", "unknown",
+                "REJECTED", "rejected",
+                "RETRY", "retry",
+                "NOT_SENT", "not_sent",
+                "HELD", "held")
+            .get(outcome);
+    gateway.respondWith(SmsSendResult.Outcome.valueOf(outcome));
+    enqueue();
+    double before = sendResult(result);
+
+    worker.runOnce();
+
+    assertThat(sendResult(result)).isGreaterThanOrEqualTo(before + 1);
+  }
+
+  @Test
+  void 기한이_지나_포기한_문자는_gave_up으로_센다() {
+    gateway.respondWith(SmsSendResult.Outcome.RETRY);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    double before = sendResult("gave_up");
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
+    assertThat(sendResult("gave_up")).isGreaterThanOrEqualTo(before + 1);
+  }
+
+  @Test
+  void 이미_끝난_줄을_다시_돌면_결과를_세지_않는다() {
+    enqueue();
+    worker.runOnce();
+    double before = sendResult("sent");
+
+    worker.runOnce();
+
+    assertThat(sendResult("sent")).isEqualTo(before);
+  }
+
+  @Test
+  void 보낼_시각이_지난_대기_줄만_적체로_세고_가장_오래_기다린_시간을_낸다() {
+    UUID noticeId = enqueue();
+    moveDue(noticeId, "- INTERVAL '2 hours'");
+    double due = meters.get("homestamp.sms.outbox.due").gauge().value();
+    assertThat(meters.get("homestamp.sms.outbox.oldest.due.seconds").gauge().value())
+        .isGreaterThanOrEqualTo(2 * 3600 - 60);
+
+    // 밤·한도로 미룬 줄(보낼 시각이 아직)은 밀린 것이 아니라 세지 않는다
+    moveDue(noticeId, "+ INTERVAL '2 hours'");
+
+    assertThat(meters.get("homestamp.sms.outbox.due").gauge().value()).isEqualTo(due - 1);
+  }
+
+  private void moveDue(UUID noticeId, String offset) {
+    jdbc.update(
+        "UPDATE outbox SET next_attempt_at = CURRENT_TIMESTAMP " + offset + " WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+  }
+
+  @Test
+  void 앱이_켜지면_결과별_카운터가_모두_0부터_있다() {
+    // 처음 생긴 카운터의 첫 표본이 이미 1이면 Prometheus increase가 그 한 건을 놓친다(#808 리뷰)
+    for (String result :
+        List.of("sent", "unknown", "rejected", "held", "retry", "not_sent", "gave_up")) {
+      assertThat(meters.find(OutboxWorker.SEND_RESULT).tag("result", result).counter())
+          .as(result)
+          .isNotNull();
+    }
+  }
+
+  @Test
+  void 결과_저장이_롤백되면_결과를_세지_않는다() {
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+    RecipientDirectory failingRecipients = mock(RecipientDirectory.class);
+    when(failingRecipients.resolve(party)).thenThrow(new IllegalStateException("조회 실패"));
+    var meters = new SimpleMeterRegistry();
+    jdbc.execute(
+        "ALTER TABLE state.notice ADD CONSTRAINT test_reject_failed CHECK (status <> 'FAILED') NOT VALID");
+    try {
+      new OutboxWorker(
+              outboxRepository,
+              noticeRepository,
+              inviteLinks,
+              linkAddresses,
+              failingRecipients,
+              smsOptOuts,
+              gateway,
+              clock,
+              transactionManager,
+              50,
+              List.of(Duration.ofMinutes(1)),
+              Duration.ofDays(3),
+              deliveryPollSchedule,
+              sendGate,
+              "fake",
+              phone -> true,
+              sendHold,
+              null,
+              meters)
+          .runOnce();
+
+      assertThat(outboxStatus(noticeId)).isEqualTo("SENDING");
+      assertThat(meters.find(OutboxWorker.SEND_RESULT).counters())
+          .allSatisfy(counter -> assertThat(counter.count()).isZero());
+    } finally {
+      jdbc.execute("ALTER TABLE state.notice DROP CONSTRAINT test_reject_failed");
+    }
+  }
+
+  private double sendResult(String result) {
+    var counter = meters.find(OutboxWorker.SEND_RESULT).tag("result", result).counter();
+    return counter == null ? 0 : counter.count();
   }
 
   private SmsNoticeCommand command() {

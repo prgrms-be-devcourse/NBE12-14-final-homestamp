@@ -118,6 +118,28 @@ describe("수리비 칸을 화면 모델로 바꿔요", () => {
     })
   })
 
+  test("지불의 도장(stamped)과 다음 다시 요청 시각을 옮겨요(#709). 마지막 보충 시각은 다음 가능 시각에서 7일 전이에요", () => {
+    const { repair } = repairFromDetail(
+      body({
+        status: "UNDECIDED",
+        payments: [
+          // 보충해서 응답이 확인 전으로 돌아가도 도장은 남아요
+          payment({
+            stamped: true,
+            nextRerequestAt: "2026-12-09T06:05:00Z",
+          }),
+          payment({ id: "pay2", stamped: false, nextRerequestAt: null }),
+        ],
+        availableActions: ["payments"],
+      }),
+    )
+    const [a, b] = repair.payments!
+    expect(a.stamped).toBe(true)
+    expect(a.reaskedAt).toBe("2026-12-02T06:05:00.000Z")
+    expect(b.stamped).toBe(false)
+    expect(b.reaskedAt).toBeUndefined()
+  })
+
   test("지불의 보류 사유·보충 버튼과 고친 내용을 수리 건 고친 내용과 같은 모양으로 옮겨요(#668)", () => {
     const fix = (patch: object) => ({
       newPartName: null,
@@ -414,7 +436,7 @@ describe("지불·부담 제안 본문은 06 4-6 모양이에요", () => {
     expect(proposalBody([])).toEqual({ lines: [], noCost: true })
   })
 
-  test("제안 본문에는 서버 ProposalRequest에 없는 이견 사유를 넣지 않아요(이견은 /dispute)", () => {
+  test("제안 본문: 이견 사유는 역제안일 때만 함께 보내요(06 4-6 proposals)", () => {
     expect(
       Object.keys(
         proposalBody([{ side: "임대인", amount: 1000 }], {
@@ -422,6 +444,14 @@ describe("지불·부담 제안 본문은 06 4-6 모양이에요", () => {
         }),
       ).sort(),
     ).toEqual(["lines", "noCost", "seenProposalId"])
+    expect(
+      Object.keys(
+        proposalBody([{ side: "임대인", amount: 1000 }], {
+          seenProposalId: "p1",
+          disputeReason: "사유",
+        }),
+      ).sort(),
+    ).toEqual(["disputeReason", "lines", "noCost", "seenProposalId"])
   })
 
   test("지불: 받는 사람이 낸 사람의 상대면 COUNTERPART, 업체 이름은 보내지 않아요", () => {

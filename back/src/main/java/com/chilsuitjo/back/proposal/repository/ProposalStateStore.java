@@ -133,6 +133,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       case AGREE, DISPUTE_PROPOSAL -> {
         headOf(head.agenda().kind()).save(head);
         waits.answered(requestTarget(head.agenda()), RequestKind.PROPOSAL, command.actor().side());
+        // 수리비 나누기 안의 이견은 제안한 측에 알려 준다(03 E 433 "서비스 안 알림"). 동의·정산 항목·보증금은 03 표가 정하지 않아 보내지 않는다
+        if (command.type() == ActionType.DISPUTE_PROPOSAL
+            && head.agenda().kind() == AgendaKind.REPAIR_BURDEN) {
+          notifyDisputed(head, command.actor().side());
+        }
       }
       // 철회는 요청한 측이 거둔 것이라 "거둠"으로 닫고 문자는 없다(03 E "제안 철회", 06 MONEY-3g)
       case WITHDRAW -> {
@@ -214,7 +219,8 @@ public class ProposalStateStore implements StateStore<ProposalState> {
    *   <li>규칙이 같은 측 안을 바꾸는 것으로 정했으면({@code replacesId}) 회차는 그대로이고 응답 요청은 {@code restart}로 같은 요청에
    *       묶는다(문자는 다시 가지 않음, 03 1-2 "바꾸기")
    *   <li>아니면 회차 + 1이고, 기다리던 안의 요청은 "금액이 바뀌어 닫힘"({@code AMOUNT_CHANGED})으로 닫은 뒤 새로 연다
-   *   <li>상대에게 물을 수 없으면({@link #canAsk}) 요청을 열지 않는다
+   *   <li>상대에게 물을 수 없으면({@link #canAsk}) 요청을 열지 않는다. 상대가 공유를 그만둔 동안 같은 측 안을 바꿨으면 남은 요청(미확인 포함)을
+   *       {@code SHARING_STOPPED}로 닫는다(사람의 [바꾸기]와 같음, #471). 새 안은 다시 공유할 때 묻는다
    * </ul>
    *
    * @return 새 안 ID
@@ -269,6 +275,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
       } else {
         waits.open(request);
       }
+    } else if (replacesId != null
+        && parties.read(roomRecordId, side).counterpartSharingStoppedApplies()) {
+      // 상대가 공유를 그만둔 동안 같은 측 안을 바꿨으면 바꾸기 전 안에 남은 요청(미확인 포함)을 닫는다. 새 안은 다시 공유할 때 묻는다
+      // (사람의 [바꾸기]와 같음, Proposing.save)
+      waits.close(target, RequestKind.PROPOSAL, ClosedReason.SHARING_STOPPED);
     }
     return proposalId;
   }
@@ -308,6 +319,30 @@ public class ProposalStateStore implements StateStore<ProposalState> {
                 requestTarget(head.agenda())));
       }
     }
+  }
+
+  /**
+   * 이견을 남긴 측의 상대(그 안을 낸 측)에게 "수리비 나누기 안에 이견"을 알려 준다(03 E 433, 문자 없음). 사유 글은 담지 않는다. 연결된 회원에게만 보내고
+   * 어느 쪽이든 공유 중단 제한이 살아 있으면 보내지 않는다({@link #notifyTotalChanged}와 같은 조건).
+   */
+  private void notifyDisputed(AgendaState head, PartySide side) {
+    if (side == null) {
+      return;
+    }
+    RoomParties room = parties.read(head.roomRecordId(), side);
+    PartyFacts counterpart = room.counterpart();
+    if (counterpart.presence() != PartyPresence.CONNECTED
+        || counterpart.memberId() == null
+        || room.mySharingStoppedApplies()
+        || room.counterpartSharingStoppedApplies()) {
+      return;
+    }
+    inApp.notify(
+        new InfoCommand(
+            counterpart.memberId(),
+            head.roomRecordId(),
+            InAppTopic.REPAIR_COST_DISPUTED,
+            requestTarget(head.agenda())));
   }
 
   private final class Proposing implements StateStore<ProposalState> {
@@ -569,8 +604,11 @@ public class ProposalStateStore implements StateStore<ProposalState> {
     return store;
   }
 
-  /** 제안 응답 요청은 제안이 아니라 안건을 가리킨다(05 {@code response_request} {@code PROPOSAL}). */
-  private static RequestTarget requestTarget(AgendaRef agenda) {
+  /**
+   * 제안 응답 요청은 제안이 아니라 안건을 가리킨다(05 {@code response_request} {@code PROPOSAL}). 연결·다시 공유 때 열 요청을 고르는
+   * {@code ProposalAwaitingConfirm}도 같은 대상을 쓴다.
+   */
+  public static RequestTarget requestTarget(AgendaRef agenda) {
     TargetKind kind =
         switch (agenda.kind()) {
           case REPAIR_BURDEN -> TargetKind.REPAIR_CASE;

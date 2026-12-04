@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.auth.service;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -17,7 +18,9 @@ import com.chilsuitjo.back.notification.service.InAppNotifier;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
 import com.chilsuitjo.back.room.service.RoomWithdrawalService;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -26,6 +29,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,6 +74,7 @@ class WithdrawRaceTest {
   @Autowired private TransactionTemplate transaction;
   @Autowired private PhoneHmacs hmacs;
   @Autowired private InAppNotifier notifier;
+  @Autowired private Clock clock;
   @MockitoSpyBean private RoomWithdrawalService rooms;
 
   private final List<UUID> created = new ArrayList<>();
@@ -102,9 +107,11 @@ class WithdrawRaceTest {
     seat(late, "TENANT", member(newPhone()), "CONNECTED");
     UUID lateSeat = seat(late, "LANDLORD", null, "INVITED");
     AtomicInteger calls = new AtomicInteger();
+    AtomicReference<Instant> roomsLockedAt = new AtomicReference<>();
     doAnswer(
             invocation -> {
               Object locked = invocation.callRealMethod();
+              roomsLockedAt.set(clock.instant().truncatedTo(ChronoUnit.MICROS));
               if (calls.incrementAndGet() == 1) {
                 // 호실을 잠근 뒤 회원 행을 잡기 전에 다른 트랜잭션의 연결이 커밋된 모양
                 CompletableFuture.runAsync(() ->
@@ -126,6 +133,10 @@ class WithdrawRaceTest {
     assertThat(seatStatus(first, "TENANT")).isEqualTo("WITHDRAWN");
     assertThat(seatStatus(late, "LANDLORD")).isEqualTo("WITHDRAWN");
     assertThat(memberStatus(me)).isEqualTo("WITHDRAWN");
+    Timestamp withdrawnAt =
+        jdbc.queryForObject(
+            "SELECT withdrawn_at FROM state.member WHERE id = ?", Timestamp.class, me);
+    assertThat(withdrawnAt.toInstant()).isAfterOrEqualTo(roomsLockedAt.get());
   }
 
   @Test
@@ -246,7 +257,8 @@ class WithdrawRaceTest {
             .with(loginAs(me))
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"consentVersion\":\"v1\",\"inviteId\":\"%s\"}".formatted(party)));
+            .content(
+                "{\"consentVersion\":\"" + CURRENT + "\",\"inviteId\":\"%s\"}".formatted(party)));
   }
 
   private static void await(CountDownLatch latch) {

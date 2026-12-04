@@ -25,6 +25,7 @@ import com.chilsuitjo.back.global.common.AckState;
 import com.chilsuitjo.back.global.common.Answer;
 import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
+import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.dto.OpenRequestCommand;
@@ -35,6 +36,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -419,21 +421,58 @@ public class CorrectionStateStore {
    * @param targetKey 기록의 대상 글자({@code CorrectionTargetKind.targetKey})
    */
   public List<CorrectionView> views(String targetKey) {
+    return viewsOf(corrections.findByTargetKeyOrderByCreatedAtAscIdAsc(targetKey));
+  }
+
+  /**
+   * 이 호실의 고친 내용 모두를 기록마다 나눠 돌려준다({@link #views}와 같은 값, 기록 안에서는 만든 순서). 내려받기처럼 기록이 많을 때 기록마다 읽지 않게 한
+   * 번에 읽는다(#836).
+   *
+   * @return 기록의 대상 글자({@code CorrectionTargetKind.targetKey}) → 그 기록의 고친 내용
+   */
+  public Map<String, List<CorrectionView>> viewsByRecord(UUID roomRecordId) {
+    List<CorrectionRequest> rows =
+        corrections.findByRoomRecordIdOrderByCreatedAtAscIdAsc(roomRecordId);
+    Map<UUID, String> keyOf = new HashMap<>();
+    rows.forEach(row -> keyOf.put(row.getId(), row.getTargetKey()));
+    Map<String, List<CorrectionView>> byRecord = new LinkedHashMap<>();
+    for (CorrectionView view : viewsOf(rows)) {
+      byRecord.computeIfAbsent(keyOf.get(view.id()), key -> new ArrayList<>()).add(view);
+    }
+    return byRecord;
+  }
+
+  /**
+   * 고친 내용 행들의 화면 모습(받은 순서 그대로). 응답 행동은 고친 내용마다 읽지 않고 한 번에 읽는다(#836). 행들은 한 호실의 것이다(한 기록이거나 한 호실).
+   */
+  private List<CorrectionView> viewsOf(List<CorrectionRequest> rows) {
+    if (rows.isEmpty()) {
+      return List.of();
+    }
+    Map<UUID, List<ActionEntry>> responsesOf = new HashMap<>();
+    for (ActionEntry entry :
+        actions.findByTargets(
+            rows.getFirst().getRoomRecordId(),
+            rows.stream().map(row -> ActionTarget.correctionRequest(row.getId())).toList())) {
+      if (entry.type() == ActionType.RESPOND_CORRECTION
+          && entry.target() != null
+          && entry.target().kind() == TargetKind.CORRECTION_REQUEST) {
+        responsesOf.computeIfAbsent(entry.target().id(), id -> new ArrayList<>()).add(entry);
+      }
+    }
     List<CorrectionView> result = new ArrayList<>();
-    for (CorrectionRequest row : corrections.findByTargetKeyOrderByCreatedAtAscIdAsc(targetKey)) {
+    for (CorrectionRequest row : rows) {
       List<CorrectionView.Response> responses = new ArrayList<>();
       ActionEntry last = null;
-      for (ActionEntry entry : actions.findByTarget(ActionTarget.correctionRequest(row.getId()))) {
-        if (entry.type() == ActionType.RESPOND_CORRECTION) {
-          Answer given = entry.payloadAs(AnswerPayload.class).answer();
-          responses.add(
-              new CorrectionView.Response(
-                  AckState.valueOf(given.name()),
-                  given == Answer.ACK ? null : entry.reason(),
-                  entry.actorSide(),
-                  entry.createdAt()));
-          last = entry;
-        }
+      for (ActionEntry entry : responsesOf.getOrDefault(row.getId(), List.of())) {
+        Answer given = entry.payloadAs(AnswerPayload.class).answer();
+        responses.add(
+            new CorrectionView.Response(
+                AckState.valueOf(given.name()),
+                given == Answer.ACK ? null : entry.reason(),
+                entry.actorSide(),
+                entry.createdAt()));
+        last = entry;
       }
       AckState answer = answerOf(row, last);
       boolean objected = answer == AckState.NEED_MORE || answer == AckState.DISPUTE;

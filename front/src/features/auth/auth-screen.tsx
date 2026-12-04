@@ -1,3 +1,4 @@
+import { RightsGuideLink } from "@/features/member/rights-guide"
 import { useEffect, useState, type FormEvent } from "react"
 import { ArrowLeft, ArrowRight, CircleCheck, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -103,7 +104,7 @@ export function AuthScreen({
               className="self-start -ml-2"
               onClick={onBack}
             >
-              <ArrowLeft />
+              <ArrowLeft size={16} aria-hidden />
               {backLabel}
             </Button>
           )}
@@ -130,7 +131,7 @@ export function AuthScreen({
               className="-ml-2"
               onClick={() => setMode("login")}
             >
-              <ArrowLeft />
+              <ArrowLeft size={16} aria-hidden />
               로그인으로
             </Button>
           ) : (
@@ -146,7 +147,6 @@ export function AuthScreen({
             <LoginForm
               auth={auth}
               onDone={onDone}
-              onSignup={() => setMode("signup")}
               onReset={() => setMode("reset")}
               defaultEmail={signedUpEmail}
               resetDone={resetDone}
@@ -171,6 +171,10 @@ export function AuthScreen({
           )}
         </CardContent>
       </Card>
+      {/* 로그인 전·탈퇴한 사람도 개인정보·권리 요청 안내를 볼 수 있어요(OPS-6). 로그인·가입을 막지 않는 아래 보조 링크 */}
+      <div className="mt-4 text-center">
+        <RightsGuideLink />
+      </div>
     </div>
   )
 }
@@ -178,14 +182,12 @@ export function AuthScreen({
 function LoginForm({
   auth,
   onDone,
-  onSignup,
   onReset,
   defaultEmail = "",
   resetDone = false,
 }: {
   auth: AuthApi
   onDone: (a: Account) => void
-  onSignup: () => void
   onReset: () => void
   defaultEmail?: string
   resetDone?: boolean
@@ -246,17 +248,6 @@ function LoginForm({
       <p className="muted text-center text-sm">
         <Button type="button" variant="link" className="px-1" onClick={onReset}>
           비밀번호를 잊었나요?
-        </Button>
-      </p>
-      <p className="muted text-center text-sm">
-        아직 계정이 없나요?{" "}
-        <Button
-          type="button"
-          variant="link"
-          className="px-1"
-          onClick={onSignup}
-        >
-          회원가입
         </Button>
       </p>
     </form>
@@ -472,7 +463,12 @@ function SignupForm({
             </label>
           </div>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={() => setStep(2)}>
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              onClick={() => setStep(2)}
+            >
               <ArrowLeft />
               이전
             </Button>
@@ -493,20 +489,22 @@ function SignupForm({
         </p>
       )}
       <Dialog open={termsOpen} onOpenChange={setTermsOpen}>
-        <DialogContent>
+        <DialogContent className="app-dialog">
           <DialogHeader>
             <DialogTitle>이용약관</DialogTitle>
             <DialogDescription>{TERMS_DESCRIPTION}</DialogDescription>
           </DialogHeader>
           <TermsSummary />
-          <Button
-            onClick={() => {
-              setAgree((a) => ({ ...a, terms: true }))
-              setTermsOpen(false)
-            }}
-          >
-            동의하고 닫기
-          </Button>
+          <div className="modal-footer">
+            <Button
+              onClick={() => {
+                setAgree((a) => ({ ...a, terms: true }))
+                setTermsOpen(false)
+              }}
+            >
+              동의하고 닫기
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

@@ -5,9 +5,11 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { Panel } from "@/components/common/blocks"
 import type { Role } from "@/data/demo"
 import {
+  autocloseText,
   dayCount,
   endSoloText,
   monthDay,
+  moveOutHint,
   timeLeft,
   type RoomEndView,
 } from "@/lib/room-end"
@@ -28,6 +30,9 @@ export function RoomEndCard({
   onMoveOut,
   onConfirm,
   onReject,
+  bare = false,
+  inlineDialog = false,
+  endsNow,
 }: {
   view: RoomEndView
   role: Role
@@ -39,9 +44,17 @@ export function RoomEndCard({
   onConfirm: () => void
   // 저장 결과(성공 true, 실패 false)를 돌려주면 성공일 때만 창을 닫아요
   onReject: (reason: string) => void | Promise<boolean>
+  bare?: boolean
+  inlineDialog?: boolean
+  // 거주 종료 창에서만 넘겨요. 버튼을 누르면 바로 끝나는지(lib/room-end moveOutEndsNow)에 맞춰 결과를 한 줄로 알려요
+  endsNow?: boolean
 }) {
   const [rejecting, setRejecting] = useState(false)
   const hasButton = canMoveOut || canConfirm || canReject
+  const hint =
+    endsNow === undefined
+      ? undefined
+      : moveOutHint(role, endsNow, { moveOut: canMoveOut, confirm: canConfirm })
   if (view.kind === "none" && !hasButton) return null
 
   const line = (() => {
@@ -62,26 +75,49 @@ export function RoomEndCard({
       case "ended": {
         const solo = endSoloText(view.soloReason)
         // 정산 안내는 [정산 열기]가 생길 때 함께 둬요(공유를 그만둔 동안에는 정산을 끝낼 수 없어서, 03 B)
-        return `${view.endedAt ? `${monthDay(view.endedAt)} ` : ""}거주 종료${solo ? ` · ${solo}` : ""}`
+        const due = view.autocloseDueAt
+          ? ` · ${autocloseText(view.autocloseDueAt, now)}`
+          : ""
+        return `${view.endedAt ? `${monthDay(view.endedAt)} ` : ""}거주 종료${solo ? ` · ${solo}` : ""}${due}`
       }
       default:
         return undefined
     }
   })()
 
-  return (
-    <Panel className="mb-5" title="거주 종료">
-      {line && <p className="mb-3">{line}</p>}
+  const content = (
+    <>
+      {line && (
+        <p
+          className={
+            bare
+              ? "m-0 min-w-0 grow basis-48 text-sm text-sub break-words"
+              : "mb-3"
+          }
+        >
+          {line}
+        </p>
+      )}
+      {hint && <p className="muted m-0 mb-3 text-sm">{hint}</p>}
       {hasButton && (
         <div className="actions">
-          {canConfirm && <Button onClick={onConfirm}>맞아요</Button>}
+          {canConfirm && (
+            <Button size={bare ? "sm" : "default"} onClick={onConfirm}>
+              맞아요
+            </Button>
+          )}
           {canReject && (
-            <Button variant="outline" onClick={() => setRejecting(true)}>
+            <Button
+              size={bare ? "sm" : "default"}
+              variant="outline"
+              onClick={() => setRejecting(true)}
+            >
               아직 살고 있어요
             </Button>
           )}
           {canMoveOut && (
             <Button
+              size={bare ? "sm" : "default"}
               variant={canConfirm ? "outline" : "default"}
               onClick={onMoveOut}
             >
@@ -93,6 +129,7 @@ export function RoomEndCard({
       {/* [아직 살고 있어요]는 사유와 함께 답해요(06 S-06, move-out/reject REASON_REQUIRED) */}
       <ActionDialog
         open={rejecting}
+        inline={inlineDialog}
         title="아직 살고 있어요"
         description="집주인의 거주 종료 요청에 답해요. 사유가 함께 남아요."
         submitLabel="보내기"
@@ -116,6 +153,15 @@ export function RoomEndCard({
           />
         </div>
       </ActionDialog>
+    </>
+  )
+  return bare ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 px-3.5 py-2 [&_.actions]:m-0">
+      {content}
+    </div>
+  ) : (
+    <Panel className="mb-5" title="거주 종료">
+      {content}
     </Panel>
   )
 }

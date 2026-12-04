@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.auth.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -280,24 +281,25 @@ class WithdrawApiTest {
         .containsExactlyInAnyOrder(shared, solo, bothWithdrawn);
   }
 
-  // ---- 임시 막음: 공유를 그만둔 적 있는 호실(#314) ----
+  // ---- 공유를 그만둔 적 있는 호실(#314 (라): #432 임시 막음을 지움) ----
 
   @Test
-  void 내가_공유를_그만둔_호실이_있으면_탈퇴_전체가_되돌아간다() throws Exception {
-    assertWithdrawRolledBackWhenStopped("TENANT");
+  void 내가_공유를_그만둔_호실이_있어도_탈퇴하고_그만둔_시각은_탈퇴_기준_시각으로_남는다() throws Exception {
+    assertWithdrawSucceedsWhenStopped("TENANT");
   }
 
   @Test
-  void 상대가_공유를_그만둔_호실이_있어도_탈퇴_전체가_되돌아간다() throws Exception {
-    assertWithdrawRolledBackWhenStopped("LANDLORD");
+  void 상대가_공유를_그만둔_호실이_있어도_탈퇴하고_상대_자리는_그대로다() throws Exception {
+    assertWithdrawSucceedsWhenStopped("LANDLORD");
   }
 
   /**
-   * 다시 계산(#314)이 없는 동안 공유를 그만둔 시각이 남은 호실이 하나라도 있으면 막는다. 다른 호실의 자리·회원 가림·확인 기록·토큰도 바뀌지 않아야 한다.
+   * 공유를 그만둔 시각이 남은 호실이 있어도 탈퇴는 끝난다(decisions 2026-11-30 (라): 상태 행을 다시 계산하지 않음). 내 자리는 탈퇴함이 되고 그만둔
+   * 시각은 지우지 않는다(탈퇴 기준 시각, #579). 상대가 그만뒀으면 상대 자리와 그 시각은 그대로다.
    *
    * @param stoppedSide 그 호실에서 공유를 그만둔 측(나는 {@code TENANT})
    */
-  private void assertWithdrawRolledBackWhenStopped(String stoppedSide) throws Exception {
+  private void assertWithdrawSucceedsWhenStopped(String stoppedSide) throws Exception {
     acknowledge(me);
     tokens.issue(me);
     UUID shared = room();
@@ -314,22 +316,13 @@ class WithdrawApiTest {
         stopped,
         stoppedSide);
 
-    expectProblem(withdraw(me, body(PASSWORD)), ErrorCode.INTERNAL_ERROR);
+    withdraw(me, body(PASSWORD)).andExpect(status().isNoContent());
 
-    Map<String, Object> row = memberRow(me);
-    assertThat(row.get("status")).isEqualTo("ACTIVE");
-    assertThat(row.get("email")).isEqualTo(email);
-    assertThat(row.get("phone")).isEqualTo(phone);
-    assertThat(row.get("phone_hmac")).isEqualTo(hmacs.phoneHmac(phone));
-    assertThat(acknowledgements(me)).isOne();
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM state.refresh_token WHERE member_id = ? AND revoked_at IS NULL",
-                Integer.class,
-                me))
-        .isOne();
-    assertThat(seatStatus(shared, "TENANT")).isEqualTo("CONNECTED");
-    assertThat(seatStatus(stopped, stoppedSide)).isEqualTo("SHARING_STOPPED");
+    assertThat(memberRow(me).get("status")).isEqualTo("WITHDRAWN");
+    assertThat(seatStatus(shared, "TENANT")).isEqualTo("WITHDRAWN");
+    assertThat(seatStatus(stopped, "TENANT")).isEqualTo("WITHDRAWN");
+    assertThat(seatStatus(stopped, "LANDLORD"))
+        .isEqualTo("LANDLORD".equals(stoppedSide) ? "SHARING_STOPPED" : "CONNECTED");
     assertThat(
             jdbc.queryForObject(
                 "SELECT sharing_stopped_at FROM state.party WHERE room_record_id = ? AND side = ?",
@@ -458,7 +451,10 @@ class WithdrawApiTest {
                 .with(loginAs(invitee))
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"consentVersion\":\"v1\",\"inviteId\":\"%s\"}".formatted(invited))),
+                .content(
+                    "{\"consentVersion\":\""
+                        + CURRENT
+                        + "\",\"inviteId\":\"%s\"}".formatted(invited))),
         ErrorCode.NOT_FOUND);
     expectProblem(
         mvc.perform(

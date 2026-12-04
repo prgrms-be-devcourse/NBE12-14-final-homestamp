@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -11,6 +12,12 @@ export type RespondAnswer = "ACK" | "NEED_MORE" | "DISPUTE"
 const answerWord: Record<Exclude<RespondAnswer, "ACK">, string> = {
   NEED_MORE: "더 필요한 게 있어요",
   DISPUTE: "사실과 달라요",
+}
+
+// 확인 창 제목. 버튼 말을 그대로 붙이지 않고 문장으로 물어요(확정 버튼은 "맞아요 확인"·"받았어요 확인" 그대로)
+const ACK_TITLES: Record<string, string> = {
+  맞아요: "내용이 맞다고 확인할까요?",
+  받았어요: "받았다고 확인할까요?",
 }
 
 export function RespondButtons({
@@ -34,34 +41,49 @@ export function RespondButtons({
   ackLabel?: string
 }) {
   const [open, setOpen] = useState(false)
+  const [ackOpen, setAckOpen] = useState(false)
   const [answer, setAnswer] = useState<"NEED_MORE" | "DISPUTE" | "">("")
-  const [error, setError] = useState("")
-  const ack = async () => setError((await onRespond("ACK", "")) || "")
+  const [confirming, setConfirming] = useState(false)
+  // 보류·이견을 [맞아요]로 바꾸면 되돌릴 수 없어서(03 "나중에 답 바꾸기", 06 REP-2f) 누르기 전에 한 번 더 물어요
   if (answered)
     return (
       <div className="space-y-1">
-        <Button variant="link" size="sm" className="px-0" onClick={ack}>
-          (맞아요로 답 바꾸기)
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="gap-1.5"
+          onClick={() => setConfirming(true)}
+        >
+          <Check size={14} aria-hidden />
+          {`${ackLabel}로 답 바꾸기`}
         </Button>
-        {error && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
+        <ActionDialog
+          open={confirming}
+          title={`${ackLabel}로 답을 바꿀까요?`}
+          description={`바꾸면 ${answered === "NEED_MORE" ? "보류" : "이견"}에서 ${ackLabel}로 남고, ${ackLabel}는 다시 바꿀 수 없어요. 이전 답은 기록에 그대로 남아요.`}
+          submitLabel={`${ackLabel}로 바꾸기`}
+          onClose={() => setConfirming(false)}
+          onSubmit={() =>
+            Promise.resolve(onRespond("ACK", "")).then((r) => r || undefined)
+          }
+        >
+          {null}
+        </ActionDialog>
       </div>
     )
   return (
     <div className="space-y-1.5">
       <div className="actions">
-        <Button size={size} onClick={ack}>
+        <Button type="button" size={size} onClick={() => setAckOpen(true)}>
           {ackLabel}
         </Button>
         <Button
+          type="button"
           size={size}
           variant="outline"
           onClick={() => {
             setAnswer("")
-            setError("")
             setOpen(true)
           }}
         >
@@ -69,14 +91,21 @@ export function RespondButtons({
         </Button>
       </div>
       {note && <p className="muted text-sm">{note}</p>}
-      {error && !open && (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      )}
+      <ActionDialog
+        open={ackOpen}
+        title={ACK_TITLES[ackLabel] ?? `${ackLabel}로 확인할까요?`}
+        description={`${note ? `${note} ` : ""}확인한 뒤에는 되돌릴 수 없어요.`}
+        submitLabel={`${ackLabel} 확인`}
+        onClose={() => setAckOpen(false)}
+        onSubmit={() =>
+          Promise.resolve(onRespond("ACK", "")).then((r) => r || undefined)
+        }
+      >
+        {null}
+      </ActionDialog>
       <ActionDialog
         open={open}
-        title="어떤 건가요?"
+        title="어떤 점이 다르거나 더 필요한가요?"
         description="원래 기록은 그대로 두고, 고른 답과 사유가 옆에 나란히 남아요."
         submitLabel="보내기"
         onClose={() => setOpen(false)}

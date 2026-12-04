@@ -16,7 +16,7 @@ import {
   versionOf,
   VERSION_CONFLICT_MESSAGE,
 } from "@/lib/versions"
-import { sideName, sideText } from "@/lib/words"
+import { koreanRecordTime, sideName, sideText } from "@/lib/words"
 import {
   assertCanReask,
   newEvidence,
@@ -96,17 +96,11 @@ export const recordDateText = (text?: string) => {
 export const recordTimeText = (text?: string) => {
   if (!text || !/^\d{4}-\d{2}-\d{2}T/.test(text)) return text ?? ""
   const ms = Date.parse(text)
-  return Number.isNaN(ms)
-    ? text
-    : new Date(ms).toLocaleString("ko-KR", {
-        timeZone: "Asia/Seoul",
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
+  return Number.isNaN(ms) ? text : koreanRecordTime(ms, true)
 }
+
+// 수리 상세의 탭(하자 기록·수리비·진행·이력). 알림에서 처음 열 탭을 고르는 lib/notice-destination도 써서 lib에 둬요(#940 리뷰)
+export type DetailTab = "record" | "money" | "progress"
 
 export interface PendingRequest {
   key: string
@@ -325,7 +319,13 @@ export function supplementPayment(
   p.photos = [...(p.photos || []), ...photos]
   p.reaskedAt = new Date(now).toISOString()
 }
-// 수리 후 사진은 종료(요청·혼자 종료) 전에 1장 이상 있어야 해요.
+// 수리 후 사진 권장 안내(OBS-1). 필수처럼 말하지 않고, 상대가 없으면 상대 이야기를 빼요
+export function afterPhotoHint(alone: boolean) {
+  return alone
+    ? "수리 후 사진을 남겨 두면 수리 전과 비교하기 쉬워요."
+    : "수리 후 사진을 남겨 두면 수리 전과 비교하기 쉽고, 상대도 수리 결과를 확인하기 쉬워요."
+}
+// (후속 정리 대상) 아래 필수 검사는 초기 화면 모델의 것이고 지금 화면·서버는 부르지 않아요. v0.3 정책은 선택이에요(OBS-1)
 export const hasAfterPhoto = (r: Repair) => (r.afterPhotos?.length ?? 0) > 0
 export const AFTER_PHOTO_REQUIRED =
   "수리 후 사진을 1장 이상 남겨야 종료할 수 있어요. [수리 후 사진 남기기]로 먼저 올려 주세요."
@@ -623,6 +623,12 @@ export const confirmedWorkTotal = (r: Repair) =>
   (r.payments || [])
     .filter((p) => p.confirmed && p.payee !== "임차인" && p.payee !== "임대인")
     .reduce((s, p) => s + p.amount, 0)
+export const pendingWorkPayments = (r: Repair) =>
+  (r.payments || []).filter(
+    (p) => !p.confirmed && p.payee !== "임차인" && p.payee !== "임대인",
+  )
+export const pendingWorkTotal = (r: Repair) =>
+  pendingWorkPayments(r).reduce((s, p) => s + p.amount, 0)
 // (자동) 합의됨에서 같이 확인한 지불의 합이 바뀌어 합의 금액과 달라지면(나눠서든 한쪽 전부든) 합의 대기로 돌아가고, 기다리던 바꾸자는 안은 닫혀요(최신 E).
 export function recheckAgreement(r: Repair) {
   const p = r.proposal

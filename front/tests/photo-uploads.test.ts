@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { isConnected } from "../src/api/connected"
 import { ApiError } from "../src/api/errors"
 import type { HttpRequest } from "../src/api/http-client"
@@ -6,6 +6,7 @@ import {
   createHttpPhotoUploads,
   isFakeStorage,
   postToStorage,
+  preparePhoto,
   sha256Base64,
   type PresignedPostBody,
 } from "../src/api/photo-uploads"
@@ -185,5 +186,47 @@ describe("사진 올리기 실패와 폼 모양(#371 리뷰)", () => {
       globalThis.fetch = realFetch
     }
     expect([...form!.keys()]).toEqual(["key", "x-amz-checksum-sha256", "file"])
+  })
+})
+
+// 불변식 14(03 5장): 썸네일은 가린 뒤의 이미지로 만든다. 이체 확인증의 계좌번호가 작은 사진에 남지 않게
+describe("사진 올리기 준비", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  test("썸네일은 올리는 사진(가린 뒤의 사진) 그대로에서 줄여 만들고, 원본은 다시 그리지 않는다", async () => {
+    const drawnFrom: string[] = []
+    vi.stubGlobal(
+      "Image",
+      class {
+        width = 4000
+        height = 3000
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(value: string) {
+          drawnFrom.push(value)
+          queueMicrotask(() => this.onload?.())
+        }
+      },
+    )
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      function (this: HTMLCanvasElement, done: BlobCallback) {
+        done(new Blob([`thumb ${this.width}x${this.height}`]))
+      },
+    )
+    // 화면이 가리기를 마친 사진(계좌번호를 칠한 사진)
+    const masked = `data:image/jpeg;base64,${btoa("masked-photo")}`
+
+    const photo = await preparePhoto(masked)
+
+    expect(drawnFrom).toEqual([masked])
+    expect(await photo.original.text()).toBe("masked-photo")
+    expect(await photo.thumb.text()).toBe("thumb 480x360")
+    expect(photo.originalSha256).toBe(await sha256Base64(photo.original))
+    expect(photo.thumbSha256).toBe(await sha256Base64(photo.thumb))
   })
 })

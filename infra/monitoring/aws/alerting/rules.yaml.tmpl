@@ -1,0 +1,58 @@
+# Grafana 알림 규칙(04 11장 "장애 알림"). render-alerting.sh가 __APP_PAUSED__를 채워 provisioning/alerting/에 둔다
+# 기준값이 정해진 규칙만 둔다: ⓪ 앱 전체 꺼짐(2분, 04 11장) ⑤ 문자 전체 하루 한도 닿음(늘어나면, 06 NOTI-9c)
+# ①아웃박스 적체 ②사진 거절 급증 ③5xx 비율 ④디스크는 "기준값은 부하 테스트 뒤 정한다"(04 11장)라 아직 넣지 않는다
+# 메시지에는 지표 이름·숫자·서버 이름만(이 지표들에는 번호·ID 꼬리표가 없다)
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: homestamp-prod
+    folder: HomeStamp
+    interval: 1m
+    rules:
+      - uid: hs-app-down
+        title: "⓪ 앱 전체 꺼짐(prod)"
+        condition: C
+        for: 2m
+        isPaused: __APP_PAUSED__
+        # 꺼진 슬롯 하나는 정상이라(블루/그린) 슬롯별이 아니라 합으로 본다. 수집 대상이 아예 없으면(설정 고장) 꺼짐으로 본다
+        noDataState: Alerting
+        # Prometheus를 읽지 못하면 앱 꺼짐과 구분되는 DatasourceError로 알린다
+        execErrState: Error
+        labels: { severity: critical, service: homestamp }
+        annotations:
+          summary: "prod 앱 슬롯 중 떠 있는 것이 2분 넘게 0개"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model: { refId: A, expr: 'sum(up{job="homestamp-app",env="prod"})', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: lt, params: [1] } }]
+      - uid: hs-sms-daily-limit
+        title: "⑤ 문자 전체 하루 한도 닿음(prod)"
+        condition: C
+        for: 0s
+        isPaused: __APP_PAUSED__
+        # 한 번도 닿지 않아 시계열이 없으면 정상
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, service: homestamp }
+        annotations:
+          summary: "최근 5분 사이 하루 전체 한도에 닿은 횟수 {{ $values.A }}"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model: { refId: A, expr: 'sum(increase(homestamp_sms_daily_total_reached_total{job="homestamp-app",env="prod"}[5m]))', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]

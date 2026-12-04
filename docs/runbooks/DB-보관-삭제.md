@@ -10,7 +10,7 @@ V1은 부모 삭제 보호·수신 거부 UPDATE 금지·회원 확인 기록 �
 
 - 소유자 역할(Owner, NOLOGIN): 보호 테이블과 삭제 함수의 동일한 소유자. 마이그레이션 역할(Migration, LOGIN)은 객체를 직접 소유하지 않고 `SET ROLE`로 Owner가 되어 Flyway·GRANT를 실행한다(아래 역할 표). 앱·삭제 작업·Human에는 Owner 멤버십을 주지 않는다.
 - 앱 역할: superuser·소유권·관리 역할 멤버십·스키마 CREATE·TRUNCATE 없음. record의 A·B에는 SELECT·INSERT만, log의 삭제 감사에는 INSERT만 부여하고 직접 DELETE 및 `purge_room_record` EXECUTE는 주지 않는다. C의 DML과 신원 정보 삭제는 필요한 범위만 부여한다. 호실 밖 약관 확인 기록의 탈퇴 전용 함수만 아래 조건으로 EXECUTE를 허용한다.
-- 삭제 작업 역할: superuser·소유권·역할 관리 권한 없이, 승인된 작업을 준비할 조회·감사 기록·아웃박스 INSERT 권한과 `purge_room_record(uuid)`·`purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`purge_withdrawn_room(uuid, timestamptz)` EXECUTE만 부여한다. A·B 직접 DELETE 권한은 없다. 탈퇴 삭제 대상 목록은 SELECT와 `status`·`outcome`·`done_at` 칸 UPDATE만(표 DELETE 없음).
+- 삭제 작업 역할: superuser·소유권·역할 관리 권한 없이, 승인된 작업을 준비할 조회·감사 기록·아웃박스 INSERT 권한과 `purge_room_record(uuid)`·`purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`purge_withdrawn_room(uuid, timestamptz)`·`purge_withdrawal_stopped(uuid, uuid, timestamptz)`(V43, ②) EXECUTE만 부여한다. A·B 직접 DELETE 권한은 없다. 탈퇴 삭제 대상 목록은 SELECT와 `status`·`outcome`·`done_at` 칸 UPDATE만(표 DELETE 없음).
 
 ### 운영 Role Bootstrap
 
@@ -29,7 +29,7 @@ V1은 부모 삭제 보호·수신 거부 UPDATE 금지·회원 확인 기록 �
 | Human 읽기 그룹 | 아니오 | `NOINHERIT`; Owner 멤버십 없음, 읽기 권한만 `grants.sql`에서 부여 |
 | 사람별 Human 계정 | 예, 사람마다 | Bootstrap이 만들지 않음. `NOINHERIT`, `VALID UNTIL` 필수; Human 읽기 그룹에 `INHERIT TRUE`, `SET FALSE`, `ADMIN FALSE` 멤버십 하나만, 직접 권한 없음 |
 
-모든 역할은 `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOBYPASSRLS`로 생성한다. PostgreSQL 18에서 비슈퍼유저 `CREATEROLE` 실행자는 생성한 역할마다 `ADMIN`만 가진 멤버십을 받으므로 Bootstrap 수행자도 신뢰된 DB 관리자여야 한다. 이 관리자 멤버십은 `INHERIT FALSE`, `SET FALSE`이며 App·Purge·Human·Migration 역할에 부여하지 않는다. Bootstrap은 로그인 역할의 비밀번호를 만들거나 변경하지 않는다. 운영 자격증명은 별도 안전한 계정 준비 절차에서 설정한다. 공급 경로는 역할마다 다르다. App은 앱 SSM 경로(`/homestamp/prod/app/`, #165)에서 읽는다. Migration은 SSM이 아니라 호스트가 Migration 컨테이너에만 마운트하는 전용 파일(`/run/secrets/homestamp-migration/`, B-1′, #173)에서 읽는다. 웹 EC2 역할은 앱 경로만 읽기 때문이다(#189). `hs_purge`는 LOGIN이지만 삭제 작업자를 만들 때까지 비밀번호를 정하지 않는다. 비밀번호가 없으면 비밀번호 인증이 실패하고 RDS IAM DB 인증은 꺼져 있어(`rds.tf` `iam_database_authentication_enabled = false`, `rds_iam` 부여 없음) 지금의 운영 인증 방식으로는 이 역할로 직접 로그인할 수 없다. 역할 자체는 관리자(마스터)가 그대로 관리할 수 있고, 비밀번호를 정하거나 `rds_iam`을 주는 것은 작업자를 도입할 때의 절차로 정한다. Purge·Human 자격증명의 공급 경로와 비밀번호 최초 발급·교체·복구 절차는 그때 정한다. 비밀번호를 SQL, 셸 인자, 로그에 넣지 않는다.
+모든 역할은 `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOBYPASSRLS`로 생성한다. PostgreSQL 18에서 비슈퍼유저 `CREATEROLE` 실행자는 생성한 역할마다 `ADMIN`만 가진 멤버십을 받으므로 Bootstrap 수행자도 신뢰된 DB 관리자여야 한다. 이 관리자 멤버십은 `INHERIT FALSE`, `SET FALSE`이며 App·Purge·Human·Migration 역할에 부여하지 않는다. Bootstrap은 로그인 역할의 비밀번호를 만들거나 변경하지 않는다. 운영 자격증명은 별도 안전한 계정 준비 절차에서 설정한다. 공급 경로는 역할마다 다르다. App은 앱 SSM 경로(`/homestamp/prod/app/`, #165)에서 읽는다. Migration은 SSM이 아니라 호스트가 Migration 컨테이너에만 마운트하는 전용 파일(`/run/secrets/homestamp-migration/`, B-1′, #173)에서 읽는다. 웹 EC2 역할은 앱 경로만 읽기 때문이다(#189). `hs_purge`는 LOGIN이지만 삭제 작업자를 만들 때까지 비밀번호를 정하지 않는다. 비밀번호가 없으면 비밀번호 인증이 실패하고 RDS IAM DB 인증은 꺼져 있어(`rds.tf` `iam_database_authentication_enabled = false`, `rds_iam` 부여 없음) 지금의 운영 인증 방식으로는 이 역할로 직접 로그인할 수 없다. 역할 자체는 관리자(마스터)가 그대로 관리할 수 있고, 비밀번호를 정하거나 `rds_iam`을 주는 것은 작업자를 도입할 때의 절차로 정한다. Purge 자격증명의 공급 경로와 비밀번호 최초 발급·교체·복구 절차는 그때 정한다. Human 자격증명은 `운영-DB-읽기-접속.md`(팀원이 만든 검증값을 1:1로 받아 관리자가 넣음, 분실 때 같은 절차로 다시)를 따른다. 비밀번호를 SQL, 셸 인자, 로그에 넣지 않는다.
 
 실행 전용 DB 관리자는 역할 생성 권한(`CREATEROLE`) 외에도 대상 DB에 `CREATE`·`CONNECT` 권한을 부여할 수 있어야 하며, `public` 스키마 ACL을 바꿀 권한도 있어야 한다. 스크립트는 대상 데이터베이스에 Owner `CREATE`, Migration·App·Purge와 Human 읽기 그룹의 `CONNECT`(사람 계정은 그룹에서 상속)를 부여하고 `PUBLIC`의 임시 객체 생성 권한을 회수하며, `public` 스키마의 `PUBLIC` 권한을 회수한 뒤 Owner에 `USAGE, CREATE`를 준다. 따라서 App·Purge·Human은 임시 테이블도 만들 수 없다. 기존 역할 속성·역할 멤버십·직접 `public` ACL이 기대와 다르면 자동 수정하지 않고 실패한다. `public` 스키마 소유자가 Migration·App·Purge·Human 읽기 그룹이나 그 그룹의 사람 계정이면 소유권을 바꾸지 않고 실패한다(ACL 검사는 소유자의 암묵 권한을 보지 못하므로 따로 검사한다). 그룹을 만들 때 ADMIN 전용 멤버십을 받은 실행 관리자는 사람 계정으로 보지 않으므로(위 멤버십 검사와 같은 예외), 그 관리자가 `public`을 소유해도 통과한다. 사람 계정이 Human 읽기 그룹에 `INHERIT TRUE`, `SET FALSE`, `ADMIN FALSE`로 들어 있는 것만 허용하고, 다른 옵션의 그룹 멤버십은 실패한다. 이미 있는 `record`, `state`, `log` 스키마와 객체가 Owner 소유가 아니거나, `public.flyway_schema_history`가 Owner 소유가 아니면 소유권을 바꾸지 않고 중단한다. 실행은 `psql`에서 `ON_ERROR_STOP`을 켜고 트랜잭션으로 처리하므로 오류는 0이 아닌 종료와 롤백으로 이어져야 한다.
 
@@ -49,7 +49,7 @@ psql -X -v ON_ERROR_STOP=1 \
 
 사람 계정은 Bootstrap 밖에서 신뢰된 DB 관리자가 한 명씩 만든다. 실제 이름·비밀번호를 이 문서나 저장소, 셸 기록에 남기지 않는다. 계정 이름은 사람을 구별할 수 있되 실명이 아닌 식별자로 정한다.
 
-1. 발급: `CREATE ROLE <사람 식별자> LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS VALID UNTIL '<만료 시각>';` 다음 `GRANT <Human 읽기 그룹> TO <사람 식별자> WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;` 비밀번호는 psql `\password`처럼 화면·셸 인자·로그에 남지 않는 방법으로 설정한다(공급 경로는 미정, #41).
+1. 발급·비밀번호: `운영-DB-읽기-접속.md` "D: 발급" 1)~3)을 따른다. 계정은 `NOLOGIN`으로 만들고(`NOINHERIT`·관리 속성 없음·`VALID UNTIL` 필수, 그룹 멤버십 `INHERIT TRUE, SET FALSE, ADMIN FALSE`), 팀원이 자기 PC에서 만든 SCRAM 검증값을 1:1로 받아 확인 블록으로 넣은 뒤에만 `LOGIN`을 켠다. 팀원·관리자 모두 `\password`나 평문 비밀번호를 쓰지 않는다(값이 쿼리 기록·서버 로그에 남을 수 있음).
 2. 확인: `psql -X -v ON_ERROR_STOP=1 -v human_role='<Human 읽기 그룹>' -d '<전용 DB>' -f infra/db/check_human_access.sql`. 읽기 전용 트랜잭션이라 아무것도 고치지 않고, 아래 중 하나라도 있으면 0이 아닌 종료로 실패한다.
    - 그룹이 LOGIN이거나 관리 속성·다른 역할 멤버십이 있음
    - 사람 계정이 LOGIN `NOINHERIT`가 아니거나 관리 속성이 있음, `VALID UNTIL`이 없음
@@ -97,7 +97,7 @@ Migration이나 GRANT가 실패하면 Green을 시작하지 않고 Blue를 유�
 - 소유자 역할로 `ALTER DEFAULT PRIVILEGES FOR ROLE <소유자> IN SCHEMA record GRANT SELECT, INSERT ON TABLES TO <앱>`을 설정한다. 새 `state` 테이블에는 SELECT·INSERT만 기본 부여하고, UPDATE·DELETE는 분류된 기존 C 테이블에 명시적으로 부여한다. `log`에는 INSERT를 기본 부여한다. 이미 마이그레이션된 테이블에는 `GRANT ... ON ALL TABLES IN SCHEMA ...`와 객체별 C 권한을 함께 적용한다.
 - `state.part_template`·`state.region`은 고정 조회 데이터이므로 앱의 INSERT·UPDATE·DELETE를 회수하고 SELECT만 남긴다. `state.sms_opt_out`은 SELECT·INSERT·DELETE만 허용한다. 체인 머리 `state.action_chain_head`(V9)는 SELECT·INSERT·UPDATE만 허용하고 DELETE는 주지 않는다(지우면 다음 행동이 지운 번호를 다시 쓸 수 있음, 05 2-10). 호실 통째 삭제 때 CASCADE로만 지워진다.
 - 앱에 `record`, `state`, `log` USAGE를 주고, 스키마 CREATE·public 접근·소유자 멤버십은 주지 않는다. Flyway는 소유자로 실행하며 이력은 `public`, 관리 스키마는 `public,record,state,log`다.
-- 삭제 작업 역할은 필요한 `record`·`state`·`log` 조회, 감사·아웃박스 INSERT와 `state.purge_room_record(uuid)`·`state.purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`state.purge_withdrawn_room(uuid, timestamptz)` EXECUTE만 받는다. 앱에는 세 함수 EXECUTE가 없다. `state.withdrawal_purge_target`은 앱이 INSERT(스키마 기본), 삭제 작업 역할이 SELECT와 상태 칸 UPDATE만 받는다.
+- 삭제 작업 역할은 필요한 `record`·`state`·`log` 조회, 감사·아웃박스 INSERT와 `state.purge_room_record(uuid)`·`state.purge_withdrawal_draft(uuid, text, uuid, timestamptz)`·`state.purge_withdrawn_room(uuid, timestamptz)`·`state.purge_withdrawal_stopped(uuid, uuid, timestamptz)` EXECUTE만 받는다. 앱에는 네 함수 EXECUTE가 없다. `state.withdrawal_purge_target`은 앱이 INSERT(스키마 기본), 삭제 작업 역할이 SELECT와 상태 칸 UPDATE만 받는다.
 - 사람별 읽기 전용 역할(Human)은 장애 대응 조회에 필요한 범위만 읽는다. 쓰기·TRUNCATE·함수 실행·다른 역할 전환은 없다.
   - 테이블 단위 SELECT는 `grants.sql`의 명시 목록(기록·상태·감사 테이블 32개)에만 준다. 기본 권한(Default Privileges)으로는 주지 않으므로 새 테이블은 분류하기 전까지 읽을 수 없고, 분류되지 않은 테이블이 있으면 GRANT가 실패한다.
   - 민감 테이블 7개는 컬럼 단위 SELECT만 준다. 읽을 수 없는 컬럼: `member`의 `email`·`password_hash`·`display_name`·`phone`, `refresh_token`의 `token_hash`·`device_label`, `phone_verification`의 `phone`·`code_hash`, `link`의 `token_hash`, `party`의 `invite_phone`, `outbox`의 `payload`·`dedupe_key`, `cause_note`의 `expert_name`(제3자의 실제 이름). 이 컬럼은 SELECT 목록·WHERE·`SELECT *`·행 전체 참조 어디에 써도 권한 오류(SQLState `42501`)로 거부된다.
@@ -152,7 +152,7 @@ GRANT SQL은 `back/src/main/resources/db/grants/grants.sql` 하나다(앱 이미
 ### 탈퇴 삭제 작업 (`--purge-withdrawals`, #775)
 
 - 앱과 같은 이미지의 일회성 명령. 인자는 `--purge-withdrawals` 하나만 받고 다른 인자와 함께면 아무것도 하지 않고 종료 2다. Purge 역할 접속(Spring `spring.datasource.*`)으로 돌고 웹·작업자·JPA를 띄우지 않는다.
-- `withdrawal_purge_target`의 `PENDING` 줄을 ID 순으로 읽어 줄마다 트랜잭션 하나로 `purge_withdrawn_room`(`ROOM_RECORD`) 또는 `purge_withdrawal_draft`를 부르고, 돌려준 값으로 줄을 `DONE`으로 바꾼다. 호실 잠금(함수 안) → 목록 줄 순서라 탈퇴(호실 잠금 → 목록 INSERT)와 같은 방향이다. 함수가 거절하면 그 줄만 되돌려 `PENDING`으로 두고 다음 실행이 다시 한다. 기한 넘긴 줄도 지운다.
+- `withdrawal_purge_target`의 `PENDING` 줄을 ID 순으로 읽어 줄마다 트랜잭션 하나로 `purge_withdrawn_room`(`ROOM_RECORD`), `purge_withdrawal_stopped`(`ACTION`, ② 탈퇴자 자기 공유 중단 뒤 행동 하나, V43) 또는 `purge_withdrawal_draft`를 부르고, 돌려준 값으로 줄을 `DONE`으로 바꾼다. 호실 잠금(함수 안) → 목록 줄 순서라 탈퇴(호실 잠금 → 목록 INSERT)와 같은 방향이다. 함수가 거절하면 그 줄만 되돌려 `PENDING`으로 두고 다음 실행이 다시 한다. 기한 넘긴 줄도 지운다.
 - 기한: `withdrawn_at`을 Asia/Seoul 날짜로 바꿔 +5일 그날 끝까지(달력 기준, decisions 2026-11-15). V38 전에 탈퇴한 자리는 V38이 같은 기준으로 목록에 소급해 넣고, 기한은 회원의 실제 탈퇴 시각부터 센다.
 - 마지막 한 줄(수만): `purge-withdrawals deleted= not_found= kept_shown= kept_referenced= kept_occupied= kept_not_withdrawn= kept_joined= failed= remaining= due_soon= overdue=`(앞은 두 함수의 반환값별 개수, #775 D 7311073035). 종료 코드: 0 모두 처리(남은 대상 없음), 4 남은 대상 있음(실패했거나 실행 중에 새로 들어옴), 5 기한 초과 있음(4보다 먼저. `failed=`·`remaining=`도 함께 본다), 3 DB 연결 실패(타이머가 다시 시도), 2 인자 오류, 1 그 밖의 DB 오류(권한 포함).
 - 타이머(하루 2회)·비밀 파일 `/run/secrets/homestamp-purge/`·마지막 성공 시각 점검은 운영 연결(#775 7번, D)에서 정한다. 이 명령은 `AUDIT_WRITE` 작업자(#775 8번)를 기다리지 않는다. 작업자는 실제 삭제를 켜는 조건도 v0.2 릴리스의 선행 조건도 아니다(#775 Q4, decisions 2026-12-01).
@@ -260,3 +260,29 @@ FROM state.outbox WHERE kind = 'ORPHAN_CHECK' GROUP BY status;
 - **종료 코드**: 0 모두 맞음, 3 깨졌거나 확인하지 못한 호실이 있음, 2 인자 오류, 1 DB 오류(권한 포함, 그때까지 본 호실의 줄은 나온다)
 - **깨졌을 때**: 고치지 않는다. 호실 ID·번호·종류만 이슈에 남기고 유출 대응 런북(`유출-대응.md`)의 판단 절차로 넘긴다. 같은 시각의 DB 접속 기록(04 「운영 접근」)을 먼저 본다
 - **한계**: DB 소유자 권한이 있는 사람이 체인 전체와 머리를 함께 다시 계산해 쓰면 서버 쪽 검증만으로는 잡지 못한다. 다음 단계는 마지막 해시를 당사자에게 주는 것이다(이번 범위 밖, 04 4-0)
+
+## 삭제 기록 파일 412 확인 (`--audit-write-confirm`, #775 8번)
+
+- **무엇**: 작업자가 운영 버킷 `audit/deletions/`에 파일을 만들려 했는데 같은 키가 이미 있어(412) `FAILED`(운영 확인 대기)로 둔 `AUDIT_WRITE` 줄을 확인한다. 412는 "파일이 있다"는 뜻일 뿐이라 작업자는 끝냄으로 바꾸지 않는다.
+- **점검**: 지표 `homestamp.audit.write.exists`(DB에서 세는 값이라 앱을 다시 띄워도 남음) 또는 `SELECT id FROM state.outbox WHERE kind = 'AUDIT_WRITE' AND status = 'FAILED'`. 이 줄은 확인 전에 지우거나 끝내지 않는다.
+- **돌리는 법**: 승인한 판 이미지로 `docker run --rm … --audit-write-confirm=<아웃박스 줄 ID>`. DB는 앱 역할(앱과 같은 설정)이고, S3 머리 읽기는 **환경 변수 세 개**(`AWS_ACCESS_KEY_ID`·`AWS_SECRET_ACCESS_KEY`·`AWS_SESSION_TOKEN`)의 확인 전용 역할 짧은 세션으로만 한다. 명령은 EC2 웹 역할로 떨어지지 않는다(세 값이 없으면 S3를 부르지 않음). 확인 전용 역할(운영 버킷 `audit/deletions/*` `s3:GetObject`만)은 인프라 Terraform과 사용자 승인 뒤에 생기고, 그 전에는 결과가 늘 `UNVERIFIABLE`이라 줄이 그대로 남는다. ops-admin 같은 넓은 역할의 자격 증명을 넘기지 않는다. 값은 명령줄에 쓰지 않는다(셸 기록·`ps`에 남음): `--env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN`처럼 이름만 주어 셸 환경에서 넘기거나, 권한 0600 env 파일을 `--env-file`로 주고 끝나면 지운다. SSM 셸 세션에서 값을 넣을 때는 `read -rs AWS_SECRET_ACCESS_KEY`처럼 화면에 보이지 않게 받는다(세션 기록 `logs/ssm/`에 값이 남지 않게). 역할을 맡을 때 `--duration-seconds 900`(15분)으로 정한다(역할 최대 세션은 1시간).
+- **판정**: 작업자와 같은 직렬화로 그 줄의 삭제 기록에서 다시 만든 내용의 SHA-256(base64)과 객체의 전체 객체 `ChecksumSHA256`을 비교한다. 운영자가 해시를 넣는 인자는 없다. 지원하는 모양 번호마다 비교해 옛 판으로 쓴 파일도 확인한다(한 번 정한 모양의 바이트는 바꾸지 않음).
+  - `MATCH` → 확인 기록을 남기고 줄을 `DONE`으로 바꿈, 종료 0
+  - `MISMATCH`(다른 내용) → 사고. 줄은 그대로, 종료 4. 덮어쓰거나 지우지 않고 유출 대응·복구 절차로 조사한다
+  - `NOT_FOUND`·`UNVERIFIABLE`(자격 증명·권한 없음, 체크섬 없이 올라간 파일, 멀티파트 합성 체크섬) → 줄은 그대로, 종료 3. 확인 전용 역할에는 `s3:ListBucket`이 없어 객체가 없어도 404가 아니라 403(`error=S3_403`)으로 온다. 그래서 운영에서 `NOT_FOUND`는 거의 나오지 않고, `S3_403`은 "권한 없음 또는 객체 없음"이다(둘 다 종료 3)
+  - 확인 대기 줄이 아니거나 그 사이 바뀜 → 아무것도 바꾸지 않음, 종료 5. 인자·설정 오류 2, DB 오류 1
+- **근거**: 결과와 관계없이 확인할 때마다 `log.audit_write_check`에 한 줄(키·결과·기대·실제 해시·버전·시각). 확인하는 사이 줄이 바뀌었으면 어떤 결과도 남기지 않는다(종료 5). 출력에도 같은 값만 있고 본문·번호 HMAC은 없다.
+- **한계**: 이 기록은 앱 DB 역할이 쓰는 값이라 침해된 앱은 가짜 `MATCH` 줄을 넣고 아웃박스 줄을 `DONE`으로 바꿀 수 있다. 사고 조사 때는 기록의 `version_id`를 S3 객체 버전·CloudTrail과 맞춰 본다. 함수 `log.deletion_audit_failed_entry`도 `FAILED` 줄의 번호 HMAC(`SMS_OPT_OUT`만)을 주므로 V39 함수와 같은 한계다.
+
+## 사진 속 다른 사람의 지우기 요청 (`--photo-third-party-*`, PHO-7, #691)
+
+사진에 찍힌 다른 사람(당사자가 아닌 사람)이 권리 요청 창구로 사진 삭제를 요청했을 때 쓰는 운영 명령이다. 앱과 같은 판 이미지·같은 설정(prod는 SSM)으로 `--sms-hold-status`처럼 `docker run --rm …`으로 돌린다. 관리자 화면·API는 없다. 운영에서 처음 실행하기 전에 `PHOTO_ERASE_REQUESTED`와 `PHOTO_ERASED_ON_REQUEST`의 화면 문구가 배포됐는지 확인한다.
+
+- **1. 요청을 받으면**: `--photo-third-party-request=<사진 ID>`를 돌리고 팀 작업 대장에 받은 날·사진 ID·담당·종료 코드·출력을 적는다. 종료 0은 올린 측에 서비스 안 알림(`PHOTO_ERASE_REQUESTED`, 대상 = 사진, 문구 03 6-1 "다른 사람의 정보")을 남겼다는 뜻이다. 읽음 여부는 이 명령으로 알 수 없다. 받은 날은 DB에 두지 않으므로 작업 대장이 기한의 기준이다. 종료 5로 알림을 남기지 못한 경우에는 지우기 명령을 보류하고 팀에 알린다
+- **2. 기한 안**: 올린 측이 [사진 파일만 지우기]를 하면 보통의 개인정보 지우기(`PRIVACY`)로 끝난다. 운영은 할 것이 없다
+- **3. 기한 뒤**: 같은 사진의 요청 명령이 종료 0으로 기록되어 있고, 받은 날 0시(`app.zone`)부터 `photo.third-party.deadline`(10일)이 지났으면 `--photo-third-party-erase=<사진 ID> --photo-third-party-operator=<GitHub 아이디> --photo-third-party-requested-on=<받은 날 YYYY-MM-DD>`를 돌린다. 개인정보 지우기와 같은 pipeline·아웃박스(`S3_DELETE`)를 지나 파일만 지우고(사진 카드·지문값·행동 기록은 남음), 행동 주체는 `ops:<담당>`, 사유는 `THIRD_PARTY`다. 흔적은 측 없이 "다른 사람의 요청으로 지운 사진 · 시각"이고 올린 측에만 `PHOTO_ERASED_ON_REQUEST`가 간다(상대에게 "상대가 지웠다" 알림 없음). 실제 파일은 위 "사진 파일 삭제" 작업자가 지운다
+- **띄우는 것**: 사진 지우기를 서비스 코드로 해야 해서(OPS-3a, SQL로 고치는 길 없음) 다른 운영 명령과 달리 앱 문맥(JPA)을 띄운다. 웹 서버와 예약 작업(`app.scheduling.enabled=false`)은 켜지 않으므로 아웃박스·타이머가 이 명령 안에서 돌지 않는다. DB 연결이 하나 더 생긴다
+- **인자**: 이 명령의 인자만 받는다. `--spring.datasource.url=…` 같은 다른 인자, 같은 인자 두 번, 요청·지우기 섞기, 날짜·담당 모양이 틀리면 앱을 띄우기 전에 종료 2다
+- **종료 코드**: 0 성공(같은 담당이 다시 돌린 지우기는 처음 결과를 다시 알림), 3 바꿀 것이 없음(기한 전이면 지울 수 있는 시각을 알림, 이미 지운 사진), 4 없는 사진, 5 요청 알림을 남길 수 없음, 2 인자 오류, 1 그 밖의 오류(바뀐 것 없음). 번호·이름은 출력하지 않는다
+- **작업 대장과 맞추기**: 지운 뒤 대장에 실행 시각·종료 코드를 적는다. 행동 기록 `record.action`의 `actor_key = 'ops:<담당>'` 줄과 하나씩 맞아야 한다(NFR-SEC-3)
+

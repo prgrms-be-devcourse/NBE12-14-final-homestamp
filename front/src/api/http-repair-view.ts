@@ -14,18 +14,21 @@ import type {
   RepairWait,
   Role,
 } from "@/data/demo"
-import type {
-  CorrectionAction,
-  PaymentAction,
-  PhotoAction,
-  RepairAction,
-} from "./actions"
+import type { CorrectionAction, PaymentAction, RepairAction } from "./actions"
 import type { RepairCaseView } from "./repair-cases"
 import { seoulDate } from "./http-rooms"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
 import { partLabelOf, type RoomPart } from "@/lib/room-parts"
-import { erasedPhoto, UNAVAILABLE_PHOTO } from "@/lib/photos"
-import { monthDay } from "@/lib/words"
+import {
+  bySort,
+  photoActionsOf,
+  photoErased,
+  photoSrc,
+  type PhotoUrls,
+  type ServerPhotoCard,
+} from "./http-photo-view"
+import { reaskedAtOf } from "@/lib/reask"
+export { photoSrc, type PhotoUrls, type ServerPhotoCard }
 import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
 
 // 수리 건 상세(GET /api/repair-cases/{id}, 06 4-6)의 서버 모양. 칸 이름은 백엔드 RepairCaseDetail과 같아요.
@@ -107,6 +110,10 @@ export interface ServerPayment {
   responseReason?: string | null
   respondedAt?: string | null
   createdAt: string
+  // 상대가 한 번이라도 금액에 답했는지(도장, #709). 보충으로 응답이 PENDING이 돼도 true로 남아요. true면 고치기가 확인 요청이 돼요
+  stamped?: boolean
+  // 다음에 보충·다시 요청을 할 수 있는 시각. 한 번도 안 했으면 null(#709)
+  nextRerequestAt?: string | null
   // 증빙 사진(단계 EVIDENCE)
   photos?: ServerPhotoCard[]
   // 지불의 고친 내용(수리 건 corrections와 같은 모양, #668). 칸은 amount·paidOn
@@ -126,6 +133,7 @@ interface ServerProposalBase {
   noCost?: boolean
   proposedBySide: ServerSide
   proposedAt: string
+  disputeReason?: string | null
 }
 export interface ServerMoney {
   status: string
@@ -133,6 +141,8 @@ export interface ServerMoney {
   payments?: ServerPayment[]
   // 지금 합의. 합의 뒤 바꾸자는 안이면 agreed와 waiting이 함께 와요
   agreed?: ServerProposalBase | null
+  previousAgreed?: ServerProposalBase | null
+  dispute?: { proposal: ServerProposalBase; reason: string } | null
   // 답을 기다리는 안. 상대 안이면 agree·dispute, 내 안이면 withdraw
   waiting?:
     | (ServerProposalBase & { round?: number; availableActions?: string[] })
@@ -153,6 +163,8 @@ export interface RepairCaseDetailBody {
   closeObjection: { side: ServerSide; reason: string; at: string } | null
   solo: boolean
   createdAt: string
+  // 같은 곳 재발이면 이전 수리 건(REP-5d, #918). 이 칸 전의 서버는 보내지 않아요
+  previousCaseId?: string | null
   asOf: string | null
   content: {
     no: number
@@ -178,67 +190,37 @@ export interface RepairCaseDetailBody {
   availableActions: string[]
 }
 
-// 사진 카드(06 4-5 PhotoCard). 주소는 없고 POST /api/photos/view-urls로 따로 받아요(#366)
-export interface ServerPhotoCard {
-  id: string
-  stage: "BEFORE" | "AFTER" | "EVIDENCE" | "BASIS" | "PROGRESS" | string
-  uploadedBy: ServerSide | null
-  sortOrder: number
-  createdAt: string
-  // 링크 열람 화면에서 숨겼는지(회원 화면에는 그대로 보여요)
-  hiddenOnLink: boolean
-  // 잘못 올린 사진으로 표시한 시각. 표시하지 않았으면 null
-  markedWrongAt: string | null
-  erased: { side: ServerSide | null; at: string; reason: string } | null
-  // 지금 이 사람이 이 사진에 할 수 있는 행동(올린 사람에게만 와요, PHO-3·9)
-  availableActions: string[]
-}
-// 사진 ID → 썸네일 주소. 지운 사진·주소를 받지 못한 사진은 정해진 표시로 그려요(불변식 16, 대체 그림 파일 없음).
-// 지운 사진은 "개인정보 때문에 지운 사진 · 측 · 시각" 흔적을 그려요(링크 화면·내려받기와 같은 말, 08 5-4)
-export type PhotoUrls = ReadonlyMap<string, string>
-export const photoSrc = (card: ServerPhotoCard, urls: PhotoUrls) =>
-  card.erased
-    ? erasedPhoto(card.erased, monthDay(card.erased.at))
-    : (urls.get(card.id) ?? UNAVAILABLE_PHOTO)
-// 카드 사진을 단계별로 나눠요. 수리 전 사진 칸에는 등록 사진과 보충 사진(EVIDENCE)을, 수리 후 칸에는 AFTER를 둬요
-const bySort = (a: ServerPhotoCard, b: ServerPhotoCard) =>
-  a.sortOrder - b.sortOrder
 function photosOf(cards: readonly ServerPhotoCard[]) {
   const of = (...stages: string[]) =>
     cards.filter((c) => stages.includes(c.stage)).sort(bySort)
   return { before: of("BEFORE", "EVIDENCE"), after: of("AFTER") }
 }
-const PHOTO_ACTIONS: readonly PhotoAction[] = [
-  "hide-on-link",
-  "show-on-link",
-  "mark-wrong",
-  "unmark-wrong",
-  "erase",
-]
-// 수리 전 사진의 서버 값을 화면 키(b:<순번>)에 붙여요. 사진 행동은 서버 사진 ID로 보내고, 버튼은 카드의 availableActions로만
-// 그려요(06 4-5 PHO-3·5·9). 숨김·잘못 올림 표시도 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 행동이 없어 빼요.
-// 수리 후 사진(AFTER)은 수리 후 칸에 그리기만 하고 사진 행동(숨김·잘못 올림 표시·지우기)은 아직 붙이지 않아요
-function beforePhotoStateOf(
-  before: readonly ServerPhotoCard[],
+// 수리 전·후 사진을 화면 순번과 서버 사진 ID로 연결해요. 지운 사진에는 행동을 붙이지 않아요.
+function photoStateOf(
+  { before, after }: ReturnType<typeof photosOf>,
   mySide: ServerSide,
+  urls: PhotoUrls,
 ): Pick<Repair, "serverPhotos" | "hiddenPhotos" | "wrongPhotos"> {
-  const live = before
-    .map((c, n) => ({ c, n, key: `b:${n}` }))
-    .filter((x) => !x.c.erased)
+  const live = [
+    ...before.map((c, n) => ({ c, n, key: `b:${n}` })),
+    ...after.map((c, n) => ({ c, n, key: `a:${n}` })),
+  ].filter((x) => !photoErased(x.c, urls))
   const serverPhotos: Record<string, PhotoServerState> = Object.fromEntries(
     live.map(({ c, key }) => [
       key,
       {
         id: c.id,
         mine: c.uploadedBy === mySide,
-        availableActions: c.availableActions.filter((a): a is PhotoAction =>
-          (PHOTO_ACTIONS as string[]).includes(a),
-        ),
+        availableActions: photoActionsOf(c),
+        ...(key.startsWith("a:") && c.markedWrongAt ? { wrong: true } : {}),
+        ...(c.redactedFromPhotoId ? { redacted: true } : {}),
       },
     ]),
   )
   const hidden = live.filter((x) => x.c.hiddenOnLink).map((x) => x.key)
-  const wrong = live.filter((x) => x.c.markedWrongAt).map((x) => x.n)
+  const wrong = live
+    .filter((x) => x.key.startsWith("b:") && x.c.markedWrongAt)
+    .map((x) => x.n)
   return {
     serverPhotos,
     ...(hidden.length ? { hiddenPhotos: hidden } : {}),
@@ -347,6 +329,10 @@ function paymentsOf(
         urls,
       ),
       supplements: supplementsOf(p.supplements),
+      ...(p.stamped === undefined ? {} : { stamped: p.stamped }),
+      ...(p.nextRerequestAt
+        ? { reaskedAt: reaskedAtOf(p.nextRerequestAt) }
+        : {}),
       availableActions: only<PaymentAction>(
         ["respond", "supplement", "corrections"],
         p.availableActions,
@@ -377,12 +363,16 @@ function proposalOf(
   const one = paying.length === 1 ? paying[0].side : undefined
   return {
     by: toRole(p.proposedBySide),
-    at: p.proposedAt,
+    // 화면 날짜는 한국 날짜로만(F-7: UTC 원문이 보이던 것)
+    at: recordDate(p.proposedAt),
     lines,
     amount: lines.reduce((s, l) => s + l.amount, 0),
     payer: one && one !== "제3자" ? one : "나눠서",
     status: p.noCost && status === "합의됨" ? "비용 없음" : status,
     ...(round ? { round } : {}),
+    ...(p.disputeReason
+      ? { disputeReason: p.disputeReason, disputeBy: toRole(p.proposedBySide) }
+      : {}),
   }
 }
 // 수리비 칸 → 화면의 지금 안(proposal)·바꾸자는 안(changeProposal)·지불·서버 버튼.
@@ -416,12 +406,30 @@ function moneyOf(
     ),
     confirmedTotal: m.confirmedTotal ?? 0,
   }
-  const proposal = agreed ?? waiting ?? lastShown
+  const dispute = m.dispute
+    ? {
+        ...proposalOf(m.dispute.proposal, "이견"),
+        disputeBy: otherRole(m.dispute.proposal.proposedBySide),
+        disputeReason: m.dispute.reason,
+      }
+    : undefined
+  const proposal = agreed ?? waiting ?? dispute ?? lastShown
+  const proposalHistory = [
+    ...(m.previousAgreed
+      ? [
+          {
+            ...proposalOf(m.previousAgreed, "합의됨"),
+            closed: true,
+            closedReason: "전체 금액이 바뀌어 합의가 풀렸어요",
+          },
+        ]
+      : []),
+    ...(dispute && proposal !== dispute ? [dispute] : []),
+    ...(last && !lastShown && !dispute ? [{ ...last, closed: true }] : []),
+  ]
   return {
     ...(proposal ? { proposal } : {}),
-    ...(last && !lastShown
-      ? { proposalHistory: [{ ...last, closed: true }] }
-      : {}),
+    ...(proposalHistory.length ? { proposalHistory } : {}),
     ...(agreed && waiting ? { changeProposal: waiting } : {}),
     payments: paymentsOf(m.payments ?? [], urls),
     moneyServer,
@@ -493,7 +501,8 @@ export interface RepairCaseListItemBody {
   id: string
   registeredBy: ServerSide
   createdAt: string
-  content: { no: number; partName: string; title: string }
+  // roomPartId: 보이는 판의 부위(상세와 같은 값, #916). 이 칸 전의 서버는 보내지 않아요
+  content: { no: number; roomPartId?: string; partName: string; title: string }
   status: RepairCaseDetailBody["status"]
   lastActionAt: string
   closeRequestedBy: ServerSide | null
@@ -501,6 +510,8 @@ export interface RepairCaseListItemBody {
   defect: { ack: AckState }
   money: { status: string }
   waiting: ServerWaiting[]
+  // 목록 썸네일로 쓸 대표 사진(상세 photos 중 지우지 않은 첫 장). 사진이 없으면 null(06 4-6)
+  coverPhotoId?: string | null
 }
 export interface RepairCasePageBody {
   asOf: string | null
@@ -666,6 +677,9 @@ export function fixesOf(
       field: CORRECTION_FIELD[c.field] ?? c.field,
       from,
       to,
+      ...(c.field === "roomPartId" && typeof c.newValue === "string"
+        ? { toPartId: c.newValue }
+        : {}),
       reason: c.reason ?? "",
       at: c.createdAt,
       status: CORRECTION_STATUS[c.status],
@@ -709,6 +723,11 @@ const SCREEN_ACTIONS: readonly RepairAction[] = [
   "ask-progress",
   "progress-notes",
   "corrections",
+  // 사진 추가(REP-7g, POST /api/repair-cases/{id}/photos). 수리 상세 사진 도구 바의 [수리 후 사진 추가]·[사진 추가]와
+  // 수리 후 사진 권장 안내가 이 행동을 봐요. 빠져 있어 서버 호실에서 수리 후 사진을 올릴 길이 없었어요
+  "photos",
+  // 같은 곳 재발 · 새 수리 건(REP-5d, #918). 처리 완료(양측) 건에서 서버가 하자 등록과 같은 판단으로 줘요
+  "recur",
 ]
 
 // 서버에서만 받는 수리 건을 상세로 열 때, 응답이 오기 전 화면에 넘기는 빈 값(화면은 응답 전에는 그리지 않아요)
@@ -743,7 +762,7 @@ function repairBase(
     ack: ACK[b.defect.ack],
     moneyStatus: MONEY[b.money.status] ?? "미정",
     author: toRole(b.registeredBy),
-    // 목록에는 사진이 없어요. 상세는 repairFromDetail이 사진 카드와 받은 주소로 채워요(#366)
+    // 목록은 repairFromListItem이 대표 사진 한 장을, 상세는 repairFromDetail이 사진 카드와 받은 주소로 채워요(#366)
     photos: [],
     art: "",
     date: recordDate(b.createdAt),
@@ -760,13 +779,26 @@ function repairBase(
   }
 }
 
-// 목록 한 줄 → 화면 모델. 설명·원인 설명·사진은 목록에 없어 상세에서 받아요
+// 목록 한 줄 → 화면 모델. 설명·원인 설명은 목록에 없어 상세에서 받아요.
+// 사진은 대표 사진 한 장만(coverPhotoId), urls는 그 썸네일 주소예요(http-repair-cases가 view-urls로 받아 넘겨요)
+// parts: 호실 부위 목록. 상세처럼 부위 ID로 "구역 · 부위"를 찾아요(평면도·목록 이름표, #916).
+// 이름으로 구역을 추정하지 않아요(같은 이름이 여러 구역에 있어요). 목록·ID가 없거나 못 찾으면 서버의 partName 그대로예요
 export function repairFromListItem(
   b: RepairCaseListItemBody,
   roomId: string,
+  urls: PhotoUrls = new Map(),
+  parts?: readonly RoomPart[],
 ): Repair {
+  const cover = b.coverPhotoId ? urls.get(b.coverPhotoId) : undefined
   return {
     ...repairBase(b, roomId),
+    ...(b.content.roomPartId
+      ? {
+          roomPartId: b.content.roomPartId,
+          zone: partLabelOf(parts, b.content.roomPartId, b.content.partName),
+        }
+      : {}),
+    photos: typeof cover === "string" ? [cover] : [],
     lastActionAt: b.lastActionAt,
     waiting: (b.waiting ?? []).map(waitOf),
   }
@@ -789,8 +821,13 @@ export function repairFromDetail(
     ...repairBase(b, b.roomRecordId),
     roomPartId: b.content.roomPartId,
     zone,
+    ...(b.previousCaseId ? { recurrenceOf: b.previousCaseId } : {}),
+    ...(b.asOf ? { asOf: b.asOf } : {}),
     description: b.content.description ?? "",
     supplements: supplementsOf(b.defect.supplements),
+    ...(b.defect.nextRerequestAt
+      ? { reaskedAt: reaskedAtOf(b.defect.nextRerequestAt) }
+      : {}),
     causes: causesOf(b.causeNotes, urls),
     corrections: fixesOf(
       b.corrections ?? [],
@@ -804,7 +841,7 @@ export function repairFromDetail(
     progressNotes: progressNotesOf(b.progressNotes, urls),
     ...moneyOf(b.money, urls),
     photos: photos.before,
-    ...beforePhotoStateOf(cards.before, b.mySide),
+    ...photoStateOf(cards, b.mySide, urls),
     ...(photos.after.length ? { afterPhotos: photos.after } : {}),
     // 종료 확인 대기에서 상대가 기한 안에 답하지 않았으면 "확인 없음(날짜부터) · 이유"(03 4장)
     ...(b.status === "CLOSE_WAIT" && b.closeRequest?.status === "UNCONFIRMED"

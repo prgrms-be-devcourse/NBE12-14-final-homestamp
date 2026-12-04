@@ -76,6 +76,7 @@ public class RepairService {
   private final RepairQueryService queries;
   private final PaymentService payments;
   private final PhotoService photos;
+  private final RepairMetrics metrics;
 
   /**
    * 하자 등록(06 REP-1). pipeline 전에 사진이 없으면 {@code PHOTO_REQUIRED}(REP-1d), 제목·설명에 주민등록번호 형태가 있으면
@@ -101,14 +102,21 @@ public class RepairService {
                 null,
                 null,
                 null,
-                Map.of()),
+                // 재발 연결은 행동 기록에도 남겨 상태 행 없이 다시 계산할 수 있게 한다(REP-10, #918)
+                request.previousCaseId() == null
+                    ? Map.of()
+                    : Map.of("previousCaseId", request.previousCaseId().toString())),
             store.registering(
                 request.roomPartId(),
                 request.title(),
                 request.description(),
-                request.uploadTickets()),
+                request.uploadTickets(),
+                request.previousCaseId()),
             rules,
             () -> photos.prepare(roomRecordId, memberId, request.uploadTickets()));
+    if (!result.action().replayed()) {
+      metrics.registered();
+    }
     return new RepairCaseCreated(result.action().target().id(), result.action().replayed());
   }
 

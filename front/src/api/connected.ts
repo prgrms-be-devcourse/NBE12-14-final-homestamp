@@ -47,15 +47,25 @@ export const CONNECTED_APIS: readonly {
   { method: "GET", path: /^\/api\/rooms$/ },
   { method: "GET", path: /^\/api\/rooms\/[^/]+$/ },
   // 받은 초대·연결·거절(06 4-3, ROOM-5, #429). 같은 집 기록 합류(ROOM-6)는 아직 보내지 않아요.
-  // 상대 초대(POST /api/rooms/{id}/invite, ROOM-4)는 요청 모양만 맞추고 아직 넣지 않아요: #370 "활성화 조건"(거절 때 초대 링크 무효,
-  // 링크 공개 조회 준비)이 남았고 서버도 호실 availableActions에 invite를 주지 않아요. 켤 때 이 줄 아래에 더해요
   { method: "GET", path: /^\/api\/invitations$/ },
   { method: "POST", path: /^\/api\/invitations\/[^/]+\/(connect|reject)$/ },
+  // 상대 초대·번호 고쳐 다시 초대(06 4-3, ROOM-4·LINK-4, #430). #370 "상대 초대 API" 활성화 조건 뒤에 켜요.
+  // 버튼은 서버 availableActions의 invite·counterpart-phone이 있을 때만 보여요
+  {
+    method: "POST",
+    path: /^\/api\/rooms\/[^/]+\/(invite|counterpart-phone)$/,
+  },
   // 거주 종료·거주 종료 요청과 답(06 4-3, ROOM-9, #445). 버튼은 서버 availableActions가 있을 때만 보여요
   {
     method: "POST",
     path: /^\/api\/rooms\/[^/]+\/move-out(\/(confirm|reject))?$/,
   },
+  // 공유 그만두기·다시 공유 미리보기·다시 공유하기(06 4-3, CONS-3, #314). 버튼은 서버 availableActions가 있을 때만 보여요
+  {
+    method: "POST",
+    path: /^\/api\/rooms\/[^/]+\/(stop-sharing|resume-sharing|share-consent)$/,
+  },
+  { method: "GET", path: /^\/api\/rooms\/[^/]+\/resume-sharing\/preview$/ },
   // 부위 목록·부위 더하기(06 4-3, ROOM-3, #356)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/parts$/ },
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/parts$/ },
@@ -69,9 +79,8 @@ export const CONNECTED_APIS: readonly {
   // 호실 기록 내려받기 목록과 사진 주소 받기(06 4장·4-5, DL-1·S-19, #321)
   { method: "GET", path: /^\/api\/rooms\/[^/]+\/download$/ },
   { method: "POST", path: /^\/api\/photos\/view-urls$/ },
-  // 수리 건 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543)와 개인정보 사진 지우기(PHO-5, 본문 없음).
-  // 버튼은 사진 카드의 availableActions로만 그려요. [지우고 가린 사본 올리기](redactedUpload)는 아직 보내지 않아요.
-  // 점검 사진은 HTTP에서 아직 사진을 받지 않아 보내지 않아요
+  // 수리 건·점검 항목 사진의 링크 숨김·다시 공개·잘못 올림 표시·떼기(06 4-5, PHO-3·9, #543·#733)와 개인정보 사진 지우기(PHO-5, 가린 사본 포함).
+  // 버튼은 사진 카드의 availableActions로만 그려요.
   {
     method: "POST",
     path: /^\/api\/photos\/[^/]+\/(hide-on-link|show-on-link|mark-wrong|unmark-wrong|erase)$/,
@@ -79,12 +88,12 @@ export const CONNECTED_APIS: readonly {
   // 사진 올리기: 업로드 표 받기(06 4-5, PHO-1, #365). S3에는 화면이 presigned POST로 직접 올려요
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/upload-tickets$/ },
   // 입주 점검 시작·상세·확인 요청·항목 응답·남은 항목 모두 확인·보충·혼자 잠그기(06 4-7, INSP-1, #357·#504).
-  // 점검 ID는 위 호실 경과에서 찾아요. 항목 더하기(사진은 업로드 표로)도 연결했어요. 부위 사진은 아직 연결 전이에요
+  // 점검 ID는 위 호실 경과에서 찾아요. 항목 더하기·부위 사진(사진은 업로드 표로, #857)도 연결했어요
   { method: "POST", path: /^\/api\/rooms\/[^/]+\/inspections$/ },
   { method: "GET", path: /^\/api\/inspections\/[^/]+$/ },
   {
     method: "POST",
-    path: /^\/api\/inspections\/[^/]+\/(items|request-confirm|confirm-all|lock-alone|finish)$/,
+    path: /^\/api\/inspections\/[^/]+\/(items|part-photos|request-confirm|confirm-all|lock-alone|finish)$/,
   },
   {
     method: "POST",
@@ -144,8 +153,8 @@ export const CONNECTED_APIS: readonly {
   // 설정 공유 내역(06 4-2 `GET /api/me/sharing`, CONS-2·3, #747). 읽기 전용, 버튼은 #314에서 더해요
   { method: "GET", path: /^\/api\/me\/sharing$/ },
   // 서비스 안 알림 목록·읽음(06 4-1, NOTI-7, #473·#507). 목록을 받는 것은 읽음이 아니고, 알림을 열 때만 한 건씩 읽음을 보내요.
-  // 안 읽은 수(unread-count)는 화면이 목록에서 세므로 아직 부르지 않아요
   { method: "GET", path: /^\/api\/me\/notifications$/ },
+  { method: "GET", path: /^\/api\/me\/notifications\/unread-count$/ },
   { method: "POST", path: /^\/api\/me\/notifications\/[^/]+\/read$/ },
   // 회원 문자 링크 열기(06 4-1 `POST /api/me/notices/{id}/open`, NOTI-3c, #533·#548). `/r/` 화면이 로그인 뒤에만 불러요
   { method: "POST", path: /^\/api\/me\/notices\/[^/]+\/open$/ },

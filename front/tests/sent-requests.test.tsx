@@ -88,7 +88,7 @@ describe("줄의 말과 고르기", () => {
   test("06 NOTI-4a 문구를 그대로 쓰고, 재통지면 앞에 '다시 알렸어요'를 붙여요", () => {
     expect(lineText({ line: "SOON", renotified: false })).toBe("곧 보낼게요")
     expect(lineText({ line: "LATER", renotified: false })).toBe(
-      "내일 아침에 보낼게요",
+      "아침에 보낼게요",
     )
     expect(lineText({ line: "SENT", renotified: false })).toBe(
       "보냈어요 · 받았는지 확인 중",
@@ -273,5 +273,26 @@ describe("상태 한 줄 화면", () => {
     fireEvent.click(await screen.findByRole("button", { name: "다시 보내기" }))
     await waitFor(() => expect(keys).toHaveLength(2))
     expect(keys[0]).toBe(keys[1])
+  })
+})
+
+// UX-14: 보내는 중인 줄은 새 폴링 없이 [상태 새로 보기]로 기존 목록을 다시 읽어요
+describe("보내는 중 줄 다시 읽기", () => {
+  test("'곧 보낼게요'에서 누르면 목록을 다시 읽어 '받았어요'로 바뀐다", async () => {
+    let listed = 0
+    renderLine(async () => {
+      listed += 1
+      return json([listed === 1 ? sent({ line: "SOON" }) : sent()])
+    })
+    await screen.findByRole("button", { name: /곧 보낼게요/ })
+    fireEvent.click(screen.getByRole("button", { name: "상태 새로 보기" }))
+    await screen.findByRole("button", { name: /받았어요/ })
+    expect(listed).toBe(2)
+    expect(screen.queryByRole("button", { name: "상태 새로 보기" })).toBeNull()
+  })
+  test("받았어요·문자가 가지 않았어요 줄에는 버튼이 없다", async () => {
+    renderLine(async () => json([failed]))
+    await screen.findByRole("button", { name: /문자가 가지 않았어요/ })
+    expect(screen.queryByRole("button", { name: "상태 새로 보기" })).toBeNull()
   })
 })

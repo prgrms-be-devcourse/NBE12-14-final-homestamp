@@ -1,7 +1,10 @@
 import { useState } from "react"
+import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice, Panel } from "@/components/common/blocks"
+import { StatusTag } from "@/components/common/home-dashboard"
 import { ActionDialog } from "@/components/common/action-dialog"
 import { PhotoField } from "@/components/common/photo-field"
 import { SentLine } from "@/components/common/sent-line"
@@ -48,10 +51,11 @@ function NoteView({
         />
       )}
       {n.asksCheck && !n.response && !alone && (
-        <p className="muted text-sm">
-          {sideName(n.by === "임차인" ? "임대인" : "임차인")} 확인 기다림 ·
-          상황이 바뀌었어요
-        </p>
+        <div>
+          <StatusTag raw tone="wait">
+            {`${sideName(n.by === "임차인" ? "임대인" : "임차인")} 확인 기다림 · 상황이 바뀌었어요`}
+          </StatusTag>
+        </div>
       )}
       {/* 내가 남긴 "상황이 바뀌었어요" 확인 요청의 통지 상태(NOTI-4a) */}
       {n.asksCheck && (
@@ -87,7 +91,7 @@ export function ProgressNotes({
   canAsk: boolean
   // 수리 건 API로 보내요(POST /repair-cases/{id}/progress-notes·ask-progress, /progress-notes/{id}/respond)
   onCommand: (call: RepairCommand) => Promise<string | undefined>
-  // 바뀔 때마다 남기기 창을 열어요(지금 할 일 버튼·수리 시작 뒤 물음에서)
+  // 수리 시작 뒤 남기기로 선택하면 창을 열어요.
   writeToken?: number
   // 이 호실에 아직 상대가 없나
   alone?: boolean
@@ -106,9 +110,9 @@ export function ProgressNotes({
     setError("")
     setMode("write")
   }
-  // 밖에서 연 신호(writeToken)가 아직 닫히지 않았으면 창을 열어 둬요. 닫으면 그 신호를 본 것으로 해요
-  const [seenToken, setSeenToken] = useState(writeToken)
-  const tokenOpen = canNote && writeToken !== seenToken
+  // 밖에서 연 신호(writeToken > 0)가 아직 닫히지 않았으면 창을 열어 둬요. 닫으면 그 신호를 본 것으로 해요
+  const [seenToken, setSeenToken] = useState(0)
+  const tokenOpen = canNote && writeToken > 0 && writeToken !== seenToken
   const closeWrite = () => {
     setMode(null)
     setSeenToken(writeToken)
@@ -131,21 +135,14 @@ export function ProgressNotes({
       }),
     )
   return (
-    <Panel title="진행 상황">
-      <p className="muted mb-3 text-sm">
-        막힌 사정이나 바뀐 상황을 남겨요. 원래 하자 기록은 그대로예요.
-      </p>
+    <Panel title="진행 상황" bare>
       {notes.length ? (
         <ul className="m-0 list-none p-0">
           {notes.map((n) => (
             <NoteView key={n.id} n={n} alone={alone}>
               {n.canRespond && (
                 <div className="actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => respond(n.id, true)}
-                  >
+                  <Button size="sm" onClick={() => respond(n.id, true)}>
                     맞아요
                   </Button>
                   <Button
@@ -165,7 +162,7 @@ export function ProgressNotes({
           ))}
         </ul>
       ) : (
-        <p className="muted">아직 남긴 진행 상황이 없어요.</p>
+        <p className="muted">진행 기록 없음</p>
       )}
       {/* 내가 보낸 진행 상황 묻기의 통지 상태(NOTI-4a) */}
       <SentLine
@@ -177,7 +174,8 @@ export function ProgressNotes({
         <div className="actions mt-3">
           {canNote && (
             <Button variant="outline" onClick={openWrite}>
-              + 진행 상황 남기기
+              <Plus />
+              진행 상황 남기기
             </Button>
           )}
           {canAsk && (
@@ -240,11 +238,10 @@ export function ProgressNotes({
         )}
         {/* 하자를 둘 다 확인한 건에서만 확인을 요청할 수 있어요(REP-6d). 한 건에 7일에 한 번 */}
         {repair.ack === "확인됨" && (
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
+          <label className="consent">
+            <Checkbox
               checked={asksCheck}
-              onChange={(e) => setAsksCheck(e.target.checked)}
+              onCheckedChange={(v) => setAsksCheck(Boolean(v))}
             />
             상황이 바뀌었어요. {counterpart}에게 확인을 요청할게요
           </label>

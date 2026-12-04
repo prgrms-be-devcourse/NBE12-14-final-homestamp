@@ -1,9 +1,24 @@
-import type { Ack, Inspection, InspectionSession, Role } from "@/data/demo"
+import type {
+  Ack,
+  Inspection,
+  InspectionSession,
+  PartPhoto,
+  Role,
+} from "@/data/demo"
 import type { InspectionAction, InspectionItemAction } from "./actions"
 import { endpoints } from "./endpoints"
 import type { HttpRequest } from "./http-client"
 import { type ServerSupplement, supplementsOf } from "./http-supplements"
+import {
+  bySort,
+  photoActionsOf,
+  photoErased,
+  photoSrc,
+  type PhotoUrls,
+  type ServerPhotoCard,
+} from "./http-photo-view"
 import { seoulDate } from "./http-rooms"
+import { reaskedAtOf } from "@/lib/reask"
 
 // 점검 상세(GET /api/inspections/{id}, 06 4-7)의 서버 모양. 칸 이름은 백엔드 InspectionDetail과 같아요.
 // 입주(#357)·퇴거(#660) 점검을 같은 모양으로 받아요. 퇴거 점검의 나란히 보기(sideBySide, INSP-3b)는 부위 묶음과 표시만 꺼내요
@@ -25,7 +40,8 @@ export interface InspectionItemBody {
     partName: string
     description: string
   }
-  photos: unknown[]
+  // 항목 사진 카드(06 4-5 PhotoCard, sortOrder 순). 지운 사진은 흔적(erased)으로 와요
+  photos: ServerPhotoCard[]
   nextRerequestAt: string | null
   // 이 항목에 남은 보충(남긴 순서, 06 4-7, #728). 설명은 사진만 보충했으면 null
   supplements?: ServerSupplement[]
@@ -58,6 +74,17 @@ export interface InspectionDetailBody {
       moveOutItemIds: string[]
     }[]
   } | null
+  // 부위 사진 묶음(06 4-7 part-photos, 남긴 순서). 남길 때마다 한 묶음이고, 이 사람이 볼 사진이 없는 묶음은 오지 않아요
+  partPhotos?: PartPhotosBody[]
+}
+
+export interface PartPhotosBody {
+  roomPartId: string
+  partName: string
+  addedBy: ServerSide
+  createdAt: string
+  description: string | null
+  photos: ServerPhotoCard[]
 }
 
 // 호실 경과(GET /api/rooms/{id}/timeline, 06 4-3)에서 점검 ID를 찾는 데 쓰는 칸만
@@ -88,6 +115,7 @@ const STATUS: Record<InspectionStatus, InspectionSession["status"]> = {
 // 서버가 주는 행동 이름은 API 끝 단어와 같아요(06 4-0). 화면에 버튼이 있는 것만 남겨요.
 const INSPECTION_ACTIONS: readonly InspectionAction[] = [
   "items",
+  "part-photos",
   "request-confirm",
   "confirm-all",
   "lock-alone",
@@ -96,11 +124,6 @@ const INSPECTION_ACTIONS: readonly InspectionAction[] = [
 const ITEM_ACTIONS: readonly InspectionItemAction[] = ["respond", "supplement"]
 const only = <A extends string>(list: readonly A[], names: readonly string[]) =>
   names.filter((n): n is A => (list as readonly string[]).includes(n))
-
-// 다시 확인 요청 간격(lib/reask.ts의 REASK_DAYS와 같은 7일). 서버는 다음 가능 시각을 주고, 화면은 마지막 보충 시각으로 세요
-const REASK_MS = 7 * 86_400_000
-const reaskedAtOf = (next: string | null) =>
-  next ? new Date(Date.parse(next) - REASK_MS).toISOString() : undefined
 
 // 이 호실의 입주·퇴거 점검 ID. 점검을 ID로 찾는 API가 없어, 경과의 점검 시작 줄(START_INSPECTION, kind)에서 찾아요.
 // 경과는 보는 사람에게 보이는 범위라, 공유를 그만둔 뒤 상대가 시작한 점검은 나오지 않아요(점검 상세도 404).
@@ -121,10 +144,56 @@ export function moveInInspectionId(timeline: TimelineBody): string | null {
   return inspectionIdInTimeline(timeline, "MOVE_IN")
 }
 
-// 서버 점검 → 화면 모델(호실의 점검 머리 + 항목들)
-export function inspectionFromDetail(b: InspectionDetailBody): {
+// 항목 사진 카드 → 화면 사진(순번 키 "0"·"1"…)과 서버 값. 사진 행동은 서버 사진 ID로 보내고 버튼은 카드의 availableActions로만
+// 그려요(06 4-5 PHO-3·9). 숨김·잘못 올림 표시는 화면이 세지 않고 서버 값을 옮겨요. 지운 사진은 흔적만 그리고 행동이 없어 빼요(수리 건과 같음)
+function itemPhotosOf(
+  cards: readonly ServerPhotoCard[],
+  mySide: ServerSide,
+  urls: PhotoUrls,
+): Pick<
+  Inspection,
+  "photos" | "serverPhotos" | "hiddenPhotos" | "wrongPhotos"
+> {
+  const sorted = [...cards].sort(bySort)
+  const live = sorted
+    .map((c, n) => ({ c, n, key: String(n) }))
+    .filter((x) => !photoErased(x.c, urls))
+  const hidden = live.filter((x) => x.c.hiddenOnLink).map((x) => x.key)
+  const wrong = live.filter((x) => x.c.markedWrongAt).map((x) => x.n)
+  return {
+    photos: sorted.map((c) => photoSrc(c, urls)),
+    serverPhotos: Object.fromEntries(
+      live.map(({ c, key }) => [
+        key,
+        {
+          id: c.id,
+          mine: c.uploadedBy === mySide,
+          availableActions: photoActionsOf(c),
+          ...(c.redactedFromPhotoId ? { redacted: true } : {}),
+        },
+      ]),
+    ),
+    ...(hidden.length ? { hiddenPhotos: hidden } : {}),
+    ...(wrong.length ? { wrongPhotos: wrong } : {}),
+  }
+}
+// 점검 상세에서 주소를 받을 사진 ID(지운 사진은 주소를 받지 않아요). view-urls는 같은 ID를 거절해 한 번씩만 보내요
+export const inspectionPhotoIdsOf = (b: InspectionDetailBody) => [
+  ...new Set(
+    [...b.items, ...(b.partPhotos ?? [])].flatMap((i) =>
+      (i.photos ?? []).filter((c) => !c.erased).map((c) => c.id),
+    ),
+  ),
+]
+
+// 서버 점검 → 화면 모델(호실의 점검 머리 + 항목들). urls: 사진 썸네일 주소(view-urls로 받아 넘겨요, 없으면 "불러오지 못함")
+export function inspectionFromDetail(
+  b: InspectionDetailBody,
+  urls: PhotoUrls = new Map(),
+): {
   session: InspectionSession
   items: Inspection[]
+  partPhotos: PartPhoto[]
 } {
   const kind = b.kind === "MOVE_IN" ? "in" : "out"
   // 하자 기록 없음: 확인 요청 뒤 기준 측이 쓴 항목이 하나도 없음. 확인하는 쪽(상대 측)이 답할 항목 수와 같고(06 4-7 confirm-all, #291),
@@ -133,7 +202,8 @@ export function inspectionFromDetail(b: InspectionDetailBody): {
   const session: InspectionSession = {
     author: toRole(b.authorSide),
     status: STATUS[b.status],
-    startedAt: b.createdAt,
+    // 화면 날짜는 한국 날짜로만(F-10). 같은 줄의 입주일·입주 후 등록 날짜와 같은 YYYY-MM-DD 모양
+    startedAt: seoulDate(b.createdAt),
     noDefects: b.status !== "DRAFT" && baseItems.length === 0,
     lateOn: b.late ? seoulDate(b.createdAt) : undefined,
     server: {
@@ -165,8 +235,8 @@ export function inspectionFromDetail(b: InspectionDetailBody): {
     title: i.version.partName,
     zone: i.version.partName,
     description: i.version.description,
-    // 사진 주소는 사진 창구(POST /api/photos/view-urls)로 따로 받아요. 이번 연결 범위 밖이라 비워 둬요(#295)
-    photos: [],
+    // 사진 주소는 사진 창구(POST /api/photos/view-urls)로 따로 받아요(#733)
+    ...itemPhotosOf(i.photos ?? [], b.mySide, urls),
     ack: ACK[i.status],
     author: toRole(i.addedBy),
     art: "",
@@ -187,7 +257,23 @@ export function inspectionFromDetail(b: InspectionDetailBody): {
       addedAfterLock: i.addedAfterLock,
     },
   }))
-  return { session, items }
+  // 부위 사진에는 서버 ID가 없어 점검 ID와 순서로 화면 ID를 만들어요. 제목 칸이 없어 부위 이름으로 써요(03 H "부위 사진")
+  const partPhotos = (b.partPhotos ?? []).map((p, n): PartPhoto => ({
+    id: `${b.id}:part:${n}`,
+    roomId: b.roomRecordId,
+    kind,
+    zone: p.partName,
+    roomPartId: p.roomPartId,
+    title: `${p.partName} 부위 사진`,
+    description: p.description ?? "",
+    photos: [...p.photos]
+      .sort((x, y) => x.sortOrder - y.sortOrder)
+      .map((c) => photoSrc(c, urls)),
+    author: toRole(p.addedBy),
+    recordedAt: new Date(p.createdAt).toLocaleString("ko-KR"),
+    late: b.late,
+  }))
+  return { session, items, partPhotos }
 }
 
 // 점검 상세(GET /api/inspections/{id})

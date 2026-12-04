@@ -16,6 +16,7 @@ import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
 import com.chilsuitjo.back.repair.entity.CauseNote;
 import com.chilsuitjo.back.repair.entity.RepairCase;
 import com.chilsuitjo.back.repair.rule.CauseBasis;
@@ -23,7 +24,10 @@ import com.chilsuitjo.back.repair.rule.CauseNoteState;
 import com.chilsuitjo.back.repair.rule.RepairSight;
 import com.chilsuitjo.back.repair.rule.RepairState;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -106,25 +110,75 @@ public class CauseNoteStateStore {
   }
 
   /**
-   * 설명의 마지막 응답. 응답이 없으면 {@code PENDING}이다. {@code visibleTo}가 있으면 그 사람에게 보이는 응답만 본다(공유를 그만둔 뒤 상대가
-   * 남긴 응답은 보이지 않음, 03 불변식 18).
+   * {@link #responseState}와 같은 값을 이미 읽은 값으로 만든다. 상세가 설명마다 다시 읽지 않게 쓴다(#836).
+   *
+   * @param superseded 다음 수정본이 있나(실제 기록 기준, 보이는 범위와 상관없이)
+   * @param responses 이 설명의 응답 행동 모두({@link #responsesOf})
    */
-  public AckState lastAnswer(UUID causeNoteId, RepairSight visibleTo) {
-    return lastResponse(causeNoteId, visibleTo)
-        .map(entry -> AckState.valueOf(entry.payloadAs(AnswerPayload.class).answer().name()))
-        .orElse(AckState.PENDING);
+  public static CauseNoteState responseState(
+      CauseNote note, boolean superseded, List<ActionEntry> responses) {
+    return CauseNoteState.forResponding(
+        note.getSide(), superseded, answerOf(lastOf(responses, null)));
   }
 
-  /** 설명의 마지막 응답 행동. 행동은 {@code room_seq} 순이라 마지막 것이 지금 응답이다. */
-  public Optional<ActionEntry> lastResponse(UUID causeNoteId, RepairSight visibleTo) {
-    ActionEntry last = null;
-    for (ActionEntry entry : actions.findByTarget(target(causeNoteId))) {
+  /**
+   * 여러 설명의 응답 행동({@code RESPOND_CAUSE})을 한 번에 읽어 설명마다 나눈다({@code room_seq} 순). 응답이 없는 설명은 결과에 없다.
+   * 수리 건 상세가 설명 판마다 읽지 않게 둔다(#836).
+   */
+  public Map<UUID, List<ActionEntry>> responsesOf(
+      UUID roomRecordId, Collection<UUID> causeNoteIds) {
+    if (causeNoteIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<UUID, List<ActionEntry>> byNote = new HashMap<>();
+    for (ActionEntry entry :
+        actions.findByTargets(
+            roomRecordId, causeNoteIds.stream().map(CauseNoteStateStore::target).toList())) {
       if (entry.type() == ActionType.RESPOND_CAUSE
-          && (visibleTo == null || visibleTo.sees(entry.actorSide(), entry.createdAt()))) {
+          && entry.target() != null
+          && entry.target().kind() == TargetKind.CAUSE_NOTE) {
+        byNote.computeIfAbsent(entry.target().id(), id -> new ArrayList<>()).add(entry);
+      }
+    }
+    return byNote;
+  }
+
+  /**
+   * 이미 읽은 응답 행동 중 마지막 것({@link #lastResponse}와 같은 기준). {@code visibleTo}가 있으면 그 사람에게 보이는 응답만 본다.
+   *
+   * @param responses 한 설명의 응답 행동({@code room_seq} 순)
+   */
+  public static Optional<ActionEntry> lastOf(List<ActionEntry> responses, RepairSight visibleTo) {
+    ActionEntry last = null;
+    for (ActionEntry entry : responses) {
+      if (visibleTo == null || visibleTo.sees(entry.actorSide(), entry.createdAt())) {
         last = entry;
       }
     }
     return Optional.ofNullable(last);
+  }
+
+  private static AckState answerOf(Optional<ActionEntry> response) {
+    return response
+        .map(entry -> AckState.valueOf(entry.payloadAs(AnswerPayload.class).answer().name()))
+        .orElse(AckState.PENDING);
+  }
+
+  /**
+   * 설명의 마지막 응답. 응답이 없으면 {@code PENDING}이다. {@code visibleTo}가 있으면 그 사람에게 보이는 응답만 본다(공유를 그만둔 뒤 상대가
+   * 남긴 응답은 보이지 않음, 03 불변식 18).
+   */
+  public AckState lastAnswer(UUID causeNoteId, RepairSight visibleTo) {
+    return answerOf(lastResponse(causeNoteId, visibleTo));
+  }
+
+  /** 설명의 마지막 응답 행동. 행동은 {@code room_seq} 순이라 마지막 것이 지금 응답이다. */
+  public Optional<ActionEntry> lastResponse(UUID causeNoteId, RepairSight visibleTo) {
+    return lastOf(
+        actions.findByTarget(target(causeNoteId)).stream()
+            .filter(entry -> entry.type() == ActionType.RESPOND_CAUSE)
+            .toList(),
+        visibleTo);
   }
 
   /** 이 사람에게 보이는 범위. 수리 건 상세와 같은 기준이다({@code RepairStateStore.sightFor}). */
@@ -269,14 +323,23 @@ public class CauseNoteStateStore {
       return responseState(note);
     }
 
-    /** 응답은 행동 기록에만 남는다. 상대가 물어 둔 부모 수리 건의 진행 상황 묻기는 이 응답으로 닫힌다(06 REP-6c). */
+    /**
+     * 응답은 행동 기록에만 남는다. 상대가 물어 둔 부모 수리 건의 진행 상황 묻기는 이 응답으로 닫힌다(06 REP-6c). 설명을 쓴 측(답한 측의 상대)에게는 응답
+     * 필요가 아니라 알려 줌만 남긴다(03 D 388, 대상은 상위 수리 건).
+     */
     @Override
     public SavedState save(ActionCommand command, CauseNoteState next) {
       notes
           .findById(command.target().id())
-          .ifPresent(note ->
-              repairs.answerProgressCheck(
-                  command.roomRecordId(), note.getRepairCaseId(), command.actor().side()));
+          .ifPresent(note -> {
+            repairs.answerProgressCheck(
+                command.roomRecordId(), note.getRepairCaseId(), command.actor().side());
+            repairs.notifyCounterpart(
+                command.roomRecordId(),
+                command.actor().side(),
+                InAppTopic.CAUSE_NOTE_ANSWERED,
+                note.getRepairCaseId());
+          });
       return SavedState.unchanged();
     }
   }

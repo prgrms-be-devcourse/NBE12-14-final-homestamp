@@ -14,6 +14,8 @@
 *.tfstate
 *.tfstate.*
 *.tfvars
+# terraform plan -out 파일(자원 값·민감 값이 들어갈 수 있다)
+*.tfplan
 
 # Secrets
 *.pem

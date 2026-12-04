@@ -306,6 +306,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
+      # vitest(jsdom). 로컬 기준 100개 파일·854개 테스트 약 25초(#557)
+      - run: npm test
       - run: npm run build
 
   # 훅에는 Windows 전용 분기(PowerShell 경로, gradlew.bat)가 있고 팀의 절반이 Windows라 두 운영체제에서 돌린다

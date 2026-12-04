@@ -37,6 +37,7 @@ export type PaymentAction =
 export type InspectionAction =
   | "start" // 입주일을 받아 점검 시작
   | "items" // 하자 항목 남기기 · 빠뜨린 하자 더하기(POST /api/inspections/{id}/items)
+  | "part-photos" // 부위 사진 남기기(POST /api/inspections/{id}/part-photos, #857)
   | "request-confirm" // 확인 요청
   | "confirm-all" // 남은 항목 모두 맞아요(하자 기록 없음 확인 포함)
   | "finish-alone" // 상대 없이 혼자 마치기(06 4장 API 표에는 아직 없음)
@@ -94,6 +95,9 @@ export type RoomAction =
   | "move-out" // 세입자: 거주 종료 / 집주인: 거주 종료 요청
   | "move-out-confirm" // 집주인의 요청에 [맞아요](서버 이름 confirm, http-rooms가 바꿔요)
   | "move-out-reject" // [아직 살고 있어요](서버 이름 reject)
+  | "stop-sharing" // 공유 그만두기(연결된 회원, CONS-3)
+  | "resume-sharing" // 다시 공유하기(공유를 그만둔 사람, CONS-3)
+  | "reconsent-sharing" // 바뀐 공유 동의 문구로 다시 동의(옛 판으로 동의한 채 공유 중인 사람, 03 6-2, CONS-2c)
 
 export const hasAction = <A extends string>(list: readonly A[], a: A) =>
   list.includes(a)

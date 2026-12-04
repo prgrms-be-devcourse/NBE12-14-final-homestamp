@@ -39,6 +39,11 @@ export function connectionText(room: Room) {
   if (s?.counterpartStatus === "SHARING_STOPPED") return "상대가 공유 그만둠"
   return room.connection
 }
+// 공유 중단 제한이 지금 걸리는지. 상대가 탈퇴하면 서버가 제한을 풀어요(RoomSeats.sharingStoppedFor, 03 B, 06 CONS-3p).
+// 그래서 내 상태가 공유 그만둠이어도 상대 탈퇴면 "다시 공유한 뒤에" 같은 안내를 보이지 않아요(F-19)
+export const sharingStopLimits = (room: Room) =>
+  room.server?.myStatus === "SHARING_STOPPED" &&
+  !(room.counterpartLeft || room.server.counterpartStatus === "WITHDRAWN")
 // 합류 전 기록(상대 기록에 합류해 읽기만 하는 내 기록). 목업은 합류한 호실 ID, 서버는 joinedAway로 알려요
 export const isPreJoin = (room: Room) =>
   Boolean(room.preJoinOf || room.server?.joinedAway)
@@ -48,7 +53,7 @@ export function partsLockedReason(room: Room) {
   if (room.status === "정산 완료")
     return "정산이 끝난 기록이라 부위를 바꿀 수 없어요."
   if (isPreJoin(room)) return "합류 전 기록이라 부위를 바꿀 수 없어요."
-  if (room.server?.myStatus === "SHARING_STOPPED")
+  if (sharingStopLimits(room))
     return "공유를 그만둔 동안에는 부위를 바꿀 수 없어요. 다시 공유한 뒤 바꿔 주세요."
   return "지금은 부위를 바꿀 수 없어요."
 }
@@ -308,24 +313,6 @@ export function issueInvite(
       ...(room.inviteLinks || []),
       { id: uid(), issuedAt: room.invitedAt },
     ]
-}
-
-// 번호만 저장된 상태(NUMBER_ONLY, 연결 전 + 번호 있음): 초대 전이라 번호만 고치고 링크·초대는 만들지 않습니다.
-export function canEditNumberOnlyPhone(room: Room, role: Role) {
-  return (
-    room.creator === role &&
-    room.status === "거주 중" &&
-    room.connection === "연결 전" &&
-    Boolean(normalizePhone(room.phone))
-  )
-}
-export function updateNumberOnlyPhone(room: Room, role: Role, phone: string) {
-  const next = normalizePhone(phone)
-  if (!canEditNumberOnlyPhone(room, role))
-    throw new Error("초대 전, 번호만 저장된 호실에서만 수정할 수 있어요.")
-  if (next === normalizePhone(room.phone))
-    throw new Error("기존 번호와 같아요.")
-  room.phone = next
 }
 
 // 통지 상태(시나리오 5): 문자 발송을 요청한 사실만 남깁니다. 발송 성공·전달됨은 서버의 문자 업체 결과로만 붙어요.

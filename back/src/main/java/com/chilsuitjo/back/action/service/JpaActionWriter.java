@@ -17,10 +17,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
@@ -161,6 +163,21 @@ class JpaActionWriter implements ActionWriter, ActionReader {
         .toList();
   }
 
+  /** {@code uq_action_room_seq (room_record_id, room_seq)}를 거꾸로 읽어 한 줄만 본다. */
+  @Override
+  public Optional<Instant> lastAt(UUID roomRecordId) {
+    return entityManager
+        .createQuery(
+            "select a.createdAt from ActionRecord a where a.roomRecordId = :room"
+                + " order by a.roomSeq desc",
+            Instant.class)
+        .setParameter("room", roomRecordId)
+        .setMaxResults(1)
+        .getResultList()
+        .stream()
+        .findFirst();
+  }
+
   /** {@link TargetKind#ROOM_RECORD}면 그 호실에서 대상 칸 없이 남은 행동(호실 기록 자체가 대상)을 돌려준다. */
   @Override
   public List<ActionEntry> findByTarget(ActionTarget target) {
@@ -185,6 +202,12 @@ class JpaActionWriter implements ActionWriter, ActionReader {
 
   @Override
   public List<ActionEntry> findByTargets(UUID roomRecordId, Collection<ActionTarget> targets) {
+    return findByTargetsIn(List.of(roomRecordId), targets);
+  }
+
+  @Override
+  public List<ActionEntry> findByTargetsIn(
+      Collection<UUID> roomRecordIds, Collection<ActionTarget> targets) {
     Map<String, List<UUID>> idsByColumn = new LinkedHashMap<>();
     for (ActionTarget target : targets) {
       String column = columnOf(target);
@@ -193,7 +216,7 @@ class JpaActionWriter implements ActionWriter, ActionReader {
       }
       idsByColumn.computeIfAbsent(column, c -> new ArrayList<>()).add(target.id());
     }
-    if (idsByColumn.isEmpty()) {
+    if (idsByColumn.isEmpty() || roomRecordIds.isEmpty()) {
       return List.of();
     }
     // 칸 이름은 ActionHash.TARGET_COLUMNS에서만 오므로 SQL에 이어 붙여도 된다(findByTarget과 같음)
@@ -205,11 +228,11 @@ class JpaActionWriter implements ActionWriter, ActionReader {
     var query =
         entityManager
             .createNativeQuery(
-                "SELECT * FROM record.action WHERE room_record_id = :room AND ("
+                "SELECT * FROM record.action WHERE room_record_id IN (:rooms) AND ("
                     + String.join(" OR ", conditions)
-                    + ") ORDER BY room_seq",
+                    + ") ORDER BY room_record_id, room_seq",
                 ActionRecord.class)
-            .setParameter("room", roomRecordId);
+            .setParameter("rooms", List.copyOf(new LinkedHashSet<>(roomRecordIds)));
     for (int i = 0; i < columns.size(); i++) {
       query.setParameter("ids" + i, idsByColumn.get(columns.get(i)));
     }

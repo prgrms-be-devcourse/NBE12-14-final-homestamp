@@ -6,6 +6,7 @@ import com.chilsuitjo.back.global.common.dto.SupplementRequest;
 import com.chilsuitjo.back.global.response.CreatedResponse;
 import com.chilsuitjo.back.global.security.LoginMember;
 import com.chilsuitjo.back.inspection.dto.AddInspectionItemRequest;
+import com.chilsuitjo.back.inspection.dto.AddPartPhotosRequest;
 import com.chilsuitjo.back.inspection.dto.ConfirmAllRequest;
 import com.chilsuitjo.back.inspection.dto.InspectionCreated;
 import com.chilsuitjo.back.inspection.dto.InspectionDetail;
@@ -75,6 +76,24 @@ public class InspectionController {
       @RequestHeader("Idempotency-Key") String idempotencyKey,
       @Valid @RequestBody AddInspectionItemRequest request) {
     return created(inspections.addItem(id, memberId, idempotencyKey, request));
+  }
+
+  /**
+   * 부위 사진 더하기(06 4-7 {@code part-photos}, 03 H "부위 사진"). 점검이 있으면 누구든(정산 완료 전) 더할 수 있고, 상대 확인을 묻지
+   * 않는다. 처음 성공과 다시 온 요청 모두 204다. 다시 온 요청이면 {@code Idempotent-Replayed: true}를 붙인다(06 4-0).
+   */
+  @PostMapping("/api/inspections/{id}/part-photos")
+  public ResponseEntity<Void> addPartPhotos(
+      @PathVariable UUID id,
+      @LoginMember UUID memberId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
+      @Valid @RequestBody AddPartPhotosRequest request) {
+    boolean replayed = inspections.addPartPhotos(id, memberId, idempotencyKey, request);
+    ResponseEntity.HeadersBuilder<?> response = ResponseEntity.noContent();
+    if (replayed) {
+      response.header(REPLAYED, "true");
+    }
+    return response.build();
   }
 
   /**

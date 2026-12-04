@@ -73,6 +73,14 @@ describe("수리 건 상세 응답을 화면 모델로 바꿔요", () => {
     expect(ack("UNCONFIRMED")).toBe("상대 미확인")
   })
 
+  test("하자의 다음 다시 요청 시각에서 마지막 보충 시각(7일 전)을 채워요", () => {
+    const reasked = (nextRerequestAt: string | null) =>
+      repairFromDetail(body({ defect: { ack: "PENDING", nextRerequestAt } }))
+        .repair.reaskedAt
+    expect(reasked("2026-12-09T06:05:00Z")).toBe("2026-12-02T06:05:00.000Z")
+    expect(reasked(null)).toBeUndefined()
+  })
+
   test("시작 전은 하자 인정으로 나누고, 종료 확인 대기는 처리 중 + 요청한 측", () => {
     expect(repairFromDetail(body()).repair.status).toBe("확인 전")
     expect(
@@ -417,7 +425,7 @@ describe("수리 건 행동은 06 4-6 본문 모양으로 보내고 상세를 �
     expect(posts[1].body).toMatchObject({ uploadTickets: ["t0"] })
   })
 
-  test("하자 등록은 그 호실에 사진을 올리고 {roomPartId, title, description, uploadTickets}로 보내요(재발 칸은 빼요)", async () => {
+  test("같은 곳 재발 등록은 그 호실에 사진을 올리고 {roomPartId, title, description, uploadTickets, previousCaseId}로 보내요(#918)", async () => {
     const { request, sent } = fakeRequest()
     const uploads: { roomId: string; photos: readonly string[] }[] = []
     const api = createHttpRepairCases(request, {
@@ -442,6 +450,7 @@ describe("수리 건 행동은 06 4-6 본문 모양으로 보내고 상세를 �
         title: "수전에서 물이 새요",
         description: "",
         uploadTickets: ["t0", "t1"],
+        previousCaseId: "c0",
       },
     })
     // 만든 수리 건의 상세를 다시 받아 돌려줘요
@@ -450,6 +459,20 @@ describe("수리 건 행동은 06 4-6 본문 모양으로 보내고 상세를 �
       path: endpoints.repairCase("c1"),
     })
     expect(view.repair.title).toBe("수전에서 물이 새요")
+  })
+
+  test("일반 하자 등록에는 재발 칸(previousCaseId)을 넣지 않아요", async () => {
+    const { request, sent } = fakeRequest()
+    const api = createHttpRepairCases(request, {
+      upload: async (_roomId, photos) => photos.map((_, i) => `t${i}`),
+    })
+    await api.create(session, "r9", {
+      roomPartId: "p1",
+      title: "수전에서 물이 새요",
+      description: "",
+      photos: ["data:a"],
+    })
+    expect(sent[0].body).not.toHaveProperty("previousCaseId")
   })
 
   test("사진 추가는 {uploadTickets}만 보내고 수리 후 기록 제목·설명은 빼요", async () => {

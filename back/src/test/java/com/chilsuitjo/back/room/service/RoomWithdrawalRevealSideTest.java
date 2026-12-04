@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 탈퇴 때 공개 시각을 채울 자리({@link RoomWithdrawalService#revealingSeat}, #580). 상대가 지금 공유를 그만둔 채일 때만 탈퇴하는
- * 자리를 준다. 실제 탈퇴 경로는 임시 막음(#314) 때문에 아직 이 호실에 닿지 않아 판단만 본다.
+ * 자리를 준다. 판단만 보고, 실제 탈퇴 경로에서 공개 시각이 채워지는 것은 {@code SharingStopFlowTest}가 본다.
  */
 class RoomWithdrawalRevealSideTest {
 

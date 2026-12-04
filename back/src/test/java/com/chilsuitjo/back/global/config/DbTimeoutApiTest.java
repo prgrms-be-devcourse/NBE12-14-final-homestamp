@@ -8,9 +8,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +40,7 @@ class DbTimeoutApiTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private DataSource dataSource;
+  @Autowired private MeterRegistry meters;
 
   private UUID member;
   private UUID room;
@@ -106,6 +110,36 @@ class DbTimeoutApiTest {
         .andExpect(header().doesNotExist("Idempotent-Replayed"));
     assertThat(actions()).isEqualTo(actionsBefore + 1);
     assertThat(parts()).isEqualTo(partsBefore + 1);
+  }
+
+  @Test
+  void 호실_잠금_대기를_결과별로_재고_상한을_넘긴_대기도_남긴다() throws Exception {
+    // #814: 한 호실 몰림에서 같은 호실 요청이 호실 잠금에서 얼마나 기다리는지
+    Timer acquired =
+        meters.get("homestamp.action.room.lock.wait").tag("result", "acquired").timer();
+    Timer failed = meters.get("homestamp.action.room.lock.wait").tag("result", "failed").timer();
+    long acquiredBefore = acquired.count();
+    long failedBefore = failed.count();
+    double failedWaitBefore = failed.totalTime(TimeUnit.MILLISECONDS);
+    String key = UUID.randomUUID().toString();
+
+    try (Connection holder = dataSource.getConnection()) {
+      holder.setAutoCommit(false);
+      try (PreparedStatement lock =
+          holder.prepareStatement("SELECT id FROM state.room_record WHERE id = ? FOR UPDATE")) {
+        lock.setObject(1, room);
+        lock.executeQuery().close();
+      }
+      addPart(key).andExpect(status().isServiceUnavailable());
+      holder.rollback();
+    }
+    addPart(key).andExpect(status().isCreated());
+
+    assertThat(failed.count()).isEqualTo(failedBefore + 1);
+    // 잠금 대기 상한(300ms)까지 기다린 뒤 실패했다
+    assertThat(failed.totalTime(TimeUnit.MILLISECONDS) - failedWaitBefore)
+        .isGreaterThanOrEqualTo(300);
+    assertThat(acquired.count()).isEqualTo(acquiredBefore + 1);
   }
 
   private ResultActions addPart(String key) throws Exception {

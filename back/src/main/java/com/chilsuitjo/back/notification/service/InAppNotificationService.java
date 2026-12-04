@@ -32,6 +32,7 @@ public class InAppNotificationService {
   private final RoomGateReader rooms;
   private final Clock clock;
 
+  /** 내 알림 목록. 상위 기록({@code parent})은 비어 있고 {@code respond}의 목록 API가 채운다(#801). */
   @Transactional(readOnly = true)
   public List<InAppNotificationView> list(UUID memberId) {
     return notifications.findVisible(memberId, clock.instant()).stream()
@@ -86,8 +87,12 @@ public class InAppNotificationService {
         n.getTopicCode(),
         n.getRoomRecordId(),
         n.getTargetKind() == null ? null : RequestTarget.of(n.getTargetKind(), n.getTargetId()),
+        null,
         n.getCreatedAt(),
         n.isRead(),
-        n.getGroupCount());
+        n.getGroupCount(),
+        null,
+        null,
+        null);
   }
 }

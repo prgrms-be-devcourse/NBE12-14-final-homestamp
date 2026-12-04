@@ -15,6 +15,8 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -52,7 +54,48 @@ public class JpaCounterpartReader implements CounterpartReader {
   @Override
   public RoomParties read(UUID roomRecordId, PartySide mySide) {
     RoomPhase phase = phase(roomRecordId);
-    Map<PartySide, PartyFacts> sides = parties(roomRecordId);
+    return of(phase, parties(roomRecordId), mySide);
+  }
+
+  /** 호실 수와 상관없이 두 번 읽는다(호실 단계 한 번, 자리 한 번). 값은 {@link #read}와 같다(#679). */
+  @Override
+  public Map<UUID, RoomParties> readAll(Map<UUID, PartySide> mySideByRoom) {
+    if (mySideByRoom.isEmpty()) {
+      return Map.of();
+    }
+    List<UUID> roomIds = List.copyOf(mySideByRoom.keySet());
+    @SuppressWarnings("unchecked")
+    List<Object[]> phaseRows =
+        entityManager
+            .createNativeQuery("SELECT id, status FROM state.room_record WHERE id IN (:rooms)")
+            .setParameter("rooms", roomIds)
+            .getResultList();
+    Map<UUID, RoomPhase> phases = new HashMap<>();
+    for (Object[] row : phaseRows) {
+      phases.put((UUID) row[0], RoomPhase.valueOf((String) row[1]));
+    }
+    if (phases.size() != roomIds.size()) {
+      throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+    Map<UUID, Map<PartySide, PartyFacts>> sidesByRoom = new HashMap<>();
+    for (Object[] row : partyRows(roomIds)) {
+      sidesByRoom
+          .computeIfAbsent((UUID) row[7], room -> new EnumMap<>(PartySide.class))
+          .put(PartySide.valueOf((String) row[1]), facts(row));
+    }
+    Map<UUID, RoomParties> result = new LinkedHashMap<>();
+    mySideByRoom.forEach((roomRecordId, mySide) ->
+        result.put(
+            roomRecordId,
+            of(
+                phases.get(roomRecordId),
+                sidesByRoom.getOrDefault(roomRecordId, Map.of()),
+                mySide)));
+    return result;
+  }
+
+  private static RoomParties of(
+      RoomPhase phase, Map<PartySide, PartyFacts> sides, PartySide mySide) {
     PartySide other = mySide == PartySide.TENANT ? PartySide.LANDLORD : PartySide.TENANT;
     return new RoomParties(
         phase,
@@ -73,21 +116,26 @@ public class JpaCounterpartReader implements CounterpartReader {
   }
 
   private Map<PartySide, PartyFacts> parties(UUID roomRecordId) {
+    Map<PartySide, PartyFacts> sides = new EnumMap<>(PartySide.class);
+    for (Object[] row : partyRows(List.of(roomRecordId))) {
+      sides.put(PartySide.valueOf((String) row[1]), facts(row));
+    }
+    return sides;
+  }
+
+  /** 자리 행. 칸 순서는 {@link #facts}가 읽는 0~6번과 호실 ID(7번)다. */
+  private List<Object[]> partyRows(List<UUID> roomIds) {
     @SuppressWarnings("unchecked")
     List<Object[]> rows =
         entityManager
             .createNativeQuery(
                 "SELECT p.id, p.side, p.member_id, p.status, p.sharing_stopped_at, m.sms_enabled,"
-                    + " p.invite_phone IS NULL"
+                    + " p.invite_phone IS NULL, p.room_record_id"
                     + " FROM state.party p LEFT JOIN state.member m ON m.id = p.member_id"
-                    + " WHERE p.room_record_id = :room")
-            .setParameter("room", roomRecordId)
+                    + " WHERE p.room_record_id IN (:rooms)")
+            .setParameter("rooms", roomIds)
             .getResultList();
-    Map<PartySide, PartyFacts> sides = new EnumMap<>(PartySide.class);
-    for (Object[] row : rows) {
-      sides.put(PartySide.valueOf((String) row[1]), facts(row));
-    }
-    return sides;
+    return rows;
   }
 
   private static PartyFacts facts(Object[] row) {

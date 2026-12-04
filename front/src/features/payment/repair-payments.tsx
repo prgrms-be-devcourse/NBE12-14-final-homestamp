@@ -1,3 +1,4 @@
+import { PhotoField } from "@/components/common/photo-field"
 import { post, postWithPhotos, type RecordRequest } from "@/api/records"
 import { paymentParties } from "@/api/repair-money-bodies"
 import { endpoints } from "@/api/endpoints"
@@ -18,7 +19,10 @@ import {
 } from "@/components/common/correction-box"
 import { MoneyInput } from "@/components/common/money-input"
 import { RespondButtons } from "@/components/common/respond-buttons"
-import { SupplementRequest } from "@/components/common/supplement-request"
+import {
+  ReaskWait,
+  SupplementRequest,
+} from "@/components/common/supplement-request"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { MoneyLeftNotice } from "@/features/payment/money-left"
 import {
@@ -44,7 +48,6 @@ import {
 } from "@/data/demo"
 import { pendingValue } from "@/lib/corrections"
 import { parseMoney } from "@/lib/money"
-import { readPhotos } from "@/lib/photos"
 import { assertSeenVersion, versionOf } from "@/lib/versions"
 import {
   answerCorrection,
@@ -53,7 +56,9 @@ import {
   openPaymentDispute,
   AMOUNT_FIELD,
   PAID_ON_FIELD,
+  confirmedWorkTotal,
   paymentStamped,
+  pendingWorkTotal,
   reaskWaitDays,
   respondPayment,
   resubmitRepairCorrection,
@@ -98,6 +103,10 @@ const flowName = "rounded-full bg-tag px-2.5 py-0.5 [overflow-wrap:anywhere]"
 const fixValue = (v: string | number) =>
   /^\d+$/.test(String(v)) ? won(Number(v)) : String(v)
 type Fix = FactCorrection<string | number>
+
+// 증빙 사진이 없을 때의 문구. 사진을 고르면 창에서 지워요(ActionDialog resolvedError, 3차 QA 후보 5)
+export const PAY_PHOTO_REQUIRED =
+  "증빙 사진을 1장 이상 올려 주세요. 영수증이 없으면 이체 확인증·견적서 등 낸 사실을 보여 주는 사진이면 돼요."
 
 // 실제 지불 기록(요구사항명세 S-13, 상태와 규칙 F). 지불 사실은 부담 합의와 별개이며, 실제 송금은 하지 않아요.
 export function RepairPayments({
@@ -161,13 +170,12 @@ export function RepairPayments({
   const pay = (x: Repair, id: string) => x.payments!.find((v) => v.id === id)!
   const list = r.payments || []
   // 고치려는 지불이 이미 상대 도장(확인·보류·이견)을 받았는지(상태와 규칙 G).
-  // 서버 값이면 결과(바로 바뀜·확인 요청)는 서버가 정해요. 보충하고 다시 요청한 뒤에는 응답이 확인 전이어도 도장이 남는데
-  // 상세에 그 칸이 없어, 도장이 확실할 때만 사유를 필수로 받고 나머지는 서버 판단(REASON_REQUIRED)에 맡겨요.
-  // 서버는 도장 뒤에 고친 것만 고친 내용 행으로 줘요(도장 전은 바로 바뀌어 행이 없음). 그래서 행이 있으면 도장이 있어요
+  // 서버 값이면 상세의 stamped(#709)를 그대로 써요. 보충하고 다시 요청해 응답이 확인 전이 돼도 도장은 남아요.
+  // 도장이 있으면 고치기는 확인 요청이 되어 사유가 필수예요(결과는 서버가 정해요). 서버 칸이 없으면 화면 규칙으로 봐요
   const fixTarget = list.find((p) => p.id === target)
   const fixList = fixTarget?.corrections || []
   const fixStamped = fixTarget
-    ? paymentStamped(fixTarget) || Boolean(server && fixList.length)
+    ? (fixTarget.stamped ?? paymentStamped(fixTarget))
     : true
   // 고치기 창에 채울 값: 확인 전 고친 내용이 있으면 그 값
   const fixAmount = fixTarget
@@ -221,8 +229,7 @@ export function RepairPayments({
     const paidOn = String(f.get("paidOn") || "")
     if (!paidOn) return "낸 날짜를 골라 주세요."
     if (paidOn > todayKey()) return "낸 날짜는 오늘이나 그 전이어야 해요."
-    if (!photos.length)
-      return "증빙 사진을 1장 이상 올려 주세요. 영수증이 없으면 이체 확인증·견적서 등 낸 사실을 보여 주는 사진이면 돼요."
+    if (!photos.length) return PAY_PHOTO_REQUIRED
     const { waiting, recent } = duplicateCheck(r, role, payer, payee, amount)
     if (waiting) {
       setDupId(waiting.id)
@@ -287,7 +294,7 @@ export function RepairPayments({
   const dup = list.find((p) => p.id === dupId)
 
   return (
-    <Panel title={bare ? "낸 돈 · 지불 기록" : "지불 기록"} bare={bare}>
+    <Panel title="지불 기록" bare={bare}>
       <div className="mb-4">
         <MoneyLeftNotice
           r={r}
@@ -304,13 +311,11 @@ export function RepairPayments({
           >
             <Wallet size={22} />
           </span>
-          <p className="text-[15px] font-semibold text-ink">
-            누가 얼마를 냈는지 남겨 두면 정산이 쉬워져요
-          </p>
+          <p className="text-[15px] font-semibold text-ink">지불 기록 없음</p>
           {canAdd && (
             <Button onClick={() => openAdd()}>
               <Plus />
-              지불 기록
+              지불 기록 추가
             </Button>
           )}
         </div>
@@ -342,7 +347,7 @@ export function RepairPayments({
                     </span>
                     <ArrowRight
                       size={16}
-                      className="flex-none text-[#8e9bb0]"
+                      className="flex-none text-faint"
                       aria-label="에게"
                     />
                     <span className={flowName}>
@@ -472,11 +477,6 @@ export function RepairPayments({
                     stageOf={(c) => r.waits?.[`fix:${c.id}`]}
                     format={fixValue}
                   />
-                  {theirs && !readOnly && (
-                    <p className="text-sm text-warn-ink">
-                      상대가 남긴 기록이에요 · <strong>확인 전</strong>
-                    </p>
-                  )}
                   {hasAction(acts, "respond") && (
                     <RespondButtons
                       size="sm"
@@ -509,8 +509,9 @@ export function RepairPayments({
                       }
                     />
                   )}
-                  {hasAction(acts, "supplement") && (
+                  {hasAction(acts, "supplement") ? (
                     <SupplementRequest
+                      size="sm"
                       waitDays={reaskWaitDays(p.reaskedAt)}
                       onSupplement={(data) =>
                         run(
@@ -523,6 +524,11 @@ export function RepairPayments({
                         )
                       }
                     />
+                  ) : (
+                    // 내 기록이 보류·이견을 받았는데 7일이 안 지나 서버가 보충을 주지 않으면 언제부터 되는지 보여요
+                    p.by === role &&
+                    open &&
+                    !readOnly && <ReaskWait reaskedAt={p.reaskedAt} />
                   )}
                   {hasAction(acts, "corrections") && (
                     <div className="actions">
@@ -543,18 +549,46 @@ export function RepairPayments({
               )
             })}
           </div>
-          {/* S-13 '부담 미정: 전체 금액(지불 합계)' */}
-          <p className="my-3 flex items-center justify-between gap-2 rounded-[12px] bg-soft px-3.5 py-3 text-sm text-sub">
-            <span>지불 합계 · 업체·제3자에게 낸 돈</span>
-            <strong className="text-[17px] text-ink tabular-nums">
-              {won(workTotal(r))}
-            </strong>
-          </p>
+          {/* S-13 · 08 6-2: 수리비 나누기의 기준 금액은 둘 다 확인한 지불의 합. 확인 전 지불은 '확인 중'으로 따로 보여요 */}
+          {(() => {
+            const confirmedTotal = server
+              ? server.confirmedTotal
+              : confirmedWorkTotal(r)
+            const pendingTotal = pendingWorkTotal(r)
+            return (
+              <div className="my-3 space-y-1.5 rounded-[12px] bg-soft px-3.5 py-3 text-sm text-sub">
+                <p className="flex items-center justify-between gap-2">
+                  <span>확인된 금액 · 수리비 나누기 기준</span>
+                  <strong className="text-[17px] text-ink tabular-nums">
+                    {won(confirmedTotal)}
+                  </strong>
+                </p>
+                {pendingTotal > 0 && (
+                  <p className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-line pt-1.5 text-[13px] text-warn-ink">
+                    <span>확인 중 · 확인되면 나누기에 들어가요</span>
+                    <strong className="font-bold tabular-nums">
+                      +{won(pendingTotal)}
+                    </strong>
+                  </p>
+                )}
+                {!pendingTotal && workTotal(r) !== confirmedTotal && (
+                  <p className="flex items-center justify-between gap-2 border-t border-line pt-1.5 text-[13px] text-sub">
+                    <span>지불 합계 · 업체·제3자에게 낸 돈</span>
+                    <span className="font-semibold tabular-nums">
+                      {won(workTotal(r))}
+                    </span>
+                  </p>
+                )}
+              </div>
+            )
+          })()}
           {canAdd && (
-            <Button variant="outline" onClick={() => openAdd()}>
-              <Plus />
-              지불 기록
-            </Button>
+            <div className="actions">
+              <Button variant="outline" onClick={() => openAdd()}>
+                <Plus />
+                지불 기록 추가
+              </Button>
+            </div>
           )}
         </>
       )}
@@ -566,13 +600,14 @@ export function RepairPayments({
 
       <ActionDialog
         open={mode === "add"}
-        title="지불 기록"
+        title="지불 기록 추가"
         description="누가 누구에게 얼마를 냈는지 남겨요. 실제 송금은 하지 않아요."
         onClose={() => {
           setDupId("")
           setMode(null)
         }}
         onSubmit={add}
+        resolvedError={photos.length ? PAY_PHOTO_REQUIRED : undefined}
       >
         <div className="form-grid">
           <div className="field">
@@ -653,34 +688,20 @@ export function RepairPayments({
             onChange={setEvidence}
           />
         </div>
-        <div className="field">
-          <label htmlFor="pay-photos">증빙 사진 · 필수 (1장 이상)</label>
-          <Input
-            id="pay-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => {
-                  setPhotos((old) => [...old, ...p])
-                  setError("")
-                })
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 ? (
-            <small className="muted">{photos.length}장 선택됨</small>
-          ) : (
-            <small className="muted">
-              영수증, 이체 확인증, 견적서 등 낸 사실을 보여 주는 사진을 올려
-              주세요.
-            </small>
-          )}
-          <small className="muted">
-            계약서·신분증·통장 사진은 올리지 마세요.
+        <PhotoField
+          label="증빙 사진"
+          required
+          photos={photos}
+          onChange={setPhotos}
+          onError={setError}
+        />
+        {/* 무엇을 올리면 되는지는 이 폼만의 안내라 칸 밖에 둬요(사진 칸이 개인정보 안내·확인을 함께 보여요) */}
+        {photos.length === 0 && (
+          <small className="muted -mt-2">
+            영수증, 이체 확인증, 견적서 등 낸 사실을 보여 주는 사진을 올려
+            주세요.
           </small>
-        </div>
+        )}
         <div className="flex flex-wrap items-center gap-1.5 rounded-[12px] bg-brand-soft px-3 py-2.5 text-sm font-[650] text-brand-ink">
           <span>{who(payer)}</span>
           <ArrowRight size={16} className="flex-none" aria-hidden />
@@ -807,7 +828,7 @@ export function RepairPayments({
             왜 바꾸나요
             {fixStamped
               ? " · 필수"
-              : server
+              : server && fixTarget?.stamped === undefined
                 ? " · 상대가 확인한 뒤면 필수"
                 : " · 선택"}
           </label>

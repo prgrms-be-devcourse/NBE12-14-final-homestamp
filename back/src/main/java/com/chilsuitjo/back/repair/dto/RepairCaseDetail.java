@@ -69,6 +69,7 @@ public record RepairCaseDetail(
     CloseObjection closeObjection,
     boolean solo,
     Instant createdAt,
+    UUID previousCaseId,
     Instant asOf,
     Content content,
     Defect defect,

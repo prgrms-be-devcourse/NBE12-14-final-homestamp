@@ -1,11 +1,13 @@
 package com.chilsuitjo.back.room.service;
 
 import com.chilsuitjo.back.action.dto.ActionEntry;
+import com.chilsuitjo.back.action.dto.RoomGate;
 import com.chilsuitjo.back.action.rule.ActionType;
 import com.chilsuitjo.back.action.service.ActionReader;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.global.response.CursorPage;
+import com.chilsuitjo.back.member.service.TermsVersions;
 import com.chilsuitjo.back.room.dto.RoomRegion;
 import com.chilsuitjo.back.room.dto.SharingEvent;
 import com.chilsuitjo.back.room.dto.SharingHistory;
@@ -15,6 +17,8 @@ import com.chilsuitjo.back.room.entity.RoomRecord;
 import com.chilsuitjo.back.room.repository.PartyRepository;
 import com.chilsuitjo.back.room.repository.RegionRepository;
 import com.chilsuitjo.back.room.repository.RoomRecordRepository;
+import com.chilsuitjo.back.room.rule.ShareReconsent;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +58,8 @@ public class SharingHistoryService {
   private final PartyRepository parties;
   private final RegionRepository regions;
   private final ActionReader actions;
+  private final SharingEntry sharingEntry;
+  private final TermsVersions termsVersions;
 
   /**
    * 내 공유 내역, 새 호실부터 {@code size}개. {@code cursor}는 앞 쪽 응답의 {@code nextCursor}다. 형식이 틀리거나 크기가 범위 밖이면
@@ -115,13 +121,14 @@ public class SharingHistoryService {
         && events.stream().anyMatch(event -> event.type() == ActionType.SHARE_CONSENT);
   }
 
-  private static SharingHistory item(
+  private SharingHistory item(
       RoomRecord room, RoomSeats seats, Region region, List<ActionEntry> events, UUID memberId) {
     if (region == null) {
       // room_record.region_code는 region을 가리키는 FK라 생길 수 없다
       throw new IllegalStateException("코드표에 없는 법정동이에요: " + room.getRegionCode());
     }
     Party mine = seats.seatOf(memberId);
+    RoomGate gate = JpaRoomGateReader.memberGate(seats, mine);
     return new SharingHistory(
         room.getId(),
         room.getAlias(),
@@ -130,9 +137,22 @@ public class SharingHistoryService {
         mine.getSide(),
         mine.getStatus(),
         seats.counterpartOf(mine).getStatus(),
-        JpaRoomGateReader.memberGate(seats, mine).joinedAway(),
+        gate.joinedAway(),
         mine.getSharingStoppedAt(),
-        events.stream().map(SharingHistoryService::event).toList());
+        events.stream().map(SharingHistoryService::event).toList(),
+        actions(gate, mine, seats.counterpartOf(mine), events));
+  }
+
+  /** 호실 상세와 같은 공유 버튼에, 다시 동의할 사람이면 {@code reconsent-sharing}을 더한다(CONS-2c). */
+  private List<String> actions(
+      RoomGate gate, Party mine, Party counterpart, List<ActionEntry> events) {
+    List<String> names =
+        new ArrayList<>(RoomViewService.sharingActions(gate, mine, counterpart, sharingEntry));
+    if (gate.rejection(ActionType.SHARE_CONSENT).isEmpty()
+        && ShareReconsent.needed(mine.getStatus(), events, termsVersions.shareConsent())) {
+      names.add(ShareReconsent.ACTION);
+    }
+    return List.copyOf(names);
   }
 
   private static SharingEvent event(ActionEntry entry) {

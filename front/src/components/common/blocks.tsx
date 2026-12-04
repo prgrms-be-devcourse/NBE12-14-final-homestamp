@@ -75,7 +75,7 @@ export function Logo() {
   return (
     <div className="brand">
       <span className="logo-mark">
-        <House size={25} />
+        <House size={20} />
         <span />
       </span>
       <div>
@@ -132,6 +132,8 @@ export function Art({
       className={`record-photo ${large ? "large" : ""}`}
       src={src}
       alt="사용자가 첨부한 상태 기록"
+      loading="lazy"
+      decoding="async"
     />
   ) : (
     <div
@@ -251,7 +253,7 @@ export function Timeline({
   if (!events.length) return <Empty text="아직 남긴 행동 기록이 없어요." />
   return (
     <div className="timeline history-days">
-      {days.map((d) => (
+      {days.map((d, di) => (
         <section key={d.key || "none"} className="history-day">
           <h4 className="history-day-label">{dayLabel(d.key)}</h4>
           <ol
@@ -261,21 +263,26 @@ export function Timeline({
                 : "history-list"
             }
           >
-            {d.groups.map((g) => (
+            {d.groups.map((g, gi) => (
               <li
                 className={compact ? "relative flex pl-4" : "history-card"}
                 key={g.key}
               >
+                {/* 맨 위(가장 최근) 기록의 점만 초록으로 칠해 위가 최신임을 보여요 */}
                 <span
                   className={
-                    compact
-                      ? "absolute top-[7px] -left-[5px] size-[9px] rounded-full border-2 border-[#cbd2d8] bg-white"
-                      : "event-dot"
+                    (compact
+                      ? "absolute top-[7px] -left-[5px] size-[9px] rounded-full border-2 border-line-strong bg-white"
+                      : "event-dot") +
+                    (di === 0 && gi === 0 ? " latest-dot" : "")
                   }
                   aria-hidden
                 />
                 <div className="min-w-0 flex-1">
                   <div className="history-meta">
+                    {di === 0 && gi === 0 && (
+                      <span className="sr-only">가장 최근 기록</span>
+                    )}
                     <span className="history-who">
                       {g.by === "서버 자동" || g.by === "운영"
                         ? g.by
@@ -311,6 +318,7 @@ export function Choice({
   values,
   label,
   disabled,
+  placeholder,
 }: {
   value: string
   onChange: (v: string) => void
@@ -318,6 +326,8 @@ export function Choice({
   values: (string | { value: string; label: string })[]
   label: string
   disabled?: boolean
+  // 값이 비어 있을 때(아직 고르지 않음) 보일 글자
+  placeholder?: string
 }) {
   const options = values.map((v) =>
     typeof v === "string" ? { value: v, label: v } : v,
@@ -330,7 +340,8 @@ export function Choice({
     >
       <SelectTrigger className="w-full" aria-label={label}>
         <SelectValue>
-          {options.find((o) => o.value === value)?.label ?? value}
+          {options.find((o) => o.value === value)?.label ??
+            (value || placeholder)}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>

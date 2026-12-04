@@ -225,11 +225,12 @@ class RoomQueryApiTest {
         .andExpect(jsonPath("$.joinedAway").value(false))
         .andExpect(jsonPath("$.asOf").doesNotExist())
         .andExpect(jsonPath("$.createdAt").isNotEmpty())
-        .andExpect(jsonPath("$.availableActions.length()").value(4))
+        .andExpect(jsonPath("$.availableActions.length()").value(5))
         .andExpect(jsonPath("$.availableActions[0]").value("repair-cases"))
         .andExpect(jsonPath("$.availableActions[1]").value("inspections"))
         .andExpect(jsonPath("$.availableActions[2]").value("parts"))
         .andExpect(jsonPath("$.availableActions[3]").value("move-out-inspections"))
+        .andExpect(jsonPath("$.availableActions[4]").value("invite"))
         // 이름은 가리지 않은 값이든 가린 값이든 주지 않는다(이번 범위 밖, #190)
         .andExpect(jsonPath("$.counterpartName").doesNotExist())
         // 상대 번호가 없으면(비어 있음) 가린 번호도 없다
@@ -262,6 +263,50 @@ class RoomQueryApiTest {
     detail(invited, landlord).andExpect(jsonPath("$.counterpartMaskedPhone").value("011-***-4567"));
     detail(rejected, landlord)
         .andExpect(jsonPath("$.counterpartMaskedPhone").value("010-****-8888"));
+  }
+
+  @Test
+  void 만든_측은_비어_있음_번호만_자리에_초대를_초대됨_거절됨_자리에_번호_고치기를_받는다() throws Exception {
+    // 실제 요청과 같은 판단(PartyTransitions INVITE·CHANGE_INVITE_PHONE, #430). 둘은 함께 나오지 않는다
+    UUID numberOnly = room("번호만 호실", "LANDLORD");
+    seat(numberOnly, "LANDLORD", landlord, "CONNECTED");
+    seatWithPhone(numberOnly, "TENANT", "NUMBER_ONLY", "01012345678");
+    UUID invited = room("초대한 호실", "LANDLORD");
+    seat(invited, "LANDLORD", landlord, "CONNECTED");
+    seatWithPhone(invited, "TENANT", "INVITED", "01012345678");
+    UUID rejected = room("거절된 호실", "LANDLORD");
+    seat(rejected, "LANDLORD", landlord, "CONNECTED");
+    seatWithPhone(rejected, "TENANT", "REJECTED", "01099998888");
+
+    detail(numberOnly, landlord)
+        .andExpect(jsonPath("$.availableActions", hasItem("invite")))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("counterpart-phone"))));
+    detail(invited, landlord)
+        .andExpect(jsonPath("$.availableActions", hasItem("counterpart-phone")))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("invite"))));
+    detail(rejected, landlord)
+        .andExpect(jsonPath("$.availableActions", hasItem("counterpart-phone")))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("invite"))));
+  }
+
+  @Test
+  void 연결됐거나_만든_측이_아니거나_거주가_끝났으면_초대와_번호_고치기가_없다() throws Exception {
+    UUID connected = connectedRoom();
+    UUID ended = room("끝난 호실", "TENANT");
+    seat(ended, "TENANT", tenant, "CONNECTED");
+    seat(ended, "LANDLORD", null, "EMPTY");
+    endRoom(ended);
+
+    detail(connected, tenant)
+        .andExpect(jsonPath("$.availableActions", not(hasItem("invite"))))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("counterpart-phone"))));
+    // 만든 측이 아닌 회원(세입자가 만든 호실의 집주인 측)
+    detail(connected, landlord)
+        .andExpect(jsonPath("$.availableActions", not(hasItem("invite"))))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("counterpart-phone"))));
+    detail(ended, tenant)
+        .andExpect(jsonPath("$.status").value("ENDED"))
+        .andExpect(jsonPath("$.availableActions", not(hasItem("invite"))));
   }
 
   @Test
@@ -346,12 +391,13 @@ class RoomQueryApiTest {
         ended,
         joined);
 
-    // 부위 바꾸기(parts)와 퇴거 점검 시작은 거주 종료 뒤에도 된다(ActionType.blockedAfterEnded에 없음, 06 4-3)
+    // 부위 바꾸기(parts)·퇴거 점검 시작·공유 그만두기는 거주 종료 뒤에도 된다(ActionType.blockedAfterEnded에 없음, 06 4-3)
     detail(ended, tenant)
         .andExpect(jsonPath("$.status").value("ENDED"))
-        .andExpect(jsonPath("$.availableActions.length()").value(2))
+        .andExpect(jsonPath("$.availableActions.length()").value(3))
         .andExpect(jsonPath("$.availableActions[0]").value("parts"))
-        .andExpect(jsonPath("$.availableActions[1]").value("move-out-inspections"));
+        .andExpect(jsonPath("$.availableActions[1]").value("move-out-inspections"))
+        .andExpect(jsonPath("$.availableActions[2]").value("stop-sharing"));
     register(ended, tenant).andExpect(jsonPath("$.code").value("ROOM_ENDED"));
 
     detail(settled, landlord)

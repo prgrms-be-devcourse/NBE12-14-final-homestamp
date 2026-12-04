@@ -27,7 +27,7 @@ class CounterpartWithdrawalNoticesTest extends SchemaTestSupport {
     seat(room, PartySide.TENANT, tenant, "WITHDRAWN", null);
     seat(room, PartySide.LANDLORD, landlord, "CONNECTED", null);
 
-    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT)).isTrue();
+    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT, false)).isTrue();
 
     List<Map<String, Object>> rows = rows(landlord);
     assertThat(rows)
@@ -51,28 +51,63 @@ class CounterpartWithdrawalNoticesTest extends SchemaTestSupport {
     seat(room, PartySide.TENANT, member(), "WITHDRAWN", null);
     seat(room, PartySide.LANDLORD, landlord, "SHARING_STOPPED", "2026-11-20T00:00:00Z");
 
-    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT)).isTrue();
+    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT, false)).isTrue();
     assertThat(rows(landlord)).hasSize(1);
   }
 
   @Test
+  void 이제_보이는_기록이_있으면_REVEALED_주제로_하나만_남기고_참을_돌려준다() {
+    UUID room = room();
+    UUID landlord = member();
+    seat(room, PartySide.TENANT, member(), "WITHDRAWN", null);
+    seat(room, PartySide.LANDLORD, landlord, "SHARING_STOPPED", "2026-11-20T00:00:00Z");
+
+    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT, true)).isTrue();
+
+    assertThat(rows(landlord))
+        .singleElement()
+        .satisfies(row ->
+            assertThat(row)
+                .containsEntry("kind", "INFO")
+                .containsEntry("topic", "COUNTERPART_WITHDRAWN_REVEALED")
+                .containsEntry("target_kind", null)
+                .containsEntry("group_count", null));
+  }
+
+  @Test
+  void 받는_사람이_없으면_revealed여도_남기지_않는다() {
+    UUID room = room();
+    seat(room, PartySide.TENANT, member(), "WITHDRAWN", null);
+    seat(room, PartySide.LANDLORD, null, "INVITED", null);
+
+    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT, true)).isFalse();
+  }
+
+  @Test
   void 함께_쓴_적_없는_자리와_이미_탈퇴한_자리에는_남기지_않는다() {
+    List<UUID> rooms = new java.util.ArrayList<>();
     for (String status : List.of("EMPTY", "NUMBER_ONLY", "INVITED", "REJECTED")) {
       UUID room = room();
+      rooms.add(room);
       seat(room, PartySide.TENANT, member(), "WITHDRAWN", null);
       seat(room, PartySide.LANDLORD, null, status, null);
-      assertThat(notices.counterpartWithdrew(room, PartySide.TENANT)).as(status).isFalse();
+      assertThat(notices.counterpartWithdrew(room, PartySide.TENANT, false)).as(status).isFalse();
     }
     UUID both = room();
+    rooms.add(both);
     UUID landlord = member();
     seat(both, PartySide.TENANT, member(), "WITHDRAWN", null);
     seat(both, PartySide.LANDLORD, landlord, "WITHDRAWN", null);
-    assertThat(notices.counterpartWithdrew(both, PartySide.TENANT)).isFalse();
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM state.in_app_notification WHERE topic = 'COUNTERPART_WITHDRAWN'",
-                Integer.class))
-        .isZero();
+    assertThat(notices.counterpartWithdrew(both, PartySide.TENANT, false)).isFalse();
+    // 다른 시험이 커밋한 알림과 섞이지 않게 이 시험의 호실만 센다
+    for (UUID each : rooms) {
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT count(*) FROM state.in_app_notification WHERE room_record_id = ?",
+                  Integer.class,
+                  each))
+          .isZero();
+    }
   }
 
   @Test
@@ -85,14 +120,15 @@ class CounterpartWithdrawalNoticesTest extends SchemaTestSupport {
         "UPDATE state.member SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE id = ?",
         landlord);
 
-    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT)).isFalse();
+    assertThat(notices.counterpartWithdrew(room, PartySide.TENANT, false)).isFalse();
     assertThat(rows(landlord)).isEmpty();
   }
 
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void 탈퇴_트랜잭션_밖에서_부르면_거절한다() {
-    assertThatThrownBy(() -> notices.counterpartWithdrew(UUID.randomUUID(), PartySide.TENANT))
+    assertThatThrownBy(
+            () -> notices.counterpartWithdrew(UUID.randomUUID(), PartySide.TENANT, false))
         .isInstanceOf(IllegalTransactionStateException.class);
   }
 

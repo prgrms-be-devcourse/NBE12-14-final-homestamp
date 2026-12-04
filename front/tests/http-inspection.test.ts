@@ -1,12 +1,16 @@
+import { fakeServer as mockServer } from "./support/fake-server"
 import { expect, test, vi } from "vitest"
 import type { PhotoUploadsApi } from "../src/api/photo-uploads"
 import { createHttpRecords } from "../src/api/http-records"
 import {
+  getInspection,
   inspectionFromDetail,
+  inspectionPhotoIdsOf,
   moveInInspectionId,
   type InspectionDetailBody,
   type InspectionItemBody,
 } from "../src/api/http-inspection-view"
+import { thumbUrls } from "../src/api/http-photo-view"
 import { httpAvailableActions } from "../src/api/http-available-actions"
 import { isConnected } from "../src/api/connected"
 import { ApiError } from "../src/api/errors"
@@ -32,6 +36,10 @@ import {
   lockedAloneAwaiting,
   lockedText,
   lockedWithNoDefects,
+  inspectionSteps,
+  lockAloneDialogText,
+  lockAloneText,
+  requestConfirmText,
 } from "../src/lib/inspection-rules"
 import {
   emptyState,
@@ -762,7 +770,7 @@ test("항목 더하기는 사진을 먼저 올리고 받은 업로드 표를 본
   ])
 })
 
-test("사진이 없으면 빈 업로드 표를 보내고, 연결 전 주소면 사진을 올리지 않는다", async () => {
+test("사진이 없으면 빈 업로드 표를 보내고, 부위 사진도 사진을 먼저 올린다(#857)", async () => {
   const { calls, request } = fakeServer({ started: true })
   const upload = vi.fn(async (_roomId: string, photos: readonly string[]) =>
     photos.map(() => "ticket"),
@@ -787,8 +795,7 @@ test("사진이 없으면 빈 업로드 표를 보내고, 연결 전 주소면 �
     uploadTickets: [],
   })
 
-  // 부위 사진은 아직 연결 전이라 사진을 올리지 않아요(쓰이지 않을 업로드 표를 받지 않게).
-  // "연결 전" 안내는 http-client가 해요(이 가짜 서버는 그 앞 단계라 본문만 봐요)
+  // 부위 사진도 항목처럼 업로드 표로 보내요(06 4-7 part-photos)
   upload.mockClear()
   await records.send(
     s,
@@ -800,11 +807,11 @@ test("사진이 없으면 빈 업로드 표를 보내고, 연결 전 주소면 �
       ),
     ),
   )
-  expect(upload).not.toHaveBeenCalled()
+  expect(upload).toHaveBeenCalledTimes(1)
   expect(calls.filter((c) => c.method === "POST").at(-1)).toEqual({
     method: "POST",
     path: `/api/inspections/${INSPECTION}/part-photos`,
-    body: { roomPartId: "part-1" },
+    body: { roomPartId: "part-1", uploadTickets: ["ticket"] },
   })
 })
 
@@ -866,12 +873,13 @@ test("작성 중 상대에게도 서버가 준 items 버튼이 그대로 보인�
   ).toEqual(["items"])
 })
 
-test("연결한 점검 API만 서버로 보낸다(부위 사진은 연결 전)", () => {
+test("연결한 점검 API만 서버로 보낸다(부위 사진 포함, #857)", () => {
   expect(isConnected("GET", endpoints.timeline(ROOM))).toBe(true)
   expect(isConnected("GET", endpoints.inspection(INSPECTION))).toBe(true)
   expect(isConnected("POST", endpoints.inspections(ROOM))).toBe(true)
   for (const a of [
     "items",
+    "part-photos",
     "request-confirm",
     "confirm-all",
     "lock-alone",
@@ -884,9 +892,51 @@ test("연결한 점검 API만 서버로 보낸다(부위 사진은 연결 전)",
     expect(isConnected("POST", endpoints.inspectionItemAction("i", a))).toBe(
       true,
     )
-  expect(
-    isConnected("POST", endpoints.inspectionAction(INSPECTION, "part-photos")),
-  ).toBe(false)
+})
+
+test("서버 부위 사진 묶음을 화면의 부위 사진으로 바꾸고, 사진 주소도 함께 받는다(06 4-7 partPhotos, #857)", () => {
+  const card = (id: string, sortOrder: number) =>
+    ({
+      id,
+      uploadedBy: "TENANT",
+      sortOrder,
+      hiddenOnLink: false,
+      markedWrongAt: null,
+      erased: null,
+      availableActions: [],
+    }) as unknown as InspectionItemBody["photos"][number]
+  const body = inspection({
+    items: [],
+    partPhotos: [
+      {
+        roomPartId: "part-1",
+        partName: "거실 바닥",
+        addedBy: "LANDLORD",
+        createdAt: "2026-03-02T01:00:00Z",
+        description: null,
+        photos: [card("p2", 1), card("p1", 0)],
+      },
+    ],
+  })
+  expect(inspectionPhotoIdsOf(body)).toEqual(["p2", "p1"])
+  const { partPhotos } = inspectionFromDetail(
+    body,
+    new Map([
+      ["p1", "https://img/p1"],
+      ["p2", "https://img/p2"],
+    ]),
+  )
+  expect(partPhotos).toHaveLength(1)
+  expect(partPhotos[0]).toMatchObject({
+    roomId: body.roomRecordId,
+    kind: "in",
+    roomPartId: "part-1",
+    zone: "거실 바닥",
+    title: "거실 바닥 부위 사진",
+    description: "",
+    author: "임대인",
+    photos: ["https://img/p1", "https://img/p2"],
+  })
 })
 
 test("모두 확인 자리의 버튼은 기준 측과 상대 측에 맞게 나온다(#417 리뷰)", () => {
@@ -1011,4 +1061,123 @@ test("혼자 잠그기가 SOLO_NOT_ALLOWED로 거절되면 점검을 다시 받�
   expect(roomOf(records).moveIn?.server?.availableActions).not.toContain(
     "lock-alone",
   )
+})
+
+test("점검 사진은 실제 썸네일과 지운 흔적을 표시하고 서버가 허용한 사진만 관리한다", async () => {
+  const photo = {
+    id: "photo-live",
+    stage: "EVIDENCE",
+    uploadedBy: "LANDLORD" as const,
+    sortOrder: 1,
+    createdAt: "2026-11-20T01:00:00Z",
+    markedWrongAt: null,
+    hiddenOnLink: true,
+    erased: null,
+    availableActions: ["show-on-link", "mark-wrong", "erase"],
+  }
+  const server = mockServer((method, path) => {
+    if (method === "GET" && path === endpoints.inspection(INSPECTION))
+      return inspection({
+        items: [
+          item({
+            photos: [
+              {
+                ...photo,
+                id: "photo-raced",
+                sortOrder: 2,
+                markedWrongAt: photo.createdAt,
+              },
+              {
+                ...photo,
+                id: "photo-erased",
+                sortOrder: 3,
+                erased: {
+                  side: "LANDLORD",
+                  at: photo.createdAt,
+                  reason: "ERASE_PHOTO",
+                },
+              },
+              photo,
+            ],
+          }),
+        ],
+      })
+    if (method === "POST" && path === endpoints.photoViewUrls)
+      return {
+        items: [
+          { photoId: "photo-live", url: "https://photo.example.test/thumb" },
+          {
+            photoId: "photo-raced",
+            url: null,
+            erased: {
+              side: "LANDLORD",
+              at: photo.createdAt,
+              reason: "ERASE_PHOTO",
+            },
+          },
+        ],
+      }
+  })
+
+  const detail = await getInspection(server.request, INSPECTION)
+  const {
+    items: [record],
+  } = inspectionFromDetail(
+    detail,
+    await thumbUrls(server.request, inspectionPhotoIdsOf(detail)),
+  )
+  expect(server.calls[1].body).toEqual({
+    photoIds: ["photo-raced", "photo-live"],
+    variant: "THUMB",
+  })
+  expect(record.photos[0]).toEqual("https://photo.example.test/thumb")
+  expect(decodeURIComponent(record.photos[1])).toContain(
+    "개인정보 때문에 지운 사진",
+  )
+  expect(record.photos[2]).toEqual(record.photos[1])
+  expect(record.wrongPhotos).toBeUndefined()
+  expect(record.hiddenPhotos).toEqual(["0"])
+  expect(record.serverPhotos).toEqual({
+    "0": {
+      id: "photo-live",
+      mine: false,
+      availableActions: ["show-on-link", "mark-wrong", "erase"],
+    },
+  })
+})
+
+test("퇴거 점검 시작 시각은 UTC 원문이 아니라 한국 날짜로 보인다(F-10)", () => {
+  // 한국 자정을 넘긴 시각: UTC로는 전날이에요
+  const out = inspectionFromDetail(
+    inspection({ kind: "MOVE_OUT", createdAt: "2026-12-02T18:33:46.579892Z" }),
+  )
+  // 같은 줄의 입주일(moveInDate)과 같은 모양
+  expect(out.session.startedAt).toBe("2026-12-03")
+})
+
+// UX-1: 받을 상대가 없는 호실에서 [점검 확인 요청]이 상대에게 간다고 약속하지 않아요
+test("점검 확인 요청 안내는 받을 상대 상태대로 사실만 말해요", () => {
+  expect(requestConfirmText("connected")).toMatch(/^상대에게 확인 요청이 가요/)
+  expect(requestConfirmText("invited")).toMatch(
+    /연결 전에도 기록 링크로 볼 수 있고/,
+  )
+  expect(requestConfirmText("invited")).not.toMatch(/요청이 가요/)
+  const none = requestConfirmText("none")
+  expect(none).toMatch(/요청이 상대에게 가지 않아요/)
+  expect(none).toMatch(/혼자 점검 잠그기/)
+  expect(none).not.toMatch(/상대가 (항목마다|확인하면)/)
+  expect(lockAloneText("none")).toMatch(/확인 요청이 가지 않았어요/)
+  expect(lockAloneText("connected")).toBe(
+    "기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로 남아요.",
+  )
+  expect(lockAloneText("invited")).toBe(lockAloneText("connected"))
+})
+
+test("받을 상대가 없으면 혼자 잠그기 창·진행 막대도 상대를 기다리지 않아요", () => {
+  expect(lockAloneDialogText("none")).not.toMatch(/상대가 답하지/)
+  expect(lockAloneDialogText("connected")).toMatch(/상대가 답하지 않은 항목/)
+  expect(inspectionSteps("none")).toHaveLength(4)
+  expect(inspectionSteps("none")[2]).toBe("혼자 잠그기")
+  expect(inspectionSteps("invited")).toEqual(inspectionSteps("connected"))
+  expect(inspectionSteps("connected")[2]).toBe("확인 · 이견 정리")
 })

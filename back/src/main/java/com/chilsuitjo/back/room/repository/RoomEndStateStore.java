@@ -22,6 +22,7 @@ import com.chilsuitjo.back.notification.rule.CloseAllScope;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
 import com.chilsuitjo.back.notification.service.InviteLinks;
+import com.chilsuitjo.back.notification.service.RoomEndNotices;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.notification.service.WaitService;
 import com.chilsuitjo.back.room.entity.Party;
@@ -53,11 +54,10 @@ import org.springframework.stereotype.Component;
  *   <li>열려 있던 거주 종료 요청은 "거주 종료로 닫힘"(세입자가 요청에 답하지 않고 [이사했어요]를 누른 경우, #113 D 제안). 확인으로 끝나면 먼저 답함이라 닫을
  *       것이 없다
  *   <li>{@code closeAll(ROOM_ENDED)}: 하자 확인·진행 상황 묻기·상황 변화 확인은 열린 것, 종료 확인은 기다림만(#370 B-1, #398)
+ *   <li>양쪽 거주 종료 안내 알림({@code RoomEndNotices}, 03 A 204, #821). 받는 사람이 요청했다가 닫힌 건수는 알림 목록이 읽을 때 센다
  * </ol>
  *
- * <p><b>아직 하지 않는 것</b>(#415): 양쪽 거주 종료 안내 알림과 받는 사람이 요청했던 닫힌 건수(실제 {@code InAppNotifier}와 측별 건수 계약,
- * NOTI-7·#116 A-5), 거주 종료 요청 문자(NOTI-1), 퇴거 점검 마침의 거주 종료(INSP-3), 닫힌 요청의 보내지 않은 문자 취소(#100). 미확인 뒤
- * 적용은 만들었지만 미확인 작업자의 켠 종류에 거주 종료 요청이 없어 운영에서는 돌지 않는다(#370 A-10 (4)).
+ * <p>미확인 뒤 적용은 미확인 작업자의 기본 종류에 거주 종료 요청이 들어 있어 작업자가 켜진 환경에서 돈다(#370 A-10 (4), v0.3 통합 QA N7 길3).
  */
 @Component
 public class RoomEndStateStore implements StateStore<RoomState> {
@@ -84,6 +84,7 @@ public class RoomEndStateStore implements StateStore<RoomState> {
   private final ActionFollowUps followUps;
   private final RoomTransitions transitions;
   private final Duration autocloseAfter;
+  private final RoomEndNotices notices;
 
   public RoomEndStateStore(
       RoomRecordRepository rooms,
@@ -94,7 +95,8 @@ public class RoomEndStateStore implements StateStore<RoomState> {
       ActionRequestContext requestContext,
       ActionFollowUps followUps,
       RoomTransitions transitions,
-      @Value("${app.settlement.autoclose-after:90d}") Duration autocloseAfter) {
+      @Value("${app.settlement.autoclose-after:90d}") Duration autocloseAfter,
+      RoomEndNotices notices) {
     if (autocloseAfter.isNegative() || autocloseAfter.isZero()) {
       throw new IllegalArgumentException("app.settlement.autoclose-after는 0보다 커야 해요");
     }
@@ -107,6 +109,7 @@ public class RoomEndStateStore implements StateStore<RoomState> {
     this.followUps = followUps;
     this.transitions = transitions;
     this.autocloseAfter = autocloseAfter;
+    this.notices = notices;
   }
 
   @Override
@@ -190,7 +193,7 @@ public class RoomEndStateStore implements StateStore<RoomState> {
    *   <li>규칙({@link RoomTransitions}의 서버 {@code MOVE_OUT}): 거주 중이고 열린 거주 종료 요청이 있다
    * </ul>
    *
-   * <p>그 뒤 다른 거주 종료와 같은 일(클래스 설명의 1~4)을 하고, 딸린 서버 행동 {@code MOVE_OUT}(payload {@code solo_reason =
+   * <p>그 뒤 다른 거주 종료와 같은 일(클래스 설명의 1~5)을 하고, 딸린 서버 행동 {@code MOVE_OUT}(payload {@code solo_reason =
    * UNCONFIRMED}·{@code responseRequestId})을 남긴다. 거주 종료 시각은 작업자 처리 시각({@code at()})이고 저장된 미확인 기한과는
    * 다르다. 요청은 {@code ROOM_ENDED}로 닫힌다(A-10 (3): "확인 없이 적용"은 요청 상태가 아니라 이 payload로 읽는다).
    */
@@ -245,7 +248,7 @@ public class RoomEndStateStore implements StateStore<RoomState> {
         Actor.server(), ActionType.MOVE_OUT, ActionTarget.roomRecord(roomRecordId), payload);
   }
 
-  /** 거주 종료가 되는 트랜잭션에서 같이 하는 일(클래스 설명의 1~4). 시각은 행동 기록과 같은 {@code at()}이다. */
+  /** 거주 종료가 되는 트랜잭션에서 같이 하는 일(클래스 설명의 1~5). 시각은 행동 기록과 같은 {@code at()}이다. */
   private void end(UUID roomRecordId) {
     room(roomRecordId).end(requestContext.at(), autocloseAfter);
     rooms.flush();
@@ -253,6 +256,8 @@ public class RoomEndStateStore implements StateStore<RoomState> {
     waits.close(
         RequestTarget.roomRecord(roomRecordId), RequestKind.END_REQUEST, ClosedReason.ROOM_ENDED);
     waits.closeAll(roomRecordId, ClosedReason.ROOM_ENDED, CloseAllScope.roomEndedKinds());
+    // 닫은 뒤에 남긴다. 닫힌 건수는 알림 목록을 읽을 때 이 닫기(ROOM_ENDED)로 센다(#821)
+    notices.residenceEnded(roomRecordId);
   }
 
   /**

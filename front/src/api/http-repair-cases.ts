@@ -1,7 +1,7 @@
 import type { RepairCasesApi } from "./repair-cases"
 import { notConnected } from "./connected"
 import { endpoints } from "./endpoints"
-import { ApiError } from "./errors"
+import { thumbUrls } from "./http-photo-view"
 import type { HttpRequest } from "./http-client"
 import {
   causeBasisCode,
@@ -9,6 +9,7 @@ import {
   repairFromDetail,
   repairFromListItem,
   type RepairCaseDetailBody,
+  type RepairCaseListItemBody,
   type RepairCasePageBody,
 } from "./http-repair-view"
 import { createHttpPhotoUploads, type PhotoUploadsApi } from "./photo-uploads"
@@ -19,32 +20,6 @@ import type { RoomPart } from "@/lib/room-parts"
 // 응답은 http-repair-view가 서버 모양(RepairCaseDetail)을 화면 모델로 바꿔요.
 // 사진을 고른 행동은 먼저 사진을 올려 업로드 표를 받고(photo-uploads, PHO-1) 그 표를 본문에 넣어요(#366).
 
-// 한 번에 받는 사진 주소(06 0-1 photo.url.batch.max)
-const PHOTO_URL_BATCH = 50
-// 사진 썸네일 주소를 받아요(06 4-5 view-urls, 조회라 멱등 키 없음). 받지 못해도 상세는 보여요(사진만 "불러오지 못함")
-async function thumbUrls(
-  request: HttpRequest,
-  ids: readonly string[],
-): Promise<Map<string, string>> {
-  const urls = new Map<string, string>()
-  for (let i = 0; i < ids.length; i += PHOTO_URL_BATCH) {
-    const photoIds = ids.slice(i, i + PHOTO_URL_BATCH)
-    try {
-      const { items } = await request<{
-        items: { photoId: string; url: string | null }[]
-      }>("POST", endpoints.photoViewUrls, {
-        body: { photoIds, variant: "THUMB" },
-        idempotent: false,
-      })
-      for (const it of items) if (it.url) urls.set(it.photoId, it.url)
-    } catch (e) {
-      // 로그인이 풀린 것(재발급까지 실패한 401)은 상세 오류로 알려요. 그 밖의 실패는 그 사진만 "불러오지 못함"으로 두고 다음 묶음을 받아요(#371 리뷰)
-      if (e instanceof ApiError && e.status === 401) throw e
-    }
-  }
-  return urls
-}
-
 // 호실의 수리 건 목록(GET /api/rooms/{id}/repair-cases, 06 4-6)을 끝까지 받아 화면 모델로 바꿔요. 새것부터예요.
 // asOf는 이 목록의 기준 시각(공유를 그만둔 뒤 보이는 범위를 고정한 시각, 없으면 null)이에요. 첫 쪽 값을 써요.
 // 호실 상세의 asOf와 따로 계산되니(06 4-6) 목록 화면은 이 값을 써요
@@ -53,11 +28,13 @@ export interface RepairList {
   asOf: string | null
   items: Repair[]
 }
+// parts: 호실 부위 목록(06 4-3). 줄의 roomPartId로 구역을 찾아요(#916). 받지 못하면 서버의 partName만 써요
 export async function listAllRepairs(
   request: HttpRequest,
   roomId: string,
+  parts?: Promise<readonly RoomPart[] | undefined>,
 ): Promise<RepairList> {
-  const items: Repair[] = []
+  const bodies: RepairCaseListItemBody[] = []
   const seen = new Set<string>()
   let asOf: string | null | undefined
   let cursor: string | null = null
@@ -68,14 +45,25 @@ export async function listAllRepairs(
     )
     // 탈퇴한 상대 등으로 서버가 asOf를 비워 보낼 수 있어요(null·없음 모두 "기준 없음")
     if (asOf === undefined) asOf = page.asOf ?? null
-    items.push(...page.items.map((b) => repairFromListItem(b, roomId)))
+    bodies.push(...page.items)
     cursor = page.nextCursor
     // 같은 커서가 다시 오면(서버 오류) 끝없이 받지 않고 멈춰요
     if (cursor && seen.has(cursor))
       throw new Error("수리 건 목록을 끝까지 받지 못했어요.")
     if (cursor) seen.add(cursor)
   } while (cursor)
-  return { asOf: asOf ?? null, items }
+  // 대표 사진 썸네일 주소는 다 받은 뒤 한 번에 받아요(묶음 크기는 thumbUrls가 나눠요)
+  const [urls, partList] = await Promise.all([
+    thumbUrls(
+      request,
+      bodies.flatMap((b) => (b.coverPhotoId ? [b.coverPhotoId] : [])),
+    ),
+    parts?.catch(() => undefined),
+  ])
+  return {
+    asOf: asOf ?? null,
+    items: bodies.map((b) => repairFromListItem(b, roomId, urls, partList)),
+  }
 }
 
 // partsOf: 호실 부위 목록. 목록을 받지 못해도 서버의 partName으로 상세를 보여요.
@@ -131,8 +119,8 @@ export function createHttpRepairCases(
     closeAlone: (_s, id) => act(id, "close-alone"),
     // 다시 열기는 없앴어요(decisions 2026-11-25). 서버에 API가 없어 보내지 않아요
     reopen: () => Promise.reject(notConnected()),
-    // 06 4-6 하자 등록: {roomPartId, title, description, uploadTickets}. 사진은 먼저 그 호실에 올려 업로드 표로 보내요(PHO-1).
-    // 재발(recurrenceOf)은 서버 본문에 칸이 없어 보내지 않아요(서버도 재발 버튼 recur를 주지 않아요)
+    // 06 4-6 하자 등록: {roomPartId, title, description, uploadTickets, previousCaseId?}. 사진은 먼저 그 호실에 올려 업로드 표로 보내요(PHO-1).
+    // 같은 곳 재발이면 이전 수리 건을 previousCaseId로 보내요(REP-5d, #918). 일반 등록에는 칸을 넣지 않아요
     create: async (_s, roomId, b) => {
       const uploadTickets = b.photos.length
         ? await photoUploads.upload(roomId, b.photos)
@@ -146,6 +134,7 @@ export function createHttpRepairCases(
             title: b.title,
             description: b.description,
             uploadTickets,
+            ...(b.recurrenceOf ? { previousCaseId: b.recurrenceOf } : {}),
           },
         },
       )

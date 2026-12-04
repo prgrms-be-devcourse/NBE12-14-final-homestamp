@@ -45,6 +45,8 @@ describe("경과 → 화면 줄", () => {
         at: "2026-11-27T05:00:00Z",
         target: { kind: "repair", id: "c1" },
         ref: { kind: "REPAIR_CASE", id: "c1" },
+        // 글자로 합치기 전 행동 값도 둬요(지금 걸린 사유 찾기, lib/current-reasons)
+        action: { type: "NOT_YET", reason: "아직 물이 새요" },
       },
     ])
   })

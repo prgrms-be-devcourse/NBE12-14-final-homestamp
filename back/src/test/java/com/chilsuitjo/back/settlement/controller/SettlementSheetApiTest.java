@@ -11,10 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.common.Answer;
+import com.chilsuitjo.back.global.common.ClosedReason;
 import com.chilsuitjo.back.global.common.PartySide;
 import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.common.Uuids;
 import com.chilsuitjo.back.global.common.dto.RespondRequest;
+import com.chilsuitjo.back.notification.dto.MoneyAwaiting;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
@@ -27,6 +29,7 @@ import com.chilsuitjo.back.payment.rule.PayerKind;
 import com.chilsuitjo.back.payment.service.PaymentFixtures;
 import com.chilsuitjo.back.payment.service.PaymentService;
 import com.chilsuitjo.back.proposal.MoneyAgendaFixture;
+import com.chilsuitjo.back.proposal.service.ProposalAwaitingConfirm;
 import com.chilsuitjo.back.room.dto.RoomAccess;
 import com.chilsuitjo.back.room.service.RoomAccessService;
 import java.time.LocalDate;
@@ -44,6 +47,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 06 SET-2a·SET-3a 정산 조회의 수리 건 후보와 세 칸·계산 금액(4-8 {@code GET /api/settlements/{id}}의 {@code
@@ -65,6 +69,7 @@ class SettlementSheetApiTest {
   @Autowired private RoomAccessService access;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private FakeWaitService waits;
+  @Autowired private ProposalAwaitingConfirm proposalPort;
 
   private MoneyAgendaFixture f;
   private UUID settlement;
@@ -463,6 +468,48 @@ class SettlementSheetApiTest {
               .isEqualTo(PartySide.LANDLORD);
           org.assertj.core.api.Assertions.assertThat(r.status()).isEqualTo(RequestStatus.ANSWERED);
         });
+    // 그래서 다시 공유할 때 열 요청 후보다: 새 안을 만든 뒤 연 요청이 없다(#471, 정산 항목 안건)
+    org.assertj.core.api.Assertions.assertThat(moneyAwaiting(PartySide.LANDLORD))
+        .containsExactly(
+            new MoneyAwaiting(
+                RequestKind.PROPOSAL,
+                RequestTarget.of(TargetKind.SETTLEMENT_ITEM, item),
+                PartySide.TENANT));
+  }
+
+  @Test
+  void SET_2c_상대가_공유를_그만둔_동안_넣은_측의_안을_바꾸면_남은_미확인_요청은_공유_중단으로_닫힌다() throws Exception {
+    agreedRepairCandidate();
+    UUID item = repairItem();
+    UUID first = waitingOf(item);
+    RequestTarget target = RequestTarget.of(TargetKind.SETTLEMENT_ITEM, item);
+    // 집주인이 넣은 안을 세입자가 보지 않아 미확인이 됐다. 공유를 그만둬도 미확인 요청은 닫히지 않는다(CloseAllScope)
+    waits.markUnconfirmed(target, RequestKind.PROPOSAL, PartySide.LANDLORD);
+    UUID change = f.proposed(f.tenant, "p2", split(50_000, 15_000));
+    f.setParty(PartySide.TENANT, "SHARING_STOPPED", f.tenant, true);
+
+    // 넣은 측(집주인)이 수리 건 안에 동의해 금액이 바뀐다: 기다리던 집주인 안을 바꾼다
+    f.agree(change, f.landlord, "a2").andExpect(status().isOk());
+
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForObject(
+                "SELECT replaces_id FROM record.proposal WHERE id = ?",
+                UUID.class,
+                waitingOf(item)))
+        .isEqualTo(first);
+    // 바꾸기 전 안의 요청은 더 답할 안이 아니라 닫는다(사람의 [바꾸기]와 같음, #471). 바꾼 안은 다시 공유할 때 묻는다
+    org.assertj.core.api.Assertions.assertThat(waits.latest(RequestKind.PROPOSAL, target))
+        .hasValueSatisfying(r -> {
+          org.assertj.core.api.Assertions.assertThat(r.status()).isEqualTo(RequestStatus.CLOSED);
+          org.assertj.core.api.Assertions.assertThat(r.closedReason())
+              .isEqualTo(ClosedReason.SHARING_STOPPED);
+        });
+  }
+
+  /** 다시 공유·연결 때 그 측이 받을 제안 요청 후보({@link ProposalAwaitingConfirm}). */
+  private List<MoneyAwaiting> moneyAwaiting(PartySide recipient) {
+    return new TransactionTemplate(transactionManager)
+        .execute(status -> proposalPort.of(f.room, recipient));
   }
 
   @Test

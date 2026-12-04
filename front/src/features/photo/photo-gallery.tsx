@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { ChevronLeft, ChevronRight, EyeOff, X } from "lucide-react"
+import { useContext, useEffect, useState } from "react"
+import { Camera, ChevronLeft, ChevronRight, EyeOff, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -13,6 +13,62 @@ import { Art } from "@/components/common/blocks"
 import type { PhotoMask } from "@/data/demo"
 import { maskLabel } from "@/lib/photo-privacy"
 import { showUnavailable } from "@/lib/photos"
+import { ApiContext } from "@/api/context"
+import type { HomeStampApi } from "@/api/types"
+import { originalUsable, photoIdOfThumb } from "@/lib/photo-originals"
+
+type Original = { url: string; expiresAt: string | null }
+type OriginalState =
+  | { state: "none" }
+  | { state: "loading" }
+  | { state: "ready"; url: string }
+  | { state: "failed" }
+
+// 확대한 사진의 원본 주소(06 PHO-2, F-9). 목록·작은 사진은 썸네일 그대로이고, 확대 보기에 띄운 한 장만 원본을 받아요.
+// 주소가 만료됐으면(photo.url.short) 다시 보일 때 새로 받아요. 받지 못하면 썸네일로 보이고 그렇다고 알려요
+function useOriginal(
+  api: HomeStampApi | null,
+  thumb: string | undefined,
+  active: boolean,
+): OriginalState {
+  const photoId = active ? photoIdOfThumb(thumb) : undefined
+  const [got, setGot] = useState<Record<string, Original | "failed">>({})
+  const [, setTick] = useState(0)
+  const cached = photoId ? got[photoId] : undefined
+  const usable = cached !== "failed" && originalUsable(cached)
+  useEffect(() => {
+    if (!api || !photoId || usable || cached === "failed") return
+    let live = true
+    api.downloads
+      .originalUrls([photoId])
+      .then(([it]) => {
+        if (!live) return
+        setGot((g) => ({
+          ...g,
+          [photoId]: it?.url
+            ? { url: it.url, expiresAt: it.expiresAt }
+            : "failed",
+        }))
+      })
+      .catch(() => {
+        if (live) setGot((g) => ({ ...g, [photoId]: "failed" }))
+      })
+    return () => {
+      live = false
+    }
+  }, [api, photoId, usable, cached])
+  // 만료 시각이 지나면 다시 그려 새 주소를 받아요
+  useEffect(() => {
+    if (!cached || cached === "failed" || !cached.expiresAt) return
+    const wait = Date.parse(cached.expiresAt) - Date.now() - 30_000
+    const t = setTimeout(() => setTick((n) => n + 1), Math.max(wait, 0) + 50)
+    return () => clearTimeout(t)
+  }, [cached])
+  if (!api || !photoId) return { state: "none" }
+  if (cached === "failed") return { state: "failed" }
+  if (cached && usable) return { state: "ready", url: cached.url }
+  return { state: "loading" }
+}
 
 interface PhotoGalleryProps {
   photos: string[]
@@ -22,6 +78,7 @@ interface PhotoGalleryProps {
   description?: string
   // photos와 같은 순서. 값이 있으면 개인정보 이유로 가린 사진이라 흐리게 보여요.
   masks?: (PhotoMask | undefined)[]
+  redacted?: (boolean | undefined)[]
 }
 
 // 가린 사진: 원본 대신 흐리게 + "개인정보 이유로 가림" 표시
@@ -45,6 +102,8 @@ function Shown({
         className={className}
         src={src}
         alt={alt}
+        loading="lazy"
+        decoding="async"
         onError={showUnavailable}
       />
     )
@@ -55,6 +114,8 @@ function Shown({
         src={src}
         alt=""
         aria-hidden
+        loading="lazy"
+        decoding="async"
         onError={showUnavailable}
       />
       <span className="photo-masked-label">
@@ -76,8 +137,36 @@ export function PhotoGallery({
   layout = "cover",
   description,
   masks: givenMasks,
+  redacted,
 }: PhotoGalleryProps) {
   const [selected, setSelected] = useState<number | null>(null)
+  const api = useContext(ApiContext)
+  // 가린 사진(목업 가림)은 원본을 받지 않아요. 순서를 바꾸기 전 값으로 미리 계산해요(훅은 조건 없이 불러요)
+  const viewOrder = given
+    .map((_, n) => n)
+    .sort(
+      (a, b) =>
+        Number(Boolean(givenMasks?.[a])) - Number(Boolean(givenMasks?.[b])),
+    )
+  const viewIndex =
+    selected === null
+      ? null
+      : Math.min(selected, Math.max(viewOrder.length - 1, 0))
+  const viewN = viewIndex === null ? undefined : viewOrder[viewIndex]
+  const original = useOriginal(
+    api,
+    viewN === undefined ? undefined : given[viewN],
+    viewN !== undefined && !givenMasks?.[viewN],
+  )
+  if (!given.length && !art)
+    return (
+      <div className={`photo-gallery gallery-${layout}`}>
+        <div className="photo-cover flex min-h-16 items-center justify-center gap-1.5 rounded-[10px] bg-soft p-2 text-xs text-sub">
+          <Camera size={16} aria-hidden />
+          사진 없음
+        </div>
+      </div>
+    )
   // 가린 사진은 뒤로: 열려 있는 사진이 첫 장(대표 사진)이 되게 순서만 바꿔요(각 묶음 안의 순서는 그대로).
   const order = given
     .map((_, n) => n)
@@ -107,7 +196,7 @@ export function PhotoGallery({
               key={index}
               variant="ghost"
               className={`photo-trigger ${index === 0 ? "photo-cover" : ""}`}
-              aria-label={`${title} · 사진 ${index + 1} 확대 보기`}
+              aria-label={`${title} · 사진 ${index + 1}${redacted?.[order[index]] ? " · 가린 사본" : ""} 확대 보기`}
               onClick={() => setSelected(index)}
             >
               <Shown
@@ -119,6 +208,11 @@ export function PhotoGallery({
               />
               {index === 0 && images.length > 1 && (
                 <span className="photo-count">사진 {images.length}장</span>
+              )}
+              {redacted?.[order[index]] && (
+                <span className="absolute top-1 left-1 rounded bg-ink px-1.5 py-0.5 text-[11px] text-white">
+                  가린 사본
+                </span>
               )}
             </Button>
           ),
@@ -133,7 +227,7 @@ export function PhotoGallery({
           </Button>
         )}
       </div>
-      {layout !== "compact" && photos.length > 0 && (
+      {layout !== "compact" && photos.length > 3 && (
         <Button
           variant="link"
           className="photo-all"
@@ -161,18 +255,30 @@ export function PhotoGallery({
           <DialogHeader className="photo-viewer-header">
             <DialogTitle>{title} · 사진 확대 보기</DialogTitle>
             <DialogDescription>
-              사진 전체를 확인하세요. 좌우 버튼이나 키보드 방향키로 넘길 수
-              있어요.
+              좌우 버튼이나 방향키로 넘길 수 있어요.
             </DialogDescription>
           </DialogHeader>
           <div className="photo-viewer-stage">
             <Shown
-              src={images[current]}
+              src={original.state === "ready" ? original.url : images[current]}
               alt={`${title} · 확대 사진 ${current + 1}`}
               mask={currentMask}
               art={art}
             />
           </div>
+          {original.state === "loading" && (
+            <p className="photo-masked-note" role="status">
+              원본을 불러오는 중이에요
+            </p>
+          )}
+          {original.state === "failed" && (
+            <p className="photo-masked-note" role="status">
+              원본을 불러오지 못해 작은 사진으로 보여요
+            </p>
+          )}
+          {redacted?.[order[current]] && (
+            <p className="photo-masked-note">가린 사본</p>
+          )}
           {currentMask && (
             <p className="photo-masked-note">
               <EyeOff size={14} aria-hidden />

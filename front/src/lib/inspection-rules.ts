@@ -611,6 +611,33 @@ export function addedItemAnswerText(reach: ConfirmReach) {
   // 지금 상태만 말해요. 앞서 보낸 확인 요청이 갔는지는 지금 상태로 알 수 없어요(공유 중단 전에 갔을 수 있음)
   return "지금은 확인을 받을 상대가 없어, 지금 더하는 하자에는 확인 요청이 가지 않아요. 기록은 그대로 남아요."
 }
+// [점검 확인 요청] 확인 창 설명(UX-1). 받을 상대가 없으면(상대 없음·번호만·거절·탈퇴·공유 중단) 서버는 응답 요청·통지를
+// 만들지 않고 점검 상태만 바꿔요. 그때는 기다림을 약속하지 않고 지금 할 수 있는 혼자 잠그기를 알려요
+export function requestConfirmText(reach: ConfirmReach) {
+  if (reach === "connected")
+    return "상대에게 확인 요청이 가요. 요청한 뒤에는 상대가 항목마다 확인하거나 이견을 남길 수 있어요."
+  if (reach === "invited")
+    return "초대한 상대에게 확인 요청이 열려요. 상대는 연결 전에도 기록 링크로 볼 수 있고, 연결한 뒤에 항목마다 확인하거나 이견을 남길 수 있어요."
+  return "지금은 확인할 상대가 없어 요청이 상대에게 가지 않아요. 점검은 확인 요청 상태가 되고, 그다음 ‘혼자 점검 잠그기’로 지금 기록을 잠글 수 있어요."
+}
+// 서버가 [혼자 점검 잠그기]를 줄 때 붙이는 한 줄(UX-1)
+export function lockAloneText(reach: ConfirmReach) {
+  if (reach === "none")
+    return "지금은 확인할 상대가 없어 확인 요청이 가지 않았어요. ‘혼자 점검 잠그기’로 지금 기록을 잠글 수 있어요. 남은 항목은 확인 없음으로 남아요."
+  return "기다리지 않고 잠글 수 있어요. 남은 항목은 확인 없음으로 남아요."
+}
+// [혼자 점검 잠그기] 확인 창 설명(UX-1). 받을 상대가 없으면 "상대가 답하지 않은"이라고 쓰지 않아요
+export function lockAloneDialogText(reach: ConfirmReach) {
+  if (reach === "none")
+    return "확인할 상대 없이 지금 기록으로 점검을 잠가요. 확인받지 못한 항목은 확인 없음으로 남아요."
+  return "기다리지 않고 점검을 잠가요. 상대가 답하지 않은 항목은 확인 없음으로 남아요."
+}
+// 입주 점검 진행 막대 이름(UX-1). 단계 수와 지금 단계 계산은 그대로이고, 받을 상대가 없으면 3단계를 혼자 잠그기로 불러요
+export function inspectionSteps(reach: ConfirmReach) {
+  return reach === "none"
+    ? ["부위별 기록 작성", "확인 요청", "혼자 잠그기", "끝남"]
+    : ["부위별 기록 작성", "상대 확인 요청", "확인 · 이견 정리", "끝남"]
+}
 // 빠뜨린 하자 창의 짧은 한 줄(테스트 피드백 16). 상대가 없으면 말하지 않아요(머리말 "혼자 기록"이 알려요)
 export function addedItemShortText(reach: ConfirmReach) {
   if (reach === "connected") return "상대가 확인해요."

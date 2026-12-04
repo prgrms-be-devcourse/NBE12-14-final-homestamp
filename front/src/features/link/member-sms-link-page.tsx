@@ -427,23 +427,25 @@ function StopSmsSetting({
           {s.message}
         </p>
       )}
-      <Button
-        type="button"
-        disabled={busy}
-        aria-describedby="member-sms-off-note"
-        onClick={() => void stop()}
-      >
-        {busy && <Loader2 className="animate-spin" />}
-        끄기
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={busy}
-        onClick={onCancel}
-      >
-        취소
-      </Button>
+      <div className="actions justify-end">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          취소
+        </Button>
+        <Button
+          type="button"
+          disabled={busy}
+          aria-describedby="member-sms-off-note"
+          onClick={() => void stop()}
+        >
+          {busy && <Loader2 className="animate-spin" />}
+          끄기
+        </Button>
+      </div>
     </Card>
   )
 }

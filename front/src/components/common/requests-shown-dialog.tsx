@@ -66,17 +66,20 @@ export function RequestsShownList({
 
 // 마친 화면 위에 띄우는 창. roomId를 주면 그 호실의 내가 답할 것을 읽어 1건 이상일 때만 열어요.
 // 0건·읽기 실패면 열지 않고 onClose를 불러요. 연결(#751)에서 쓰고, 다시 공유는 CONS-3 입구 작업에서 같은 창을 써요.
-// [확인 카드 열기]는 창을 닫아요: 연결·다시 공유 뒤에는 홈(확인 카드가 맨 위)에 있어요
+// [확인 카드 열기]는 창을 닫고 onOpenCard로 첫 카드의 기록 화면을 열어요(UX-11). 연결·다시 공유 뒤에는 홈이 아니라
+// 그 호실 화면이라, 창만 닫으면 확인 카드가 보이지 않았어요. onOpenCard가 없으면 예전처럼 창만 닫고 맨 위로 가요
 export function RequestsShownDialog({
   accountId,
   roomId,
   description,
   onClose,
+  onOpenCard,
 }: {
   accountId: string
   roomId: string | undefined
   description: string
   onClose: () => void
+  onOpenCard?: (card: AnswerCard) => void
 }) {
   const cards = useRoomAnswers(accountId, roomId)
   const empty = cards !== undefined && cards.length === 0
@@ -103,7 +106,8 @@ export function RequestsShownDialog({
             cards={cards}
             onOpen={() => {
               onClose()
-              window.scrollTo({ top: 0 })
+              if (onOpenCard && cards[0]) onOpenCard(cards[0])
+              else window.scrollTo({ top: 0 })
             }}
           />
         )}

@@ -1,0 +1,29 @@
+# 연결 시험 전용(ALERT_TEST=1일 때만 놓인다). 실제 서비스와 무관한 합성 값: 10분마다 5분 FIRING, 5분 RESOLVED
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: homestamp-test
+    folder: HomeStamp
+    interval: 1m
+    rules:
+      - uid: hs-synthetic-test
+        title: "[시험] 합성 알림(서비스와 무관)"
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: OK
+        labels: { severity: test, service: homestamp }
+        annotations:
+          summary: "[시험] 알림 연결 확인용 합성 규칙. 조치 필요 없음"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 60, to: 0 }
+            model: { refId: A, expr: 'vector(time() % 600 < bool 300)', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]

@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.notification.service;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -496,7 +497,7 @@ class ReinviteWaitingTest {
             .with(loginAs(me))
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"phone\":\"" + phone + "\",\"consentVersion\":\"v1\"}"));
+            .content("{\"phone\":\"" + phone + "\",\"consentVersion\":\"" + CURRENT + "\"}"));
   }
 
   /** 업체가 전달됐다고 알린 것처럼: 통지를 전달됨으로 바꾸고 같은 트랜잭션에서 기다림 처리를 부른다(전달 결과 작업자와 같은 순서). */

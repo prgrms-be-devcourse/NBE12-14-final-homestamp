@@ -281,6 +281,36 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
   }
 
   @Test
+  void deletesUnshownRecurrenceDraftAndKeepsThePreviousDoneCase() {
+    // 재발(REP-5d, #918): 탈퇴하는 측이 상대에게 보이지 않게 남긴 재발 건은 초안으로 지워지고, 그 건이 가리키던 이전 건은 그대로다
+    UUID room = connectedRoom("WITHDRAWN");
+    UUID previous = repair(room);
+    jdbc.update(
+        "UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP, status = 'DONE',"
+            + " closed_by = 'BOTH' WHERE id = ?",
+        previous);
+    action(room, "repair_case_id", previous, "TENANT", "REGISTER");
+    stopCounterpartSharing(room);
+    UUID recurrence = repair(room);
+    jdbc.update("UPDATE repair_case SET previous_case_id = ? WHERE id = ?", previous, recurrence);
+    action(room, "repair_case_id", recurrence, "TENANT", "REGISTER");
+
+    assertEquals("DELETED", purge(room, "REPAIR_CASE", recurrence));
+
+    assertEquals(0L, count("SELECT count(*) FROM repair_case WHERE id = ?", recurrence));
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM repair_case WHERE id = ? AND status = 'DONE'"
+                + " AND closed_by = 'BOTH' AND first_shown_at IS NOT NULL",
+            previous));
+    assertEquals(
+        1L, count("SELECT count(*) FROM repair_content WHERE repair_case_id = ?", previous));
+    // 이전 건은 보인 기록이라 그 자체로는 지울 대상이 아니다
+    assertEquals("KEPT_SHOWN", purge(room, "REPAIR_CASE", previous));
+  }
+
+  @Test
   void keepsDraftWhenCounterpartActedOnIt() {
     UUID room = connectedRoom("WITHDRAWN");
     UUID draft = repair(room);
@@ -311,6 +341,58 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
         room);
 
     assertEquals("KEPT_REFERENCED", purge(room, "REPAIR_CASE", draft));
+  }
+
+  /**
+   * V45(#775 5번, D 7333480565): 같은 탈퇴가 증빙 파일을 먼저 지운({@code WITHDRAWAL}) 보인 적 없는 지불은 지우고, 개인정보로
+   * 지운({@code PRIVACY}) 사진이 있는 초안은 그대로 남긴다. 탈퇴 때 넣은 파일 삭제 줄과 같은 키라 줄이 늘지 않는다.
+   */
+  @Test
+  void deletesDraftWhoseProofWasErasedOnWithdrawalButKeepsPrivacyErased() {
+    UUID room = connectedRoom("WITHDRAWN");
+    stopCounterpartSharing(room);
+    UUID shown = repair(room);
+    jdbc.update("UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP WHERE id = ?", shown);
+    UUID withdrawn = payment(room, shown, "TENANT");
+    UUID withdrawnProof = photo(room, "payment_id", withdrawn, "TENANT");
+    erased(room, withdrawnProof, "WITHDRAWAL");
+    jdbc.update(
+        "INSERT INTO outbox (id, kind, dedupe_key, payload, status, attempts, next_attempt_at,"
+            + " created_at, version) VALUES (?, 'S3_DELETE', ?, '{}'::jsonb, 'PENDING', 0,"
+            + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)",
+        UUID.randomUUID(),
+        "s3-delete:" + originalKey(room, withdrawnProof));
+    UUID privacy = payment(room, shown, "TENANT");
+    UUID privacyProof = photo(room, "payment_id", privacy, "TENANT");
+    erased(room, privacyProof, "PRIVACY");
+
+    assertEquals("DELETED", purge(room, "PAYMENT", withdrawn));
+    assertEquals("KEPT_REFERENCED", purge(room, "PAYMENT", privacy));
+
+    assertEquals(0L, count("SELECT count(*) FROM payment WHERE id = ?", withdrawn));
+    assertEquals(0L, count("SELECT count(*) FROM photo WHERE id = ?", withdrawnProof));
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM deletion_log"
+                + " WHERE target_kind = 'PHOTO' AND target_id = ? AND reason = 'WITHDRAWAL'",
+            withdrawnProof));
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM outbox WHERE dedupe_key = ?",
+            "s3-delete:" + originalKey(room, withdrawnProof)));
+    assertEquals(1L, count("SELECT count(*) FROM payment WHERE id = ?", privacy));
+    assertEquals(1L, count("SELECT count(*) FROM photo WHERE id = ?", privacyProof));
+  }
+
+  private void erased(UUID room, UUID photo, String reason) {
+    jdbc.update(
+        "INSERT INTO photo_visibility (photo_id, room_record_id, erased_at, erase_reason,"
+            + " created_at, version) VALUES (?, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP, 0)",
+        photo,
+        room,
+        reason);
   }
 
   @Test

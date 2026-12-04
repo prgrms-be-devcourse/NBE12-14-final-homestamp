@@ -21,6 +21,9 @@ export interface Event {
   subject?: string
   // 서버 경과의 원래 대상(06 4장 timeline target). 원인 설명·고친 내용 응답처럼 수리 건이 아닌 대상을 그 수리 건 경과에 붙일 때 써요
   ref?: { kind: string; id: string }
+  // 서버 경과의 원래 행동(06 4장 timeline type·payload.answer·reason). 글자(text)로 합치기 전 값이라
+  // 지금 걸린 요청의 사유처럼 행동 순서로 판단할 때 써요. 목업 경과에는 없어요
+  action?: { type: string; answer?: string; reason?: string }
 }
 export interface AmountOffer {
   id: string
@@ -193,7 +196,9 @@ export interface Payment {
   disputes?: PaymentDispute[]
   // 금액(숫자)·낸 날짜(글자) 고친 내용. HTTP는 서버 값을 글자로 받아요
   corrections?: FactCorrection<string | number>[]
-  // 마지막 [보충하고 다시 확인 요청] 시각(ISO). 한 기록에 7일에 한 번이에요.
+  // HTTP: 상대가 한 번이라도 금액에 답했는지(서버 stamped, #709). 보충 뒤 응답이 확인 전이어도 true로 남아요
+  stamped?: boolean
+  // 마지막 [보충하고 다시 확인 요청] 시각(ISO). 한 기록에 7일에 한 번이에요. HTTP는 서버의 다음 가능 시각에서 7일을 빼서 채워요
   reaskedAt?: string
   // 보충하고 다시 요청할 때 더한 설명들(같은 설명을 다시 내는 반복 요청을 막는 데 써요)
   supplements?: { text: string; photos: number; at: string }[]
@@ -266,6 +271,8 @@ export interface Repair {
     | "이견 유지 중 수리 시작"
   soloReason?: SoloReason
   recurrenceOf?: string
+  // 공유를 그만둔 뒤 보이는 범위를 고정한 시각(서버 상세 asOf, 03 6-6 9번). 없으면 기준 없음
+  asOf?: string
   corrections?: FactCorrection<string>[]
   // 사진별 '링크에서 숨김'. 키: b:<수리 전 순번>, a:<수리 후 기록 id>:<순번>, l:<이전 형식 수리 후 순번>
   hiddenPhotos?: string[]
@@ -327,6 +334,8 @@ export interface PhotoServerState {
   mine: boolean
   // 지금 누를 수 있는 사진 행동(hide-on-link·show-on-link·mark-wrong·unmark-wrong·erase)
   availableActions: string[]
+  wrong?: boolean
+  redacted?: boolean
 }
 // 점검 하자 항목의 이견 기록(누가·사유·시각). 원본 기록은 그대로 두고 덧붙입니다.
 // kind: 점검 항목 응답의 보류(더 필요한 게 있어요)·이견(사실과 달라요). 없으면 이전 방식의 이견이에요.
@@ -370,6 +379,10 @@ export interface Inspection {
   // 덧붙이기(사진 추가)와 잘못 올린 사진 표시(PHO-9)
   photoAdds?: { by: Role; at: string; count: number; afterConfirm: boolean }[]
   wrongPhotos?: number[]
+  // 사진별 '링크에서 숨김'(키: 사진 순번 글자 "0"·"1"…). 서버 사진 카드의 hiddenOnLink를 옮겨요(06 4-5, #733)
+  hiddenPhotos?: string[]
+  // HTTP: 서버가 준 항목 사진(06 4-5 PhotoCard)을 화면 키(사진 순번 글자)로 찾게 둔 값. 지운 사진은 없어요(#733)
+  serverPhotos?: Record<string, PhotoServerState>
   privacyMasks?: PhotoMask[]
   corrections?: FactCorrection<string>[]
   removed?: boolean
@@ -387,6 +400,12 @@ export interface InspectionItemServerState {
   availableActions: string[]
   // "잠긴 뒤 추가"(INSP-1e)
   addedAfterLock: boolean
+  photos?: {
+    id: string
+    index: number
+    hiddenOnLink: boolean
+    availableActions: PhotoServerState["availableActions"]
+  }[]
 }
 // ERD photo.inspection_id + room_part_id + MOVE_IN/MOVE_OUT에 대응하는 목업.
 // 하자 항목과 달리 확인 상태를 갖지 않습니다. zone은 기존 화면의 부위 키입니다.
@@ -418,6 +437,8 @@ export interface Settlement {
   disputeReason?: string
   disputeBy?: Role
   round?: number
+  // 서버가 제안한 측을 주지 않았어요(합의된 항목은 waiting·last가 비어 와요). 그때 by는 화면이 채운 값이라 보이지 않아요(F-18)
+  proposerUnknown?: boolean
   history?: Omit<Settlement, "history">[]
   // 수리 건에서 온 후보로 넣은 항목(출처: 수리 건), 원상복구 부위 연결
   repairId?: string
@@ -574,6 +595,8 @@ export interface RoomServerState {
   endRequest?: RoomEndRequest | null
   endedAt?: string | null
   endSoloReason?: string | null
+  // 정산 자동 마감 예정 시각(06 4-3, #537). 거주 종료일 때만 서버가 줘요
+  autocloseDueAt?: string | null
 }
 // 받은 초대 한 줄의 서버 값(06 4-3 GET /api/invitations). 연결 전이라 호실 기록 ID·별칭·번호는 없어요
 export interface InvitationServerState {
@@ -661,6 +684,7 @@ export interface DemoState {
   settlements: Settlement[]
   events: Event[]
   notices: Notice[]
+  unreadNoticeCount?: number
   // 호실별 수리 건 목록의 기준 시각(06 4-6 목록 asOf, 호실 ID → ISO 또는 null). HTTP만 채워요(목업은 없음)
   repairListAsOf?: Record<string, string | null>
   // 호실별 부위 목록(호실 ID → 부위). 목업만 채워요. 호실을 만들 때 기본 목록을 복사해요(lib/room-parts)

@@ -19,6 +19,7 @@ import com.chilsuitjo.back.notification.rule.CloseAllScope;
 import com.chilsuitjo.back.notification.service.ConnectionFollowUp;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.InviteRequestLinker;
+import com.chilsuitjo.back.notification.service.SharingNotices;
 import com.chilsuitjo.back.notification.service.SmsCancellation;
 import com.chilsuitjo.back.notification.service.SmsOptOuts;
 import com.chilsuitjo.back.notification.service.WaitService;
@@ -54,6 +55,7 @@ public class PartyStateStore {
   private final WaitService waits;
   private final CorrectionCloser corrections;
   private final ConnectionFollowUp connectionFollowUp;
+  private final SharingNotices sharingNotices;
   private final ActionRequestContext requestContext;
   private final ActionReader actionReader;
 
@@ -128,10 +130,12 @@ public class PartyStateStore {
    *   <li>{@code closeAll(SHARING_STOPPED, CloseAllScope.sharingStoppedKinds())}: 거주 종료 요청을 뺀 기다림,
    *       진행 상황 묻기는 미확인까지(#370 Q4, #578)
    *   <li>상대 자리로 보낸 초대 링크를 {@code SHARING_STOPPED}로 무효로 하고(03 C), 그 링크가 담긴 보내지 않은 문자를 취소
+   *   <li>그만둔 사람에게 결과 알림, 연결된 상대에게 상대 알림({@code SharingNotices.sharingStopped}, 03 B·6-2, #314
+   *       7308035785)
    * </ol>
    *
-   * <p>하나라도 던지면 행동·자리·요청·고친 내용·링크·문자가 함께 되돌아간다(pipeline 트랜잭션). <b>아직 하지 않는 것</b>: 양쪽 서비스 안 알림과 결과의
-   * 남긴 기록 건수·기간(03 6-2, D 알림 주제). 이 저장을 부르는 HTTP 입구도 아직 없다(#314 병합 조건이 모두 채워진 뒤 연다).
+   * <p>하나라도 던지면 행동·자리·요청·고친 내용·링크·문자·알림이 함께 되돌아간다(pipeline 트랜잭션). 결과 알림은 건수를 담지 않는다(#116, #314
+   * 7308035785 1번).
    */
   public StateStore<PartyState> stopping() {
     return new Stopping();
@@ -139,8 +143,8 @@ public class PartyStateStore {
 
   /**
    * 다시 공유하기({@code RESUME_SHARING}, 03 B, 06 CONS-3c)의 저장 방법. 자리는 행동하는 회원 자신의 자리다. 닫힌 확인 요청·링크는
-   * 되살리지 않는다. <b>아직 하지 않는 것</b>: 그만둔 동안의 기록에 확인 요청 열기(CONS-3m, {@link Resuming} 참고), 상대에게 서비스 안
-   * 알림(D 알림 주제). 이 저장을 부르는 HTTP 입구도 아직 없다.
+   * 되살리지 않는다. 그만둔 동안의 기록에 확인 요청을 열고(CONS-3m, {@link Resuming} 참고), 연결된 상대에게 하루 묶음 알림을 남긴다({@code
+   * SharingNotices.sharingResumed}).
    *
    * @param seenRecordCount 미리보기에서 본 내 기록 수({@link ResumePreview#recordCount}). 잠근 뒤 다시 세어 다르면 규칙이
    *     {@code VERSION_CONFLICT}로 막는다(CONS-3h)
@@ -410,6 +414,7 @@ public class PartyStateStore {
           inviteLinks.invalidateInvites(
               roomRecordId, counterpart.getId(), LinkInvalidReason.SHARING_STOPPED);
       smsCancellation.cancelPendingSms(roomRecordId, links);
+      sharingNotices.sharingStopped(roomRecordId, mine.getId());
       return SavedState.unchanged();
     }
   }
@@ -428,13 +433,12 @@ public class PartyStateStore {
    *       7298952277 4번, 개발 B). 그 안에서 #651 고친 내용·#703 수리 건·#692 돈 포트를 받는 측 둘 다로 부르고 {@code canAsk}와
    *       그 건·종류의 마지막 요청으로 걸러 연다. 호실 단계({@code canOpen})도 부르는 쪽이 본다(#698 B 리뷰 6124121172)
    *   <li>그만둔 시각: DB 칸은 비운다(06 4장 ⑤ "S 비움". 남기면 보이는 범위가 계속 고정되어 CONS-3c가 깨짐). 수리 건·고친 내용 판정은 이 시각을
-   *       쓰지 않는다. 돈 포트({@code MoneyAwaitingConfirm.of}의 {@code stoppedAt})가 제안 판정에 그만둔 시각을 계속 쓰기로
-   *       하면(#471 C 답 대기) 비우기 전에 {@code getSharingStoppedAt()}을 읽어 {@code onResharing}에 넘긴다. 요청 이력
-   *       기준으로 바뀌면 넘기지 않는다
+   *       쓰지 않는다. 돈 포트({@code MoneyAwaitingConfirm.of})도 제안까지 요청 이력으로 가르므로(#727 C 리뷰) {@code
+   *       onResharing}에 넘기지 않는다
    *   <li>같은 트랜잭션이라 다시 공유와 요청 열기가 함께 되돌아가고, 같은 키의 재시도는 pipeline이 처음 결과를 돌려준다(CONS-3m)
    * </ul>
    *
-   * <p>그 호출이 들어오기 전에는 이 저장을 부르는 HTTP 입구를 열지 않는다.
+   * <p>다시 공유한 상대에게는 같은 트랜잭션에서 하루 묶음 알림을 남긴다({@code SharingNotices.sharingResumed}).
    */
   private final class Resuming implements StateStore<PartyState> {
 
@@ -472,6 +476,7 @@ public class PartyStateStore {
       parties.flush();
       // CONS-3m: 그만둔 동안 요청 없이 남은 수리 건·고친 내용·점검·지불의 확인 요청을 같은 트랜잭션에서 연다(위 설명, 제안은 C 답 뒤)
       connectionFollowUp.onResharing(command.roomRecordId(), mine.getId());
+      sharingNotices.sharingResumed(command.roomRecordId(), mine.getId());
       return SavedState.unchanged();
     }
   }

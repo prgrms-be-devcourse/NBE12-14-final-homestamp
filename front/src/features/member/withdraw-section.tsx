@@ -154,7 +154,7 @@ export function WithdrawSection({
         ))}
       <p className="text-sm">{SOLO_PURGE_NOTE}</p>
       <p className="text-sm">{SHARED_KEEP_NOTE}</p>
-      <small className="muted">{DOWNLOAD_NOTE}</small>
+      <small className="muted block">{DOWNLOAD_NOTE}</small>
       <Button
         type="button"
         variant="outline"
@@ -211,6 +211,7 @@ export function WithdrawSection({
             <Button
               type="button"
               variant="outline"
+              className="flex-1"
               disabled={locked}
               onClick={() => {
                 setConfirming(false)

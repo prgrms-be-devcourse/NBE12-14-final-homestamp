@@ -51,12 +51,14 @@ export function plainText(text: string) {
 // 상태 꼬리표에만 쓰는 사용자 말(경과 문장은 plainText만 거쳐요).
 // 서버·화면 로직의 값("처리 중", "미정" 등)은 그대로 두고, 보일 때만 집 고치는 말로 바꿔요.
 // "처리"는 관공서 말이라 수리 줄은 수리 시작 전 / 고치는 중 / 수리 끝, "미정"은 정하기 전, "연결됨"은 함께 보는 중.
+export const REPAIR_NOT_STARTED = "수리 시작 전"
+
 const STATUS_WORDS: [RegExp, string][] = [
   [/처리 완료\((양측|둘 다) 확인\)/g, "수리 끝(둘 다 확인)"],
   [/처리 완료로 닫힘/g, "수리 끝으로 닫힘"],
   [/처리 완료/g, "수리 끝"],
   [/처리 중/g, "고치는 중"],
-  [/수리 · 확인 (완료|전)/g, "수리 시작 전"],
+  [/수리 · 확인 (완료|전)/g, REPAIR_NOT_STARTED],
   [/(비용|돈) · /g, "수리비 · "],
   [/미정/g, "정하기 전"],
   [/^연결됨$/g, "함께 보는 중"],
@@ -70,14 +72,20 @@ export function statusText(text: string) {
 
 // 수리 줄의 수리 상태 글. 하자만 확인되고 시작하지 않은 상태("확인 전"·"확인 완료")는 수리 시작 전이에요
 export const repairWord = (s: string) =>
-  s === "확인 전" || s === "확인 완료" ? "수리 시작 전" : statusText(s)
+  s === "확인 전" || s === "확인 완료" ? REPAIR_NOT_STARTED : statusText(s)
 
-// 상태 표시 다섯 가지(index.css 토큰 주석). 색 + 모양 + 글이 늘 함께 가요.
+// 상태 표시 일곱 가지(index.css 토큰 주석). 색 + 모양 + 글이 늘 함께 가요.
 // 내 차례 = 주황 채운 점, 아직 안 끝남 = 노랑 빈 원(정하기 전·답 기다림), 오래 멈춤 = 회색 점선(부르는 쪽이 정해요),
 // 진행 중 = 남색 빈 원, 끝남 = 초록 ✓. 주황은 '내가 할 일'에만 써서 노랑은 훨씬 밝게 두고 모양도 달라요.
-// 이견·확인 없음은 따로 색을 두지 않아요(누구 탓처럼 읽히지 않게, 06 부록 A 원칙 1).
-export type StatusTone = "turn" | "wait" | "stale" | "progress" | "done"
+// 호실 단계의 거주 종료 = 보라 채운 마름모(살기는 끝났고 정산이 남음. 거주 중 남색·정산 완료 초록과 나눠 보여요),
+// 함께 기록이 멈춤(공유 그만둠·상대 탈퇴) = 회색 채운 네모(진행 중처럼 보이지 않게).
+// 이견·확인 없음·거절됨은 따로 색을 두지 않아요(누구 탓처럼 읽히지 않게, 06 부록 A 원칙 1).
+export type StatusTone =
+  "turn" | "wait" | "stale" | "progress" | "done" | "ended" | "halted"
 export function statusTone(text: string): StatusTone {
+  // 호실 상태·연결 상태 꼬리표는 글 전체가 이 값일 때만 골라요(다른 문장 속 '거주 종료 요청' 등은 그대로)
+  if (/^거주 종료$/.test(text)) return "ended"
+  if (/^(공유 그만둠|상대가 공유 그만둠|상대 탈퇴)$/.test(text)) return "halted"
   if (/내 차례/.test(text)) return "turn"
   // 수리 상태 '확인 완료'는 하자만 확인되고 수리는 시작 전이라 진행 중이에요
   if (/수리 · 확인 (완료|전)/.test(text)) return "progress"

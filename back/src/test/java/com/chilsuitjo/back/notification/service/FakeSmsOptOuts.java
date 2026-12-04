@@ -40,6 +40,12 @@ public class FakeSmsOptOuts implements SmsOptOuts {
     throw new UnsupportedOperationException("HMAC 등록은 JpaSmsOptOuts로 시험해요");
   }
 
+  /** HMAC 조회도 같은 이유로 흉내 내지 않는다. */
+  @Override
+  public boolean isOptedOutHmac(String phoneHmac) {
+    throw new UnsupportedOperationException("HMAC 조회는 JpaSmsOptOuts로 시험해요");
+  }
+
   /** 해제. 지웠을 때만 {@code true}다. 감사·아웃박스는 흉내 내지 않는다(그건 {@code JpaSmsOptOutsTest}가 본다). */
   @Override
   public boolean releaseForVerifiedOwner(String phone, Instant at) {

@@ -147,6 +147,17 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
       @Param("statuses") Collection<NoticeStatus> statuses);
 
   /**
+   * 이 호실·자리에 넣은 초대 문자({@code INVITE})의 링크 ID(상태 무관). 초대 뒤 새 기록의 요청 통지를 넣을지 볼 때 쓴다: 지금 초대 링크로 간 초대
+   * 문자가 있어야 초대가 끝난 자리다({@code JpaWaitService}, v0.3 QA D-1). 잠그지 않는다(호실을 잠근 뒤 부름).
+   */
+  @Query(
+      "select n.linkId from Notice n where n.roomRecordId = :roomRecordId"
+          + " and n.recipientPartyId = :partyId"
+          + " and n.kind = com.chilsuitjo.back.notification.rule.NoticeKind.INVITE")
+  List<UUID> findInviteLinkIds(
+      @Param("roomRecordId") UUID roomRecordId, @Param("partyId") UUID partyId);
+
+  /**
    * 이 요청에 걸린 이 종류 통지의 링크 ID(상태 무관, 링크가 없는 통지는 {@code null}). 재통지가 지금 응답 기회의 것인지 볼 때 쓴다: 링크가 번호 고치기로
    * 무효({@code REINVITED})면 옛 기회다({@code RenotifyStateStore.check}, #370 T-2). 잠그지 않는다(호실을 잠근 뒤 부름).
    */

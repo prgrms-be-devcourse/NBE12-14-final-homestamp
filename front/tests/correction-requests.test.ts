@@ -77,13 +77,7 @@ describe("고치기", () => {
 
   test("바꾼 칸만 changes로, 사유가 없으면 null", () => {
     expect(
-      editRequest(
-        repair,
-        [],
-        { title: "천장 물샘", description: "" },
-        "  ",
-        false,
-      ),
+      editRequest(repair, [], { title: "천장 물샘", description: "" }, "  "),
     ).toEqual({
       path: "/api/corrections",
       body: {
@@ -103,17 +97,29 @@ describe("고치기", () => {
         list,
         { title: "천장 물샘", description: "비 오면 새요" },
         "설명 더함",
-        false,
       ),
     ).toMatchObject({
       body: { changes: [{ field: "description", newValue: "비 오면 새요" }] },
     })
   })
 
-  test("부위를 바꾸면 부위 ID 연결 전이라 보내지 않아요", () => {
-    expect(editRequest(repair, [], repair, "부위", true)).toHaveProperty(
-      "missing",
-    )
+  test("부위는 서버 ID로 보내고 확인 대기 중인 같은 부위는 다시 보내지 않아요", () => {
+    const waiting = [c({ field: "부위", toPartId: "pending-part" })]
+    expect(
+      editRequest(repair, waiting, { ...repair, roomPartId: "part-2" }, "부위"),
+    ).toMatchObject({
+      body: { changes: [{ field: "roomPartId", newValue: "part-2" }] },
+    })
+    expect(
+      editRequest(
+        repair,
+        waiting,
+        { ...repair, roomPartId: "pending-part" },
+        "",
+      ),
+    ).toMatchObject({
+      body: { changes: [] },
+    })
   })
 })
 

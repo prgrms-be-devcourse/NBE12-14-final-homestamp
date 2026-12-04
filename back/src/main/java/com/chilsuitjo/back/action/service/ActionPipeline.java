@@ -18,6 +18,8 @@ import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.global.common.Uuids;
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -26,6 +28,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -58,6 +62,20 @@ public class ActionPipeline {
   private final TransactionTemplate transaction;
   private final Clock clock;
 
+  /**
+   * 호실 잠금(1단계)을 얻고 호실 상태를 읽기까지 걸린 시간(04 11장 "서비스 숫자", #814). 같은 호실의 요청은 이 잠금에서 한 줄로 서므로 한 호실 몰림의
+   * 대기를 직접 보여 준다. 태그 {@code result} 하나, 호실·회원 ID 없음: {@code acquired}(얻음), {@code failed}(잠금 대기 상한
+   * {@code app.db.lock-timeout}을 넘겨 {@code TRY_AGAIN}이 됐거나 당사자가 아니라 거절됨 등, 예외로 끝남). p95를 볼 수 있게
+   * 히스토그램을 남긴다. 호실을 만드는 요청은 잠글 호실이 없어 세지 않는다.
+   */
+  static final String ROOM_LOCK_WAIT = "homestamp.action.room.lock.wait";
+
+  /** 직접 만든 테스트 pipeline에서는 없고, 그때는 재지 않는다. */
+  private final Timer lockAcquired;
+
+  private final Timer lockFailed;
+
+  /** 잠금 대기 지표 없이 만든다. 직접 만드는 테스트가 쓴다. */
   ActionPipeline(
       RoomGateReader roomGateReader,
       ActionWriter actionWriter,
@@ -65,12 +83,34 @@ public class ActionPipeline {
       ActionRequestContext requestContext,
       PlatformTransactionManager transactionManager,
       Clock clock) {
+    this(roomGateReader, actionWriter, followUps, requestContext, transactionManager, clock, null);
+  }
+
+  @Autowired
+  ActionPipeline(
+      RoomGateReader roomGateReader,
+      ActionWriter actionWriter,
+      ActionFollowUps followUps,
+      ActionRequestContext requestContext,
+      PlatformTransactionManager transactionManager,
+      Clock clock,
+      MeterRegistry meters) {
     this.roomGateReader = roomGateReader;
     this.actionWriter = actionWriter;
     this.followUps = followUps;
     this.requestContext = requestContext;
     this.transaction = new TransactionTemplate(transactionManager);
     this.clock = clock;
+    this.lockAcquired = meters == null ? null : lockTimer(meters, "acquired");
+    this.lockFailed = meters == null ? null : lockTimer(meters, "failed");
+  }
+
+  private static Timer lockTimer(MeterRegistry meters, String result) {
+    return Timer.builder(ROOM_LOCK_WAIT)
+        .tag("result", result)
+        .description("호실 잠금을 얻고 호실 상태를 읽기까지 걸린 시간")
+        .publishPercentileHistogram()
+        .register(meters);
   }
 
   /** 한 요청의 행동들(09 3-1). */
@@ -184,9 +224,8 @@ public class ActionPipeline {
             : batch.actor();
     // 한 요청의 행동을 묶는 값(#66). 시간순으로 정렬되도록 UUID v7을 쓴다.
     UUID requestId = Uuids.v7();
-    // 한 요청의 서버 시각은 하나다. apply에 넘긴 값 그대로 저장·해시에 쓴다(05 2-3 「해시 입력 형식」 시각, 09 3-1 순서 8. DB 정밀도에 맞춰
-    // 마이크로초).
-    Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    // 한 요청의 서버 시각은 하나다. apply에 넘긴 값 그대로 저장·해시에 쓴다(05 2-3 「해시 입력 형식」 시각, 09 3-1 순서 8).
+    Instant at = timeOf(batch);
     List<ActionResult> results = new ArrayList<>();
     Object lastState = null;
     int written = 0;
@@ -242,6 +281,22 @@ public class ActionPipeline {
     if (batch.isNewRoom()) {
       return null;
     }
+    if (lockAcquired == null) {
+      return lockAndRead(batch);
+    }
+    long started = System.nanoTime();
+    boolean acquired = false;
+    try {
+      RoomGate gate = lockAndRead(batch);
+      acquired = true;
+      return gate;
+    } finally {
+      (acquired ? lockAcquired : lockFailed)
+          .record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+    }
+  }
+
+  private RoomGate lockAndRead(ActionBatch batch) {
     if (!batch.isInvitee()) {
       return roomGateReader.lockAndRead(batch.roomRecordId(), batch.actor());
     }
@@ -253,6 +308,24 @@ public class ActionPipeline {
       throw new IllegalStateException("초대 자리로 잠갔는데 RoomGate.invitee가 거짓이에요");
     }
     return gate;
+  }
+
+  /**
+   * 이 요청의 시각(09 3-1 순서 8). 벽시계를 DB 정밀도에 맞춰 마이크로초로 자르고, 그 호실 마지막 행동 시각 + 1µs보다 이르면 그 값으로 올린다(#799).
+   * 호실을 잠근 뒤(1) 부르므로 경합이 없고, 시각 순서가 {@code room_seq} 순서(커밋 순서)와 같아진다. 같은 마이크로초에 이어진 요청이나 뒤로 간
+   * 시계(블루/그린 두 앱, NTP)에서도 공유 중단·탈퇴 기준 시각 뒤에 커밋된 행동이 그 시각 이하를 받지 않는다(#314). 호실을 만드는 요청은 앞 행동이 없어
+   * 벽시계만 쓴다.
+   */
+  private Instant timeOf(ActionBatch batch) {
+    Instant wall = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    if (batch.isNewRoom()) {
+      return wall;
+    }
+    return actionWriter
+        .lastAt(batch.roomRecordId())
+        .map(last -> last.plus(1, ChronoUnit.MICROS))
+        .filter(next -> next.isAfter(wall))
+        .orElse(wall);
   }
 
   /** 5~9. {@code when}이 거짓이면 null. */

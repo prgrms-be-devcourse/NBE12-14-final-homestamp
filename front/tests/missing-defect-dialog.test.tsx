@@ -7,6 +7,7 @@ import { endpoints } from "../src/api/endpoints"
 import type { ApiRequest } from "../src/api/records"
 import { type Room } from "../src/data/demo"
 import { createDemo } from "./support/demo"
+import { ZONE_PART_ERROR } from "../src/lib/record-commands"
 import {
   MISSING_DEFECT_FAILED,
   MissingDefectDialog,
@@ -23,6 +24,14 @@ vi.mock("../src/lib/photos", async (importOriginal) => ({
 const parts = {
   asOf: null,
   parts: [
+    {
+      id: "part-sink",
+      zone: "욕실",
+      name: "세면대",
+      enabled: true,
+      hidden: false,
+      toggleable: false,
+    },
     {
       id: "part-ceiling",
       zone: "욕실",
@@ -71,24 +80,79 @@ function renderDialog(onAct: () => Promise<boolean>) {
   return { onClose, act }
 }
 
-// 기본 부위(욕실 › 천장)가 골라질 때까지 기다린 뒤 설명·사진을 넣고 보내요
+// 사진은 공통 사진 칸(PhotoField)이에요. 파일 입력은 감춰 두고 칸 전체가 label이라 입력을 바로 찾아요(후보 5)
+const fileInput = () =>
+  document.querySelector('input[type="file"]') as HTMLInputElement
+
+async function choose(name: string, option: string) {
+  fireEvent.click(await screen.findByRole("combobox", { name }))
+  const o = await screen.findByRole("option", { name: option })
+  o.focus()
+  fireEvent.keyDown(o, { key: "Enter" })
+}
+
+// 구역·부위(욕실 › 천장)를 직접 고른 뒤 설명·사진을 넣고 보내요(고정 기본값 없음)
 async function fillAndSubmit() {
-  await vi.waitFor(() =>
-    expect(screen.getByRole("combobox", { name: "부위" }).textContent).toMatch(
-      "천장",
-    ),
-  )
-  fireEvent.change(screen.getByLabelText("상태 설명"), {
+  await choose("구역", "욕실")
+  await choose("부위", "천장")
+  fireEvent.change(screen.getByLabelText("상태 설명 · 필수"), {
     target: { value: "천장에 금이 있어요" },
   })
-  fireEvent.change(screen.getByLabelText("사진 · 선택"), {
+  fireEvent.change(fileInput(), {
     target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] },
   })
-  await screen.findByText("1장 선택됨")
+  await screen.findByText(/1\/10장 선택됨/)
+  // 고른 사진의 개인정보 확인(PHO-4a, F-3)
+  fireEvent.click(screen.getByRole("checkbox", { name: "확인했어요" }))
   fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))
 }
 
 describe("빠뜨린 하자 더하기 창", () => {
+  test("구역·부위를 골라 두지 않고, 안 고르면 쓴 설명·사진을 둔 채 막고, 고르면 그 부위로 보낸다", async () => {
+    const { onClose, act } = renderDialog(async () => true)
+    const zone = await screen.findByRole("combobox", { name: "구역" })
+    expect(zone.textContent).toMatch(/^구역 선택/)
+    expect(screen.queryByRole("combobox", { name: "부위" })).toBeNull()
+
+    fireEvent.change(screen.getByLabelText("상태 설명 · 필수"), {
+      target: { value: "천장에 금이 있어요" },
+    })
+    fireEvent.change(fileInput(), {
+      target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] },
+    })
+    await screen.findByText(/1\/10장 선택됨/)
+    fireEvent.click(screen.getByRole("checkbox", { name: "확인했어요" }))
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))
+    submit()
+    expect((await screen.findByRole("alert")).textContent).toBe(ZONE_PART_ERROR)
+
+    // 구역만 골라서는 첫 부위(세면대)가 골라지지 않아요
+    await choose("구역", "욕실")
+    const part = await screen.findByRole("combobox", { name: "부위" })
+    expect(part.textContent).toMatch(/^부위 선택/)
+    submit()
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(ZONE_PART_ERROR),
+    )
+    expect(act).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(
+      (screen.getByLabelText("상태 설명 · 필수") as HTMLTextAreaElement).value,
+    ).toBe("천장에 금이 있어요")
+    expect(screen.getByText(/1\/10장 선택됨/)).toBeTruthy()
+
+    await choose("부위", "천장")
+    submit()
+    await vi.waitFor(() => expect(act).toHaveBeenCalledTimes(1))
+    const [request] = act.mock.calls[0] as unknown as [ApiRequest]
+    expect(request.body).toEqual({
+      roomPartId: "part-ceiling",
+      description: "천장에 금이 있어요",
+    })
+    expect(request.photos).toEqual(["data:image/jpeg;base64,a.jpg"])
+  })
+
   test("저장이 끝날 때까지 기다렸다가 성공하면 닫는다", async () => {
     let finish!: (ok: boolean) => void
     const { onClose, act } = renderDialog(
@@ -124,9 +188,9 @@ describe("빠뜨린 하자 더하기 창", () => {
     )
     expect(onClose).not.toHaveBeenCalled()
     expect(
-      (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
+      (screen.getByLabelText("상태 설명 · 필수") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
-    expect(screen.getByText("1장 선택됨")).toBeTruthy()
+    expect(screen.getByText(/1\/10장 선택됨/)).toBeTruthy()
 
     // 그대로 다시 보내면 같은 설명·사진이 다시 가요
     fireEvent.click(screen.getByRole("button", { name: "하자 더하기" }))

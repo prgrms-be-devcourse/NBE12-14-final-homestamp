@@ -129,6 +129,25 @@ class ProposalTransitionsTest {
   }
 
   @Test
+  @Tag("invariant-02")
+  void 미확인이나_통지_같은_서버_행동으로는_합의가_생기지_않는다() {
+    // 합의는 낸 측의 제안과 상대 측의 동의가 모두 있을 때만 생긴다. 미확인으로는 절대 생기지 않는다(03 5장 불변식 2)
+    UUID proposal = UUID.randomUUID();
+    ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 82_000, false, null, 82_000L);
+
+    for (ActionType type :
+        new ActionType[] {
+          ActionType.MARK_UNCONFIRMED,
+          ActionType.MARK_UNDELIVERED,
+          ActionType.RENOTIFY,
+          ActionType.LINK_VIEW
+        }) {
+      assertError(
+          () -> rules.apply(now, entry(type, null, proposal, null)), ErrorCode.INVALID_STATE);
+    }
+  }
+
+  @Test
   void MONEY_3a_나눈_금액의_합이_전체_금액과_다르면_동의할_수_없다() {
     UUID proposal = UUID.randomUUID();
     ProposalState now = waitingFor(proposal, PartySide.LANDLORD, 82_000, false, null, 92_000L);

@@ -81,7 +81,104 @@ public enum InAppTopic {
    * 묶지 않는다. 원인 행동이 서비스 안에 있어 변경·재설정과 같은 트랜잭션에 저장하고, 실패하면 변경도 되돌아간다(#606). 문자는 D의 계정 보안 문자 발송기
    * 몫이다(#261, V32).
    */
-  PASSWORD_CHANGED(InAppKind.SERVICE, false);
+  PASSWORD_CHANGED(InAppKind.SERVICE, false),
+
+  /**
+   * 사진 속 다른 사람이 권리 요청 창구로 내가 올린 사진을 지워 달라고 했다(06 PHO-7, 03 6-1 "다른 사람의 정보"). 올린 측에게만 가는 호실 알림이고 대상은
+   * 그 사진이다(누르면 사진으로 가서 [사진 파일만 지우기]). 운영 명령({@code --photo-third-party-request})이 따로 연 트랜잭션에서
+   * 저장한다(V41, #691).
+   */
+  PHOTO_ERASE_REQUESTED(InAppKind.INFO, true),
+
+  /**
+   * 기한({@code photo.third-party.deadline}) 안에 지우지 않아 운영 명령이 내가 올린 사진의 파일을 지웠다(06 PHO-7a). 올린 측에게만
+   * 가는 호실 알림이고 대상은 그 사진이다. 지우기 행동({@code ERASE_PHOTO}, {@code ops:<담당>})과 같은 트랜잭션에 저장한다(V41, #691).
+   */
+  PHOTO_ERASED_ON_REQUEST(InAppKind.INFO, true),
+
+  /**
+   * 정산 자동 마감 예고(06 KEEP-2b, 03 A "(자동) 정산 자동 마감", #537): 거주 종료 뒤 자동 마감 기한 30일·7일 전에 양쪽 당사자에게 한 번씩
+   * 간다(공유를 그만둔 사람에게도, 탈퇴한 사람은 빼고). 서비스 안내라 문자는 없고 대상 기록도 없는 호실 알림이다. 같은 호실·같은 차례는 한 줄만 두도록 {@link
+   * com.chilsuitjo.back.notification.service.InAppNotifier#notifyOnce}로 저장한다. 자동 마감 작업자가 호실을 잠근
+   * 트랜잭션에서 저장한다(V44).
+   */
+  AUTOCLOSE_SOON(InAppKind.SERVICE, true),
+
+  /**
+   * 내가 이 호실 기록 공유를 그만뒀다(03 B "공유 그만두기" 결과 알림, 6-2 "누른 직후 알림함에 결과", 06 CONS-3). 그만둔 회원에게 가는 호실 알림이고
+   * 대상 기록은 없다. 건수는 담지 않고(#116, #314 7308035785 1번) 화면이 알림 시각(= 그만둔 시각)을 기간으로 보여 준다. 그만두기 저장과 같은
+   * 트랜잭션에 저장한다({@code SharingNotices}, V46).
+   */
+  SHARING_STOPPED(InAppKind.INFO, true),
+
+  /**
+   * 함께 쓰던 상대가 이 호실 기록 공유를 그만뒀다(03 B·6-2 "상대 알림"). 그 호실에 연결된 상대 회원(공유를 그만둔 회원 포함)에게 가는 호실 알림이고
+   * 대상·이름은 없다(#116). 그만두기 저장과 같은 트랜잭션에 저장한다({@code SharingNotices}, V46).
+   */
+  COUNTERPART_SHARING_STOPPED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 이 호실 기록을 다시 공유했다(03 B "다시 공유하기": 상대에게 하루 묶음). 연결된 상대 회원에게 가는 호실 알림이고 대상·이름은 없다. 같은 날 같은
+   * 호실이면 개수만 늘린다({@code PHOTO_ERASED}와 같은 방식, 키는 받는 회원별). 다시 공유 저장과 같은 트랜잭션에 저장한다({@code
+   * SharingNotices}, V46).
+   */
+  COUNTERPART_SHARING_RESUMED(InAppKind.INFO, true, true),
+
+  /**
+   * 함께 쓰던 상대가 탈퇴했고, 내가 공유를 그만둔 동안 상대가 남긴 기록이 이제 보인다(03 6-4 "상대가 탈퇴한 뒤 남은 사람", #370 Q11, decisions
+   * 2026-11-30 #314 선행 계약 4). {@link #COUNTERPART_WITHDRAWN} 대신 남기며 화면은 탈퇴 문구 뒤에 "공유를 그만뒀던 동안 남긴
+   * 기록도 이제 보여요"를 붙인다. 건수·이름은 없다. 고르는 쪽은 room이다({@code CounterpartWithdrawalNotices}의 {@code
+   * revealed}, V46).
+   */
+  COUNTERPART_WITHDRAWN_REVEALED(InAppKind.INFO, true),
+
+  /**
+   * 거주 종료 안내(03 A 204 "(자동) 거주 종료 안내", 08 부록 "거주 종료 안내", #821). 거주 종료가 되는 트랜잭션에서 그 호실에 연결된 양쪽
+   * 회원(공유를 그만둔 회원 포함, 탈퇴·연결 전 자리는 빼고)에게 한 번 남기는 호실 알림이고 대상 기록은 없다. 서비스 안내라 문자는 없다. 문장은 저장하지 않고 알림
+   * 목록이 자동 마감 예정일·내가 요청했다가 거주 종료로 닫힌 확인 요청 수를 채워 준다({@code RoomEndNotices}).
+   */
+  RESIDENCE_ENDED(InAppKind.SERVICE, true),
+
+  /*
+   * 상대의 답·상태 변경 알려 줌(03 K "알려 줌: 열람·확인·이견, 상태 변경", 03 D·E 표에서 문자 칸이 "- (서비스 안 알림)"인 행동, #G1).
+   * 모두 행동한 측의 상대(연결된 회원) 한 사람에게 가는 호실 알림이고 대상은 그 수리 건이다(누르면 수리 상세의 지금 사유). 어느 쪽이든 공유 중단
+   * 제한이 살아 있으면 만들지 않는다(사진 추가 알림과 같은 조건, 불변식 18). 사유 글은 담지 않는다(#116). 원인 행동과 같은 트랜잭션에 저장한다.
+   * 이 줄들은 V48이 CHECK에 더한다.
+   */
+
+  /** 상대가 내가 등록한 하자에 [맞아요]로 답했다(03 D 334, {@code RESPOND_DEFECT} ACK). */
+  DEFECT_CONFIRMED(InAppKind.INFO, true),
+
+  /** 상대가 내가 등록한 하자에 [더 필요해요](보류)로 답했다(03 D 335, {@code RESPOND_DEFECT} NEED_MORE). 다음 할 일은 보충이다. */
+  DEFECT_MORE_REQUESTED(InAppKind.INFO, true),
+
+  /** 상대가 내가 등록한 하자에 [사실과 달라요](이견)로 답했다(03 D 335, {@code RESPOND_DEFECT} DISPUTE). */
+  DEFECT_DISPUTED(InAppKind.INFO, true),
+
+  /** 상대가 수리를 시작했다(03 D 366, {@code START_REPAIR}). 요청 없는 상태 변경이다. */
+  REPAIR_STARTED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 [아직 안 됐어요]를 남겼다(03 D 372 종료 확인 대기에서, 376 혼자 종료 뒤 이견, 같은 {@code NOT_YET}). 받는 사람은 종료를 요청했거나
+   * 혼자 종료한 측이다.
+   */
+  REPAIR_NOT_DONE(InAppKind.INFO, true),
+
+  /**
+   * 상대가 종료를 확인했다(03 D 종료 확인·늦게 종료 확인, {@code CONFIRM_CLOSE}). 받는 사람은 종료를 요청했거나 혼자 종료한 측이다. 아직 안
+   * 됐어요와 짝이라 확인 요청의 답이 긍정이든 부정이든 요청한 측이 안다(사용자 결정 2026-12-03). 같은 요청에 하자 맞아요도 남으면 {@link
+   * #DEFECT_CONFIRMED}가 따로 한 줄 더 간다.
+   */
+  REPAIR_CLOSE_CONFIRMED(InAppKind.INFO, true),
+
+  /** 상대가 내 원인 설명에 답했다(03 D 388 "응답 필요가 아니라서 서비스 안 알림만", {@code RESPOND_CAUSE}). 대상은 상위 수리 건이다. */
+  CAUSE_NOTE_ANSWERED(InAppKind.INFO, true),
+
+  /**
+   * 상대가 내 수리비 나누기 안에 이견을 남겼다(03 E 433, {@code DISPUTE_PROPOSAL}, 안건이 수리비 부담일 때만). 대상은 그 수리 건이다.
+   * 역제안은 응답 필요라 여기 들지 않는다.
+   */
+  REPAIR_COST_DISPUTED(InAppKind.INFO, true);
 
   private final InAppKind kind;
   private final boolean roomScoped;

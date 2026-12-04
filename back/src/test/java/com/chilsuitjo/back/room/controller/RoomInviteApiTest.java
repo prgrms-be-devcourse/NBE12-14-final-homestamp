@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.room.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
+import static com.chilsuitjo.back.room.ShareConsentTestVersion.CURRENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.chilsuitjo.back.TestcontainersConfiguration;
 import com.chilsuitjo.back.global.error.ErrorCode;
 import com.chilsuitjo.back.notification.service.PhoneHmacs;
+import com.chilsuitjo.back.room.ShareConsentTestVersion;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,8 +43,8 @@ class RoomInviteApiTest {
   /** {@code InvitationApiTest}와 같은 법정동(시·도 97). */
   private static final String REGION = "9799999901";
 
-  /** 지금 판({@code terms.version.share-consent} = {@code v1})이 아닌 판. 배포 전 화면이 보낸 옛 판과 같다. */
-  private static final String STALE_VERSION = "v0";
+  /** 지금 판({@code terms.version.share-consent})이 아닌 바로 앞 판. 배포 전 화면이 보낸 옛 판과 같다. */
+  private static final String STALE_VERSION = ShareConsentTestVersion.PREVIOUS;
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
@@ -69,7 +71,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(dashed(phone), "v1", null))
+    invite(room, me, key(), body(dashed(phone), CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(header().doesNotExist("Idempotent-Replayed"))
         .andExpect(jsonPath("$.partyId").value(counterpart.toString()))
@@ -79,7 +81,7 @@ class RoomInviteApiTest {
     assertThat(actions)
         .extracting(row -> row.get("type"))
         .containsExactly("SHARE_CONSENT", "INVITE");
-    assertThat(actions.get(0).get("consent_version")).isEqualTo("v1");
+    assertThat(actions.get(0).get("consent_version")).isEqualTo(CURRENT);
     assertThat(actions.get(1).get("party_id")).isEqualTo(counterpart);
     // 번호는 행동 기록에 남기지 않는다(05 action.payload "이름·번호 금지")
     assertThat(actions)
@@ -112,7 +114,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", me, "CONNECTED", null);
     UUID counterpart = seat(room, "TENANT", null, "NUMBER_ONLY", newPhone());
 
-    invite(room, me, key(), body(phone, "v1", null))
+    invite(room, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.partyId").value(counterpart.toString()));
 
@@ -128,9 +130,9 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
     String key = key();
-    invite(room, me, key, body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key, body(phone, CURRENT, null)).andExpect(status().isOk());
 
-    invite(room, me, key, body(phone, "v1", null))
+    invite(room, me, key, body(phone, CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(header().string("Idempotent-Replayed", "true"))
         .andExpect(jsonPath("$.partyId").value(counterpart.toString()))
@@ -152,7 +154,7 @@ class RoomInviteApiTest {
             room,
             me,
             key(),
-            body(phone, "v1", Map.of("kind", "INSPECTION", "id", inspection.toString())))
+            body(phone, CURRENT, Map.of("kind", "INSPECTION", "id", inspection.toString())))
         .andExpect(status().isOk());
 
     UUID link =
@@ -189,7 +191,7 @@ class RoomInviteApiTest {
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
     UUID inspection = inspection(room);
 
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
 
     UUID roomLink =
         jdbc.queryForObject(
@@ -214,6 +216,135 @@ class RoomInviteApiTest {
         .allSatisfy(n -> assertThat(n).containsEntry("recipient_party_id", counterpart));
   }
 
+  // ---- 초대 뒤 새 기록(03 3장 "(자동) 초대 뒤 새 기록", 03 1-4 "연결 전 상대" ①, v0.3 QA D-1) ----
+
+  @Test
+  void 초대한_뒤_새로_등록한_하자는_그_수리_건_링크로_요청_통지를_넣고_닿기_전에는_기다리지_않는다() throws Exception {
+    UUID room = room("LIVING", "TENANT");
+    seat(room, "TENANT", me, "CONNECTED", null);
+    UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
+
+    UUID caseId = registerDefect(room);
+
+    Map<String, Object> request =
+        jdbc.queryForMap(
+            "SELECT id, status, first_notified_at FROM state.response_request"
+                + " WHERE repair_case_id = ? AND kind = 'DEFECT_CONFIRM'",
+            caseId);
+    assertThat(request).containsEntry("status", "WAITING").containsEntry("first_notified_at", null);
+    Map<String, Object> caseLink =
+        jdbc.queryForMap(
+            "SELECT id, kind, party_id, issued_by_member_id FROM state.link WHERE repair_case_id = ?",
+            caseId);
+    assertThat(caseLink)
+        .containsEntry("kind", "INVITE")
+        .containsEntry("party_id", counterpart)
+        .containsEntry("issued_by_member_id", me);
+    List<Map<String, Object>> requestNotices =
+        jdbc.queryForList(
+            "SELECT id, kind, channel, link_id, recipient_party_id FROM state.notice"
+                + " WHERE response_request_id = ?",
+            request.get("id"));
+    assertThat(requestNotices)
+        .singleElement()
+        .satisfies(n -> {
+          assertThat(n)
+              .containsEntry("kind", "REQUEST")
+              .containsEntry("channel", "SMS")
+              .containsEntry("link_id", caseLink.get("id"))
+              .containsEntry("recipient_party_id", counterpart);
+          assertThat(outboxCount(n.get("id"))).isEqualTo(1);
+        });
+    // 초대 문자는 그대로 한 통이다(새 기록 통지가 초대를 다시 보내지 않음)
+    assertThat(notices(room)).extracting(n -> n.get("kind")).containsExactly("INVITE", "REQUEST");
+  }
+
+  @Test
+  void 초대_전에_등록한_하자는_초대할_때_요청_통지가_한_번만_들어간다() throws Exception {
+    UUID room = room("LIVING", "TENANT");
+    seat(room, "TENANT", me, "CONNECTED", null);
+    seat(room, "LANDLORD", null, "EMPTY", null);
+    UUID caseId = registerDefect(room);
+
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
+
+    // 초대 경로(InviteRequestLinker)만 통지하고 새 기록 경로가 같은 요청에 문자를 더 넣지 않는다
+    List<Map<String, Object>> requestNotices =
+        jdbc.queryForList(
+            "SELECT n.id FROM state.notice n JOIN state.response_request r"
+                + " ON r.id = n.response_request_id"
+                + " WHERE r.repair_case_id = ? AND r.kind = 'DEFECT_CONFIRM'",
+            caseId);
+    assertThat(requestNotices).hasSize(1);
+    assertThat(notices(room)).extracting(n -> n.get("kind")).containsOnly("INVITE", "REQUEST");
+    assertThat(notices(room)).filteredOn(n -> "INVITE".equals(n.get("kind"))).hasSize(1);
+  }
+
+  @Test
+  void 번호를_고쳐_다시_초대한_뒤_새_하자는_무효가_아닌_새_링크로_한_통만_통지한다() throws Exception {
+    UUID room = room("LIVING", "TENANT");
+    seat(room, "TENANT", me, "CONNECTED", null);
+    UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
+    mvc.perform(
+            post("/api/rooms/{id}/counterpart-phone", room)
+                .with(loginAs(me))
+                .header("Idempotency-Key", key())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"phone\":\""
+                        + dashed(newPhone())
+                        + "\",\"consentVersion\":\""
+                        + CURRENT
+                        + "\"}"))
+        .andExpect(status().isOk());
+
+    UUID caseId = registerDefect(room);
+
+    // 옛 초대 링크는 무효(REINVITED)이고 새 초대 링크가 유효하니 새 하자 통지가 들어간다
+    List<Map<String, Object>> requestNotices =
+        jdbc.queryForList(
+            "SELECT n.link_id, l.repair_case_id, l.invalidated_at, n.recipient_party_id"
+                + " FROM state.notice n JOIN state.response_request r ON r.id = n.response_request_id"
+                + " JOIN state.link l ON l.id = n.link_id"
+                + " WHERE r.repair_case_id = ? AND r.kind = 'DEFECT_CONFIRM'",
+            caseId);
+    assertThat(requestNotices)
+        .singleElement()
+        .satisfies(n -> {
+          assertThat(n.get("repair_case_id")).isEqualTo(caseId);
+          assertThat(n.get("invalidated_at")).isNull();
+          assertThat(n.get("recipient_party_id")).isEqualTo(counterpart);
+        });
+  }
+
+  @Test
+  void 초대한_상대가_문자를_그만_받았거나_초대_링크가_무효면_새_하자에_통지를_넣지_않는다() throws Exception {
+    UUID optedOut = room("LIVING", "TENANT");
+    seat(optedOut, "TENANT", me, "CONNECTED", null);
+    UUID optedOutSeat = seat(optedOut, "LANDLORD", null, "EMPTY", null);
+    invite(optedOut, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
+    // 링크에서 문자 그만 받기를 하면 초대 번호가 빈다(03 K, JpaCounterpartReader optedOut)
+    jdbc.update("UPDATE state.party SET invite_phone = NULL WHERE id = ?", optedOutSeat);
+
+    UUID invalid = room("LIVING", "TENANT");
+    seat(invalid, "TENANT", me, "CONNECTED", null);
+    seat(invalid, "LANDLORD", null, "EMPTY", null);
+    invite(invalid, me, key(), body(newPhone(), CURRENT, null)).andExpect(status().isOk());
+    // 번호 고치기 저장 안처럼 옛 초대 링크만 무효이고 새 초대 문자가 아직 없는 때. 그 저장의 초대 경로가 통지를 맡는다
+    jdbc.update(
+        "UPDATE state.link SET invalidated_at = CURRENT_TIMESTAMP, invalidated_reason = 'REINVITED'"
+            + " WHERE room_record_id = ?",
+        invalid);
+
+    registerDefect(optedOut);
+    registerDefect(invalid);
+
+    assertThat(notices(optedOut)).extracting(n -> n.get("kind")).containsExactly("INVITE");
+    assertThat(notices(invalid)).extracting(n -> n.get("kind")).containsExactly("INVITE");
+  }
+
   @Test
   void 작성_중인_점검은_확인_요청을_열지_않는다() throws Exception {
     UUID room = room("LIVING", "TENANT");
@@ -221,7 +352,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", null, "EMPTY", null);
     inspection(room, "MOVE_IN", "DRAFT");
 
-    invite(room, me, key(), body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key(), body(phone, CURRENT, null)).andExpect(status().isOk());
 
     assertThat(requests(room)).isEmpty();
     assertThat(notices(room))
@@ -238,7 +369,7 @@ class RoomInviteApiTest {
     seat(room, "LANDLORD", me, "CONNECTED", null);
     UUID counterpart = seat(room, "TENANT", null, "NUMBER_ONLY", phone);
 
-    invite(room, me, key(), body(null, "v1", null))
+    invite(room, me, key(), body(null, CURRENT, null))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("INVITED"));
 
@@ -257,7 +388,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(" ", "v1", null))
+    invite(room, me, key(), body(" ", CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -270,7 +401,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     seat(room, "LANDLORD", null, "INVITED", phone);
 
-    invite(room, me, key(), body(null, "v1", null))
+    invite(room, me, key(), body(null, CURRENT, null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
   }
@@ -281,7 +412,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "NUMBER_ONLY", myPhone);
 
-    invite(room, me, key(), body(null, "v1", null))
+    invite(room, me, key(), body(null, CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.SELF_INVITE.name()));
 
@@ -300,7 +431,7 @@ class RoomInviteApiTest {
             room,
             me,
             key(),
-            body(phone, "v1", Map.of("kind", "INSPECTION", "id", otherInspection.toString())))
+            body(phone, CURRENT, Map.of("kind", "INSPECTION", "id", otherInspection.toString())))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
 
@@ -317,7 +448,7 @@ class RoomInviteApiTest {
             room,
             me,
             key(),
-            body(phone, "v1", Map.of("kind", "REPAIR_CASE", "id", UUID.randomUUID().toString())))
+            body(phone, CURRENT, Map.of("kind", "REPAIR_CASE", "id", UUID.randomUUID().toString())))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -330,7 +461,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(dashed(myPhone), "v1", null))
+    invite(room, me, key(), body(dashed(myPhone), CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.SELF_INVITE.name()));
 
@@ -346,7 +477,7 @@ class RoomInviteApiTest {
     String hmac = phoneHmacs.phoneHmac(phone);
     jdbc.update("INSERT INTO state.sms_opt_out (phone_hmac, created_at) VALUES (?, now())", hmac);
     try {
-      invite(room, me, key(), body(dashed(phone), "v1", null))
+      invite(room, me, key(), body(dashed(phone), CURRENT, null))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value(ErrorCode.PHONE_OPTED_OUT.name()));
 
@@ -417,7 +548,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
     String key = key();
-    invite(room, me, key, body(phone, "v1", null)).andExpect(status().isOk());
+    invite(room, me, key, body(phone, CURRENT, null)).andExpect(status().isOk());
 
     // 처음 요청 뒤 판이 바뀐 것과 같다: 처음 실행 검사는 재생에서 부르지 않는다
     invite(room, me, key, body(phone, STALE_VERSION, null))
@@ -427,7 +558,7 @@ class RoomInviteApiTest {
 
     List<Map<String, Object>> actions = actions(room);
     assertThat(actions).hasSize(2);
-    assertThat(actions.get(0).get("consent_version")).isEqualTo("v1");
+    assertThat(actions.get(0).get("consent_version")).isEqualTo(CURRENT);
   }
 
   @Test
@@ -436,7 +567,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", me, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body("02-123-4567", "v1", null))
+    invite(room, me, key(), body("02-123-4567", CURRENT, null))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(ErrorCode.VALIDATION_FAILED.name()));
 
@@ -450,7 +581,7 @@ class RoomInviteApiTest {
     seat(room, "TENANT", creator, "CONNECTED", null);
     UUID mine = seat(room, "LANDLORD", me, "CONNECTED", null);
 
-    invite(room, me, key(), body(phone, "v1", null))
+    invite(room, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -470,7 +601,7 @@ class RoomInviteApiTest {
               seatStatus,
               null);
 
-      invite(room, me, key(), body(phone, "v1", null))
+      invite(room, me, key(), body(phone, CURRENT, null))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
 
@@ -492,10 +623,10 @@ class RoomInviteApiTest {
     seat(settled, "TENANT", me, "CONNECTED", null);
     UUID settledSeat = seat(settled, "LANDLORD", null, "EMPTY", null);
 
-    invite(ended, me, key(), body(phone, "v1", null))
+    invite(ended, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_STATE.name()));
-    invite(settled, me, key(), body(phone, "v1", null))
+    invite(settled, me, key(), body(phone, CURRENT, null))
         .andExpect(jsonPath("$.code").value(ErrorCode.SETTLED.name()));
 
     assertNothingSaved(ended, endedSeat);
@@ -509,10 +640,11 @@ class RoomInviteApiTest {
     seat(room, "TENANT", owner, "CONNECTED", null);
     UUID counterpart = seat(room, "LANDLORD", null, "EMPTY", null);
 
-    invite(room, me, key(), body(phone, "v1", null))
+    invite(room, me, key(), body(phone, CURRENT, null))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()));
-    invite(UUID.randomUUID(), me, key(), body(phone, "v1", null)).andExpect(status().isNotFound());
+    invite(UUID.randomUUID(), me, key(), body(phone, CURRENT, null))
+        .andExpect(status().isNotFound());
 
     assertNothingSaved(room, counterpart);
   }
@@ -523,7 +655,7 @@ class RoomInviteApiTest {
             post("/api/rooms/{id}/invite", UUID.randomUUID())
                 .header("Idempotency-Key", key())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(body(phone, "v1", null)))
+                .content(body(phone, CURRENT, null)))
         .andExpect(status().isUnauthorized());
   }
 
@@ -534,6 +666,37 @@ class RoomInviteApiTest {
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body));
+  }
+
+  /** 이 호실에 세입자(나)가 하자를 등록하고 수리 건 ID를 돌려준다. 사진은 필수라 표 하나를 넣는다(REP-1d). */
+  private UUID registerDefect(UUID room) throws Exception {
+    UUID part = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO state.room_part
+          (id, room_record_id, template_id, zone, name, sort_order, created_at, version)
+        SELECT ?, ?, t.id, t.zone, t.name, t.sort_order, CURRENT_TIMESTAMP, 0
+        FROM state.part_template t WHERE t.zone = '방' AND t.name = '천장'
+        """,
+        part,
+        room);
+    String body =
+        mvc.perform(
+                post("/api/rooms/{id}/repair-cases", room)
+                    .with(loginAs(me))
+                    .header("Idempotency-Key", key())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"roomPartId\":\""
+                            + part
+                            + "\",\"title\":\"천장 누수\",\"uploadTickets\":[\""
+                            + UUID.randomUUID()
+                            + "\"]}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
   }
 
   private void assertNothingSaved(UUID room, UUID party) {

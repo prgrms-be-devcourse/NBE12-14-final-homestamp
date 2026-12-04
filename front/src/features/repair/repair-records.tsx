@@ -1,4 +1,10 @@
-import { notInSpec, photoIdIn, post, type RecordRequest } from "@/api/records"
+import {
+  erasePhotoRequest,
+  notInSpec,
+  photoIdIn,
+  post,
+  type RecordRequest,
+} from "@/api/records"
 import type { PhotoAction } from "@/api/actions"
 import { endpoints } from "@/api/endpoints"
 import { useImperativeHandle, useState, type Ref } from "react"
@@ -6,6 +12,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ActionDialog } from "@/components/common/action-dialog"
+import { PartField } from "@/components/common/part-field"
+import { partLabel, splitPartLabel, type RoomPart } from "@/lib/room-parts"
 import { tryOn } from "@/lib/try-on"
 import { CorrectionPanel } from "@/components/common/correction-box"
 import { SentLine } from "@/components/common/sent-line"
@@ -16,7 +24,7 @@ import {
   type Repair,
   type Role,
 } from "@/data/demo"
-import { readPhotos } from "@/lib/photos"
+import { showUnavailable } from "@/lib/photos"
 import {
   acceptAllCorrections,
   answerCorrection,
@@ -32,6 +40,7 @@ import { pendingValue } from "@/lib/corrections"
 import {
   acceptAllRequest,
   editRequest,
+  selectedRepairPartId,
   respondRequest,
   resubmitRequest,
 } from "@/features/repair/correction-requests"
@@ -43,18 +52,20 @@ import { Fold } from "@/components/common/fold"
 import { MaskedPhotoNotes, PhotoManageList } from "@/features/photo/photo-masks"
 import { maskOf, objectToMask } from "@/lib/photo-privacy"
 import { Image as ImageIcon } from "lucide-react"
-
-// 부위 고치기는 서버가 부위 ID(roomPartId)를 받는데, 고치기 창은 아직 호실 부위 목록(ID)에서 고르지 않아요.
-// 저장된 것처럼 보였다 사라지지 않게 부위 칸을 두지 않고 제목·설명만 고쳐요(#345)
+import { PhotoField } from "@/components/common/photo-field"
+import { FormDialog } from "@/components/common/form-dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 
 // request는 06 4장의 주소(api/records), text·update는 목업이 서버 대신 쓰는 값이에요
 type OnAction = (
   request: RecordRequest,
   text: string,
   update: (r: Repair) => void,
-) => void
+) => Promise<boolean> | void
 
 // 수리 건의 고치기(제목·설명·부위)와 사진 추가 창. 버튼은 상세 화면의 행동 영역에 하나씩만 두고 여기서는 창과 확인 대기 요약만 그려요.
+const ADD_PHOTO_REQUIRED = "사진을 1장 이상 첨부해 주세요."
+
 export interface RepairCorrectionsHandle {
   openEdit: () => void
   openPhotos: () => void
@@ -87,6 +98,9 @@ export function RepairCorrections({
   const [mode, setMode] = useState<"edit" | "photos" | null>(null)
   const [photos, setPhotos] = useState<string[]>([])
   const [error, setError] = useState("")
+  const [photoError, setPhotoError] = useState("")
+  const [sendingPhotos, setSendingPhotos] = useState(false)
+  const [pickedPart, setPickedPart] = useState<RoomPart>()
   const run = (
     request: RecordRequest,
     text: string,
@@ -102,13 +116,15 @@ export function RepairCorrections({
   }
   const list = r.corrections || []
   const shownZone = String(pendingValue(list, "부위") ?? r.zone)
+  const shownPartId = selectedRepairPartId(r, list)
   const openEdit = () => {
     setError("")
+    setPickedPart(undefined)
     setMode("edit")
   }
   const openPhotos = () => {
     setPhotos([])
-    setError("")
+    setPhotoError("")
     setMode("photos")
   }
   useImperativeHandle(ref, () => ({ openEdit, openPhotos }))
@@ -188,20 +204,23 @@ export function RepairCorrections({
         description="바꿀 칸만 고쳐 주세요. 사진은 [사진 추가]로 더하고, 수리비 부담은 수리비 카드의 새 제안으로 바꿔요."
         submitLabel={stamped ? "확인 요청" : "고치기"}
         onClose={() => setMode(null)}
-        onSubmit={(f) => {
+        onSubmit={async (f) => {
           const next = {
             title: String(f.get("title") || ""),
             description: String(f.get("description") || ""),
-            zone: shownZone,
+            zone: pickedPart ? partLabel(pickedPart) : shownZone,
+            roomPartId: pickedPart?.id,
           }
           const reason = String(f.get("reason") || "")
-          return run(
-            editRequest(r, list, next, reason, next.zone !== shownZone),
-            stamped ? "고친 내용 남김 · 상대 확인 전" : "고쳤어요",
-            (x) => {
+          const request = editRequest(r, list, next, reason)
+          const label = stamped ? "고친 내용 남김 · 상대 확인 전" : "고쳤어요"
+          if (!r.serverPhotos) {
+            return run(request, label, (x) => {
               requestRepairEdits(x, role, next, reason)
-            },
-          )
+            })
+          }
+          if ((await onAction(request, label, () => {})) === false)
+            return "고친 내용을 저장하지 못했어요. 다시 시도해 주세요."
         }}
       >
         <div className="field">
@@ -223,6 +242,14 @@ export function RepairCorrections({
             maxLength={2000}
           />
         </div>
+        {mode === "edit" && r.roomPartId && (
+          <PartField
+            roomId={r.roomId}
+            value={pickedPart?.id ?? ""}
+            onChange={setPickedPart}
+            defaultPart={{ ...splitPartLabel(shownZone), id: shownPartId }}
+          />
+        )}
         <div className="field">
           <label htmlFor="fix-reason">
             왜 바꾸나요{stamped ? " · 필수" : " · 선택"}
@@ -243,46 +270,54 @@ export function RepairCorrections({
             : `${sideText(them)}이 아직 확인하기 전이라 바로 고쳐져요.`}
         </p>
       </ActionDialog>
-      <ActionDialog
+      {/* 사진 추가는 다른 사진 창(수리 후 사진 기록)과 같은 틀(FormDialog)이에요. 오류를 이 창이 들고 있어야
+          사진을 고르는 순간 "1장 이상" 안내만 지울 수 있어요(#909 리뷰). 개인정보 확인·주민등록번호 확인은 FormDialog가 해요 */}
+      <Dialog
         open={mode === "photos"}
-        title="사진 추가"
-        description="사진은 더하기만 해요. 잘못 올린 사진에는 ‘잘못 올린 사진’ 표시를 붙여요."
-        submitLabel="사진 추가"
-        onClose={() => setMode(null)}
-        onSubmit={async () => {
-          // 사진 추가는 수리 건 API로 보내요(POST /repair-cases/{id}/photos)
-          const e = await onCommand((api, sess) =>
-            api.addPhotos(sess, r.id, { photos }),
-          )
-          setError(e ?? "")
-          return e
-        }}
+        onOpenChange={(open) => !open && setMode(null)}
       >
-        <div className="field">
-          <label htmlFor="add-photos">
-            사진 · 계약서·신분증·통장 사진은 올리지 마세요
-          </label>
-          <Input
-            id="add-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => setPhotos((o) => [...o, ...p]))
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 && (
-            <small className="muted">{photos.length}장 선택됨</small>
-          )}
-        </div>
-        {afterConfirm && (
-          <p className="fix-notice">
-            상대가 확인한 뒤라 ‘확인 뒤 추가’로 표시돼요.
-          </p>
-        )}
-      </ActionDialog>
+        <DialogContent className="app-dialog">
+          <FormDialog
+            title="사진 추가"
+            description="사진은 더하기만 해요. 잘못 올린 사진에는 ‘잘못 올린 사진’ 표시를 붙여요."
+            submitLabel={sendingPhotos ? "올리는 중" : "사진 추가"}
+            submitDisabled={sendingPhotos}
+            error={photoError}
+            onError={setPhotoError}
+            onCancel={() => setMode(null)}
+            onSubmit={() => {
+              if (sendingPhotos) return
+              // 다른 사진 칸처럼 보내기 전에 1장 이상인지 봐요(빈 요청을 서버로 보내지 않아요)
+              if (!photos.length) {
+                setPhotoError(ADD_PHOTO_REQUIRED)
+                return
+              }
+              setSendingPhotos(true)
+              // 사진 추가는 수리 건 API로 보내요(POST /repair-cases/{id}/photos)
+              onCommand((api, sess) => api.addPhotos(sess, r.id, { photos }))
+                .then((e) => {
+                  if (e) setPhotoError(e)
+                  else setMode(null)
+                })
+                .finally(() => setSendingPhotos(false))
+            }}
+          >
+            <PhotoField
+              label="사진"
+              required
+              photos={photos}
+              onChange={setPhotos}
+              onError={setPhotoError}
+              requiredMessage={ADD_PHOTO_REQUIRED}
+            />
+            {afterConfirm && (
+              <p className="fix-notice">
+                상대가 확인한 뒤라 ‘확인 뒤 추가’로 표시돼요.
+              </p>
+            )}
+          </FormDialog>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
@@ -298,8 +333,7 @@ export function WrongPhotos({
   return (
     <div className="mt-2">
       <small className="muted block">
-        잘못 올린 사진 표시 · {photos.length}장 (지우지 않고 흐리게 맨 뒤에
-        둬요)
+        잘못 올린 사진 표시 · {photos.length}장
       </small>
       <div className="flex flex-wrap gap-2 mt-1">
         {photos.map((src, n) =>
@@ -309,7 +343,13 @@ export function WrongPhotos({
               className="photo-masked masked-note-thumb"
               title="개인정보 이유로 가림"
             >
-              <img src={src} alt="" />
+              <img
+                src={src}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onError={showUnavailable}
+              />
               <span className="sr-only">
                 잘못 올린 사진 {n + 1} · 개인정보 이유로 가림
               </span>
@@ -318,6 +358,9 @@ export function WrongPhotos({
             <img
               key={n}
               src={src}
+              loading="lazy"
+              decoding="async"
+              onError={showUnavailable}
               alt={`잘못 올린 사진 ${n + 1}`}
               className="h-12 w-12 rounded object-cover opacity-40"
             />
@@ -377,40 +420,55 @@ export function PhotoVisibility({
   r,
   role,
   onAction,
+  open = false,
+  readOnly = false,
 }: {
   r: Repair
   role: Role
   onAction: OnAction
+  // true면 Fold로 한 번 더 접지 않고 사진 관리 목록을 바로 펼쳐 보여요
+  open?: boolean
+  readOnly?: boolean
 }) {
   // HTTP: 서버가 준 사진이면 내 사진·버튼을 서버 값(PhotoCard의 uploadedBy·availableActions)으로 정해요(06 4-5, #543).
   // 목업에는 serverPhotos가 없어 기록한 쪽이 수리 전 사진을 모두 관리해요
   const server = r.serverPhotos
   const mine = (key: string) =>
     server ? Boolean(server[key]?.mine) : r.author === role
-  const can = (key: string, ...actions: PhotoAction[]) =>
-    !server ||
-    actions.some((a) => server[key]?.availableActions.includes(a) ?? false)
+  const can = (key: string, action: PhotoAction) =>
+    (!readOnly || action === "erase") &&
+    (!server || Boolean(server[key]?.availableActions.includes(action)))
   const items: { key: string; src: string; label: string }[] = []
   r.photos.forEach((src, i) => {
-    if (mine(`b:${i}`))
-      items.push({ key: `b:${i}`, src, label: `수리 전 ${i + 1}` })
+    const key = `b:${i}`
+    if (mine(key)) items.push({ key, src, label: `수리 전 ${i + 1}` })
   })
-  r.afterRecords
-    ?.filter((a) => a.by === role)
-    .forEach((a) =>
-      a.photos.forEach((src, i) =>
-        items.push({
-          key: `a:${a.id}:${i}`,
-          src,
-          label: `${a.title} ${i + 1}`,
-        }),
-      ),
-    )
+  if (server) {
+    r.afterPhotos?.forEach((src, i) => {
+      if (mine(`a:${i}`))
+        items.push({ key: `a:${i}`, src, label: `수리 후 ${i + 1}` })
+    })
+  } else
+    r.afterRecords
+      ?.filter((a) => a.by === role)
+      .forEach((a) =>
+        a.photos.forEach((src, i) =>
+          items.push({
+            key: `a:${a.id}:${i}`,
+            src,
+            label: `${a.title} ${i + 1}`,
+          }),
+        ),
+      )
   const labelOf = (keys: string[]) =>
     keys.map((k) => items.find((it) => it.key === k)?.label).join(", ")
-  return (
-    <Fold title="내 사진 관리" icon={<ImageIcon size={16} />}>
-      {r.hidden && (
+  const visibleItems = readOnly
+    ? items.filter((it) => can(it.key, "erase"))
+    : items
+  if (readOnly && !visibleItems.length) return null
+  const content = (
+    <>
+      {!readOnly && r.hidden && (
         <div className="info-box mt-2">
           <p>이전 방식으로 이 건의 사진 전체가 링크에서 숨겨져 있어요.</p>
           {r.author === role && (
@@ -439,21 +497,33 @@ export function PhotoVisibility({
           )}
         </div>
       )}
-      {items.length ? (
+      {visibleItems.length ? (
         <div className="mt-2">
           <PhotoManageList
-            items={items.map((it) => {
+            items={visibleItems.map((it) => {
               const b = it.key.startsWith("b:") ? Number(it.key.slice(2)) : -1
+              const wrong =
+                b >= 0
+                  ? Boolean(r.wrongPhotos?.includes(b))
+                  : Boolean(server?.[it.key]?.wrong)
               const linkAction = isHidden(r, it.key)
                 ? "show-on-link"
                 : "hide-on-link"
               return {
                 ...it,
-                canWrong: b >= 0 && can(it.key, "mark-wrong", "unmark-wrong"),
-                canErase: b >= 0 && can(it.key, "erase"),
-                wrong: b >= 0 && Boolean(r.wrongPhotos?.includes(b)),
+                canWrong:
+                  server || b >= 0
+                    ? can(it.key, wrong ? "unmark-wrong" : "mark-wrong")
+                    : false,
+                canErase: can(it.key, "erase"),
+                wrong,
                 masked: Boolean(maskOf(r, it.key)),
-                note: isHidden(r, it.key) ? "링크에서 숨김" : undefined,
+                note: [
+                  server?.[it.key]?.redacted && "가린 사본",
+                  isHidden(r, it.key) && "링크에서 숨김",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
                 extra:
                   maskOf(r, it.key) || !can(it.key, linkAction) ? undefined : (
                     <Button
@@ -472,52 +542,72 @@ export function PhotoVisibility({
                         )
                       }
                     >
-                      {r.hiddenPhotos?.includes(it.key)
+                      {linkAction === "show-on-link"
                         ? "다시 공개"
                         : "링크에서 숨김"}
                     </Button>
                   ),
               }
             })}
-            onWrong={(keys, mark) => {
-              const e = tryOn(r, (x) =>
-                keys.forEach((k) =>
-                  toggleWrongPhoto(x, role, Number(k.slice(2))),
-                ),
+            onWrong={
+              readOnly ||
+              !visibleItems.some(
+                (it) =>
+                  can(it.key, "mark-wrong") || can(it.key, "unmark-wrong"),
               )
-              if (e) return e
-              onAction(
-                keys.map((k) =>
-                  post(
-                    endpoints.photoAction(
-                      photoIdIn(r, k),
-                      mark ? "mark-wrong" : "unmark-wrong",
-                    ),
-                  ),
-                ),
-                `${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${labelOf(keys)}`,
-                (x) =>
-                  keys.forEach((k) =>
-                    toggleWrongPhoto(x, role, Number(k.slice(2))),
-                  ),
-              )
-            }}
-            // 개인정보 사진 지우기(06 4-5 PHO-5). 서버가 erase를 준 사진만 고를 수 있고, 한 장씩 보내요(본문 없음).
-            // 지운 뒤에는 호실·상세를 다시 받아 서버의 흔적(측·시각)으로 그려요. 명세에 없는 [개인정보로 가리기]는 그리지 않아요
-            onErase={(keys) =>
-              onAction(
-                keys.map((k) =>
-                  post(endpoints.photoAction(photoIdIn(r, k), "erase")),
-                ),
+                ? undefined
+                : async (keys, mark) => {
+                    const update = (x: Repair) =>
+                      keys.forEach((k) =>
+                        toggleWrongPhoto(x, role, Number(k.slice(2))),
+                      )
+                    const e = server ? undefined : tryOn(r, update)
+                    if (e) return e
+                    const ok = await onAction(
+                      keys.map((k) =>
+                        post(
+                          endpoints.photoAction(
+                            photoIdIn(r, k),
+                            mark ? "mark-wrong" : "unmark-wrong",
+                          ),
+                        ),
+                      ),
+                      `${mark ? "잘못 올린 사진 표시" : "잘못 올린 사진 표시 떼기"} · ${labelOf(keys)}`,
+                      server ? () => {} : update,
+                    )
+                    if (ok === false) return "사진 표시를 바꾸지 못했어요."
+                  }
+            }
+            allowRedaction={Boolean(server)}
+            onErase={async (keys, redacted) => {
+              const ok = await onAction(
+                keys.map((k) => erasePhotoRequest(photoIdIn(r, k), redacted)),
                 `개인정보 사진 지우기 · ${labelOf(keys)}`,
                 () => {},
               )
-            }
+              if (ok === false)
+                return "사진을 지우지 못했어요. 다시 시도해 주세요."
+            }}
           />
         </div>
       ) : (
         <p className="muted mt-2">내가 올린 사진이 없어요.</p>
       )}
+    </>
+  )
+  if (open)
+    return (
+      <section aria-label="내 사진 관리" className="rounded-xl bg-soft p-4">
+        <div className="flex items-center gap-2 text-sm font-bold text-ink">
+          <ImageIcon size={16} aria-hidden />
+          <span>내 사진 관리</span>
+        </div>
+        {content}
+      </section>
+    )
+  return (
+    <Fold title="내 사진 관리" icon={<ImageIcon size={16} />}>
+      {content}
     </Fold>
   )
 }

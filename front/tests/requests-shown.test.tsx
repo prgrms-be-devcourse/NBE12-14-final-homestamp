@@ -11,6 +11,7 @@ import {
 } from "../src/api/requests-shown"
 import type { HomeStampApi } from "../src/api/types"
 import { RequestsShownDialog } from "../src/components/common/requests-shown-dialog"
+import { HomeConfirmCard } from "../src/components/common/confirm-card"
 
 // 연결을 마친 화면의 "확인할 것 N건"(06 LINK-1e·4-1 requests/shown, #471·#751):
 // 그린 뒤 한 번만, 서버 요청 ID만, 100개씩. 0건·조회 실패면 띄우지 않고 부르지 않아요
@@ -40,6 +41,7 @@ function setup(list: () => Promise<{ cards: AnswerCard[] }>) {
   const api = {
     markRequestsShown,
     answers: { list: answersList },
+    records: { subscribe: () => () => {} },
   } as unknown as HomeStampApi
   const onClose = vi.fn()
   const view = (roomId: string | undefined): ReactNode => (
@@ -52,8 +54,35 @@ function setup(list: () => Promise<{ cards: AnswerCard[] }>) {
       />
     </ApiContext.Provider>
   )
-  return { markRequestsShown, answersList, onClose, view }
+  return { api, markRequestsShown, answersList, onClose, view }
 }
+
+test("호실 홈의 건수 요약만 봤을 때는 열람을 적지 않고 요청 목록을 열 때 적는다", async () => {
+  const { api, markRequestsShown } = setup(async () => ({
+    cards: [card({ requestId: R1, serverRequestId: R1, openInRecord: true })],
+  }))
+  render(
+    <ApiContext.Provider value={api}>
+      <HomeConfirmCard
+        accountId="me"
+        roomId={ROOM}
+        embedded
+        hideWhenEmpty
+        onOpenRecord={() => {}}
+      />
+    </ApiContext.Provider>,
+  )
+  const trigger = await screen.findByRole("button", { name: "확인할 일 1건" })
+  expect(markRequestsShown).not.toHaveBeenCalled()
+  fireEvent.click(trigger)
+  expect(screen.getByRole("dialog", { name: "확인할 일" })).toBeTruthy()
+  expect(screen.getByText("금액 확인")).toBeTruthy()
+  await waitFor(() =>
+    expect(markRequestsShown).toHaveBeenCalledWith({ accountId: "me" }, ROOM, [
+      R1,
+    ]),
+  )
+})
 
 describe("shownRequestIds", () => {
   test("서버 요청 ID가 있는 카드만, 겹치지 않게 보낸다(임시 카드 키는 보내지 않음)", () => {
@@ -199,4 +228,30 @@ describe("cardFromHome의 요청 ID", () => {
     )
     expect(c.serverRequestId).toBeUndefined()
   })
+})
+
+// UX-11: 연결·다시 공유 뒤에는 호실 화면이라 창만 닫으면 카드가 안 보였어요. 첫 카드의 기록을 열어요
+test("[확인 카드 열기]는 창을 닫고 첫 확인 카드를 연다", async () => {
+  const { api, onClose } = setup(async () => ({
+    cards: [
+      card({ requestId: R1, serverRequestId: R1, title: "하자 확인" }),
+      card({ requestId: R2, serverRequestId: R2, title: "점검 확인" }),
+    ],
+  }))
+  const onOpenCard = vi.fn()
+  render(
+    <ApiContext.Provider value={api}>
+      <RequestsShownDialog
+        accountId="me"
+        roomId={ROOM}
+        description="이 호실에서 내가 확인할 것이에요."
+        onClose={onClose}
+        onOpenCard={onOpenCard}
+      />
+    </ApiContext.Provider>,
+  )
+  fireEvent.click(await screen.findByRole("button", { name: /확인 카드 열기/ }))
+  expect(onClose).toHaveBeenCalled()
+  expect(onOpenCard).toHaveBeenCalledTimes(1)
+  expect(onOpenCard.mock.calls[0][0].requestId).toBe(R1)
 })

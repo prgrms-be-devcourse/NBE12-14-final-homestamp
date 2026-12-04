@@ -14,9 +14,18 @@ import java.util.UUID;
  *     화면은 기본 문구로 보인다
  * @param roomRecordId 호실 알림이면 그 호실, 계정 알림이면 null
  * @param target 누르면 이동할 기록. 없거나 대상 종류를 이 앱이 모르면 null(이동 없음)
+ * @param parent 대상이 속한 상위 기록. 대상이 진행 기록·지불이면 그 수리 건, 그 밖에는 null. 홈 {@code toAnswer}의 {@code
+ *     parent}와 같은 규칙이고 {@code respond}가 채운다(notification은 도메인을 부르지 않음, 09). 화면은 이 기록 상세로 간다(#801)
  * @param createdAt 만든 시각
  * @param read 읽었으면 true(읽음은 응답이 아님)
  * @param count 하루 묶음 알림이면 그날 모인 수(NOTI-7b), 아니면 null
+ * @param endedAt 거주 종료 안내({@code RESIDENCE_ENDED})에만: 그 호실의 거주 종료 시각({@code room_record.ended_at}).
+ *     알림 시각은 같은 요청에서 조금 뒤에 찍혀 한국 자정을 넘으면 날짜가 달라질 수 있어 문장 날짜는 이 값으로 쓴다. 내가 당사자가 아닌 호실·다른 알림은
+ *     null(#821)
+ * @param autocloseDueAt 거주 종료 안내({@code RESIDENCE_ENDED})에만: 그 호실의 정산 자동 마감 예정 시각(지금 값, 호실 상세와 같은
+ *     규칙). 정산 완료 뒤·내가 당사자가 아닌 호실·다른 알림은 null(#821)
+ * @param closedRequestCount 거주 종료 안내에만: 내가 요청했다가 그 거주 종료로 닫힌 확인 요청 수(하자 확인·진행 상황 묻기·상황 변화 확인, 0
+ *     이상). 내가 당사자가 아닌 호실·다른 알림은 null(#821)
  */
 public record InAppNotificationView(
     UUID id,
@@ -24,6 +33,46 @@ public record InAppNotificationView(
     String topic,
     UUID roomRecordId,
     RequestTarget target,
+    RequestTarget parent,
     Instant createdAt,
     boolean read,
-    Integer count) {}
+    Integer count,
+    Instant endedAt,
+    Instant autocloseDueAt,
+    Integer closedRequestCount) {
+
+  /** 상위 기록만 바꾼 줄. */
+  public InAppNotificationView withParent(RequestTarget parent) {
+    return new InAppNotificationView(
+        id,
+        kind,
+        topic,
+        roomRecordId,
+        target,
+        parent,
+        createdAt,
+        read,
+        count,
+        endedAt,
+        autocloseDueAt,
+        closedRequestCount);
+  }
+
+  /** 거주 종료 안내의 종료 시각·마감 예정일·닫힌 건수만 바꾼 줄. */
+  public InAppNotificationView withResidenceEnded(
+      Instant endedAt, Instant autocloseDueAt, int closedRequestCount) {
+    return new InAppNotificationView(
+        id,
+        kind,
+        topic,
+        roomRecordId,
+        target,
+        parent,
+        createdAt,
+        read,
+        count,
+        endedAt,
+        autocloseDueAt,
+        closedRequestCount);
+  }
+}

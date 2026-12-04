@@ -7,7 +7,7 @@ import { createDemo } from "./support/demo"
 import { endpoints } from "../src/api/endpoints"
 import type { ApiRequest } from "../src/api/records"
 import type { Account } from "../src/api/auth"
-import { PhoneForm } from "../src/features/room/phone-form"
+import { ReinviteForm } from "../src/features/room/reinvite-form"
 import { InviteForm } from "../src/features/room/invite-form"
 import { ConnectForm } from "../src/features/room/connect-form"
 import { SHARE_CONSENT_VERSION } from "../src/api/http-invitations"
@@ -67,32 +67,91 @@ describe("입력 창 공통 틀", () => {
   })
 })
 
-describe("상대 번호 수정(초대 전)", () => {
-  test("잘못된 번호·내 번호·같은 번호는 막고, 바른 번호만 보낸다", () => {
-    const commit = vi.fn()
+describe("번호 고쳐 다시 초대(counterpart-phone, #430)", () => {
+  const reinvite = (r: Room, commit = vi.fn()) => {
     inDialog(
-      <PhoneForm
-        room={room({ phone: "01033334444" })}
+      <ReinviteForm
+        room={r}
         role="임차인"
         sessionPhone="01011112222"
         commit={commit}
         onCancel={() => {}}
       />,
     )
-    const input = "새 상대 휴대폰 번호"
+    return commit
+  }
+
+  test("잘못된 번호·내 번호·지금 초대한 번호는 막고, 바른 번호와 공유 동의 판만 06 주소로 보낸다", () => {
+    const r = room({
+      connection: "거절됨",
+      creator: "임차인",
+      phone: "01033334444",
+    })
+    const commit = reinvite(r)
+    // 거절된 번호로는 다시 초대할 수 없다는 안내
+    expect(screen.getByText(/거절한 번호예요/)).toBeTruthy()
     for (const [value, msg] of [
       ["0101234", MOBILE_PHONE_MESSAGE],
       ["01011112222", "내 계정 번호는 상대로 넣을 수 없어요."],
-      ["01033334444", "기존 번호와 같아요."],
+      ["01033334444", "지금 초대한 번호와 같아요. 다른 번호를 넣어 주세요."],
     ]) {
-      type(input, value)
-      submit(/번호 저장/)
+      type("새 휴대폰 번호", value)
+      submit(/동의하고 다시 초대/)
       expect(screen.getByRole("alert").textContent).toBe(msg)
     }
     expect(commit).not.toHaveBeenCalled()
-    type(input, "010-5555-6666")
-    submit(/번호 저장/)
-    expect(commit).toHaveBeenCalledTimes(1)
+    type("새 휴대폰 번호", "010-5555-6666")
+    submit(/동의하고 다시 초대/)
+    const [request, , update] = commit.mock.calls[0] as [
+      ApiRequest,
+      string,
+      (d: DemoState) => void,
+    ]
+    expect(request.path).toBe(endpoints.counterpartPhone(r.id))
+    expect(request.body).toEqual({
+      phone: "01055556666",
+      consentVersion: SHARE_CONSENT_VERSION,
+    })
+    // 목업 호실은 화면이 대신 바꿔요: 새 번호로 초대됨, 옛 링크는 무효, 새 링크 하나
+    const d = { ...createDemo(), rooms: [structuredClone(r)] }
+    d.rooms[0].inviteLinks = [{ id: "old", issuedAt: "2026-11-01" }]
+    update(d)
+    expect(d.rooms[0].connection).toBe("초대됨")
+    expect(d.rooms[0].phone).toBe("01055556666")
+    expect(d.rooms[0].inviteLinks?.[0].invalidatedAt).toBeTruthy()
+    expect(
+      d.rooms[0].inviteLinks?.filter((l) => !l.invalidatedAt),
+    ).toHaveLength(1)
+  })
+
+  test("서버 호실은 가린 번호만 보여 주고, 같은 번호 판단은 서버에 맡기며 화면 기록은 바꾸지 않는다", () => {
+    const r = room({
+      connection: "초대됨",
+      creator: "임차인",
+      server: {
+        mySide: "TENANT",
+        counterpartStatus: "INVITED",
+        joinedAway: false,
+        counterpartMaskedPhone: "010-****-4444",
+      },
+    })
+    const commit = reinvite(r)
+    expect(
+      screen.getByText(/지금 초대한 번호 · 010-\*\*\*\*-4444/),
+    ).toBeTruthy()
+    expect(screen.queryByText(/거절한 번호예요/)).toBeNull()
+    type("새 휴대폰 번호", "01066667777")
+    submit(/동의하고 다시 초대/)
+    const [request, , update] = commit.mock.calls[0] as [
+      ApiRequest,
+      string,
+      (d: DemoState) => void,
+    ]
+    expect(request.path).toBe(endpoints.counterpartPhone(r.id))
+    const d = { ...createDemo(), rooms: [structuredClone(r)] }
+    update(d)
+    expect(d.rooms[0].connection).toBe("초대됨")
+    expect(d.rooms[0].phone).toBe(r.phone)
   })
 })
 
@@ -334,7 +393,7 @@ describe("점검 기록", () => {
     await choose("부위", "천장")
     fireEvent.click(screen.getByRole("checkbox"))
     expect(screen.queryByLabelText("기록 제목")).toBeNull()
-    type("상태 설명", "천장에 물 자국이 있어요")
+    type("상태 설명 · 필수", "천장에 물 자국이 있어요")
     type(/사진 메모/, "왼쪽 모서리")
     submit(/기록 남기기/)
 
@@ -385,7 +444,7 @@ describe("점검 기록", () => {
     )
     await choose("구역", "욕실")
     await choose("부위", "천장")
-    type("상태 설명", "천장에 금이 있어요")
+    type("상태 설명 · 필수", "천장에 금이 있어요")
     const button = () =>
       screen.getByRole("button", { name: /기록 남기기/ }) as HTMLButtonElement
 
@@ -399,7 +458,7 @@ describe("점검 기록", () => {
     finish(false)
     await vi.waitFor(() => expect(button().disabled).toBe(false))
     expect(
-      (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
+      (screen.getByLabelText("상태 설명 · 필수") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
     submit(/기록 남기기/)
     expect(commit).toHaveBeenCalledTimes(2)
@@ -439,5 +498,47 @@ describe("호실 연결", () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true)
+  })
+
+  // UX-10: 거절은 되돌릴 수 없어 확인 창을 거쳐요. 취소하면 요청 없이 그대로예요
+  test("[제 집이 아니에요]는 확인 창에서 [거절하기]를 눌렀을 때만 거절한다", async () => {
+    const shared = room({
+      phone: account.phone,
+      creator: "임대인",
+      connection: "초대됨",
+    })
+    const onReject = vi.fn(async () => true)
+    inDialog(
+      <ConnectForm
+        sharedRoom={shared}
+        role="임차인"
+        account={account}
+        guest
+        db={createDemo()}
+        myRooms={[]}
+        act={vi.fn()}
+        onConnected={() => {}}
+        onRejectToOwn={() => {}}
+        onReject={onReject}
+        onCancel={() => {}}
+      />,
+    )
+    submit(/제 집이 아니에요/)
+    expect(onReject).not.toHaveBeenCalled()
+    // 패널이 화면 밖에 열려도 바로 보이게 [취소]로 포커스가 옮겨 가요
+    await vi.waitFor(() =>
+      expect(document.activeElement?.textContent).toBe("취소"),
+    )
+    expect(screen.getByText(/이 번호로는 다시 초대받을 수 없어요/)).toBeTruthy()
+    submit(/^취소$/)
+    expect(onReject).not.toHaveBeenCalled()
+    expect(screen.queryByText(/이 번호로는 다시 초대받을 수 없어요/)).toBeNull()
+    expect(
+      screen.getByRole("button", { name: /동의하고 연결하기/ }),
+    ).toBeTruthy()
+
+    submit(/제 집이 아니에요/)
+    submit(/^거절하기$/)
+    await vi.waitFor(() => expect(onReject).toHaveBeenCalledTimes(1))
   })
 })

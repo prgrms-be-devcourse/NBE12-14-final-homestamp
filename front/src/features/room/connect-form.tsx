@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Choice } from "@/components/common/blocks"
 import { FormDialog } from "@/components/common/form-dialog"
+import { ActionDialog } from "@/components/common/action-dialog"
 import { ConsentList } from "@/components/common/consent-list"
 import { post } from "@/api/records"
 import { endpoints } from "@/api/endpoints"
@@ -24,6 +25,13 @@ import {
 } from "@/lib/workflows"
 import { sideText } from "@/lib/words"
 import type { Act } from "@/lib/record-commands"
+import {
+  SHARED_ITEMS,
+  SHARE_PERIOD,
+  SHARE_PURPOSE,
+  SHARE_STOP_DETAIL,
+  SHARE_STOP_ROW,
+} from "@/lib/share-consent"
 
 // "같은 집의 내 기록" 칸에서 고르지 않음을 뜻하는 값(호실 ID와 겹치지 않아요)
 const NO_SAME_HOUSE = "none"
@@ -54,10 +62,22 @@ export function ConnectForm({
   onConnected: (room: Room) => void
   // ② 거절하고 내 기록으로 초대: 거절을 보낸 뒤 내 기록의 초대 창으로 가요
   onRejectToOwn: (own: Room) => void
-  onReject: () => void
+  // 거절은 되돌릴 수 없어 확인 창에서 [거절하기]를 눌렀을 때만 불러요(UX-10)
+  onReject: () => Promise<unknown> | void
   onCancel: () => void
 }) {
   const [joinChoice, setJoinChoice] = useState<"" | "join" | "own">("")
+  const [confirmingReject, setConfirmingReject] = useState(false)
+  // 확인 패널은 버튼 아래에 열려 모바일에서는 화면 밖일 수 있어요. 열면 보이게 옮기고 [취소]에 포커스를 둬요(UX-10)
+  const rejectPanelRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!confirmingReject) return
+    const panel = rejectPanelRef.current
+    panel?.scrollIntoView?.({ block: "center", behavior: "smooth" })
+    panel?.querySelector<HTMLButtonElement>("button")?.focus({
+      preventScroll: true,
+    })
+  }, [confirmingReject])
   const [sameHouseId, setSameHouseId] = useState("")
   const [error, setError] = useState("")
   const accountId = account?.id
@@ -156,13 +176,12 @@ export function ConnectForm({
           : "초대받은 호실"}
         에 <strong>{sideText(role)}</strong>으로 연결할까요?
       </p>
-      {!sharedRoom?.phone && (
-        <p className="muted">
-          이 기록에는 등록된 초대 번호가 없습니다. 초대한 쪽에 번호를 확인해
-          다시 초대해 달라고 요청해 주세요.
+      {!sharedRoom?.phone ? (
+        <p className="form-error">
+          이 기록에는 등록된 초대 번호가 없어요. 초대한 분께 다시 초대를 요청해
+          주세요.
         </p>
-      )}
-      {phoneMatched ? (
+      ) : phoneMatched ? (
         <>
           <ConsentList
             rows={[
@@ -170,12 +189,14 @@ export function ConnectForm({
                 "함께 볼 사람",
                 `${sharedRoom?.creator === "임대인" ? "집주인" : "세입자"} (초대한 분)`,
               ],
-              ["함께 보는 것", "이 호실의 사진·설명·행동 기록 (이름은 가려서)"],
-              ["목적", "집 상태와 수리 기록을 함께 확인하려고"],
-              ["기간", "정산 완료 뒤 1년까지"],
+              ["함께 보는 것", SHARED_ITEMS],
+              ["목적", SHARE_PURPOSE],
+              ["기간", SHARE_PERIOD],
               ["동의하지 않으면", "연결되지 않고, 받은 기록만 볼 수 있어요"],
+              ["그만둘 수 있어요", SHARE_STOP_ROW],
             ]}
           />
+          <p className="muted">{SHARE_STOP_DETAIL}</p>
           {/* 연결하면 초대한 쪽에 서비스 안 알림이 가요(03 L "연결 확인", 06 LINK-1g, #532). [연결하지 않기]는 알리지 않아요 */}
           <p className="muted">
             {`연결하면 ${
@@ -283,10 +304,31 @@ export function ConnectForm({
         </div>
       )}
       {sharedRoom && canReceiveInvitation(sharedRoom, role, sessionPhone) && (
-        <Button type="button" variant="ghost" onClick={onReject}>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => setConfirmingReject(true)}
+        >
           제 집이 아니에요
         </Button>
       )}
+      {/* 거절은 되돌릴 수 없어요. 취소하면 아무 요청 없이 연결 확인 창 그대로예요(UX-10). 재초대 제한 문구는 reinvite-form과 같은 정책 */}
+      <div ref={rejectPanelRef}>
+        <ActionDialog
+          open={confirmingReject}
+          inline
+          title="이 초대를 거절할까요?"
+          description="거절하면 이 호실 기록에 접근할 수 없고, 이 번호로는 다시 초대받을 수 없어요. 거절한 뒤에는 되돌릴 수 없어요."
+          submitLabel="거절하기"
+          submitVariant="destructive"
+          onClose={() => setConfirmingReject(false)}
+          onSubmit={async () => {
+            await onReject()
+          }}
+        >
+          {null}
+        </ActionDialog>
+      </div>
     </FormDialog>
   )
 }

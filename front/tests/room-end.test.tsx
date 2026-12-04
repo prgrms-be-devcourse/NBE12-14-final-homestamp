@@ -7,6 +7,8 @@ import {
   RoomEndCard,
 } from "../src/features/room/room-end-card"
 import {
+  autocloseDueOf,
+  autocloseText,
   dayCount,
   moveOutEndsNow,
   roomEndView,
@@ -61,6 +63,7 @@ function card(
     onConfirm: () => void
     onReject: (r: string) => void | Promise<boolean>
   }> = {},
+  endsNow?: boolean,
 ) {
   const room = roomFromDetail(b, "me")
   const has = (a: string) => room.server!.availableActions!.includes(a)
@@ -75,6 +78,7 @@ function card(
       onMoveOut={handlers.onMoveOut ?? (() => {})}
       onConfirm={handlers.onConfirm ?? (() => {})}
       onReject={handlers.onReject ?? (() => {})}
+      endsNow={endsNow}
     />,
   )
 }
@@ -314,6 +318,43 @@ describe("거주 종료 카드", () => {
   })
 })
 
+// UX 후보 3: 거주 종료 창에서 누르면 무엇이 되는지 알려요. 버튼·상태 전이는 그대로예요(03 4장 이사함 기록)
+describe("거주 종료 창의 결과 안내", () => {
+  const hint = () => screen.queryByText(/거주 종료돼요|확인 요청이 가요/)
+  test("집주인 + 답할 세입자 있음: 바로 끝나지 않고 확인 요청이 간다고 알린다", () => {
+    card(body({ availableActions: ["move-out"] }), "임대인", {}, false)
+    expect(hint()!.textContent).toMatch(
+      /바로 끝나지 않고 세입자에게 거주 종료 확인 요청이 가요/,
+    )
+    expect(hint()!.textContent).toMatch(
+      /아직 살고 있어요\]로 답하면 거주 중 그대로/,
+    )
+  })
+  test("집주인 + 답할 세입자 없음: 바로 거주 종료라고 알린다", () => {
+    card(body({ availableActions: ["move-out"] }), "임대인", {}, true)
+    expect(hint()!.textContent).toMatch(
+      /답할 세입자가 없어 \[이사함\]을 누르면 바로 거주 종료돼요/,
+    )
+  })
+  test("세입자: 보이는 버튼 이름으로 바로 거주 종료라고 알린다", () => {
+    card(
+      body({
+        availableActions: ["move-out", "move-out-confirm", "move-out-reject"],
+      }),
+      "임차인",
+      {},
+      true,
+    )
+    expect(hint()!.textContent).toMatch(
+      /^\[맞아요\]나 \[이사했어요\]를 누르면 바로 거주 종료돼요/,
+    )
+  })
+  test("거주 종료 창이 아니면(호실 화면 한 줄 카드) 안내를 두지 않는다", () => {
+    card(body({ availableActions: ["move-out"] }), "임대인")
+    expect(hint()).toBeNull()
+  })
+})
+
 describe("시간 문구", () => {
   test("연 날을 1일째로 센다(한국 날짜)", () => {
     expect(dayCount("2026-11-28T00:30:00Z", NOW)).toBe(1)
@@ -369,6 +410,85 @@ describe("정산 완료 뒤", () => {
       endedAt: "2026-11-28T01:00:00Z",
       soloReason: null,
     })
+  })
+})
+
+describe("정산 자동 마감 예정일(06 4-3 autocloseDueAt, #537)", () => {
+  // 서버 값은 거주 종료 시각 + 90일로 저장돼요. 화면은 그 값을 한국 날짜로만 바꿔요(2027-02-25T15:00Z = 2월 26일).
+  // 카드의 지금 시각은 NOW(2026-11-28T03:00Z)예요
+  const ended = (patch: Partial<RoomDetailBody> = {}) =>
+    body({
+      status: "ENDED",
+      endedAt: "2026-11-27T15:00:00Z",
+      availableActions: [],
+      autocloseDueAt: "2027-02-25T15:00:00Z",
+      ...patch,
+    })
+
+  test("기한 전이면 서버가 준 날짜로 마감 예정을 보인다", () => {
+    card(ended(), "임차인")
+    expect(
+      screen.getByText(
+        "11월 28일 거주 종료 · 2월 26일에 정산이 지금 상태 그대로 마감돼요",
+      ),
+    ).toBeTruthy()
+  })
+
+  test("기한이 지났는데 아직 거주 종료면 지났다고만 보인다(곧 마감된다고 말하지 않음)", () => {
+    card(
+      ended({
+        endedAt: "2026-08-21T15:00:00Z",
+        autocloseDueAt: "2026-11-19T15:00:00Z",
+      }),
+      "임대인",
+    )
+    expect(
+      screen.getByText(
+        "8월 22일 거주 종료 · 자동 마감 예정일(11월 20일)이 지났어요. 아직 마감되지 않았어요",
+      ),
+    ).toBeTruthy()
+  })
+
+  test("경계는 작업자와 같다: 기한 시각과 지금이 같으면 지남, 1초 전이면 기한 전", () => {
+    const due = "2026-11-28T03:00:00Z"
+    expect(autocloseText(due, NOW)).toBe(
+      "자동 마감 예정일(11월 28일)이 지났어요. 아직 마감되지 않았어요",
+    )
+    expect(autocloseText(due, new Date("2026-11-28T02:59:59Z"))).toBe(
+      "11월 28일에 정산이 지금 상태 그대로 마감돼요",
+    )
+  })
+
+  test("기한 지남 판단과 상관없이 날짜는 서버 값 그대로다", () => {
+    const room = roomFromDetail(
+      ended({ autocloseDueAt: "2025-11-30T15:00:00Z" }),
+      "me",
+    )
+    expect(autocloseDueOf(room)).toBe("2025-11-30T15:00:00Z")
+  })
+
+  test("정산 완료·거주 중이면 날짜가 없다", () => {
+    for (const status of ["SETTLED", "LIVING"] as const) {
+      const room = roomFromDetail(
+        ended({ status, autocloseDueAt: "2026-11-19T15:00:00Z" }),
+        "me",
+      )
+      expect(autocloseDueOf(room)).toBeUndefined()
+    }
+    card(ended({ status: "SETTLED" }), "임차인")
+    expect(screen.getByText("11월 28일 거주 종료")).toBeTruthy()
+  })
+
+  test("옛 서버(칸 없음)나 null이면 날짜 없이 예전처럼 보인다", () => {
+    const { autocloseDueAt: _, ...old } = ended()
+    void _
+    for (const b of [old as RoomDetailBody, ended({ autocloseDueAt: null })]) {
+      const room = roomFromDetail(b, "me")
+      expect(autocloseDueOf(room)).toBeUndefined()
+      const { unmount } = card(b, "임차인")
+      expect(screen.getByText("11월 28일 거주 종료")).toBeTruthy()
+      unmount()
+    }
   })
 })
 

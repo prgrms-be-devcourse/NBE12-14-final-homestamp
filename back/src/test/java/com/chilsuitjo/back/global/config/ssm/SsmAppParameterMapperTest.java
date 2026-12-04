@@ -394,17 +394,27 @@ class SsmAppParameterMapperTest {
   }
 
   @Test
-  void 솔라피_주소와_문자_방식은_SSM으로_바꾸지_않는다() {
+  void 문자_방식은_SSM으로_바꾸지_않는다() {
     List<SsmConfigParameter> parameters = requiredParameters();
-    parameters.add(
-        new SsmConfigParameter(
-            PREFIX + "app.sms.solapi.base-url", "https://evil.example", "String"));
     parameters.add(new SsmConfigParameter(PREFIX + "app.sms.mode", "solapi", "String"));
 
     SsmAppParameterMapper.Mapped mapped = SsmAppParameterMapper.map(parameters);
 
-    assertEquals(null, mapped.properties().get("app.sms.solapi.base-url"));
     assertEquals(null, mapped.properties().get("app.sms.mode"));
-    assertEquals(List.of("app.sms.solapi.base-url", "app.sms.mode"), mapped.ignoredKeys());
+    assertEquals(List.of("app.sms.mode"), mapped.ignoredKeys());
+  }
+
+  @Test
+  void 솔라피_주소는_가짜_업체_시험_표시_없이_SSM으로_바꾸지_않는다() {
+    // 키로 서명한 요청을 다른 곳으로 돌리지 못하게 한다. 표시가 있어도 주소는 SmsModeGuard가 브리지 안 가짜 주소만 받는다
+    List<SsmConfigParameter> parameters = requiredParameters();
+    parameters.add(
+        new SsmConfigParameter(
+            PREFIX + "app.sms.solapi.base-url", "https://evil.example", "String"));
+
+    IllegalStateException error =
+        assertThrows(IllegalStateException.class, () -> SsmAppParameterMapper.map(parameters));
+
+    assertEquals("가짜 업체 시험 표시 없이 시험 설정을 받지 않는다: app.sms.solapi.base-url", error.getMessage());
   }
 }

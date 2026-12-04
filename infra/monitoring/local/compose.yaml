@@ -9,6 +9,8 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       # 로컬 측정용이라 오래 두지 않는다(04 11장 운영 보관 15일과 별개)
       - --storage.tsdb.retention.time=7d
+      # k6가 시험 결과를 밀어 넣는다(k6 -o experimental-prometheus-rw, infra/load/README.md, #814). 127.0.0.1에만 열려 있다
+      - --web.enable-remote-write-receiver
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -18,6 +20,15 @@ services:
     ports:
       # 127.0.0.1: 내 PC 안에서만 연다
       - "127.0.0.1:9090:9090"
+
+  # 부하 시험 DB의 잠금·연결 상태(#814). 기본은 infra/load/README.md의 시험 DB(127.0.0.1:55434, 시험 전용 계정)다.
+  # 다른 로컬 DB를 보려면 PG_EXPORTER_DSN을 준다. 운영 DB에는 연결하지 않는다
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: ${PG_EXPORTER_DSN:-postgresql://homestamp:homestamp@host.docker.internal:55434/homestamp?sslmode=disable}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   grafana:
     image: grafana/grafana:12.1.0

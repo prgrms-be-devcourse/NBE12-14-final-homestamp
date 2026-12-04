@@ -32,6 +32,14 @@ class JpaSmsOptOuts implements SmsOptOuts {
   }
 
   @Override
+  public boolean isOptedOutHmac(String phoneHmac) {
+    if (phoneHmac == null || !PHONE_HMAC.matcher(phoneHmac).matches()) {
+      throw new IllegalArgumentException("번호 HMAC 모양이 아니에요");
+    }
+    return optOuts.existsById(phoneHmac);
+  }
+
+  @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public boolean optOut(String phone, Instant at) {
     Objects.requireNonNull(at, "at");
