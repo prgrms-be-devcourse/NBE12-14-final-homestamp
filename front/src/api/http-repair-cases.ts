@@ -28,9 +28,11 @@ export interface RepairList {
   asOf: string | null
   items: Repair[]
 }
+// parts: 호실 부위 목록(06 4-3). 줄의 roomPartId로 구역을 찾아요(#916). 받지 못하면 서버의 partName만 써요
 export async function listAllRepairs(
   request: HttpRequest,
   roomId: string,
+  parts?: Promise<readonly RoomPart[] | undefined>,
 ): Promise<RepairList> {
   const bodies: RepairCaseListItemBody[] = []
   const seen = new Set<string>()
@@ -51,13 +53,16 @@ export async function listAllRepairs(
     if (cursor) seen.add(cursor)
   } while (cursor)
   // 대표 사진 썸네일 주소는 다 받은 뒤 한 번에 받아요(묶음 크기는 thumbUrls가 나눠요)
-  const urls = await thumbUrls(
-    request,
-    bodies.flatMap((b) => (b.coverPhotoId ? [b.coverPhotoId] : [])),
-  )
+  const [urls, partList] = await Promise.all([
+    thumbUrls(
+      request,
+      bodies.flatMap((b) => (b.coverPhotoId ? [b.coverPhotoId] : [])),
+    ),
+    parts?.catch(() => undefined),
+  ])
   return {
     asOf: asOf ?? null,
-    items: bodies.map((b) => repairFromListItem(b, roomId, urls)),
+    items: bodies.map((b) => repairFromListItem(b, roomId, urls, partList)),
   }
 }
 
