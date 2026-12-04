@@ -2,6 +2,7 @@ package com.chilsuitjo.back.repair.controller;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -342,9 +343,12 @@ class RepairProgressApiTest {
     detail(caseId, tenant)
         .andExpect(jsonPath("$.status").value("DONE"))
         .andExpect(jsonPath("$.closeRequestedBy").doesNotExist())
-        .andExpect(jsonPath("$.availableActions.length()").value(3))
+        // 처리 완료(양측)면 같은 곳 재발(recur)이 더해진다(REP-5d, #918)
+        .andExpect(jsonPath("$.availableActions.length()").value(4))
         .andExpect(jsonPath("$.availableActions[0]").value("progress-notes"))
-        .andExpect(jsonPath("$.availableActions[1]").value("cause-notes"));
+        .andExpect(jsonPath("$.availableActions[1]").value("cause-notes"))
+        // 순서가 아니라 포함 여부로 본다(앞에 행동이 더해져도 깨지지 않게, #941 리뷰). 개수 4로 예상 밖 행동은 막는다
+        .andExpect(jsonPath("$.availableActions", hasItem("recur")));
   }
 
   @Test

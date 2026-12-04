@@ -829,3 +829,26 @@ describe("수리 건 사진 추가 버튼", () => {
     expect(screen.queryByRole("button", { name: /사진 추가/ })).toBeNull()
   })
 })
+
+// 같은 곳 재발(REP-5d, #918): 서버가 주는 recur 버튼과 이전 건 연결을 화면이 버리지 않아요
+describe("수리 건 재발 연결", () => {
+  test("서버가 준 recur는 화면 행동에 남고, previousCaseId는 이전 건 연결이 된다", () => {
+    const done = repairFromDetail(
+      {
+        ...body([card({ id: "p-1" })]),
+        status: "DONE",
+        closedBy: "BOTH",
+        availableActions: ["recur"],
+      },
+      new Map(),
+    )
+    expect(done.availableActions).toContain("recur")
+    expect(done.repair.recurrenceOf).toBeUndefined()
+
+    const again = repairFromDetail(
+      { ...body([card({ id: "p-1" })]), previousCaseId: "c0" },
+      new Map(),
+    )
+    expect(again.repair.recurrenceOf).toBe("c0")
+  })
+})

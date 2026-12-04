@@ -281,6 +281,36 @@ class WithdrawalDraftPurgeSchemaTest extends SchemaTestSupport {
   }
 
   @Test
+  void deletesUnshownRecurrenceDraftAndKeepsThePreviousDoneCase() {
+    // 재발(REP-5d, #918): 탈퇴하는 측이 상대에게 보이지 않게 남긴 재발 건은 초안으로 지워지고, 그 건이 가리키던 이전 건은 그대로다
+    UUID room = connectedRoom("WITHDRAWN");
+    UUID previous = repair(room);
+    jdbc.update(
+        "UPDATE repair_case SET first_shown_at = CURRENT_TIMESTAMP, status = 'DONE',"
+            + " closed_by = 'BOTH' WHERE id = ?",
+        previous);
+    action(room, "repair_case_id", previous, "TENANT", "REGISTER");
+    stopCounterpartSharing(room);
+    UUID recurrence = repair(room);
+    jdbc.update("UPDATE repair_case SET previous_case_id = ? WHERE id = ?", previous, recurrence);
+    action(room, "repair_case_id", recurrence, "TENANT", "REGISTER");
+
+    assertEquals("DELETED", purge(room, "REPAIR_CASE", recurrence));
+
+    assertEquals(0L, count("SELECT count(*) FROM repair_case WHERE id = ?", recurrence));
+    assertEquals(
+        1L,
+        count(
+            "SELECT count(*) FROM repair_case WHERE id = ? AND status = 'DONE'"
+                + " AND closed_by = 'BOTH' AND first_shown_at IS NOT NULL",
+            previous));
+    assertEquals(
+        1L, count("SELECT count(*) FROM repair_content WHERE repair_case_id = ?", previous));
+    // 이전 건은 보인 기록이라 그 자체로는 지울 대상이 아니다
+    assertEquals("KEPT_SHOWN", purge(room, "REPAIR_CASE", previous));
+  }
+
+  @Test
   void keepsDraftWhenCounterpartActedOnIt() {
     UUID room = connectedRoom("WITHDRAWN");
     UUID draft = repair(room);

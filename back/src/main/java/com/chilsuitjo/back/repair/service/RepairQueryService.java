@@ -52,6 +52,7 @@ import com.chilsuitjo.back.repair.rule.RepairTransitions;
 import com.chilsuitjo.back.repair.rule.SituationState;
 import com.chilsuitjo.back.repair.rule.SituationTransitions;
 import com.chilsuitjo.back.room.dto.RoomAccess;
+import com.chilsuitjo.back.room.dto.RoomPartSummary;
 import com.chilsuitjo.back.room.service.RoomAccessService;
 import com.chilsuitjo.back.room.service.RoomQueryService;
 import java.time.Clock;
@@ -106,6 +107,12 @@ public class RepairQueryService {
    * 규칙({@code CorrectionTransitions})과 같은 판단이다: 등록한 측만, 처리 완료(양측)가 아닐 때.
    */
   static final String CORRECTIONS = "corrections";
+
+  /**
+   * 재발 등록의 {@code availableActions} 이름(06 화면표 S-12 "[같은 곳 재발 · 새 수리 건]", REP-5d). 보내는 곳은 하자 등록
+   * {@code POST /api/rooms/{id}/repair-cases}에 {@code previousCaseId}를 더한 것이다.
+   */
+  static final String RECUR = "recur";
 
   /** 고친 내용의 버튼 이름(06 4-6 {@code corrections/{id}/respond}·{@code withdraw}·{@code accept-all}). */
   static final String RESPOND = "respond";
@@ -233,8 +240,9 @@ public class RepairQueryService {
             .findByRepairCaseIdAndNo(row.getId(), shown.contentNo())
             .orElseThrow(() -> new IllegalStateException("보이는 판이 없어요: " + row.getId()));
     // 공유를 그만둔 뒤에는 부위 목록(GET /api/rooms/{id}/parts)과 같게 그 시각의 이름(03 불변식 18, #183)
-    String partName =
-        rooms.findPartAsSeenBy(roomRecordId, content.getRoomPartId(), memberId).name();
+    RoomPartSummary seenPart =
+        rooms.findPartAsSeenBy(roomRecordId, content.getRoomPartId(), memberId);
+    String partName = seenPart.name();
     List<String> actions =
         new ArrayList<>(
             rules.available(state, gate.side(), clock.instant()).stream()
@@ -257,6 +265,16 @@ public class RepairQueryService {
         && gate.rejection(ActionType.CORRECT).isEmpty()
         && !(row.getStatus() == RepairStatus.DONE && row.getClosedBy() == ClosedBy.BOTH)) {
       actions.add(CORRECTIONS);
+    }
+    // 재발(같은 곳 · 새 수리 건)은 처리 완료(양측) 건에서 하자 등록과 같은 판단이다(06 화면표 S-12, REP-5d, #918).
+    // 호실 단위 거절(거주 종료·정산 완료·공유를 그만둔 사람)과 부위 검사(숨김·꺼짐은 새 기록을 받지 않음)를 실제 요청과 같게 본다
+    if (gate.side() != null
+        && gate.rejection(ActionType.REGISTER).isEmpty()
+        // 공유를 그만둔 뒤에는 보이는 상태(shown)로 본다. 실제 요청(requireRecurrable)과 같은 기준이다(#941 리뷰)
+        && RepairStateStore.recurrable(shown.status(), shown.closedBy())) {
+      if (!seenPart.hidden() && seenPart.enabled()) {
+        actions.add(RECUR);
+      }
     }
     RoomAccess viewer = access.require(roomRecordId, memberId);
     List<RepairCaseDetail.Correction> corrections =
@@ -286,6 +304,7 @@ public class RepairQueryService {
         closeObjection(shown, visible),
         row.isSolo(),
         row.getCreatedAt(),
+        row.getPreviousCaseId(),
         asOf,
         new RepairCaseDetail.Content(
             content.getNo(),
