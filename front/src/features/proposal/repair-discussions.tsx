@@ -633,7 +633,7 @@ export function CostAgreement({
         }}
       >
         <div className="field">
-          <label htmlFor="disagree-reason">이유 (필수)</label>
+          <label htmlFor="disagree-reason">이유 · 필수</label>
           <Textarea
             id="disagree-reason"
             name="disagreeReason"
