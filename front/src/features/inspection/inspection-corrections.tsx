@@ -680,7 +680,7 @@ export function MissingDefectDialog({
         pickPart={false}
       />
       <div className="field">
-        <label htmlFor="im-desc">상태 설명</label>
+        <label htmlFor="im-desc">상태 설명 · 필수</label>
         <Textarea id="im-desc" name="description" maxLength={2000} required />
       </div>
       <PhotoField
