@@ -23,6 +23,9 @@ interface Props {
   inline?: boolean
   // 꼭 골라야 하는 값이 비어 있으면 보내기 버튼을 막아요(예: 수리 완료 확인의 하자 인정, F-6)
   submitDisabled?: boolean
+  // 이미 풀린 오류 문구(예: 사진을 고른 뒤의 "사진 1장 이상"). 창이 들고 있는 오류가 이 문구면 보이지 않아요.
+  // 다시 풀리지 않으면(사진을 모두 빼면) 그대로 다시 보여요. 다른 오류에는 영향이 없어요
+  resolvedError?: string
   onClose: () => void
   // 오류 문구를 돌려주면 창에 보여요. API를 부르는 행동은 Promise를 돌려줘도 돼요.
   onSubmit: (form: FormData) => string | void | Promise<string | void>
@@ -36,12 +39,14 @@ export function ActionDialog({
   submitVariant = "default",
   inline = false,
   submitDisabled = false,
+  resolvedError,
   onClose,
   onSubmit,
   children,
 }: Props) {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const shownError = error && error !== resolvedError ? error : ""
   const inlineRef = useRef<HTMLDivElement>(null)
 
   async function runForm(form: FormData, root?: ParentNode | null) {
@@ -112,9 +117,9 @@ export function ActionDialog({
         </div>
         <div className="modal-form">
           {children}
-          {error && (
+          {shownError && (
             <p role="alert" className="form-error">
-              {error}
+              {shownError}
             </p>
           )}
           <div className="modal-footer">
@@ -159,9 +164,9 @@ export function ActionDialog({
         </DialogHeader>
         <form className="modal-form" onSubmit={submit}>
           {children}
-          {error && (
+          {shownError && (
             <p role="alert" className="form-error">
-              {error}
+              {shownError}
             </p>
           )}
           <div className="modal-footer">

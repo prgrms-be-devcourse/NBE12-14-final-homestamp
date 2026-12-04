@@ -53,6 +53,29 @@ export function roomEndView(room: Room, role: Role): RoomEndView {
     : { kind: "waiting", unconfirmed: room.endWait === "미확인" }
 }
 
+// 거주 종료 창의 결과 안내(UX 후보 3). 버튼·상태 전이는 그대로이고 결과만 알려요(03 4장 이사함 기록, 06 ROOM-9).
+// 집주인 측 요청은 세입자 답으로 바뀌어요. 답이 없을 때의 적용(미확인)은 기다림·전달 조건이 붙어 여기서 약속하지 않아요
+export function moveOutHint(
+  role: Role,
+  endsNow: boolean,
+  buttons: { moveOut: boolean; confirm: boolean },
+): string | undefined {
+  const after = "거주 종료 뒤에는 퇴거 점검과 정산을 할 수 있어요."
+  if (role === "임차인") {
+    const names = [
+      buttons.confirm && "[맞아요]",
+      buttons.moveOut && "[이사했어요]",
+    ]
+      .filter(Boolean)
+      .join("나 ")
+    return names ? `${names}를 누르면 바로 거주 종료돼요. ${after}` : undefined
+  }
+  if (!buttons.moveOut) return undefined
+  return endsNow
+    ? `답할 세입자가 없어 [이사함]을 누르면 바로 거주 종료돼요. ${after}`
+    : "[이사함]을 누르면 바로 끝나지 않고 세입자에게 거주 종료 확인 요청이 가요. 세입자가 [맞아요]로 답하면 거주 종료되고, [아직 살고 있어요]로 답하면 거주 중 그대로예요."
+}
+
 // [이사했어요]·[이사함]이 바로 거주 종료가 되나(그러면 확인 창을 먼저 띄워요). 세입자 측은 늘 바로예요.
 // 집주인 측은 세입자가 답할 수 있는 자리(연결됨·공유 중단)면 거주 종료 요청이고, 아니면 바로 거주 종료예요.
 // 서버는 집주인에게 move-out을 이 두 경우에만 주므로(요청은 답할 세입자가 있을 때, 바로 종료는 물을 세입자가 없을 때,

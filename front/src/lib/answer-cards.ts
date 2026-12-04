@@ -6,6 +6,19 @@ import type {
   SendResult,
 } from "@/api/answers"
 
+// 확인할 일 줄에 붙일 기록 이름(UX 후보 2). 홈 목록(GET /api/me/home toAnswer)에는 대상 제목이 없어서,
+// 이미 받아 둔 수리 건(홈 받기가 호실마다 수리 건 목록을 받아요)에서 찾아요. 새 요청을 하지 않고, 못 찾으면 이름 없이 종류만 보여요.
+// 대상이 수리 건이면 그 건, 진행 기록·지불처럼 수리 건에 속하면 그 부모 수리 건이에요
+export function answerRecordName(
+  card: Pick<AnswerCard, "targetKind" | "targetId" | "recordId">,
+  repairs: readonly { id: string; title: string }[],
+): string | undefined {
+  const repairId =
+    card.targetKind === "REPAIR_CASE" ? card.targetId : card.recordId
+  if (!repairId) return undefined
+  return repairs.find((r) => r.id === repairId)?.title || undefined
+}
+
 // 확인 카드 화면 도우미(03 1-4 "확인 카드", 08 12장): 두 칸 나누기, 넘기는 순서, 화면 말, 요약, 남은 시간
 
 // 사유가 꼭 필요한 답(이견·보류, 아직 안 됐어요·끝내기 반대·거주 종료 거절)

@@ -1,3 +1,4 @@
+import { PhotoField } from "@/components/common/photo-field"
 import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -7,14 +8,12 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { PhotoGallery } from "@/features/photo/photo-gallery"
 import { RecordDescription } from "@/components/common/record-description"
 import type { CauseClaim, Repair, Role } from "@/data/demo"
-import { readPhotos } from "@/lib/photos"
 import { sideName } from "@/lib/words"
 import { Fold } from "@/components/common/fold"
 import { History, Pencil, Plus } from "lucide-react"
 import type { RepairCommand } from "@/features/repair/use-repair-case"
 // 서버 시각(ISO)은 다른 기록 카드와 같은 한국 시각 글자로 보여요. 저장 값은 그대로예요
 import { CAUSE_BASES as BASES, recordTimeText } from "@/lib/repair-rules"
-import { PhotoPrivacyCheck } from "@/components/common/photo-privacy-check"
 
 // 원인 설명(REP-8, 08 5-3). 고치면 언제나 새 설명으로 남아요(decisions 2026-11-13)
 // 누구에게 들었는지는 06 4-6 원인 설명 본문에 칸이 없어 서버에 남지 않아요. 저장된 것처럼 보였다 사라지지 않게
@@ -238,26 +237,13 @@ export function CauseNotes({
             required
           />
         </div>
-        <div className="field">
-          <label htmlFor="cause-photos">
-            근거 자료 사진 · 선택 (소견서·견적서·현장 사진)
-          </label>
-          <Input
-            id="cause-photos"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) =>
-              readPhotos(e.target.files, photos.length)
-                .then((p) => setPhotos((old) => [...old, ...p]))
-                .catch((err) => setError(err.message))
-            }
-          />
-          {photos.length > 0 && (
-            <small className="muted">새 사진 {photos.length}장 선택됨</small>
-          )}
-          <PhotoPrivacyCheck photos={photos} />
-        </div>
+        <PhotoField
+          label="근거 자료 사진 (소견서·견적서·현장 사진)"
+          required={false}
+          photos={photos}
+          onChange={setPhotos}
+          onError={setError}
+        />
       </ActionDialog>
       <ActionDialog
         open={mode === "dispute"}
