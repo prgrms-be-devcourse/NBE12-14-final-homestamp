@@ -1,3 +1,4 @@
+import type { RoomPartList } from "@/lib/room-parts"
 import { isConnected, notConnected } from "./connected"
 import {
   emptyState,
@@ -195,7 +196,15 @@ export function createHttpRecords(
   ): Promise<Detail> => {
     const [d, l, t] = await Promise.allSettled([
       getRoomDetail(request, roomId),
-      listAllRepairs(request, roomId),
+      // 부위 목록은 수리 건 줄의 구역을 찾는 데만 써요(호실마다 한 번, 줄마다 부르지 않음, #916)
+      listAllRepairs(
+        request,
+        roomId,
+        // 받지 못해도 목록은 그대로 받아요(구역 대신 서버의 부위 이름)
+        request<RoomPartList | undefined>("GET", endpoints.roomParts(roomId))
+          .then((b) => b?.parts)
+          .catch(() => undefined),
+      ),
       getTimeline(request, roomId),
     ])
     if (d.status === "rejected") {

@@ -36,7 +36,8 @@ function Harness({ initialError = "" }: { initialError?: string }) {
     </>
   )
 }
-const input = () => document.getElementById("photos") as HTMLInputElement
+const input = () =>
+  document.querySelector('input[type="file"]') as HTMLInputElement
 const pick = async (...files: File[]) => {
   await act(async () => {
     fireEvent.change(input(), { target: { files } })
@@ -91,5 +92,57 @@ describe("공통 사진 칸(PhotoField)", () => {
     expect(input().disabled).toBe(false)
     await pick(file("again.png"))
     expect(screen.getAllByRole("img")).toHaveLength(10)
+  })
+
+  // 고정 ID("photos")였을 때는 한 화면의 두 칸이 같은 ID라 뒤 칸의 label이 앞 칸 입력을 열었어요(3차 QA, 후보 5)
+  test("한 화면에 사진 칸이 둘이면 칸마다 ID가 다르고, 각 label·안내가 제 입력에 이어져요", async () => {
+    const files: Record<string, number> = { a: 0, b: 0 }
+    function Two() {
+      const [a, setA] = useState<string[]>([])
+      const [b, setB] = useState<string[]>([])
+      return (
+        <>
+          <PhotoField
+            label="앞 칸"
+            required={false}
+            photos={a}
+            onChange={(p) => {
+              files.a = p.length
+              setA(p)
+            }}
+            onError={() => {}}
+          />
+          <PhotoField
+            label="뒤 칸"
+            required={false}
+            photos={b}
+            onChange={(p) => {
+              files.b = p.length
+              setB(p)
+            }}
+            onError={() => {}}
+          />
+        </>
+      )
+    }
+    render(<Two />)
+    const [first, second] = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+    )
+    expect(first.id).not.toBe(second.id)
+    for (const el of [first, second]) {
+      const labels = Array.from(
+        document.querySelectorAll(`label[for="${CSS.escape(el.id)}"]`),
+      )
+      expect(labels).toHaveLength(2)
+      expect(
+        document.getElementById(el.getAttribute("aria-describedby")!),
+      ).toBeTruthy()
+    }
+    expect(screen.getAllByLabelText(/뒤 칸/)[0]).toBe(second)
+    await act(async () => {
+      fireEvent.change(second, { target: { files: [file("b.png")] } })
+    })
+    expect(files).toEqual({ a: 0, b: 1 })
   })
 })

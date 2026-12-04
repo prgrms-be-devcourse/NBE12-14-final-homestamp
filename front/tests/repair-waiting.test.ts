@@ -191,3 +191,53 @@ describe("상세 closeRequest → 종료 요청 확인 없음", () => {
     )
   })
 })
+
+describe("지불 금액·고친 내용 확인 → 내 차례(서버 행동 기준)", () => {
+  const withPayment = (pay: Record<string, unknown>) => {
+    const r = repairFromListItem(item({ waiting: [] }), "r1")
+    return {
+      ...r,
+      payments: [{ id: "p1", by: "임차인", confirmed: false, ...pay }],
+    } as unknown as Parameters<typeof myTurn>[0]
+  }
+
+  test("서버가 respond를 주면 상대가 남긴 확인 전 지불은 내 차례예요", () => {
+    expect(
+      myTurn(withPayment({ availableActions: ["respond"] }), "임대인"),
+    ).toBe("지불 금액 확인")
+  })
+
+  test("공유를 그만둬 서버가 respond를 주지 않으면 확인 전이어도 내 차례가 아니에요", () => {
+    expect(
+      myTurn(withPayment({ availableActions: [] }), "임대인"),
+    ).toBeUndefined()
+  })
+
+  test("고친 내용도 서버가 respond를 줄 때만 내 차례예요", () => {
+    const pending = { status: "확인 대기", by: "임차인" }
+    expect(
+      myTurn(
+        withPayment({
+          confirmed: true,
+          availableActions: [],
+          corrections: [{ ...pending, availableActions: [] }],
+        }),
+        "임대인",
+      ),
+    ).toBeUndefined()
+    expect(
+      myTurn(
+        withPayment({
+          confirmed: true,
+          availableActions: [],
+          corrections: [{ ...pending, availableActions: ["respond"] }],
+        }),
+        "임대인",
+      ),
+    ).toBe("지불 금액 확인")
+  })
+
+  test("행동이 없는 목업은 지금처럼 상태로 셉니다", () => {
+    expect(myTurn(withPayment({}), "임대인")).toBe("지불 금액 확인")
+  })
+})
