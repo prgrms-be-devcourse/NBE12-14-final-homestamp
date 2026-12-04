@@ -1,5 +1,5 @@
 import type { Notice } from "@/data/demo"
-import type { DetailTab } from "@/features/repair/repair-detail"
+import type { DetailTab } from "@/lib/repair-rules"
 import { answerRecordName } from "@/lib/answer-cards"
 
 // 알림을 눌렀을 때 갈 곳(S-04 → 기록). 계정 알림은 내 계정 창, 수리 건(또는 상위 수리 건, #801)이 있으면 그 상세,

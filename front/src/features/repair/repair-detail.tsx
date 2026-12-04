@@ -25,7 +25,9 @@ import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
 import { repairWord, statusText, type StatusTone } from "@/lib/plain-words"
 
-export type DetailTab = "record" | "money" | "progress"
+import type { DetailTab } from "@/lib/repair-rules"
+
+export type { DetailTab }
 
 // 하자 줄의 상태 표시(문구는 공통 ackText, 08-화면-기본-틀 1장). 기다림·보충 요청은 노랑(아직 안 끝남),
 // 이견·확인 없음은 색 없이 글로만 보여요
