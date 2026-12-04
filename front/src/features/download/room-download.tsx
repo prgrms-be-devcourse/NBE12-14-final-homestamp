@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/common/blocks"
 import { useApi } from "@/api/hooks"
 import { errorMessage } from "@/api/errors"
-import type { RoomDownloadBody } from "@/api/downloads"
+import type { ReadmeReport, RoomDownloadBody } from "@/api/downloads"
 import {
   buildRoomZip,
   exportFileName,
@@ -15,7 +15,7 @@ import {
 type Step =
   | { kind: "idle" }
   | { kind: "preparing" }
-  | { kind: "ready"; download: RoomDownloadBody }
+  | { kind: "ready"; download: RoomDownloadBody; report?: ReadmeReport }
   | { kind: "running"; progress: ExportProgress }
   | { kind: "done"; result: Omit<ExportResult, "zip">; fileName: string }
 
@@ -49,13 +49,18 @@ export function RoomDownload({
     setError(undefined)
     setStep({ kind: "preparing" })
     try {
-      setStep({ kind: "ready", download: await api.downloads.get(roomId) })
+      const download = await api.downloads.get(roomId)
+      // 읽어보기 보고서 내용(제목·설명·금액). 받지 못해도 내려받기는 기록만으로 이어 가요
+      const report = await api.downloads
+        .report(roomId, download.record)
+        .catch(() => undefined)
+      setStep({ kind: "ready", download, report })
     } catch (e) {
       setError(errorMessage(e))
       setStep({ kind: "idle" })
     }
   }
-  const run = async (download: RoomDownloadBody) => {
+  const run = async (download: RoomDownloadBody, report?: ReadmeReport) => {
     setError(undefined)
     setStep({
       kind: "running",
@@ -66,6 +71,7 @@ export function RoomDownload({
         api: api.downloads,
         onProgress: (progress) => setStep({ kind: "running", progress }),
         roomName,
+        report,
       })
       const fileName = exportFileName(roomName, new Date())
       saveFile(zip, fileName)
@@ -73,7 +79,7 @@ export function RoomDownload({
     } catch (e) {
       // 사진 주소를 받지 못하면(서버가 볼 수 없는 사진이 섞였다며 전체를 거절하는 등) 저장하지 않고 멈춰요
       setError(`사진을 받지 못해 내려받기를 멈췄어요. ${errorMessage(e)}`)
-      setStep({ kind: "ready", download })
+      setStep({ kind: "ready", download, report })
     }
   }
   return (
@@ -142,7 +148,7 @@ export function RoomDownload({
             </Button>
           )}
           {step.kind === "ready" && (
-            <Button onClick={() => run(step.download)}>
+            <Button onClick={() => run(step.download, step.report)}>
               <Download />
               ZIP 파일 저장
             </Button>
