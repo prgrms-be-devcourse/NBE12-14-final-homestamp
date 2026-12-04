@@ -393,7 +393,7 @@ describe("점검 기록", () => {
     await choose("부위", "천장")
     fireEvent.click(screen.getByRole("checkbox"))
     expect(screen.queryByLabelText("기록 제목")).toBeNull()
-    type("상태 설명", "천장에 물 자국이 있어요")
+    type("상태 설명 · 필수", "천장에 물 자국이 있어요")
     type(/사진 메모/, "왼쪽 모서리")
     submit(/기록 남기기/)
 
@@ -444,7 +444,7 @@ describe("점검 기록", () => {
     )
     await choose("구역", "욕실")
     await choose("부위", "천장")
-    type("상태 설명", "천장에 금이 있어요")
+    type("상태 설명 · 필수", "천장에 금이 있어요")
     const button = () =>
       screen.getByRole("button", { name: /기록 남기기/ }) as HTMLButtonElement
 
@@ -458,7 +458,7 @@ describe("점검 기록", () => {
     finish(false)
     await vi.waitFor(() => expect(button().disabled).toBe(false))
     expect(
-      (screen.getByLabelText("상태 설명") as HTMLTextAreaElement).value,
+      (screen.getByLabelText("상태 설명 · 필수") as HTMLTextAreaElement).value,
     ).toBe("천장에 금이 있어요")
     submit(/기록 남기기/)
     expect(commit).toHaveBeenCalledTimes(2)

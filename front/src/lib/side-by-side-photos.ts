@@ -37,3 +37,38 @@ export function sideBySideRows(
     moveOutPhotos: of("out", p.roomPartId),
   }))
 }
+
+// 퇴거 비교 줄을 서버 표시(mark)로만 묶어요(06 4-7 sideBySide.mark): 거주 중 하자 → 입주 기존 하자 → 그 밖의 기록한 부위.
+// 묶음 안 순서는 서버 순서 그대로예요. 표시가 없는 부위에 '변화 없음' 같은 이름을 붙이지 않고, 새로 판단하거나 거르지 않아요.
+// 표시가 하나도 없으면 묶지 않아요(제목 없이 지금처럼 한 목록)
+export interface SideBySideGroup<T> {
+  key: "DURING_STAY" | "PREEXISTING" | "REST"
+  title?: string
+  rows: T[]
+}
+export function groupByMark<T extends { mark?: string | null }>(
+  rows: readonly T[],
+): SideBySideGroup<T>[] {
+  const groups: SideBySideGroup<T>[] = [
+    {
+      key: "DURING_STAY",
+      title: "거주 중 하자",
+      rows: rows.filter((r) => r.mark === "DURING_STAY"),
+    },
+    {
+      key: "PREEXISTING",
+      title: "입주 기존 하자",
+      rows: rows.filter((r) => r.mark === "PREEXISTING"),
+    },
+    {
+      key: "REST",
+      title: "그 밖의 기록한 부위",
+      rows: rows.filter(
+        (r) => r.mark !== "DURING_STAY" && r.mark !== "PREEXISTING",
+      ),
+    },
+  ].filter((g) => g.rows.length) as SideBySideGroup<T>[]
+  if (groups.length === 1 && groups[0].key === "REST")
+    return [{ key: "REST", rows: groups[0].rows }]
+  return groups
+}
