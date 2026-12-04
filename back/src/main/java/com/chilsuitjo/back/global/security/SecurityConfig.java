@@ -2,6 +2,9 @@ package com.chilsuitjo.back.global.security;
 
 import com.chilsuitjo.back.global.error.BusinessException;
 import com.chilsuitjo.back.global.error.ErrorCode;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -10,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.server.PathContainer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -18,6 +22,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 
 /**
  * 보안 뼈대. 세션 없이 {@code Authorization: Bearer} 토큰만 본다(06 4-0 인증, 04 4-1). 폼 로그인·HTTP Basic·CSRF는 쓰지
@@ -48,6 +54,20 @@ public class SecurityConfig {
 
   /** 06 4-4 가입 전 링크(모두 POST). 링크 토큰은 요청 본문으로 받아 링크 도메인이 확인한다. */
   private static final String PUBLIC_LINKS = "/api/public/**";
+
+  private static final List<PathPattern> PUBLIC_POST_PATTERNS =
+      Stream.concat(Arrays.stream(PUBLIC_POSTS), Stream.of(PUBLIC_LINKS))
+          .map(PathPatternParser.defaultInstance::parse)
+          .toList();
+
+  /**
+   * 로그인 없이 여는 POST 주소인지. 아래 {@code permitAll}과 같은 목록을 본다. API 문서가 이 API에서 토큰 요구를 뺄 때 쓴다({@code
+   * OpenApiConfig}).
+   */
+  public static boolean isPublicPost(String path) {
+    PathContainer container = PathContainer.parsePath(path);
+    return PUBLIC_POST_PATTERNS.stream().anyMatch(p -> p.matches(container));
+  }
 
   /** 배포 스크립트가 앱이 떴는지 확인한다(04 블루/그린 전환). */
   // /healthz: prod에서 관리 포트를 뗀 뒤 앱 포트에 남기는 배포 헬스 체크 주소(application.yml prod). nginx는 이 주소를 앱에 넘기지
