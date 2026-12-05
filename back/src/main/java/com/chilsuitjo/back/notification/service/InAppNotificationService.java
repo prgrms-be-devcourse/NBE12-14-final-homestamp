@@ -8,12 +8,19 @@ import com.chilsuitjo.back.notification.dto.InAppNotificationView;
 import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.UnreadCount;
 import com.chilsuitjo.back.notification.entity.InAppNotification;
+import com.chilsuitjo.back.notification.entity.ResponseRequest;
 import com.chilsuitjo.back.notification.repository.InAppNotificationRepository;
+import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.InAppKind;
+import com.chilsuitjo.back.notification.rule.InAppTopic;
+import com.chilsuitjo.back.notification.rule.SoloReason;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,15 +36,45 @@ public class InAppNotificationService {
 
   private final InAppNotificationRepository notifications;
   private final InAppResponseNotices responses;
+  private final ResponseRequestRepository requests;
   private final RoomGateReader rooms;
   private final Clock clock;
 
-  /** 내 알림 목록. 상위 기록({@code parent})은 비어 있고 {@code respond}의 목록 API가 채운다(#801). */
+  /**
+   * 내 알림 목록. 상위 기록({@code parent})은 비어 있고 {@code respond}의 목록 API가 채운다(#801). 미확인 알림은 그 요청이 미확인 때
+   * 정한 혼자 진행 이유를 담는다(#868). 이유는 목록 전체에서 요청 ID를 모아 한 번에 읽는다(알림마다 읽지 않음).
+   */
   @Transactional(readOnly = true)
   public List<InAppNotificationView> list(UUID memberId) {
-    return notifications.findVisible(memberId, clock.instant()).stream()
-        .map(InAppNotificationService::view)
+    List<InAppNotification> rows = notifications.findVisible(memberId, clock.instant());
+    Map<UUID, SoloReason> reasons = soloReasons(rows);
+    return rows.stream()
+        .map(n -> {
+          InAppNotificationView line = view(n);
+          SoloReason reason = unconfirmed(n) ? reasons.get(n.getResponseRequestId()) : null;
+          return reason == null ? line : line.withSoloReason(reason);
+        })
         .toList();
+  }
+
+  private Map<UUID, SoloReason> soloReasons(List<InAppNotification> rows) {
+    List<UUID> ids =
+        rows.stream()
+            .filter(InAppNotificationService::unconfirmed)
+            .map(InAppNotification::getResponseRequestId)
+            .distinct()
+            .toList();
+    if (ids.isEmpty()) {
+      return Map.of();
+    }
+    return requests.findAllById(ids).stream()
+        .filter(r -> r.getSoloReason() != null)
+        .collect(Collectors.toMap(ResponseRequest::getId, ResponseRequest::getSoloReason));
+  }
+
+  private static boolean unconfirmed(InAppNotification n) {
+    return InAppTopic.REQUEST_UNCONFIRMED.name().equals(n.getTopicCode())
+        && Objects.nonNull(n.getResponseRequestId());
   }
 
   @Transactional(readOnly = true)
@@ -91,6 +128,7 @@ public class InAppNotificationService {
         n.getCreatedAt(),
         n.isRead(),
         n.getGroupCount(),
+        null,
         null,
         null,
         null);

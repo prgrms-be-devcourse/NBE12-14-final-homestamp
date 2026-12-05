@@ -305,6 +305,8 @@ export interface Repair {
   description: string
   status: RepairStatus
   ack: Ack
+  // ack가 상대 미확인일 때 서버가 정한 이유(06 4-6 defect.soloReason, #868). 화면은 "확인 없음 · 이유"로 보여요
+  ackSoloReason?: string
   author: Role
   photos: string[]
   art: string

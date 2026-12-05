@@ -130,13 +130,35 @@ class RequestJourneyTest {
             jsonPath("$..waiting[?(@.kind == 'DEFECT_CONFIRM')].status").value("UNCONFIRMED"))
         .andExpect(
             jsonPath("$..waiting[?(@.kind == 'DEFECT_CONFIRM')].soloReason").value("UNCONFIRMED"));
+    // 연결한 상대의 미확인: 양쪽 상세와 미확인 알림이 같은 이유 UNCONFIRMED("72시간 동안 답이 오지 않았어요")를 본다(#868)
     mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"));
+        .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"))
+        .andExpect(jsonPath("$.defect.soloReason").value("UNCONFIRMED"));
     // 답할 집주인에게는 늦은 답 버튼이 그대로 보인다
     mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(landlord)))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defect.soloReason").value("UNCONFIRMED"))
         .andExpect(jsonPath("$.availableActions[?(@ == 'respond')]").isNotEmpty());
+    mvc.perform(get("/api/me/notifications").with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$[?(@.topic == 'REQUEST_UNCONFIRMED')].soloReason").value("UNCONFIRMED"))
+        .andExpect(
+            jsonPath("$[?(@.topic == 'REQUEST_UNCONFIRMED')].target.id").value(caseId.toString()));
+    // 미확인 알림을 읽어도 읽음만 남고 요청·통지는 바뀌지 않는다(응답 필요 알림만 열람을 만든다)
+    UUID unconfirmedNotice =
+        jdbc.queryForObject(
+            "SELECT id FROM state.in_app_notification WHERE member_id = ?"
+                + " AND topic = 'REQUEST_UNCONFIRMED'",
+            UUID.class,
+            tenant);
+    int viewedBefore =
+        count("state.notice", "response_request_id = ? AND status = 'VIEWED'", request);
+    read(tenant, unconfirmedNotice);
+    assertThat(row(request)).containsEntry("status", "UNCONFIRMED");
+    assertThat(count("state.notice", "response_request_id = ? AND status = 'VIEWED'", request))
+        .isEqualTo(viewedBefore);
     assertThat(
             count(
                 "state.in_app_notification",
@@ -159,6 +181,10 @@ class RequestJourneyTest {
         .containsEntry("solo_reason", "UNCONFIRMED");
     assertThat(defectAck(caseId)).isEqualTo("ACK");
     assertThat(replayedDefectAck(caseId)).isEqualTo(AckState.ACK);
+    // 늦은 답 뒤에는 하자 인정이 확인이라 상세에 미확인 이유를 두지 않는다
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defect.soloReason").doesNotExist());
   }
 
   @Test
