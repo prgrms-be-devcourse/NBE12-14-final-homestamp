@@ -14,7 +14,7 @@
 // PASSWORD(aws_seed.py에 준 값, 환경 변수로만)를 주면 리프레시 대신 setup()에서 계정마다 로그인 1번(순서대로)을 한다. 시드는 앱 EC2에서 돌고
 // 리프레시 토큰은 그 EC2의 aws-seed.json에만 있으므로, 다른 곳(노트북)의 k6는 토큰을 뺀 시드 파일과 이 값으로 돈다. 이때 aws-seed.json은 다시 쓰지 않는다
 import http from 'k6/http';
-import { check } from 'k6';
+import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import { b64decode } from 'k6/encoding';
 import crypto from 'k6/crypto';
@@ -64,6 +64,7 @@ export const options = {
     // money: 제안 수 단계마다 따로 요약에 나오게(name 태그 하위 지표는 기준이 있어야 요약에 남는다)
     ...(MODE === 'money' ? Object.fromEntries([...new Set(moneyPairs.map(p => p.money.proposals))].map(n => [`http_req_duration{name:money-p${n}}`, ['p(95)<300']])) : {}),
   },
+  setupTimeout: '180s', // 로그인 8번이 IP 한도로 나뉘어도 끝나게
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
 };
 
@@ -95,7 +96,13 @@ function multipart(fields, body) {
 export function setup() {
   if (PASSWORD) {
     const sessions = seed.accounts.map(a => {
-      const res = http.post(`${B}/api/auth/login`, JSON.stringify({ email: a.email, password: PASSWORD }), { headers: { 'Content-Type': 'application/json', Origin: seed.origin }, tags: { kind: 'auth', name: 'login' }, jar: new http.CookieJar() });
+      // 로그인은 nginx IP별 limit_req(분당 10, burst 5)를 지난다. 429면 Retry-After만큼 기다렸다 다시 한다(한도를 넘기지 않음, 최대 8번)
+      let res;
+      for (let i = 0; i < 8; i++) {
+        res = http.post(`${B}/api/auth/login`, JSON.stringify({ email: a.email, password: PASSWORD }), { headers: { 'Content-Type': 'application/json', Origin: seed.origin }, tags: { kind: 'auth', name: 'login' }, jar: new http.CookieJar() });
+        if (res.status !== 429) break;
+        sleep(Number(res.headers['Retry-After']) || 7);
+      }
       if (res.status !== 200) throw new Error(`로그인 ${res.status}(${a.email}): PASSWORD가 시드 때 값과 같은지 보세요`);
       return { email: a.email, access: res.json('accessToken') };
     });
