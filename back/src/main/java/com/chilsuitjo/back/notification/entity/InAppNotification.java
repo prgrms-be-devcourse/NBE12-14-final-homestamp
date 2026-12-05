@@ -111,11 +111,16 @@ public class InAppNotification {
     }
   }
 
-  /** 주제가 있는 알림(알려 줌·서비스 안내). */
+  /**
+   * 주제가 있는 알림(알려 줌·서비스 안내). {@code responseRequestId}는 미확인 알림만 남긴다(그 밖에는 null). 미확인 알림({@code
+   * REQUEST_UNCONFIRMED})이 그 요청의 혼자 진행 이유를 목록에서 보이게 한다(#868). 읽음 처리는 응답 필요 알림만 요청을 보므로({@code kind
+   * = RESPONSE}) 이 칸으로 열람이 생기지 않는다.
+   */
   public static InAppNotification ofTopic(
       UUID memberId,
       UUID roomRecordId,
       InAppTopic topic,
+      UUID responseRequestId,
       TargetKind targetKind,
       UUID targetId,
       Instant createdAt,
@@ -126,7 +131,7 @@ public class InAppNotification {
         roomRecordId,
         topic.kind(),
         topic,
-        null,
+        responseRequestId,
         null,
         targetKind,
         targetId,

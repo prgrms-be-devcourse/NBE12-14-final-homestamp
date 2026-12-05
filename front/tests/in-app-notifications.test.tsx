@@ -210,6 +210,31 @@ describe("서버 알림 → 화면 알림", () => {
   })
 })
 
+describe("미확인 알림의 이유(#868, 03 1-4)", () => {
+  const unconfirmed = (patch: Partial<InAppNotificationBody> = {}) =>
+    body({ kind: "INFO", topic: "REQUEST_UNCONFIRMED", ...patch })
+  test("연결 전 상대면 72시간이 아니라 아직 연결하지 않았다고 말해요", () => {
+    const [n] = toNotices([unconfirmed({ soloReason: "NOT_CONNECTED" })])
+    expect(n.title).toBe("확인 요청 · 확인 없음 · 당시 연결 전이었어요")
+    expect(n.title).not.toContain("72시간")
+  })
+  test("연결한 상대가 답하지 않았거나 이유가 없는 예전 알림·모르는 이유는 기존 문구 그대로예요", () => {
+    for (const soloReason of [
+      "UNCONFIRMED",
+      null,
+      undefined,
+      "FUTURE_REASON",
+    ]) {
+      const [n] = toNotices([
+        unconfirmed({
+          soloReason: soloReason as InAppNotificationBody["soloReason"],
+        }),
+      ])
+      expect(n.title).toBe("확인 요청에 72시간 동안 답이 오지 않았어요")
+    }
+  })
+})
+
 describe("거주 종료 안내(#821, 08 부록)", () => {
   // 알림 시각 2026-12-01T15:30Z = 한국 12월 2일, 마감 예정 2027-03-01T15:30Z = 3월 2일
   const ended = (over: Partial<Parameters<typeof body>[0]> = {}) =>

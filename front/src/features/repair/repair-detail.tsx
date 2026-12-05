@@ -21,6 +21,7 @@ import { isAlone } from "@/lib/repair-rules"
 import { READY } from "@/api/connected"
 import { NotReady } from "@/components/common/not-ready"
 import { SentLine } from "@/components/common/sent-line"
+import { isOtherSoloReason, soloReasonLabel } from "@/lib/solo-reason"
 import { SupplementNotes } from "@/components/common/supplement-notes"
 import { ackText, sideName } from "@/lib/words"
 import { currentReasons, type CurrentReason } from "@/lib/current-reasons"
@@ -98,6 +99,8 @@ export function RepairDetail(p: RepairDetailProps) {
   const tab = p.activeTab ?? internalTab
   const setTab = p.onTabChange ?? setInternalTab
   const [showPhotos, setShowPhotos] = useState(false)
+  // 하자 확인 미확인의 이유(서버가 미확인 때 정함, 양쪽 같은 값, #868). 연결 전이었으면 "72시간"이 아니라 "당시 연결 전이었어요"예요(03 1-4)
+  const defectReason = r.ackSoloReason
 
   const s = repairSummary(r, role, room, events)
   // 지금 걸린 상대의 사유를 그 상태 줄 바로 아래에 둬요(상태와 사유를 한 자리에, 06 S-12). 링크 손님에게는 보이지 않아요
@@ -172,7 +175,9 @@ export function RepairDetail(p: RepairDetailProps) {
               <div className="flex min-w-0 flex-1 flex-wrap gap-1">
                 <StatusTag raw tone={ackTone[r.ack]}>
                   {r.ack === "상대 미확인"
-                    ? `${ackText(r.ack)} · 72시간 경과`
+                    ? isOtherSoloReason(defectReason)
+                      ? `${ackText(r.ack)} · ${soloReasonLabel(defectReason)}`
+                      : `${ackText(r.ack)} · 72시간 경과`
                     : ackText(r.ack)}
                 </StatusTag>
                 {reasons.defect && (

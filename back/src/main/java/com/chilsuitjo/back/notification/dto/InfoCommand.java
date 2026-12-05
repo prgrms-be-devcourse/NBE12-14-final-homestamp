@@ -15,9 +15,21 @@ import java.util.UUID;
  * @param roomRecordId 호실 주제면 그 호실, 계정 주제면 null
  * @param topic 주제
  * @param target 누르면 이동할 기록. 계정 주제는 null
+ * @param responseRequestId 이 알림을 만든 응답 요청. 미확인 알림({@code REQUEST_UNCONFIRMED})만 담아 목록이 그 요청의 혼자 진행
+ *     이유를 보이게 한다(#868). 그 밖에는 null
  */
 public record InfoCommand(
-    UUID recipientMemberId, UUID roomRecordId, InAppTopic topic, RequestTarget target) {
+    UUID recipientMemberId,
+    UUID roomRecordId,
+    InAppTopic topic,
+    RequestTarget target,
+    UUID responseRequestId) {
+
+  /** 응답 요청 없이 만드는 알림. */
+  public InfoCommand(
+      UUID recipientMemberId, UUID roomRecordId, InAppTopic topic, RequestTarget target) {
+    this(recipientMemberId, roomRecordId, topic, target, null);
+  }
 
   public InfoCommand {
     Objects.requireNonNull(recipientMemberId, "recipientMemberId");
@@ -27,6 +39,9 @@ public record InfoCommand(
     }
     if (topic.roomScoped() && roomRecordId == null) {
       throw new IllegalArgumentException("호실 알림에는 호실이 있어야 해요: " + topic);
+    }
+    if (responseRequestId != null && topic.dailyDigest()) {
+      throw new IllegalArgumentException("하루 묶음 알림에는 응답 요청을 두지 않아요: " + topic);
     }
   }
 

@@ -26,6 +26,7 @@ import com.chilsuitjo.back.notification.dto.RequestTarget;
 import com.chilsuitjo.back.notification.dto.RequestView;
 import com.chilsuitjo.back.notification.rule.RequestKind;
 import com.chilsuitjo.back.notification.rule.RequestStatus;
+import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.service.WaitQuery;
 import com.chilsuitjo.back.photo.dto.PhotoCard;
 import com.chilsuitjo.back.photo.dto.PhotoTarget;
@@ -319,7 +320,8 @@ public class RepairQueryService {
             // 보충 설명은 그 보충 행동과 같은 경계로 거른다(06 4-6 defect.supplements, #728)
             supplementReader
                 .read(roomRecordId, TargetKind.REPAIR_CASE, List.of(row.getId()), sight::sees)
-                .getOrDefault(row.getId(), List.of())),
+                .getOrDefault(row.getId(), List.of()),
+            defectSoloReason(row, sight, shown)),
         // 공유를 그만둔 뒤에는 부담 제안 행동이 제안을 대상으로 해서 RepairTransitions로 다시 계산되지 않으므로
         // 돈 안건 장치가 보이는 제안 행동만으로 다시 쌓은 head를 쓴다(03 3-1 "돈 포함 모든 줄", 목록과 같은 함수)
         money.read(row, gate, sight, shown.moneyStatus(), viewer),
@@ -373,6 +375,22 @@ public class RepairQueryService {
               view.closedReason(),
               view.closedAt());
         })
+        .orElse(null);
+  }
+
+  /**
+   * 하자 확인 미확인의 이유(06 4-6 {@code defect.soloReason}, #868). 하자 인정이 상대 미확인일 때만 가장 최근 하자 확인 요청을 한 번
+   * 읽어, 그 요청이 미확인이고 보는 사람에게 보이면 미확인 때 저장한 이유를 준다. 그 밖에는 null(화면은 기존 문구).
+   */
+  private SoloReason defectSoloReason(RepairCase row, RepairSight sight, RepairState shown) {
+    if (shown.defectAck() != AckState.UNCONFIRMED) {
+      return null;
+    }
+    return waits
+        .latest(RequestKind.DEFECT_CONFIRM, RequestTarget.of(TargetKind.REPAIR_CASE, row.getId()))
+        .filter(view -> view.status() == RequestStatus.UNCONFIRMED)
+        .filter(view -> sight.sees(view.requestedBySide(), view.openedAt()))
+        .map(RequestView::soloReason)
         .orElse(null);
   }
 

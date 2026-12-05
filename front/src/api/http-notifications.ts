@@ -1,6 +1,11 @@
 import type { Notice } from "@/data/demo"
 import { seoulDate } from "./http-rooms"
 import { RIGHTS_CONTACT } from "@/lib/rights-path"
+import {
+  isOtherSoloReason,
+  soloReasonLabel,
+  type ServerSoloReason,
+} from "@/lib/solo-reason"
 
 // 서비스 안 알림(06 4-1 GET /api/me/notifications, NOTI-7, #473). 서버는 문구를 저장하지 않아요(#116):
 // 화면이 kind·topic·target으로 문구를 골라요(06 S-04 "답할 것"·"알려 드려요"·"서비스 안내").
@@ -23,6 +28,8 @@ export interface InAppNotificationBody {
   // 내가 요청했다가 거주 종료로 닫힌 확인 요청 수(#821). 다른 알림·이전 서버는 없어요
   autocloseDueAt?: string | null
   closedRequestCount?: number | null
+  // 미확인 알림(REQUEST_UNCONFIRMED)에만: 미확인 때 서버가 정한 혼자 진행 이유(#868). 예전 알림·이전 서버는 없어요(주제 문구 그대로)
+  soloReason?: ServerSoloReason | null
 }
 
 // 응답 필요 알림의 대상별 이름. 대상이 없거나 모르는 종류면 "기록"
@@ -119,6 +126,10 @@ export function noticeTitle(b: InAppNotificationBody): string {
       : "상대가 개인정보 때문에 사진을 지웠어요"
   }
   if (b.topic === "RESIDENCE_ENDED") return residenceEndedText(b)
+  // 연결 전 상대 등 시간이 지나서가 아닌 이유의 미확인은 "72시간 동안 답이 오지 않았어요"라고 하지 않아요(03 1-4 "답하지 않은 사람처럼 보이지 않게", #868)
+  if (b.topic === "REQUEST_UNCONFIRMED" && isOtherSoloReason(b.soloReason)) {
+    return `확인 요청 · 확인 없음 · ${soloReasonLabel(b.soloReason)}`
+  }
   // 내가 공유를 그만둔 결과(03 B·6-2, CONS-3). 건수는 담지 않고 알림 시각(= 그만둔 날)을 기간으로 보여요(#116, #314 7308035785 1번)
   if (b.topic === "SHARING_STOPPED") return sharingStoppedTitle(b.createdAt)
   const known = b.topic ? TOPIC_TITLE[b.topic] : undefined

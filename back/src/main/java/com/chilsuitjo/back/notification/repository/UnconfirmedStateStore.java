@@ -187,7 +187,8 @@ public class UnconfirmedStateStore implements StateStore<UnconfirmedPlan> {
               next.requesterMemberId(),
               next.roomRecordId(),
               InAppTopic.REQUEST_UNCONFIRMED,
-              request.target()));
+              request.target(),
+              request.getId()));
     }
     events.publishEvent(
         new RequestUnconfirmed(
