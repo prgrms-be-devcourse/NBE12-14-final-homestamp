@@ -2,6 +2,10 @@
 //   MODE=read          문자 없는 조회: 홈·호실 목록·호실 상세·타임라인·수리 건 목록·상세(혼자 쓰는 호실)
 //   MODE=write-quiet   문자 없는 쓰기: 혼자 쓰는 호실에 진행 기록(asksCheck=false)
 //   MODE=write-notify  알림 포함 쓰기: 짝 호실에 사진 1장 하자 등록 → 세입자에게 확인 요청 + 문자(가짜 업체). 업로드 표 → (AWS면 배포 사진 버킷에 올림) → 등록
+//     PHOTOS=<1~10>  한 번에 붙일 사진 수(기본 1, NFR-PERF-2는 5). 원본·썸네일은 동시에 올린다
+//     ORIG_KB=<n>    원본 크기(기본 0 = 아주 작은 JPEG, photo5.js와 맞추려면 64). 썸네일은 원본의 1/8
+//     WHO=both       임대인·세입자가 번갈아 등록(기본 landlord). 사진 한도(회원당 하루 upload.daily.member)를 두 배로 나눠 쓴다
+//   READ_RATE=<n>      어느 MODE든 같은 회차에 MODE=read 조회를 초당 n번 함께 돌린다(장마철 몰림 중 읽기, NFR-PERF-1). 로그인은 한 번
 //                      (진행 기록 asksCheck=true는 한 건에 7일 한 번이라 반복 부하에 쓰지 않는다. 같은 사람에게 가는 문자는 묶여 요청 수보다 적다)
 //   MODE=money         돈 조회만: aws_seed.py MONEY로 제안·지불을 쌓은 짝 호실 수리 건 상세(GET /api/repair-cases/{id}). TIER=<제안 수>로 단계를 골라 회차를 나눈다
 //   MODE=race          같은 행 경합: 짝 호실의 같은 수리 건에 임대인·세입자가 동시에 진행 기록. 기대 = 둘 다 201(진행 기록은 상태를 바꾸지 않아 충돌이 없다,
@@ -15,7 +19,7 @@
 // 리프레시 토큰은 그 EC2의 aws-seed.json에만 있으므로, 다른 곳(노트북)의 k6는 토큰을 뺀 시드 파일과 이 값으로 돈다. 이때 aws-seed.json은 다시 쓰지 않는다
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { Counter } from 'k6/metrics';
+import { Counter, Trend } from 'k6/metrics';
 import { b64decode } from 'k6/encoding';
 import crypto from 'k6/crypto';
 
@@ -38,6 +42,12 @@ const B = base(APPROVED_REMOTE);
 const seed = JSON.parse(open('/w/aws-seed.json'));
 const MODE = __ENV.MODE || 'read';
 const RATE = Number(__ENV.RATE || 5);
+const READ_RATE = Number(__ENV.READ_RATE || 0);
+const PHOTOS = Number(__ENV.PHOTOS || 1);
+if (!(PHOTOS >= 1 && PHOTOS <= 10)) throw new Error('PHOTOS는 1~10이에요(06 4-6 업로드 표 1~10개): ' + __ENV.PHOTOS);
+const ORIG_KB = Number(__ENV.ORIG_KB || 0);
+const WHO = __ENV.WHO || 'landlord';
+if (WHO !== 'landlord' && WHO !== 'both') throw new Error('WHO는 landlord·both 중 하나예요: ' + WHO);
 const PASSWORD = __ENV.PASSWORD || ''; // 있으면 setup()이 로그인으로 토큰을 받는다(요약·로그에 남기지 않음)
 const KIND = { read: 'read', money: 'read', 'write-quiet': 'write', 'write-notify': 'write', race: 'write' }[MODE];
 if (!KIND) throw new Error('MODE는 read·money·write-quiet·write-notify·race 중 하나예요: ' + MODE);
@@ -47,6 +57,7 @@ const DUR = __ENV.DUR || '2m';
 const durSec = (/^(\d+)(s|m)$/.exec(DUR) || []).slice(1);
 if (!durSec.length || Number(durSec[0]) * (durSec[1] === 'm' ? 60 : 1) > 13 * 60) throw new Error('DUR은 13m 이하(예: 90s, 10m)만 받아요: ' + DUR);
 const expired = new Counter('auth_expired');   // 실행 중 401(토큰 만료·폐기). 0이어야 한다
+const flow = new Trend('notify_flow', true); // write-notify 한 번(표 → 올리기 → 등록)의 벽시계
 const created = new Counter('race_created'); // race에서 201로 남긴 진행 기록 수(늘어난 행동 수와 맞춘다)
 if ((MODE === 'write-notify' || MODE === 'race') && seed.pairs.length === 0) throw new Error('짝 호실이 없어요(PAIRS)');
 // money: 돈 시드가 있는 짝 호실만(제안 0개 대조군 포함). TIER로 한 제안 수만 고를 수 있다(예: TIER=20)
@@ -54,7 +65,8 @@ const moneyPairs = seed.pairs.filter(p => p.money && (__ENV.TIER === undefined |
 if (MODE === 'money' && moneyPairs.length === 0) throw new Error('돈 시드가 있는 짝 호실이 없어요(aws_seed.py MONEY, TIER)');
 
 export const options = {
-  scenarios: { [MODE]: { executor: 'constant-arrival-rate', rate: RATE, timeUnit: '1s', duration: DUR, preAllocatedVUs: Math.min(20, Number(__ENV.VUS || 50)), maxVUs: Number(__ENV.VUS || 50), exec: 'run' } },
+  scenarios: Object.assign({ [MODE]: { executor: 'constant-arrival-rate', rate: RATE, timeUnit: '1s', duration: DUR, preAllocatedVUs: Math.min(20, Number(__ENV.VUS || 50)), maxVUs: Number(__ENV.VUS || 50), exec: 'run' } },
+    READ_RATE > 0 ? { 'read-bg': { executor: 'constant-arrival-rate', rate: READ_RATE, timeUnit: '1s', duration: DUR, preAllocatedVUs: Math.min(20, Number(__ENV.VUS || 50)), maxVUs: Number(__ENV.VUS || 50), exec: 'bg' } } : {}),
   thresholds: {
     'http_req_duration{kind:read}': ['p(95)<300'],
     'http_req_duration{kind:write}': ['p(95)<1000'],
@@ -62,6 +74,8 @@ export const options = {
     'http_req_failed{kind:write}': ['rate<0.01'],
     auth_expired: ['count==0'],
     // money: 제안 수 단계마다 따로 요약에 나오게(name 태그 하위 지표는 기준이 있어야 요약에 남는다)
+    // write-notify: 등록 API만 따로(NFR-PERF-2가 보는 값)
+    ...(MODE === 'write-notify' ? { 'http_req_duration{name:register-notify}': ['p(95)<1000'], 'http_req_duration{name:ticket}': ['p(95)<1000'] } : {}),
     ...(MODE === 'money' ? Object.fromEntries([...new Set(moneyPairs.map(p => p.money.proposals))].map(n => [`http_req_duration{name:money-p${n}}`, ['p(95)<300']])) : {}),
   },
   setupTimeout: '180s', // 로그인 8번이 IP 한도로 나뉘어도 끝나게
@@ -126,8 +140,11 @@ function read(s) {
   const which = Math.floor(Math.random() * 6);
   const [name, url] = [['home', '/api/me/home'], ['rooms', '/api/rooms'], ['room', `/api/rooms/${r.room}`], ['timeline', `/api/rooms/${r.room}/timeline`],
     ['repairs', `/api/rooms/${r.room}/repair-cases`], ['repair', `/api/repair-cases/${r.repair}`]][which];
-  check(seen(http.get(B + url, opts(t, name))), { 'read 200': x => x.status === 200 });
+  // read-bg로 돌 때도 kind:read로 센다(쓰기 MODE의 KIND와 섞이지 않게)
+  check(seen(http.get(B + url, Object.assign(opts(t, name), { tags: { kind: 'read', name } }))), { 'read 200': x => x.status === 200 });
 }
+
+export function bg(data) { return read(data.sessions); }
 
 function note(t, repair, asksCheck, name) {
   return seen(http.post(`${B}/api/repair-cases/${repair}/progress-notes`, JSON.stringify({ text: 'aws ' + Date.now(), uploadTickets: [], asksCheck }), opts(t, name, true)));
@@ -149,20 +166,29 @@ export function run(data) {
   }
   const p = pick(seed.pairs);
   if (MODE === 'write-notify') {
-    const t = s[p.landlord].access;
-    const original = photo(256), thumb = photo(64);
+    const who = WHO === 'both' && Math.random() < 0.5 ? p.tenant : p.landlord;
+    const t = s[who].access;
+    const t0 = Date.now();
     const sha = b => crypto.sha256(b, 'base64');
-    const tRes = seen(http.post(`${B}/api/rooms/${p.room}/upload-tickets`, JSON.stringify({ files: [{ originalBytes: original.byteLength, thumbBytes: thumb.byteLength, originalSha256: sha(original), thumbSha256: sha(thumb) }] }), opts(t, 'ticket')));
+    const files = Array.from({ length: PHOTOS }, () => { const o = photo(Math.max(256, ORIG_KB * 1024 - JPEG.length)); return { o, th: photo(Math.max(64, (ORIG_KB * 1024) / 8 - JPEG.length)) }; });
+    const tRes = seen(http.post(`${B}/api/rooms/${p.room}/upload-tickets`, JSON.stringify({ files: files.map(f => ({ originalBytes: f.o.byteLength, thumbBytes: f.th.byteLength, originalSha256: sha(f.o), thumbSha256: sha(f.th) })) }), opts(t, 'ticket')));
     if (!check(tRes, { 'ticket 200': x => x.status === 200 })) return;
-    const slot = tRes.json('slots')[0];
-    for (const [form, body] of [[slot.original, original], [slot.thumb, thumb]]) {
-      if (FAKE_UPLOAD.test(form.url)) continue;
-      if (!UPLOAD_OK.test(form.url)) throw new Error('배포 사진 버킷이 아닌 업로드 주소라 멈춰요');
-      const m = multipart(form.fields, body);
-      if (!check(http.post(form.url, m.body, { headers: { 'Content-Type': m.contentType }, tags: { kind: 'upload', name: 's3-upload' } }), { 's3 2xx': x => x.status >= 200 && x.status < 300 })) return;
-    }
-    const r = seen(http.post(`${B}/api/rooms/${p.room}/repair-cases`, JSON.stringify({ roomPartId: p.part, title: '부하 ' + Date.now(), uploadTickets: [slot.ticket] }), opts(t, 'register-notify', true)));
-    return check(r, { 'register 201': x => x.status === 201 });
+    const slots = tRes.json('slots');
+    const ups = [];
+    slots.forEach((slot, i) => {
+      for (const [form, body] of [[slot.original, files[i].o], [slot.thumb, files[i].th]]) {
+        if (FAKE_UPLOAD.test(form.url)) continue;
+        if (!UPLOAD_OK.test(form.url)) throw new Error('배포 사진 버킷이 아닌 업로드 주소라 멈춰요');
+        const m = multipart(form.fields, body);
+        ups.push(['POST', form.url, m.body, { headers: { 'Content-Type': m.contentType }, tags: { kind: 'upload', name: 's3-upload' } }]);
+      }
+    });
+    // 앱처럼 원본·썸네일을 동시에 올린다(photo5.js ②와 같음)
+    if (ups.length && !check(http.batch(ups), { 's3 2xx': rs => rs.every(x => x.status >= 200 && x.status < 300) })) return;
+    const r = seen(http.post(`${B}/api/rooms/${p.room}/repair-cases`, JSON.stringify({ roomPartId: p.part, title: '부하 ' + Date.now(), uploadTickets: slots.map(x => x.ticket) }), opts(t, 'register-notify', true)));
+    const ok = check(r, { 'register 201': x => x.status === 201 });
+    if (ok) flow.add(Date.now() - t0);
+    return ok;
   }
   // race: 두 사람이 같은 수리 건에 동시에. 둘 다 201이어야 한다
   const res = http.batch([
