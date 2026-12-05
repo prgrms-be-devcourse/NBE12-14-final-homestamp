@@ -8,7 +8,7 @@ import java.util.EnumSet;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.config.YamlProcessor.DocumentMatcher;
+import org.springframework.beans.factory.config.YamlProcessor.MatchStatus;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
 import org.springframework.core.io.ClassPathResource;
 
@@ -40,8 +40,8 @@ class UnconfirmedKindsGuardTest {
     // 프로필 구역(prod는 v0.3부터 작업자를 켬)을 빼고 기본 구역만 본다
     yaml.setDocumentMatchers(properties ->
         properties.containsKey("spring.config.activate.on-profile")
-            ? DocumentMatcher.MatchStatus.NOT_FOUND
-            : DocumentMatcher.MatchStatus.FOUND);
+            ? MatchStatus.NOT_FOUND
+            : MatchStatus.FOUND);
     String kinds = yaml.getObject().getProperty("app.wait.unconfirmed-worker.kinds");
     assertThat(List.of(kinds.split(",")))
         .containsExactlyInAnyOrder("DEFECT_CONFIRM", "CLOSE_CONFIRM", "END_REQUEST");
