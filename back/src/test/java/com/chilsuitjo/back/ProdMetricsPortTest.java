@@ -35,7 +35,7 @@ import org.springframework.test.context.ActiveProfiles;
       "app.sms.mode=disabled",
       "app.delivery.poller.enabled=false",
       "app.outbox.worker.enabled=false",
-      // yml prod는 재통지 작업자를 켠다(v0.3). 문자를 끈 판은 재통지 작업자도 꺼야 시작한다(RenotifySchedulerTest가 거절을 봄)
+      // yml prod는 재통지 작업자를 켠다(v0.4). 문자를 끈 판은 재통지 작업자도 꺼야 시작한다(RenotifySchedulerTest가 거절을 봄)
       "app.wait.renotify-worker.enabled=false",
       "app.photo-erase.worker.enabled=true",
       "app.photo-erase.worker.interval-ms=86400000"

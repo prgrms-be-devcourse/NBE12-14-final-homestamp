@@ -37,7 +37,7 @@ class UnconfirmedKindsGuardTest {
   void 기본_종류는_하자_확인_종료_확인_거주_종료_요청이고_점검_확인은_없다() {
     YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
     yaml.setResources(new ClassPathResource("application.yml"));
-    // 프로필 구역(prod는 v0.3부터 작업자를 켬)을 빼고 기본 구역만 본다
+    // 프로필 구역(prod는 v0.4부터 작업자를 켬)을 빼고 기본 구역만 본다
     yaml.setDocumentMatchers(properties ->
         properties.containsKey("spring.config.activate.on-profile")
             ? MatchStatus.NOT_FOUND
