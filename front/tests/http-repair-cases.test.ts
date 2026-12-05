@@ -46,6 +46,20 @@ const body = (
 const session = { accountId: "m1" }
 
 describe("수리 건 상세 응답을 화면 모델로 바꿔요", () => {
+  test("하자 미확인 이유(defect.soloReason)를 옮기고, 없으면 칸을 두지 않아요(#868)", () => {
+    expect(
+      repairFromDetail(
+        body({
+          defect: {
+            ack: "UNCONFIRMED",
+            nextRerequestAt: null,
+            soloReason: "NOT_CONNECTED",
+          },
+        }),
+      ).repair,
+    ).toMatchObject({ ack: "상대 미확인", ackSoloReason: "NOT_CONNECTED" })
+    expect(repairFromDetail(body()).repair.ackSoloReason).toBeUndefined()
+  })
   test("기본 칸: 제목·부위·설명·등록 측·날짜(한국 시간)·판 번호", () => {
     const { repair } = repairFromDetail(body())
     expect(repair).toMatchObject({

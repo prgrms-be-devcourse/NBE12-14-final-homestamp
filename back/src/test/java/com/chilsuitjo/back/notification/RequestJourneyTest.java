@@ -2,6 +2,7 @@ package com.chilsuitjo.back.notification;
 
 import static com.chilsuitjo.back.global.security.SecurityTestSupport.loginAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -130,13 +131,35 @@ class RequestJourneyTest {
             jsonPath("$..waiting[?(@.kind == 'DEFECT_CONFIRM')].status").value("UNCONFIRMED"))
         .andExpect(
             jsonPath("$..waiting[?(@.kind == 'DEFECT_CONFIRM')].soloReason").value("UNCONFIRMED"));
+    // 연결한 상대의 미확인: 양쪽 상세와 미확인 알림이 같은 이유 UNCONFIRMED("72시간 동안 답이 오지 않았어요")를 본다(#868)
     mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"));
+        .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"))
+        .andExpect(jsonPath("$.defect.soloReason").value("UNCONFIRMED"));
     // 답할 집주인에게는 늦은 답 버튼이 그대로 보인다
     mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(landlord)))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defect.soloReason").value("UNCONFIRMED"))
         .andExpect(jsonPath("$.availableActions[?(@ == 'respond')]").isNotEmpty());
+    mvc.perform(get("/api/me/notifications").with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$[?(@.topic == 'REQUEST_UNCONFIRMED')].soloReason").value("UNCONFIRMED"))
+        .andExpect(
+            jsonPath("$[?(@.topic == 'REQUEST_UNCONFIRMED')].target.id").value(caseId.toString()));
+    // 미확인 알림을 읽어도 읽음만 남고 요청·통지는 바뀌지 않는다(응답 필요 알림만 열람을 만든다)
+    UUID unconfirmedNotice =
+        jdbc.queryForObject(
+            "SELECT id FROM state.in_app_notification WHERE member_id = ?"
+                + " AND topic = 'REQUEST_UNCONFIRMED'",
+            UUID.class,
+            tenant);
+    int viewedBefore =
+        count("state.notice", "response_request_id = ? AND status = 'VIEWED'", request);
+    read(tenant, unconfirmedNotice);
+    assertThat(row(request)).containsEntry("status", "UNCONFIRMED");
+    assertThat(count("state.notice", "response_request_id = ? AND status = 'VIEWED'", request))
+        .isEqualTo(viewedBefore);
     assertThat(
             count(
                 "state.in_app_notification",
@@ -159,6 +182,88 @@ class RequestJourneyTest {
         .containsEntry("solo_reason", "UNCONFIRMED");
     assertThat(defectAck(caseId)).isEqualTo("ACK");
     assertThat(replayedDefectAck(caseId)).isEqualTo(AckState.ACK);
+    // 늦은 답 뒤에는 하자 인정이 확인이라 상세에 미확인 이유를 두지 않는다
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defect.soloReason").doesNotExist());
+  }
+
+  @Test
+  void 연결_전_집주인의_하자_확인_미확인은_상세에_NOT_CONNECTED를_주고_뒤에_연결해도_그대로다() throws Exception {
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+    UUID caseId = register();
+    UUID request = request(caseId, "DEFECT_CONFIRM");
+    elapseRenotify(request);
+    renotifyWorker.runOnce(50);
+    // 미확인이 되는 시각에 집주인은 초대만 받은 자리(연결 전)다
+    jdbc.update(
+        "UPDATE state.party SET status = 'INVITED', member_id = NULL, connected_at = NULL"
+            + " WHERE room_record_id = ? AND side = 'LANDLORD'",
+        room);
+    elapseUnconfirmed(request);
+    unconfirmedWorker.runOnce(50);
+
+    assertThat(row(request))
+        .containsEntry("status", "UNCONFIRMED")
+        .containsEntry("solo_reason", "NOT_CONNECTED");
+    mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(tenant)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"))
+        .andExpect(jsonPath("$.defect.soloReason").value("NOT_CONNECTED"));
+    // 뒤에 연결해도 미확인 때 정한 이유 그대로다(양쪽 같은 값, 지금 연결 상태로 다시 정하지 않음)
+    jdbc.update(
+        "UPDATE state.party SET status = 'CONNECTED', member_id = ?,"
+            + " connected_at = CURRENT_TIMESTAMP WHERE room_record_id = ? AND side = 'LANDLORD'",
+        landlord,
+        room);
+    for (UUID viewer : List.of(tenant, landlord)) {
+      mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(viewer)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.defect.soloReason").value("NOT_CONNECTED"));
+    }
+  }
+
+  @Test
+  void 공유를_그만두면_기다리던_하자_확인은_닫혀_미확인_이유가_상세에_생기지_않는다() throws Exception {
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+    UUID caseId = register();
+    UUID request = request(caseId, "DEFECT_CONFIRM");
+    elapseRenotify(request);
+    renotifyWorker.runOnce(50);
+
+    // 미확인 기한 전에 집주인이 공유를 그만둔다: 기다리던 요청은 닫혀 미확인이 되지 않는다(CONS-3 A-6)
+    stopSharing(landlord);
+    elapseUnconfirmed(request);
+    unconfirmedWorker.runOnce(50);
+
+    assertThat(row(request).get("status")).isNotEqualTo("UNCONFIRMED");
+    for (UUID viewer : List.of(tenant, landlord)) {
+      mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(viewer)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.defect.ack").value(not("UNCONFIRMED")))
+          .andExpect(jsonPath("$.defect.soloReason").doesNotExist());
+    }
+  }
+
+  @Test
+  void 공유를_그만두기_전에_미확인이_된_이유는_그만둔_뒤에도_양쪽_상세에_남는다() throws Exception {
+    jdbc.update("UPDATE state.member SET sms_enabled = false WHERE id = ?", landlord);
+    UUID caseId = register();
+    UUID request = request(caseId, "DEFECT_CONFIRM");
+    elapseRenotify(request);
+    renotifyWorker.runOnce(50);
+    elapseUnconfirmed(request);
+    unconfirmedWorker.runOnce(50);
+    assertThat(row(request)).containsEntry("status", "UNCONFIRMED");
+
+    // 그만두기 전 기록은 양쪽에 보이고(03 3-1), 미확인 이유도 그 기록과 같이 보인다
+    stopSharing(landlord);
+    for (UUID viewer : List.of(tenant, landlord)) {
+      mvc.perform(get("/api/repair-cases/{id}", caseId).with(loginAs(viewer)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.defect.ack").value("UNCONFIRMED"))
+          .andExpect(jsonPath("$.defect.soloReason").value("UNCONFIRMED"));
+    }
   }
 
   @Test
@@ -242,6 +347,14 @@ class RequestJourneyTest {
         post(path, caseId)
             .with(loginAs(member))
             .header("Idempotency-Key", "a-" + UUID.randomUUID()));
+  }
+
+  private void stopSharing(UUID member) throws Exception {
+    mvc.perform(
+            post("/api/rooms/{id}/stop-sharing", room)
+                .with(loginAs(member))
+                .header("Idempotency-Key", "stop-" + UUID.randomUUID()))
+        .andExpect(status().isOk());
   }
 
   private void read(UUID member, UUID notificationId) throws Exception {

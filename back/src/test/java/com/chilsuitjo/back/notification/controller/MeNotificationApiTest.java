@@ -125,6 +125,7 @@ class MeNotificationApiTest {
         .andExpect(jsonPath("$[0].target").doesNotExist())
         .andExpect(jsonPath("$[0].read").value(false))
         .andExpect(jsonPath("$[0].count").doesNotExist())
+        .andExpect(jsonPath("$[0].soloReason").doesNotExist())
         .andExpect(jsonPath("$[0].title").doesNotExist());
   }
 
