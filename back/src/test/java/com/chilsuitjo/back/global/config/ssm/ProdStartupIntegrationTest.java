@@ -231,11 +231,13 @@ class ProdStartupIntegrationTest {
     application.setAdditionalProfiles("prod");
     application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
     // yml prod는 solapi(팀 내부 판)다. 이 시험은 SSM·TLS·DB 기동 경로를 보므로 솔라피 값 없이 뜨는 문자 끈 판(disabled) 값으로 둔다
-    String[] args = new String[extra.length + 3];
+    // 문자를 끈 판은 재통지 작업자도 꺼야 시작한다(RenotifyScheduler, yml prod는 v0.4부터 재통지를 켬)
+    String[] args = new String[extra.length + 4];
     args[0] = "--server.port=0";
     args[1] = "--app.sms.mode=disabled";
     args[2] = "--app.delivery.poller.enabled=false";
-    System.arraycopy(extra, 0, args, 3, extra.length);
+    args[3] = "--app.wait.renotify-worker.enabled=false";
+    System.arraycopy(extra, 0, args, 4, extra.length);
     return application.run(args);
   }
 
