@@ -90,6 +90,25 @@ class ProdSolapiContextTest {
     assertThat(environment.getProperty("app.sms.solapi.batch-lookup.enabled")).isNull();
   }
 
+  /**
+   * v0.3 최종 릴리스의 yml prod 값: 거주 종료 버튼·공유 그만두기 입구·재통지·미확인·자동 마감 작업자를 켜고, 고아 사진 확인·감사 쓰기는 경보 연결 전이라
+   * 기본(꺼짐) 그대로 둔다. 기한 값은 기본값(48h·24h·90d)이다.
+   */
+  @Test
+  void yml_prod는_거주_종료와_공유_입구와_기다림_작업자를_켜고_고아_확인과_감사_쓰기는_끈다() {
+    ConfigurableEnvironment environment = (ConfigurableEnvironment) context.getEnvironment();
+    assertThat(fromYml(environment, "app.room.end.actions-enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.sharing.entry.enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.wait.renotify-worker.enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.wait.unconfirmed-worker.enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.settlement.autoclose-worker.enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.orphan-check.worker.enabled")).isEqualTo("false");
+    assertThat(fromYml(environment, "app.audit-write.worker.enabled")).isEqualTo("false");
+    assertThat(fromYml(environment, "app.wait.renotify")).isEqualTo("48h");
+    assertThat(fromYml(environment, "app.wait.unconfirmed")).isEqualTo("24h");
+    assertThat(fromYml(environment, "app.settlement.autoclose-after")).isEqualTo("90d");
+  }
+
   private static String fromYml(ConfigurableEnvironment environment, String key) {
     return environment.getPropertySources().stream()
         .filter(source -> source.getName().contains("[application.yml]"))
