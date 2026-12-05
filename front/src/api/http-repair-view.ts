@@ -1,3 +1,4 @@
+import { soloReasonLabel, type ServerSoloReason } from "@/lib/solo-reason"
 import type {
   Ack,
   BurdenLine,
@@ -178,6 +179,8 @@ export interface RepairCaseDetailBody {
     ack: AckState
     nextRerequestAt: string | null
     supplements?: ServerSupplement[]
+    // ack가 UNCONFIRMED일 때 미확인 때 서버가 정한 이유(#868). 양쪽이 같은 값이고, 이전 서버는 없어요
+    soloReason?: ServerSoloReason | null
   }
   money: ServerMoney
   photos: ServerPhotoCard[]
@@ -437,14 +440,6 @@ function moneyOf(
 }
 
 // 열린 응답 요청 하나(06 4-6 목록 waiting, 백엔드 RepairCaseList.Waiting). 금액 확인은 서버가 빼서 오지 않아요
-type ServerSoloReason =
-  | "UNCONFIRMED"
-  | "OPTED_OUT"
-  | "COUNTERPART_WITHDRAWN"
-  | "SHARING_STOPPED"
-  | "SMS_UNDELIVERED"
-  | "NOT_CONNECTED"
-  | "NO_COUNTERPART"
 interface ServerWaiting {
   kind: string
   answeringSide: ServerSide
@@ -468,18 +463,8 @@ const WAIT_KIND: Record<string, string> = {
   PROPOSAL: "비용 제안 응답",
 }
 
-// 확인 없음의 이유(03 4장 "'확인 없음' 화면 표시"). lib/repair-rules의 soloReasonText와 같은 말이에요
-const SOLO_REASON_TEXT: Record<ServerSoloReason, string> = {
-  UNCONFIRMED: "72시간 동안 답이 오지 않았어요",
-  OPTED_OUT: "문자를 그만 받기로 했어요",
-  COUNTERPART_WITHDRAWN: "탈퇴했어요",
-  SHARING_STOPPED: "공유를 그만뒀어요",
-  SMS_UNDELIVERED: "문자가 전달되지 않았어요",
-  NOT_CONNECTED: "아직 연결되지 않았어요",
-  NO_COUNTERPART: "아직 상대를 초대하기 전이에요",
-}
-const soloText = (r: ServerSoloReason | null) =>
-  r ? (SOLO_REASON_TEXT[r] ?? undefined) : undefined
+// 확인 없음의 이유(03 4장 "'확인 없음' 화면 표시"). 상세·알림과 같은 말이에요(lib/solo-reason)
+const soloText = (r: ServerSoloReason | null) => soloReasonLabel(r)
 
 function waitOf(w: ServerWaiting): RepairWait {
   const unconfirmed = w.status === "UNCONFIRMED"
@@ -825,6 +810,7 @@ export function repairFromDetail(
     ...(b.asOf ? { asOf: b.asOf } : {}),
     description: b.content.description ?? "",
     supplements: supplementsOf(b.defect.supplements),
+    ...(b.defect.soloReason ? { ackSoloReason: b.defect.soloReason } : {}),
     ...(b.defect.nextRerequestAt
       ? { reaskedAt: reaskedAtOf(b.defect.nextRerequestAt) }
       : {}),

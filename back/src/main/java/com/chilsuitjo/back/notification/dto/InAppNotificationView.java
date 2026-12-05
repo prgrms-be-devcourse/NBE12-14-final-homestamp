@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.notification.dto;
 
 import com.chilsuitjo.back.notification.rule.InAppKind;
+import com.chilsuitjo.back.notification.rule.SoloReason;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -26,6 +27,9 @@ import java.util.UUID;
  *     규칙). 정산 완료 뒤·내가 당사자가 아닌 호실·다른 알림은 null(#821)
  * @param closedRequestCount 거주 종료 안내에만: 내가 요청했다가 그 거주 종료로 닫힌 확인 요청 수(하자 확인·진행 상황 묻기·상황 변화 확인, 0
  *     이상). 내가 당사자가 아닌 호실·다른 알림은 null(#821)
+ * @param soloReason 미확인 알림({@code REQUEST_UNCONFIRMED})에만: 미확인이 될 때 서버가 정한 그 요청의 혼자 진행 이유(예: {@code
+ *     NOT_CONNECTED}면 "당시 연결 전이었어요", 03 1-4). 지금 연결 상태로 다시 정하지 않는다. 이 칸이 생기기 전 알림·이유가 지워진 요청·다른 알림은
+ *     null이고 화면은 주제 문구를 쓴다(#868)
  */
 public record InAppNotificationView(
     UUID id,
@@ -39,7 +43,8 @@ public record InAppNotificationView(
     Integer count,
     Instant endedAt,
     Instant autocloseDueAt,
-    Integer closedRequestCount) {
+    Integer closedRequestCount,
+    SoloReason soloReason) {
 
   /** 상위 기록만 바꾼 줄. */
   public InAppNotificationView withParent(RequestTarget parent) {
@@ -55,7 +60,8 @@ public record InAppNotificationView(
         count,
         endedAt,
         autocloseDueAt,
-        closedRequestCount);
+        closedRequestCount,
+        soloReason);
   }
 
   /** 거주 종료 안내의 종료 시각·마감 예정일·닫힌 건수만 바꾼 줄. */
@@ -73,6 +79,25 @@ public record InAppNotificationView(
         count,
         endedAt,
         autocloseDueAt,
-        closedRequestCount);
+        closedRequestCount,
+        soloReason);
+  }
+
+  /** 미확인 이유만 바꾼 줄. */
+  public InAppNotificationView withSoloReason(SoloReason soloReason) {
+    return new InAppNotificationView(
+        id,
+        kind,
+        topic,
+        roomRecordId,
+        target,
+        parent,
+        createdAt,
+        read,
+        count,
+        endedAt,
+        autocloseDueAt,
+        closedRequestCount,
+        soloReason);
   }
 }
