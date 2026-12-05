@@ -11,6 +11,8 @@
 //   RATE 초당 반복(기본 5) · DUR 시간(기본 2m, 액세스 토큰 15분 안) · VUS 최대 가상 사용자(기본 50)
 // 토큰: setup()에서 계정마다 리프레시 1번(순서대로, 같은 계정 동시 재발급 없음) → 끝나면 handleSummary가 돌려받은 리프레시 토큰을
 // /w/aws-seed.json에 다시 쓴다(재발급하면 이전 토큰은 못 쓴다). 측정 요청은 kind 태그로 나누고, 재발급은 기준에서 뺀다
+// PASSWORD(aws_seed.py에 준 값, 환경 변수로만)를 주면 리프레시 대신 setup()에서 계정마다 로그인 1번(순서대로)을 한다. 시드는 앱 EC2에서 돌고
+// 리프레시 토큰은 그 EC2의 aws-seed.json에만 있으므로, 다른 곳(노트북)의 k6는 토큰을 뺀 시드 파일과 이 값으로 돈다. 이때 aws-seed.json은 다시 쓰지 않는다
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
@@ -36,6 +38,7 @@ const B = base(APPROVED_REMOTE);
 const seed = JSON.parse(open('/w/aws-seed.json'));
 const MODE = __ENV.MODE || 'read';
 const RATE = Number(__ENV.RATE || 5);
+const PASSWORD = __ENV.PASSWORD || ''; // 있으면 setup()이 로그인으로 토큰을 받는다(요약·로그에 남기지 않음)
 const KIND = { read: 'read', money: 'read', 'write-quiet': 'write', 'write-notify': 'write', race: 'write' }[MODE];
 if (!KIND) throw new Error('MODE는 read·money·write-quiet·write-notify·race 중 하나예요: ' + MODE);
 // 토큰은 setup()에서 한 번만 재발급한다(실행 중 재발급은 같은 계정을 여러 VU가 동시에 돌려 재사용 감지로 묶음이 폐기될 수 있음).
@@ -90,6 +93,14 @@ function multipart(fields, body) {
 }
 
 export function setup() {
+  if (PASSWORD) {
+    const sessions = seed.accounts.map(a => {
+      const res = http.post(`${B}/api/auth/login`, JSON.stringify({ email: a.email, password: PASSWORD }), { headers: { 'Content-Type': 'application/json', Origin: seed.origin }, tags: { kind: 'auth', name: 'login' }, jar: new http.CookieJar() });
+      if (res.status !== 200) throw new Error(`로그인 ${res.status}(${a.email}): PASSWORD가 시드 때 값과 같은지 보세요`);
+      return { email: a.email, access: res.json('accessToken') };
+    });
+    return { sessions, login: true };
+  }
   const sessions = seed.accounts.map(a => {
     const res = http.post(`${B}/api/auth/refresh`, null, { headers: { Origin: seed.origin, Cookie: 'refresh_token=' + a.refresh }, tags: { kind: 'auth', name: 'refresh' }, jar: new http.CookieJar() });
     if (res.status !== 200) throw new Error(`재발급 ${res.status}(${a.email}): aws_seed.py를 다시 돌리거나 이전 회차의 /w/aws-seed.json을 쓰세요`);
@@ -159,7 +170,7 @@ export function handleSummary(data) {
   const out = { 'stdout': JSON.stringify(data.metrics.http_req_duration ? { p95: data.metrics.http_req_duration.values['p(95)'] } : {}) + '\n' };
   // 요약 파일은 결과 근거로 옮길 수 있으니 setup_data(액세스·리프레시 토큰)를 빼고 쓴다. 토큰은 aws-seed.json에만 둔다
   out[`/w/aws-summary-${MODE}-${Date.now()}.json`] = JSON.stringify(Object.assign({}, data, { setup_data: undefined }));
-  if (data.setup_data && data.setup_data.sessions) {
+  if (data.setup_data && data.setup_data.sessions && !data.setup_data.login) {
     const next = Object.assign({}, seed, { accounts: data.setup_data.sessions.map(x => ({ email: x.email, refresh: x.refresh })) });
     out['/w/aws-seed.json'] = JSON.stringify(next);
   }
