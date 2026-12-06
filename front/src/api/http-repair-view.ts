@@ -31,6 +31,7 @@ import {
 import { reaskedAtOf } from "@/lib/reask"
 export { photoSrc, type PhotoUrls, type ServerPhotoCard }
 import { AMOUNT_FIELD, PAID_ON_FIELD } from "@/lib/repair-rules"
+import { monthDay } from "@/lib/words"
 
 // 수리 건 상세(GET /api/repair-cases/{id}, 06 4-6)의 서버 모양. 칸 이름은 백엔드 RepairCaseDetail과 같아요.
 type ServerSide = "TENANT" | "LANDLORD"
@@ -230,6 +231,121 @@ function photoStateOf(
     ...(wrong.length ? { wrongPhotos: wrong } : {}),
   }
 }
+// 수리 전·후 밖의 기록 사진(원인 설명·진행 상황·고친 내용·지불·지불의 고친 내용)도 서버 사진 ID와 행동으로 연결해요(PHO-5, #970).
+// 키는 r:<종류>:<기록 ID>:<순번>이고 '내 사진 관리'에서 지우기에만 써요(링크 숨김·잘못 올림 표시는 수리 전·후 사진만).
+// 권한은 서버가 준 availableActions 그대로예요. 지운 사진은 넣지 않아요(기록 안에는 지운 흔적으로 보여요)
+export const RECORD_PHOTO_KEY = "r:"
+export const isRecordPhotoKey = (key: string) =>
+  key.startsWith(RECORD_PHOTO_KEY)
+function recordPhotoStateOf(
+  b: RepairCaseDetailBody,
+  mySide: ServerSide,
+  urls: PhotoUrls,
+): Record<string, PhotoServerState> {
+  const causes = (n: ServerCauseNote): ServerCauseNote[] => [
+    n,
+    ...n.previous.flatMap(causes),
+  ]
+  const fixText = (c: ServerCorrection) =>
+    [CORRECTION_FIELD[c.field] ?? c.field, c.reason].filter(Boolean).join(" · ")
+  const groups: {
+    kind: string
+    id: string
+    name: string
+    at: string
+    text: string
+    cards: readonly ServerPhotoCard[]
+  }[] = [
+    ...b.causeNotes.flatMap(causes).map((n) => ({
+      kind: "cause",
+      id: n.id,
+      name: "원인 설명",
+      at: n.createdAt,
+      text: n.text,
+      cards: n.photos,
+    })),
+    ...(b.progressNotes ?? []).map((n) => ({
+      kind: "progress",
+      id: n.id,
+      name: "진행 상황",
+      at: n.createdAt,
+      text: n.text,
+      cards: n.photos,
+    })),
+    ...(b.corrections ?? []).map((c) => ({
+      kind: "correction",
+      id: c.id,
+      name: "고친 내용",
+      at: c.createdAt,
+      text: fixText(c),
+      cards: c.photos,
+    })),
+    ...(b.money.payments ?? []).flatMap((p) => [
+      {
+        kind: "payment",
+        id: p.id,
+        name: "지불 증빙",
+        at: p.createdAt,
+        text: `${p.amount.toLocaleString("ko-KR")}원`,
+        cards: p.photos ?? [],
+      },
+      ...(p.corrections ?? []).map((c) => ({
+        kind: "payment-correction",
+        id: c.id,
+        name: "지불 고침",
+        at: c.createdAt,
+        text: fixText(c),
+        cards: c.photos,
+      })),
+    ]),
+  ]
+  // 같은 종류의 기록이 같은 날 여럿이면 시각까지 적어 어느 기록의 사진인지 가려요.
+  // 번호는 기록 화면에 없고 상대 기록까지 세면 헷갈려 쓰지 않아요(#970 U1)
+  const sameDay = (g: (typeof groups)[number]) =>
+    groups.filter(
+      (o) => o.kind === g.kind && seoulDate(o.at) === seoulDate(g.at),
+    ).length > 1
+  const when = (g: (typeof groups)[number]) =>
+    sameDay(g) ? `${monthDay(g.at)} ${seoulTime(g.at)}` : monthDay(g.at)
+  return Object.fromEntries(
+    groups.flatMap((g) =>
+      [...g.cards]
+        .sort(bySort)
+        .map((c, n) => ({ c, n }))
+        .filter(({ c }) => !photoErased(c, urls))
+        .map(({ c, n }): [string, PhotoServerState] => {
+          const label = `${g.name} 사진 ${n + 1}`
+          const note = [when(g), snippet(g.text)].filter(Boolean).join(" · ")
+          return [
+            `${RECORD_PHOTO_KEY}${g.kind}:${g.id}:${n}`,
+            {
+              id: c.id,
+              mine: c.uploadedBy === mySide,
+              availableActions: photoActionsOf(c),
+              ...(c.redactedFromPhotoId ? { redacted: true } : {}),
+              src: photoSrc(c, urls),
+              label,
+              note,
+              fullLabel: `${label} (${note})`,
+            },
+          ]
+        }),
+    ),
+  )
+}
+// 기록 글 앞부분(사진 아래 보조 줄). 길면 줄여요
+const SNIPPET = 16
+const snippet = (text: string) => {
+  const t = text.replace(/\s+/g, " ").trim()
+  return t.length > SNIPPET ? `${t.slice(0, SNIPPET)}…` : t
+}
+// 한국 시각 24시간("17:05")
+const seoulTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Seoul",
+    hour: "2-digit",
+    minute: "2-digit",
+  })
 // 상세 응답에서 주소를 받을 사진 ID(지운 사진은 주소를 받지 않아요). 같은 사진이 여러 곳에 보여도 한 번만 보내요(view-urls는 같은 ID를 거절, #371 리뷰)
 export const photoIdsOf = (b: RepairCaseDetailBody) => [
   ...new Set(
@@ -791,6 +907,11 @@ export function repairFromListItem(
 
 // 상세 → 화면 모델. 부위 ID로 구역·이름을 찾고, 목록에 없으면 서버의 partName을 써요.
 // urls: 사진 썸네일 주소(http-repair-cases가 view-urls로 받아 넘겨요).
+// 수리 전·후 사진 상태에 기록 사진(r:…)을 더해요. 키가 겹치지 않아요
+const withRecordPhotos = (
+  state: ReturnType<typeof photoStateOf>,
+  record: Record<string, PhotoServerState>,
+) => ({ ...state, serverPhotos: { ...state.serverPhotos, ...record } })
 export function repairFromDetail(
   b: RepairCaseDetailBody,
   urls: PhotoUrls = new Map(),
@@ -827,7 +948,10 @@ export function repairFromDetail(
     progressNotes: progressNotesOf(b.progressNotes, urls),
     ...moneyOf(b.money, urls),
     photos: photos.before,
-    ...photoStateOf(cards, b.mySide, urls),
+    ...withRecordPhotos(
+      photoStateOf(cards, b.mySide, urls),
+      recordPhotoStateOf(b, b.mySide, urls),
+    ),
     ...(photos.after.length ? { afterPhotos: photos.after } : {}),
     // 종료 확인 대기에서 상대가 기한 안에 답하지 않았으면 "확인 없음(날짜부터) · 이유"(03 4장)
     ...(b.status === "CLOSE_WAIT" && b.closeRequest?.status === "UNCONFIRMED"
