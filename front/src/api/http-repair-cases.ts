@@ -97,9 +97,13 @@ export function createHttpRepairCases(
     id: string,
     action: Parameters<typeof endpoints.repairAction>[1],
     body?: unknown,
+    idempotencyKey?: string,
   ) => {
     // 행동 요청 뒤에는 상세를 다시 받아 availableActions까지 새로 그려요
-    await request("POST", endpoints.repairAction(id, action), { body })
+    await request("POST", endpoints.repairAction(id, action), {
+      body,
+      idempotencyKey,
+    })
     return detail(id)
   }
   return {
@@ -121,7 +125,7 @@ export function createHttpRepairCases(
     reopen: () => Promise.reject(notConnected()),
     // 06 4-6 하자 등록: {roomPartId, title, description, uploadTickets, previousCaseId?}. 사진은 먼저 그 호실에 올려 업로드 표로 보내요(PHO-1).
     // 같은 곳 재발이면 이전 수리 건을 previousCaseId로 보내요(REP-5d, #918). 일반 등록에는 칸을 넣지 않아요
-    create: async (_s, roomId, b) => {
+    create: async (_s, roomId, b, idempotencyKey) => {
       const uploadTickets = b.photos.length
         ? await photoUploads.upload(roomId, b.photos)
         : []
@@ -136,14 +140,20 @@ export function createHttpRepairCases(
             uploadTickets,
             ...(b.recurrenceOf ? { previousCaseId: b.recurrenceOf } : {}),
           },
+          idempotencyKey,
         },
       )
       return detail(made.id)
     },
     // 06 4-6 사진 추가: {uploadTickets}. 단계(수리 전·후)는 서버가 수리 시작 여부로 정해요.
     // 수리 후 기록의 제목·설명(afterRecord)은 서버에 칸이 없어 보내지 않아요(화면도 HTTP에서는 그 칸을 숨겨요)
-    addPhotos: async (_s, id, b) =>
-      act(id, "photos", { uploadTickets: await ticketsOf(id, b.photos) }),
+    addPhotos: async (_s, id, b, idempotencyKey) =>
+      act(
+        id,
+        "photos",
+        { uploadTickets: await ticketsOf(id, b.photos) },
+        idempotencyKey,
+      ),
     // 06 4-6 원인 설명: {text, basis, expertName, previousId, uploadTickets}. 업체 이름은 EXPERT일 때만 보내요
     addCauseNote: async (_s, id, b) => {
       const basis = causeBasisCode(b.basis)

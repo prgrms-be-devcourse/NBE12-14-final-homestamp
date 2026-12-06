@@ -27,6 +27,7 @@ import {
   type RoomPart,
 } from "@/lib/room-parts"
 import { CAUSE_BASES as BASES } from "@/lib/repair-rules"
+import { useSubmitKey } from "@/lib/use-submit-key"
 
 // 하자 등록 창을 미리 채워 여는 값. 같은 곳 재발이면 이전 수리 건과 그 부위로(상태와 규칙 D 재발),
 // 입주 점검 항목의 [이 하자 수리 남기기]면 그 항목의 부위·제목으로 시작해요(입주 때 있던 하자도 같은 부위로 새 수리 건을 남겨요)
@@ -77,6 +78,8 @@ export function RepairCreateForm({
   // 부위를 고르지 않고 저장하면 부위 칸 바로 아래에 알려요(창 아래 오류는 모바일에서 화면 밖이라 안 보여요)
   const [partError, setPartError] = useState("")
   const [managing, setManaging] = useState(false)
+  // 이 창의 등록 키. 응답을 못 받아(연결 끊김) 다시 눌러도 같은 키로 보내 서버가 하자를 두 번 만들지 않아요(06 4-0)
+  const { key: idempotencyKey } = useSubmitKey()
   // 같은 곳 재발은 이전 건과 같은 부위만 받아요(서버도 VALIDATION_FAILED로 막아요, #918). 다른 곳은 일반 하자 등록이에요.
   // 부위 ID가 없는 이전 기록(데모의 옛 기록)만 지금처럼 부위 칸에서 골라요
   const fixedPart = prefill?.recurrenceOf ? prefill.roomPartId : undefined
@@ -129,14 +132,19 @@ export function RepairCreateForm({
         if (!accountId) return
         const session = { accountId }
         const cause = text("cause").trim()
-        api.repairCases
-          .create(session, room.id, {
-            title: text("title"),
-            roomPartId: part.id,
-            description: text("description"),
-            photos,
-            recurrenceOf: prefill?.recurrenceOf || undefined,
-          })
+        return api.repairCases
+          .create(
+            session,
+            room.id,
+            {
+              title: text("title"),
+              roomPartId: part.id,
+              description: text("description"),
+              photos,
+              recurrenceOf: prefill?.recurrenceOf || undefined,
+            },
+            idempotencyKey,
+          )
           .then(async (v) => {
             if (!cause) return onCreated(v.repair.id)
             // 원인 설명은 따로 기록이라 등록 뒤에 이어서 보내요. 실패해도 하자 기록은 남았으니 상세에서 다시 남기게 알려요

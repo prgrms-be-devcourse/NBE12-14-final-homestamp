@@ -1,4 +1,4 @@
-import type { FormEvent, ReactNode } from "react"
+import { useRef, useState, type FormEvent, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import {
   DialogDescription,
@@ -32,7 +32,8 @@ export function FormDialog({
   description?: ReactNode
   error: string
   onError: (message: string) => void
-  onSubmit?: (text: FieldText, form: FormData) => void
+  // 보내기를 기다릴 수 있게 Promise를 돌려주면, 끝날 때까지 [보내기]를 막아 같은 내용을 두 번 보내지 않아요
+  onSubmit?: (text: FieldText, form: FormData) => void | Promise<unknown>
   onCancel: () => void
   submitLabel?: string
   cancelLabel?: string
@@ -40,8 +41,12 @@ export function FormDialog({
   footer?: boolean
   children: ReactNode
 }) {
+  // 상태는 다음 그리기 전까지 바뀌지 않아 빠른 두 번 누름을 못 막으니, 바로 바뀌는 ref로도 막아요
+  const sending = useRef(false)
+  const [pending, setPending] = useState(false)
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (sending.current) return
     const f = new FormData(e.currentTarget)
     if (
       Array.from(f.values()).some(
@@ -55,7 +60,18 @@ export function FormDialog({
       onError(PHOTO_PRIVACY_MESSAGE)
       return
     }
-    onSubmit?.((key) => String(f.get(key) || "").trim(), f)
+    const result = onSubmit?.((key) => String(f.get(key) || "").trim(), f)
+    if (!(result instanceof Promise)) return
+    sending.current = true
+    setPending(true)
+    // 오류 표시는 각 창 책임이에요(자기 .catch에서 setError). 여기서는 거부를 삼키고 버튼만 다시 풀어요.
+    // 그래서 창이 .catch를 빠뜨리면 오류가 화면에도 콘솔에도 나오지 않아요
+    result
+      .catch(() => {})
+      .finally(() => {
+        sending.current = false
+        setPending(false)
+      })
   }
   return (
     <>
@@ -75,7 +91,7 @@ export function FormDialog({
             <Button type="button" variant="outline" onClick={onCancel}>
               {cancelLabel}
             </Button>
-            <Button type="submit" disabled={submitDisabled}>
+            <Button type="submit" disabled={submitDisabled || pending}>
               {submitLabel}
             </Button>
           </div>

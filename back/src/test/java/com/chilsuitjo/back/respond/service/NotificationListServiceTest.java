@@ -108,6 +108,7 @@ class NotificationListServiceTest {
             null,
             null,
             null,
+            null,
             null);
     when(notifications.list(me)).thenReturn(List.of(repairLine, account));
 
@@ -157,6 +158,7 @@ class NotificationListServiceTest {
         null,
         null,
         null,
+        null,
         null);
   }
 
@@ -170,6 +172,7 @@ class NotificationListServiceTest {
         null,
         Instant.EPOCH,
         false,
+        null,
         null,
         null,
         null,

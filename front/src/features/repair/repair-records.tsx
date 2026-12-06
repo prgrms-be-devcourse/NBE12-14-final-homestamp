@@ -15,6 +15,7 @@ import { ActionDialog } from "@/components/common/action-dialog"
 import { PartField } from "@/components/common/part-field"
 import { partLabel, splitPartLabel, type RoomPart } from "@/lib/room-parts"
 import { tryOn } from "@/lib/try-on"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { CorrectionPanel } from "@/components/common/correction-box"
 import { SentLine } from "@/components/common/sent-line"
 import {
@@ -100,6 +101,8 @@ export function RepairCorrections({
   const [error, setError] = useState("")
   const [photoError, setPhotoError] = useState("")
   const [sendingPhotos, setSendingPhotos] = useState(false)
+  // 사진 추가 창의 키. 창을 열 때마다 새로 받아요(창이 닫혀도 이 부품은 남아 있어서)
+  const photoKey = useSubmitKey()
   const [pickedPart, setPickedPart] = useState<RoomPart>()
   const run = (
     request: RecordRequest,
@@ -123,6 +126,7 @@ export function RepairCorrections({
     setMode("edit")
   }
   const openPhotos = () => {
+    photoKey.renew()
     setPhotos([])
     setPhotoError("")
     setMode("photos")
@@ -294,7 +298,9 @@ export function RepairCorrections({
               }
               setSendingPhotos(true)
               // 사진 추가는 수리 건 API로 보내요(POST /repair-cases/{id}/photos)
-              onCommand((api, sess) => api.addPhotos(sess, r.id, { photos }))
+              return onCommand((api, sess) =>
+                api.addPhotos(sess, r.id, { photos }, photoKey.key),
+              )
                 .then((e) => {
                   if (e) setPhotoError(e)
                   else setMode(null)

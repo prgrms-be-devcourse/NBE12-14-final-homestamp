@@ -4,7 +4,8 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Notice } from "@/components/common/notice"
 import { FormDialog } from "@/components/common/form-dialog"
 import { ConsentList } from "@/components/common/consent-list"
-import { post } from "@/api/records"
+import { post, withKey } from "@/api/records"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { endpoints } from "@/api/endpoints"
 import { SHARE_CONSENT_VERSION, type InviteBody } from "@/api/http-invitations"
 import { READY } from "@/api/connected"
@@ -77,6 +78,8 @@ function ServerInviteForm({
   const [otherPhone, setOtherPhone] = useState(false)
   const [phoneInput, setPhoneInput] = useState("")
   const [error, setError] = useState("")
+  // 번호를 고치거나 저장한 번호·새 번호를 바꾸면 새 키로 보내요(같은 키면 서버가 앞 번호의 결과를 돌려줄 수 있어서)
+  const { key, renew } = useSubmitKey()
   const counterpart = other(role) === "임대인" ? "집주인" : "세입자"
   const status = room.server?.counterpartStatus
   // 초대 API가 아직 서버에 연결되지 않았으면 보내기를 막고 먼저 알려요(테스트 피드백 10)
@@ -118,8 +121,8 @@ function ServerInviteForm({
         }
         // 행동 기록에는 번호 값을 남기지 않아요. 화면 기록은 서버에서 다시 받아요(update는 목업만 써요).
         // 성공·실패 안내는 commit이 서버 답을 받은 뒤에 해요(보내기 전에 "보냈어요"라고 하지 않게)
-        commit(
-          post(endpoints.invite(room.id), body),
+        return commit(
+          withKey(post(endpoints.invite(room.id), body), key),
           "공유 확인 · 상대 초대 · 문자 발송 요청",
           () => {},
         )
@@ -150,6 +153,7 @@ function ServerInviteForm({
                 setOtherPhone(Boolean(v))
                 setPhoneInput("")
                 setError("")
+                renew()
               }}
             />
             다른 번호로 초대할게요
@@ -172,7 +176,10 @@ function ServerInviteForm({
             type="tel"
             inputMode="numeric"
             value={phoneInput}
-            onChange={(e) => setPhoneInput(e.target.value)}
+            onChange={(e) => {
+              setPhoneInput(e.target.value)
+              renew()
+            }}
             placeholder="01012345678"
             required
           />
@@ -222,7 +229,7 @@ function DemoInviteForm({
           setError("내 계정 번호는 상대로 넣을 수 없어요.")
           return
         }
-        commit(
+        const saved = commit(
           post(endpoints.invite(room.id), {
             phone,
             consentVersion: SHARE_CONSENT_VERSION,
@@ -245,6 +252,7 @@ function DemoInviteForm({
         toast(
           "초대 문자를 곧 보낼게요. 상대가 이 번호로 가입하고 연결하면 함께 볼 수 있어요.",
         )
+        return saved
       }}
     >
       <div className="field">

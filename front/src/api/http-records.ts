@@ -589,6 +589,7 @@ export function createHttpRecords(
           }
           made = await request<typeof made>("POST", r.path, {
             body,
+            idempotencyKey: r.idempotencyKey,
           })
         }
       } catch (e) {

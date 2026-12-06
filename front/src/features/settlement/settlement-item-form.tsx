@@ -5,7 +5,8 @@ import { Choice } from "@/components/common/blocks"
 import { Notice } from "@/components/common/notice"
 import { MoneyInput } from "@/components/common/money-input"
 import { FormDialog } from "@/components/common/form-dialog"
-import { post, settlementIdOf } from "@/api/records"
+import { post, settlementIdOf, withKey } from "@/api/records"
+import { useSubmitKey } from "@/lib/use-submit-key"
 import { endpoints } from "@/api/endpoints"
 import { itemDirectionOf } from "@/api/http-settlement-view"
 import { uid, type Role } from "@/data/demo"
@@ -31,6 +32,7 @@ export function SettlementItemForm({
 }) {
   const [direction, setDirection] = useState("차감")
   const [error, setError] = useState("")
+  const { key } = useSubmitKey()
   return (
     <FormDialog
       title="정산 항목 추가"
@@ -44,18 +46,21 @@ export function SettlementItemForm({
           setError("금액은 0 이상의 정수로 입력해 주세요.")
           return
         }
-        commit(
-          post(
-            endpoints.settlementAction(
-              settlementId ?? settlementIdOf(roomId),
-              "items",
+        return commit(
+          withKey(
+            post(
+              endpoints.settlementAction(
+                settlementId ?? settlementIdOf(roomId),
+                "items",
+              ),
+              {
+                direction: itemDirectionOf(direction as "가산" | "차감"),
+                category: text("title"),
+                amount,
+                reason: text("description"),
+              },
             ),
-            {
-              direction: itemDirectionOf(direction as "가산" | "차감"),
-              category: text("title"),
-              amount,
-              reason: text("description"),
-            },
+            key,
           ),
           `${text("title")} · 정산 항목 제안`,
           (d) =>

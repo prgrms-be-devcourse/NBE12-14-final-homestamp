@@ -47,13 +47,16 @@ export interface NewProgressNote {
 
 export interface RepairCasesApi {
   get(s: Session, id: string): Promise<RepairCaseView>
-  // POST /api/rooms/{roomId}/repair-cases: 하자 등록(재발 등록 포함)
+  // POST /api/rooms/{roomId}/repair-cases: 하자 등록(재발 등록 포함).
+  // idempotencyKey는 등록 창 하나에 하나: 응답을 못 받고 다시 보내도 서버가 같은 등록으로 알아봐요(06 4-0)
   create(
     s: Session,
     roomId: string,
     body: NewRepairCase,
+    idempotencyKey?: string,
   ): Promise<RepairCaseView>
-  // POST /photos: 사진 추가. afterRecord가 있으면 수리 후 기록(제목·설명)으로 남아요
+  // POST /photos: 사진 추가. afterRecord가 있으면 수리 후 기록(제목·설명)으로 남아요.
+  // idempotencyKey는 사진 창 하나에 하나(create와 같은 까닭)
   addPhotos(
     s: Session,
     id: string,
@@ -61,6 +64,7 @@ export interface RepairCasesApi {
       photos: string[]
       afterRecord?: { title: string; description: string }
     },
+    idempotencyKey?: string,
   ): Promise<RepairCaseView>
   // POST /cause-notes: 원인 설명 남기기. 고치면 언제나 새 설명으로 남아요(decisions 2026-11-13)
   addCauseNote(

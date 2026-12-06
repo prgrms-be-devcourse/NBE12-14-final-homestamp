@@ -372,6 +372,7 @@ describe("서버 호실의 상대 초대", () => {
     expect(sent(commit)).toEqual({
       path: endpoints.invite("r1"),
       body: { consentVersion: SHARE_CONSENT_VERSION },
+      idempotencyKey: expect.any(String),
     })
   })
 
@@ -468,6 +469,7 @@ describe("서버 초대 연결", () => {
     expect(request).toEqual({
       path: endpoints.connect("party-1"),
       body: { consentVersion: SHARE_CONSENT_VERSION, inviteId: "invite-1" },
+      idempotencyKey: expect.any(String),
     })
     await vi.waitFor(() => expect(onConnected).toHaveBeenCalled())
     expect(onConnected.mock.calls[0][0].id).toBe("room-9")

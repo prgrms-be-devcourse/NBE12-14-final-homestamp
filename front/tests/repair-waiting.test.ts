@@ -121,6 +121,24 @@ describe("목록 waiting → 상대 확인 기다림", () => {
     ])
   })
 
+  test("연결 전 상대의 확인 없음은 명세 문구 '당시 연결 전이었어요'예요(03 1-4, #868)", () => {
+    const r = repairFromListItem(
+      item({
+        waiting: [
+          wait({
+            status: "UNCONFIRMED",
+            dueAt: "2026-11-26T00:00:00Z",
+            soloReason: "NOT_CONNECTED",
+          }),
+        ],
+      }),
+      "r1",
+    )
+    expect(theirWaits(r, "임차인", now)).toEqual([
+      "하자 확인 · 집주인 확인 없음 · 당시 연결 전이었어요",
+    ])
+  })
+
   test("한 시간이 안 남아도 1시간으로, 지났으면 시간 없이 보여요", () => {
     const w = {
       kind: "종료 확인",

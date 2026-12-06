@@ -7,9 +7,12 @@ import com.chilsuitjo.back.global.common.TargetKind;
 import com.chilsuitjo.back.notification.dto.RequestUnconfirmed;
 import com.chilsuitjo.back.notification.repository.ResponseRequestRepository;
 import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.SoloReason;
 import com.chilsuitjo.back.notification.rule.UnconfirmedKey;
+import com.chilsuitjo.back.notification.service.InAppNotificationService;
 import com.chilsuitjo.back.notification.service.RenotifyWorker;
 import com.chilsuitjo.back.notification.service.UnconfirmedWorker;
+import jakarta.persistence.EntityManagerFactory;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,6 +65,8 @@ class UnconfirmedWorkerTest {
   @Autowired private ResponseRequestRepository requests;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private InAppNotificationService inApp;
+  @Autowired private EntityManagerFactory emf;
   @Autowired private ApplicationEvents events;
 
   private Instant now;
@@ -145,7 +150,13 @@ class UnconfirmedWorkerTest {
             assertThat(n)
                 .containsEntry("topic", "REQUEST_UNCONFIRMED")
                 .containsEntry("target_kind", "REPAIR_CASE")
-                .containsEntry("target_id", repair));
+                .containsEntry("target_id", repair)
+                // 목록이 그 요청의 혼자 진행 이유를 읽도록 요청을 함께 남긴다(#868)
+                .containsEntry("response_request_id", request));
+    // 연결한 상대가 답하지 않은 미확인은 이유가 UNCONFIRMED("72시간 동안 답이 오지 않았어요")다
+    assertThat(inApp.list(tenantMember))
+        .singleElement()
+        .satisfies(n -> assertThat(n.soloReason()).isEqualTo(SoloReason.UNCONFIRMED));
     assertThat(events.stream(RequestUnconfirmed.class))
         .filteredOn(e -> e.roomRecordId().equals(room))
         .singleElement()
@@ -177,6 +188,75 @@ class UnconfirmedWorkerTest {
                 .containsEntry("response_request_id", request)
                 .containsEntry("repair_case_id", null));
     assertThat(defectAck()).isEqualTo("PENDING");
+  }
+
+  @Test
+  void 연결_전_상대의_미확인_알림은_미확인_때_정한_이유를_목록에_담고_뒤에_연결해도_바뀌지_않는다() {
+    jdbc.update(
+        "UPDATE party SET status = 'INVITED', member_id = NULL, connected_at = NULL WHERE id = ?",
+        landlord);
+    UUID request = request("DEFECT_CONFIRM", now.minusSeconds(60));
+
+    worker.runOnce(50);
+
+    assertThat(inApp.list(tenantMember))
+        .singleElement()
+        .satisfies(n -> {
+          assertThat(n.topic()).isEqualTo("REQUEST_UNCONFIRMED");
+          assertThat(n.soloReason()).isEqualTo(SoloReason.NOT_CONNECTED);
+        });
+    // 미확인 뒤에 연결해도 이유는 미확인 때 서버가 정한 값이다(지금 연결 상태로 다시 정하지 않음)
+    jdbc.update(
+        "UPDATE party SET status = 'CONNECTED', member_id = ?, connected_at = CURRENT_TIMESTAMP"
+            + " WHERE id = ?",
+        member(),
+        landlord);
+    assertThat(inApp.list(tenantMember))
+        .singleElement()
+        .satisfies(n -> assertThat(n.soloReason()).isEqualTo(SoloReason.NOT_CONNECTED));
+    assertThat(row(request)).containsEntry("solo_reason", "NOT_CONNECTED");
+  }
+
+  @Test
+  void 알림_목록은_미확인_알림이_늘어도_이유를_한_번에_읽어_문장_수가_그대로다() throws Exception {
+    long none = StatementCounter.count(emf, () -> inApp.list(tenantMember));
+    request("DEFECT_CONFIRM", now.minusSeconds(60));
+    worker.runOnce(50);
+    long one = StatementCounter.count(emf, () -> inApp.list(tenantMember));
+    for (int i = 0; i < 4; i++) {
+      jdbc.update(
+          "INSERT INTO in_app_notification (id, room_record_id, member_id, kind, topic,"
+              + " response_request_id, target_kind, target_id, expires_at, created_at, version)"
+              + " SELECT ?, room_record_id, member_id, kind, topic, response_request_id,"
+              + " target_kind, target_id, expires_at, created_at, 0 FROM in_app_notification"
+              + " WHERE member_id = ? LIMIT 1",
+          UUID.randomUUID(),
+          tenantMember);
+    }
+    assertThat(inApp.list(tenantMember)).hasSize(5);
+    long five = StatementCounter.count(emf, () -> inApp.list(tenantMember));
+
+    // 미확인 알림이 있으면 이유를 읽는 문장 하나만 더하고(#868), 알림 수와 상관없이 그대로다(N+1 없음)
+    assertThat(one).isEqualTo(none + 1);
+    assertThat(five).isEqualTo(one);
+  }
+
+  @Test
+  void 요청을_남기지_않은_예전_미확인_알림은_이유_없이_주제_문구로_남는다() {
+    UUID request = request("DEFECT_CONFIRM", now.minusSeconds(60));
+    worker.runOnce(50);
+    // 이 칸이 생기기 전에 만든 알림(요청 ID 없음)과 같게 만든다
+    jdbc.update(
+        "UPDATE in_app_notification SET response_request_id = NULL WHERE member_id = ?",
+        tenantMember);
+
+    assertThat(inApp.list(tenantMember))
+        .singleElement()
+        .satisfies(n -> {
+          assertThat(n.topic()).isEqualTo("REQUEST_UNCONFIRMED");
+          assertThat(n.soloReason()).isNull();
+        });
+    assertThat(row(request)).containsEntry("solo_reason", "UNCONFIRMED");
   }
 
   @Test
@@ -469,7 +549,7 @@ class UnconfirmedWorkerTest {
 
   private List<Map<String, Object>> notifications(UUID memberId) {
     return jdbc.queryForList(
-        "SELECT topic, target_kind, target_id FROM in_app_notification"
+        "SELECT topic, target_kind, target_id, response_request_id FROM in_app_notification"
             + " WHERE member_id = ? AND kind = 'INFO'",
         memberId);
   }

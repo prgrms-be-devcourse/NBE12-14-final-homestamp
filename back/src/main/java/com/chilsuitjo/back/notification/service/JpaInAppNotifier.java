@@ -84,6 +84,7 @@ public class JpaInAppNotifier implements InAppNotifier {
             command.recipientMemberId(),
             command.roomRecordId(),
             command.topic(),
+            command.responseRequestId(),
             command.target() == null ? null : command.target().kind(),
             command.target() == null ? null : command.target().id(),
             now,

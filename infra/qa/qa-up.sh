@@ -31,7 +31,7 @@ grep -q "__fake/config" "$FAKE_PY" 2>/dev/null || { echo "멈춤: $FAKE_PY에 �
 { echo "commit = $(git -C "$QA_SRC" log -1 --format='%H %s')"; echo "started = $(date '+%F %T %Z')";
   echo "options = PHOTO=${PHOTO:-fake} QA_WIDE=${QA_WIDE:-0} QA_NIGHT=${QA_NIGHT:-0} QA_V03=${QA_V03:-0}";
   echo "fake_solapi = $FAKE_PY @ $(git -C "$(dirname "$FAKE_PY")" log -1 --format=%h) + 작업 중 변경($(git -C "$(dirname "$FAKE_PY")" status --short -- . | wc -l | tr -d ' ')개 파일)"; 
-  echo "운영과 다른 QA 설정 = 문자 solapi→가짜(127.0.0.1:18998, 받는 범위 all), 결과 조회 20s,1m,5m(운영 1m,5m,15m)·poller 5초(운영 30초), opt-out-seat 10초, 밤 보류 $([ -n "${QA_NIGHT:-}" ] && echo "04:00~04:01(운영 21:00~08:00)" || echo "운영과 같음"), 문자 한도 $([ -n "${QA_WIDE:-}" ] && echo "넓힘" || echo "운영과 같음"), v0.3 작업자 $([ -n "${QA_V03:-}" ] && echo "켬(운영 꺼짐)" || echo "꺼짐(운영과 같음)")"; } | tee "$QA_DIR/version.txt"
+  echo "운영과 다른 QA 설정 = 문자 solapi→가짜(127.0.0.1:18998, 받는 범위 all), 결과 조회 20s,1m,5m(운영 1m,5m,15m)·poller 5초(운영 30초), opt-out-seat 10초, 밤 보류 $([ -n "${QA_NIGHT:-}" ] && echo "04:00~04:01(운영 21:00~08:00)" || echo "운영과 같음"), 문자 한도 $([ -n "${QA_WIDE:-}" ] && echo "넓힘" || echo "운영과 같음"), v0.3 작업자 $([ -n "${QA_V03:-}" ] && echo "켬(운영 v0.3부터 켬)" || echo "꺼짐(운영 v0.3과 다름)")"; } | tee "$QA_DIR/version.txt"
 
 # 2. QA DB (빈 DB. 앱이 켜질 때 Flyway가 V1~ 최신까지 만든다)
 if docker inspect "$QA_PG" >/dev/null 2>&1; then

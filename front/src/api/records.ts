@@ -13,6 +13,8 @@ export interface ApiRequest {
   // 받은 표를 본문의 uploadTickets로 넣어요. 목업은 보내지 않아 쓰지 않아요
   photos?: readonly string[]
   redactedPhoto?: string
+  // 정해 둔 Idempotency-Key. 입력 창이 다시 보내도 같은 요청으로 알아보게 할 때(06 4-0). 없으면 요청마다 새로 만들어요
+  idempotencyKey?: string
 }
 // 06 4장에 아직 주소가 없는 행동. 서버를 붙이기 전에 팀이 주소를 정해야 해요(HTTP에서는 보내지 않고 안내해요).
 export interface MissingApi {
@@ -94,6 +96,13 @@ export const postWithPhotos = (
   body: Record<string, unknown>,
   photos: readonly string[],
 ): ApiRequest => ({ path, body, photos })
+// 입력 창의 키를 요청에 붙여요. 요청이 여럿이면 순서 번호를 더해 서로 다른 키로(서버 키 규칙: `#` 없이 64자 이하, 06 4-0)
+export const withKey = (req: RecordRequest, key: string): RecordRequest =>
+  Array.isArray(req)
+    ? req.map((r, i) => ({ ...r, idempotencyKey: `${key}-${i + 1}` }))
+    : "path" in req
+      ? { ...req, idempotencyKey: key }
+      : req
 export const notInSpec = (what: string): MissingApi => ({ missing: what })
 export const noRequest = (why: string): NoRequest => ({ none: why })
 // 요청 본문의 호실 쪽 값(06 4-3 side, 05 party.side). 화면의 임차인·임대인을 서버 값으로 바꿔요

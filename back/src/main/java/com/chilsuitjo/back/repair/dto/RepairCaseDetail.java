@@ -226,9 +226,15 @@ public record RepairCaseDetail(
    * @param ackAt 같이 확인한 시각(하자에 맞아요가 남은 시각). 아직이면 null. 사진 {@code createdAt}이 이보다 뒤면 화면이 "확인 뒤 추가"로
    *     보인다(06 REP-7g)
    * @param supplements 하자에 남은 보충(남긴 순서). 보이는 범위는 그 보충 행동({@code SUPPLEMENT})과 같다(#728). 없으면 빈 목록
+   * @param soloReason {@code ack}가 {@code UNCONFIRMED}일 때만: 하자 확인 요청이 미확인이 될 때 서버가 정한 혼자 진행 이유(03
+   *     4장 "'확인 없음' 화면 표시", #868). 양쪽이 같은 값을 본다. 지금 연결 상태로 다시 정하지 않는다. 그 밖에는 null
    */
   public record Defect(
-      AckState ack, Instant nextRerequestAt, Instant ackAt, List<SupplementView> supplements) {}
+      AckState ack,
+      Instant nextRerequestAt,
+      Instant ackAt,
+      List<SupplementView> supplements,
+      SoloReason soloReason) {}
 
   /**
    * 돈 영역(06 4-6 {@code money}, S-13, #545). 합의한 안·기다리는 안·마지막 안은 정산 항목(06 4-8 {@code items})과 같은
