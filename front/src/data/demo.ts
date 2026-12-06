@@ -338,6 +338,12 @@ export interface PhotoServerState {
   availableActions: string[]
   wrong?: boolean
   redacted?: boolean
+  // 수리 전·후 밖의 기록 사진(원인 설명·진행 상황·고친 내용·지불, 키 r:…)만: '내 사진 관리'에 그릴 썸네일과 이름(PHO-5, #970)
+  src?: string
+  label?: string
+  // 사진 아래 보조 줄(작성 날짜·필요하면 시각 · 기록 내용 앞부분)과, 화면 낭독·확인 창에 쓰는 전체 이름
+  note?: string
+  fullLabel?: string
 }
 // 점검 하자 항목의 이견 기록(누가·사유·시각). 원본 기록은 그대로 두고 덧붙입니다.
 // kind: 점검 항목 응답의 보류(더 필요한 게 있어요)·이견(사실과 달라요). 없으면 이전 방식의 이견이에요.

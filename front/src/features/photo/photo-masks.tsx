@@ -15,6 +15,8 @@ export interface ManagedPhoto {
   key: string
   src: string
   label: string
+  // 화면 낭독·확인 창에 쓰는 전체 이름(사진 아래 이름이 짧아 기록 정보를 note에 나눠 둘 때). 없으면 label
+  fullLabel?: string
   wrong?: boolean
   canWrong?: boolean
   // 서버가 이 사진에 지우기(erase)를 줬는지(06 4-5 PHO-5). onErase가 있을 때만 봐요
@@ -146,7 +148,7 @@ export function PhotoManageList({
               >
                 <img
                   src={it.src}
-                  alt={it.masked ? "" : it.label}
+                  alt={it.masked ? "" : (it.fullLabel ?? it.label)}
                   className={it.wrong && !it.masked ? "opacity-40" : undefined}
                 />
                 {it.masked && (
@@ -161,7 +163,7 @@ export function PhotoManageList({
                   checked={picked.includes(it.key)}
                   disabled={it.masked}
                   onCheckedChange={(v) => toggle(it.key, Boolean(v))}
-                  aria-label={`${it.label} 선택`}
+                  aria-label={`${it.fullLabel ?? it.label} 선택`}
                 />
               </span>
             </label>
@@ -227,7 +229,7 @@ export function PhotoManageList({
           }}
         >
           <p className="muted text-sm">
-            {erasable.map((it) => it.label).join(", ")}
+            {erasable.map((it) => it.fullLabel ?? it.label).join(", ")}
           </p>
           {allowRedaction && erasable.length === 1 && (
             <label className="field">

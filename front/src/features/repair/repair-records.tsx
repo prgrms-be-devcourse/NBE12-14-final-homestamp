@@ -6,6 +6,7 @@ import {
   type RecordRequest,
 } from "@/api/records"
 import type { PhotoAction } from "@/api/actions"
+import { isRecordPhotoKey } from "@/api/http-repair-view"
 import { endpoints } from "@/api/endpoints"
 import { useImperativeHandle, useState, type Ref } from "react"
 import { Button } from "@/components/ui/button"
@@ -441,10 +442,19 @@ export function PhotoVisibility({
   const server = r.serverPhotos
   const mine = (key: string) =>
     server ? Boolean(server[key]?.mine) : r.author === role
+  // 기록 사진(원인 설명·진행 상황·고친 내용·지불, r:…)은 지우기만 해요(링크 숨김·잘못 올림 표시는 수리 전·후 사진만, #970)
   const can = (key: string, action: PhotoAction) =>
     (!readOnly || action === "erase") &&
+    (!isRecordPhotoKey(key) || action === "erase") &&
     (!server || Boolean(server[key]?.availableActions.includes(action)))
-  const items: { key: string; src: string; label: string }[] = []
+  const items: {
+    key: string
+    src: string
+    label: string
+    // 기록 사진(r:…): 보조 줄(날짜·기록 내용)과 화면 낭독·확인 창용 전체 이름
+    context?: string
+    fullLabel?: string
+  }[] = []
   r.photos.forEach((src, i) => {
     const key = `b:${i}`
     if (mine(key)) items.push({ key, src, label: `수리 전 ${i + 1}` })
@@ -453,6 +463,17 @@ export function PhotoVisibility({
     r.afterPhotos?.forEach((src, i) => {
       if (mine(`a:${i}`))
         items.push({ key: `a:${i}`, src, label: `수리 후 ${i + 1}` })
+    })
+    // 수리 전·후 밖의 내 기록 사진. 서버가 지우기를 준 것만 보여요(PHO-5, #970)
+    Object.entries(server).forEach(([key, p]) => {
+      if (isRecordPhotoKey(key) && p.mine && p.src && can(key, "erase"))
+        items.push({
+          key,
+          src: p.src,
+          label: p.label ?? "기록 사진",
+          context: p.note,
+          fullLabel: p.fullLabel,
+        })
     })
   } else
     r.afterRecords
@@ -467,7 +488,12 @@ export function PhotoVisibility({
         ),
       )
   const labelOf = (keys: string[]) =>
-    keys.map((k) => items.find((it) => it.key === k)?.label).join(", ")
+    keys
+      .map((k) => {
+        const it = items.find((x) => x.key === k)
+        return it?.fullLabel ?? it?.label
+      })
+      .join(", ")
   const visibleItems = readOnly
     ? items.filter((it) => can(it.key, "erase"))
     : items
@@ -525,6 +551,7 @@ export function PhotoVisibility({
                 wrong,
                 masked: Boolean(maskOf(r, it.key)),
                 note: [
+                  it.context,
                   server?.[it.key]?.redacted && "가린 사본",
                   isHidden(r, it.key) && "링크에서 숨김",
                 ]
