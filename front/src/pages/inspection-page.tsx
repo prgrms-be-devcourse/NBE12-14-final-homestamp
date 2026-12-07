@@ -245,9 +245,9 @@ export function InspectionPage({
           room.status === "거주 중" &&
           !readOnly && (
             <Button
-              variant="link"
+              variant="outline"
               size="sm"
-              className="min-h-0 p-0"
+              className="self-start"
               onClick={() => onRepairFrom(i)}
             >
               이 하자 수리 등록

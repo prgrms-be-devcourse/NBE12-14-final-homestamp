@@ -348,7 +348,7 @@ function Join({
     <div className="flex flex-col gap-2">
       <Button onClick={onSignup}>{signup}</Button>
       {signupNote && <p className="muted">{signupNote}</p>}
-      <Button variant="ghost" onClick={onLogin}>
+      <Button variant="outline" onClick={onLogin}>
         {login}
       </Button>
     </div>

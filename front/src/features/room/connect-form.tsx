@@ -311,7 +311,7 @@ export function ConnectForm({
       {sharedRoom && canReceiveInvitation(sharedRoom, role, sessionPhone) && (
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           onClick={() => setConfirmingReject(true)}
         >
           제 집이 아니에요

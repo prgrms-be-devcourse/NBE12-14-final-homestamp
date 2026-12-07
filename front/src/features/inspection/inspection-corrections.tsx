@@ -662,7 +662,7 @@ export function MissingDefectDialog({
             type="button"
             variant="link"
             size="sm"
-            className="inline-flex min-h-0 p-0 align-baseline text-[13px]"
+            className="inline-flex min-h-0 p-0 align-baseline text-[13px] font-semibold underline"
             onClick={() => {
               onClose()
               onRepair()
