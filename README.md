@@ -93,12 +93,28 @@ flowchart LR
 
 ## 품질
 
-| 항목 | 내용 |
-|---|---|
-| API 명세 | [요구사항 명세](docs/rules/06-요구사항-명세.md) 4장에 전체 목록, 로컬 실행 뒤 Swagger UI, [Postman 컬렉션](docs/postman/)으로 호출 예시 |
-| CI/CD | PR마다 테스트·DB 마이그레이션·보안 검사, 줄 커버리지 80%·분기 70% 미만이면 머지를 막음. 승인 뒤 블루/그린 배포 ([워크플로](.github/workflows/)) |
-| 모니터링 | Prometheus·Grafana로 서버 지표 수집 ([운영 EC2 구성](infra/monitoring/aws/) · [로컬 구성](infra/monitoring/local/)) |
-| 부하시험 | [k6 시나리오](infra/load/)로 로컬과 AWS에서 따로 측정 (아래 [부하 시험 결과](#부하-시험-결과)) |
+<table>
+  <tr>
+    <th width="110">항목</th>
+    <th>내용</th>
+  </tr>
+  <tr>
+    <td width="110">API 명세</td>
+    <td><a href="docs/rules/06-요구사항-명세.md">요구사항 명세</a> 4장에 전체 목록, 로컬 실행 뒤 Swagger UI, <a href="docs/postman/">Postman 컬렉션</a>으로 호출 예시</td>
+  </tr>
+  <tr>
+    <td width="110">CI/CD</td>
+    <td>PR마다 테스트·DB 마이그레이션·보안 검사, 줄 커버리지 80%·분기 70% 미만이면 머지를 막음. 승인 뒤 블루/그린 배포 (<a href=".github/workflows/">워크플로</a>)</td>
+  </tr>
+  <tr>
+    <td width="110">모니터링</td>
+    <td>Prometheus·Grafana로 서버 지표 수집 (<a href="infra/monitoring/aws/">운영 EC2 구성</a> · <a href="infra/monitoring/local/">로컬 구성</a>)</td>
+  </tr>
+  <tr>
+    <td width="110">부하 시험</td>
+    <td><a href="infra/load/">k6 시나리오</a>로 로컬과 AWS에서 따로 측정 (아래 <a href="#부하-시험-결과">부하 시험 결과</a>)</td>
+  </tr>
+</table>
 
 ### 부하 시험 결과
 
