@@ -8,6 +8,11 @@ import type { HttpRequest } from "./http-client"
 export type NoticeLine =
   "SOON" | "LATER" | "SENT" | "DELIVERED" | "VIEWED" | "FAILED" | "IN_APP"
 
+// 최종 실패의 원인 가운데 받는 사람 탓이 아닌 것(06 4-9 history[].failureCause, #588, decisions 2026-12-07).
+// OPERATIONAL: 우리 쪽 원인으로 확인됨, OPERATIONAL_SUSPECTED: 우리 쪽 원인으로 보이지만 확인되지 않음(업체에 넘기지 못한 채 포기 포함).
+// null: 받는 쪽 실패이거나 전달 결과를 확인 기한(3일)까지 모름, 또는 실패가 아님. 어느 값도 상대가 받지 않았다는 확정이 아니에요
+export type NoticeFailureCause = "OPERATIONAL" | "OPERATIONAL_SUSPECTED"
+
 // 알림 이력 한 칸. 시각은 서버가 저장한 값 그대로이고 없으면 null이에요
 export interface SentRequestStep {
   kind: "INVITE" | "REQUEST" | "RENOTIFY" | "SETTLEMENT_INVITE" | "INFO"
@@ -19,6 +24,8 @@ export interface SentRequestStep {
   viewedAt: string | null
   failedAt: string | null
   cancelledAt: string | null
+  // 이 칸이 없는 이전 서버 응답은 null로 읽어요
+  failureCause?: NoticeFailureCause | null
 }
 
 export interface SentRequestBody {

@@ -15,7 +15,8 @@ export const SOLO_REASON_TEXT: Record<ServerSoloReason, string> = {
   OPTED_OUT: "문자를 그만 받기로 했어요",
   COUNTERPART_WITHDRAWN: "탈퇴했어요",
   SHARING_STOPPED: "공유를 그만뒀어요",
-  SMS_UNDELIVERED: "문자가 전달되지 않았어요",
+  // 다시 보낸 문자까지 전달을 확인하지 못함(업체가 확인한 실패와 3일까지 결과 모름 포함). 받지 않았다는 확정이 아니에요(decisions 2026-12-07)
+  SMS_UNDELIVERED: "다시 보낸 문자까지 전달을 확인하지 못했어요",
   NOT_CONNECTED: "당시 연결 전이었어요",
   NO_COUNTERPART: "아직 상대를 초대하기 전이에요",
 }
