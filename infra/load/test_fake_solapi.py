@@ -32,7 +32,7 @@ class FakeSolapiTest(unittest.TestCase):
         return r["messageList"][0]["messageId"]
 
     def lookup(self, *ids):
-        q = urllib.parse.urlencode({"limit": 500, "messageIds": json.dumps(list(ids))})
+        q = urllib.parse.urlencode({"limit": 500, "messageIds": list(ids)}, doseq=True)
         return self.call("GET", "/messages/v4/list?" + q)[1]["messageList"]
 
     def test_기본은_예전과_같은_모양으로_접수_2000이고_조회는_4000과_묶음_ID를_돌려준다(self):

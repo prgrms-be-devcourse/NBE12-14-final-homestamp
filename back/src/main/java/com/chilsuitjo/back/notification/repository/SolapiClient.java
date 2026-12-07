@@ -399,7 +399,13 @@ public class SolapiClient {
   private JsonNode listPage(List<String> ids, String startKey) {
     StringBuilder query = new StringBuilder(LIST_PATH);
     query.append("?limit=").append(LIST_LIMIT);
-    query.append("&messageIds=").append(encode(json.writeValueAsString(ids)));
+    // 메시지 ID마다 같은 이름을 되풀이한다(messageIds=A&messageIds=B). 공식 문서(msg-getList)는 "복수 메시지 아이디(JSON 배열
+    // 형식)"라고만 적고 쿼리 예시가 없다. JSON 글자(messageIds=["A"])로 물었을 때 실제 업체에서 수신 완료 문자가 오류 없이 결과 없음으로
+    // 남았고(2026-12-07 운영 시험, 같은 문자를 날짜 범위로는 찾음), 공식 Node SDK(getWithQuery, stringifyQuery
+    // indices:false)는 되풀이 모양으로 보낸다
+    for (String id : ids) {
+      query.append("&messageIds=").append(encode(id));
+    }
     if (startKey != null) {
       query.append("&startKey=").append(encode(startKey));
     }

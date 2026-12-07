@@ -12,8 +12,6 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -457,8 +455,12 @@ class SolapiSmsGatewayTest {
             Map.entry(missing, DeliveryOutcome.NONE));
     MockSolapi.Received request = solapi.received().getFirst();
     assertThat(request.method()).isEqualTo("GET");
-    assertThat(URLDecoder.decode(request.query(), StandardCharsets.UTF_8))
-        .contains("messageIds=[\"M1\",\"M2\",\"M3\",\"M4\",\"M5\"]")
+    // 메시지 ID마다 이름을 되풀이한다(공식 Node SDK 모양). JSON 글자(["M1",...])로 물었을 때 실제 업체에서 수신 완료 문자가 결과 없음으로
+    // 남았다(2026-12-07)
+    assertThat(request.query())
+        .contains("messageIds=M1&messageIds=M2&messageIds=M3&messageIds=M4&messageIds=M5")
+        .doesNotContain("%5B")
+        .doesNotContain("%22")
         .contains("limit=500");
   }
 
