@@ -141,7 +141,10 @@ export function RoomPartsCard({
           하자 등록·점검에 쓰이는 부위 목록이에요.
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* 설명 글과 꼬리표 사이를 조금 띄워요(붙어 보였어요) */}
+      <div
+        className={`flex flex-wrap items-center gap-1.5 ${bare ? "" : "mt-2.5"}`}
+      >
         <Badge variant="secondary">보이는 부위 {shown.length}개</Badge>
         <Badge variant="outline">숨긴 부위 {hidden.length}개</Badge>
         <Badge variant="outline">꺼 둔 설비·가전 {off.length}개</Badge>

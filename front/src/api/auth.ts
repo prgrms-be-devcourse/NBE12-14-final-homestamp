@@ -231,6 +231,8 @@ export interface AuthApi {
 export const PASSWORD_RULE =
   "8자 이상, 영문과 숫자를 함께 써 주세요. 72바이트(한글은 한 글자에 3바이트)까지 쓸 수 있어요."
 export const PASSWORD_MAX_BYTES = 72
+// 입력 칸 아래 안내: 72바이트는 한글 24자라 거의 닿지 않아 안내에서는 빼고, 넘었을 때 오류에서만 PASSWORD_RULE로 알려요
+export const PASSWORD_HINT = "8자 이상, 영문과 숫자를 함께 써 주세요."
 // 공유 내역 한 쪽의 최대 크기(06 4-2, size 1~100)
 export const SHARING_PAGE_SIZE = 100
 // 이름 규칙(06 4-1 POST /api/me displayName: 비어 있지 않고 50자 이하, 05 member.display_name)

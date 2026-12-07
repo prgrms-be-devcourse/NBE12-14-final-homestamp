@@ -641,7 +641,7 @@ export function HomeDashboard(p: HomeDashboardProps) {
 
       {rooms.length > 0 && (
         <aside className="min-w-0 space-y-4">
-          <h2 className="m-0 text-base font-extrabold text-ink">손볼 곳</h2>
+          <h2 className="text-base font-extrabold text-ink">손볼 곳</h2>
           <HousePlan spots={spots} title={room.name} />
           {p.partsSlot}
         </aside>
