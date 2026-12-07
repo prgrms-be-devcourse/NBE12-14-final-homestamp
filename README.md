@@ -98,7 +98,7 @@ flowchart LR
 | API 명세 | [요구사항 명세](docs/rules/06-요구사항-명세.md) 4장에 전체 목록, 로컬 실행 뒤 Swagger UI, [Postman 컬렉션](docs/postman/)으로 호출 예시 |
 | CI/CD | PR마다 테스트·DB 마이그레이션·보안 검사, 줄 커버리지 80%·분기 70% 미만이면 머지를 막음. 승인 뒤 블루/그린 배포 ([워크플로](.github/workflows/)) |
 | 모니터링 | Prometheus·Grafana로 서버 지표 수집 ([운영 EC2 구성](infra/monitoring/aws/) · [로컬 구성](infra/monitoring/local/)) |
-| 부하 시험 | [k6 시나리오](infra/load/)로 로컬과 AWS에서 따로 측정 (아래 [부하 시험 결과](#부하-시험-결과)) |
+| 부하&nbsp;시험 | [k6 시나리오](infra/load/)로 로컬과 AWS에서 따로 측정 (아래 [부하 시험 결과](#부하-시험-결과)) |
 
 ### 부하 시험 결과
 
