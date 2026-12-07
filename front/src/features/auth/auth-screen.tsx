@@ -1,4 +1,5 @@
 import { RightsGuideLink } from "@/features/member/rights-guide"
+import { TrialNotice } from "@/features/member/trial-notice"
 import { useEffect, useState, type FormEvent } from "react"
 import { ArrowLeft, ArrowRight, CircleCheck, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -143,6 +144,14 @@ export function AuthScreen({
               </TabsList>
             </Tabs>
           )}
+          {/* 교육용 체험 안내(v0.6): 휴대폰 번호·이메일 칸보다 먼저 보여요. 처리 안내·문의 창구는 /rights(새 탭) */}
+          <TrialNotice>
+            <p className="m-0">
+              개인정보 처리 안내와 문의 창구는{" "}
+              <RightsGuideLink className="underline underline-offset-4" />
+              에서 볼 수 있어요.
+            </p>
+          </TrialNotice>
           {notice && <Notice>{notice}</Notice>}
           {mode === "login" ? (
             <LoginForm

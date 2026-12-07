@@ -47,7 +47,13 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * <p>확인 기록은 덧붙이기만 해서(트리거) 지울 수 없으므로 회원·기록을 정리하지 않는다. 이메일·번호는 테스트마다 다르다.
  */
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = {"terms.gate.enabled=true", "terms.version.terms=2026-12-01"})
+@SpringBootTest(
+    properties = {
+      "terms.gate.enabled=true",
+      "terms.version.terms=2026-12-01",
+      // 이 시험은 이용약관 한 가지만 새 판인 경우를 본다. 처리 안내 판은 회원이 확인한 v1로 고정한다
+      "terms.version.privacy-notice=v1"
+    })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class TermsGateApiTest {
