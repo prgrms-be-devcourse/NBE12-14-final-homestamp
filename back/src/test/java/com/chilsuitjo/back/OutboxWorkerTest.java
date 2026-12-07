@@ -21,7 +21,10 @@ import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryOutcome;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.rule.NoticeFailureCause;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
+import com.chilsuitjo.back.notification.rule.RequestKind;
+import com.chilsuitjo.back.notification.rule.SoloRule;
 import com.chilsuitjo.back.notification.service.InMemoryRecipientDirectory;
 import com.chilsuitjo.back.notification.service.InviteLinks;
 import com.chilsuitjo.back.notification.service.JpaSmsSendHold;
@@ -505,6 +508,8 @@ class OutboxWorkerTest {
 
     assertThat(notice(noticeId).get("status")).isEqualTo("FAILED");
     assertThat(outboxStatus(noticeId)).isEqualTo("DONE");
+    // 받는 번호 탓으로 확인한 거절은 원인이 없다(문자가 가지 않음의 근거, 기존 그대로)
+    assertThat(notice(noticeId).get("failure_cause")).isNull();
   }
 
   @Test
@@ -634,6 +639,32 @@ class OutboxWorkerTest {
 
     assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
     assertThat(notice(noticeId).get("status")).isEqualTo("FAILED");
+    // 업체가 한 번도 접수하지 않은 포기는 받는 사람 탓이 아니다: 문자가 가지 않음(⑤)의 근거에서 빠진다(#588 원칙)
+    assertThat(notice(noticeId).get("failure_cause")).isEqualTo("OPERATIONAL_SUSPECTED");
+  }
+
+  @Test
+  void 연결하지_못한_채_3일이_지나_포기해도_운영_원인으로_남아_문자가_가지_않음의_근거가_아니다() {
+    gateway.respondWith(SmsSendResult.Outcome.NOT_SENT);
+    UUID noticeId = enqueue();
+    jdbc.update(
+        "UPDATE outbox SET created_at = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE dedupe_key = ?",
+        "sms:" + noticeId);
+
+    worker.runOnce();
+
+    assertThat(outboxStatus(noticeId)).isEqualTo("FAILED");
+    assertThat(notice(noticeId).get("status")).isEqualTo("FAILED");
+    assertThat(notice(noticeId).get("failure_cause")).isEqualTo("OPERATIONAL_SUSPECTED");
+    assertThat(
+            SoloRule.undelivered(
+                    RequestKind.DEFECT_CONFIRM,
+                    false,
+                    true,
+                    ((java.sql.Timestamp) notice(noticeId).get("failed_at")).toInstant(),
+                    NoticeFailureCause.valueOf((String) notice(noticeId).get("failure_cause")))
+                .allowed())
+        .isFalse();
   }
 
   @Test
