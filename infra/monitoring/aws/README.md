@@ -66,7 +66,9 @@ aws ssm start-session --profile homestamp-ops-read --target <monitoring_instance
 `alerting/`의 파일을 `up.sh`가 `provisioning/alerting/`에 놓아요.
 | 무엇 | 내용 |
 |---|---|
-| 규칙 | ⓪ 앱 전체 꺼짐: `sum(up{job="homestamp-app",env="prod"}) < 1`이 2분(꺼진 한쪽 슬롯은 정상, 수집 대상이 아예 없으면 No Data도 꺼짐으로 봄) ⑤ 문자 하루 전체 한도 닿음: 5분 증가 > 0(없으면 정상) |
+| 규칙 | ⓪ 앱 전체 꺼짐: `sum(up{job="homestamp-app",env="prod"}) < 1`이 2분(꺼진 한쪽 슬롯은 정상, 수집 대상이 아예 없으면 No Data도 꺼짐으로 봄) ⑤ 문자 하루 전체 한도 닿음: 5분 증가 > 0(없으면 정상) ⑥ 문자 결과 조회 밀림: `max(homestamp_delivery_poll_overdue)` > 0이 10분 ⑦ 결과 조회 실패: `homestamp_delivery_poll_failed_total`(`step`=begin·query·record, 0으로 미리 등록) 15분 증가 > 0 ⑧ 문자 운영 원인 실패: `homestamp_sms_delivery_operational_failed_total`(`cause`=operational·suspected) 15분 증가 > 0 또는 15분 안에 새로 생김 ⑨ 묶음 ID 찾기 이상: `homestamp_sms_lookup_total{result!="found"}`(none·multiple·incomplete) 같은 방식. ⑥~⑨는 warning이고 No Data는 정상(앱이 다 꺼진 것은 ⓪, ⑧·⑨는 처음 생길 때까지 시계열이 없음), 읽지 못하면 다른 규칙처럼 `DatasourceError`(#370 Q10) |
+| ⑥~⑨가 못 보는 것 | ⑥은 앱이 DB를 못 읽으면 NaN이라 울리지 않아요(⓪·앱 로그로 봄). 업체가 정상으로 답하면서 결과를 주지 않는 누락은 어느 지표에도 보이지 않아요. ⑧·⑨는 같은 슬롯을 15분 안에 다시 띄운 뒤의 첫 실패를 놓칠 수 있어요. 이 빈칸은 런북 배포-블루그린 "밀림 확인"의 사람 점검(SQL·앱 WARN·업체 콘솔 대조)으로 메워요. 전체 보류는 이미 보낸 문자의 3일 전달 확인 기한을 멈추지 않아요 |
+| ⑥~⑨만 되돌리기 | 파일에서 규칙을 빼도 Grafana에 남아요. 이전 폴더로 `up.sh`를 다시 실행한 뒤 `printf 'apiVersion: 1\ndeleteRules:\n' > f; for u in hs-delivery-poll-overdue hs-delivery-poll-failed hs-sms-operational-failed hs-sms-lookup-abnormal; do printf '  - orgId: 1\n    uid: %s\n' $u >> f; done`로 만든 파일을 `/data/conf/grafana/provisioning/alerting/`에 두고 `docker restart grafana`(다음 `up.sh`가 그 파일을 지워요). `APP_ALERTS=off`는 ⓪·⑤까지 모두 멈추니 이 용도로 쓰지 않아요 |
 | 아직 없는 규칙 | ① 아웃박스 적체 ② 사진 거절 급증 ③ 5xx 비율 ④ 디스크: 04 11장 "기준값은 부하 테스트 뒤 정한다". 기준선 측정 뒤 값과 함께 더해요 |
 | 언제 평가 | 앱 규칙은 `APP_ALERTS=on`일 때만(운영 수집 `METRICS_ADDRESS`를 켠 뒤). 그 전에는 prod가 늘 `up=0`이라 멈춰 둬요 |
 | 세 가지 구분 | 앱 슬롯이 다 꺼짐 → ⓪(값 0) / 수집 대상이 아예 없음(설정 고장) → `DatasourceNoData` / Prometheus를 읽지 못함 → `DatasourceError`. 로컬에서 셋 다 확인했고, 한 슬롯만 떠 있을 때(`sum=1`)는 알리지 않아요 |
