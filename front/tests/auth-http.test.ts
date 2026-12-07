@@ -305,7 +305,8 @@ describe("가입·휴대폰 인증", () => {
       termsAgreed: true,
       termsTextVersion: "v1",
       privacyNoticeAcknowledged: true,
-      privacyNoticeTextVersion: "v1",
+      // 서버 terms.version.privacy-notice와 같은 판(v0.6 교육용 체험 줄, 2026-12-07)
+      privacyNoticeTextVersion: "2026-12-07",
     })
     expect(calls.map((c) => c.key)).toEqual([
       "POST /api/auth/signup",

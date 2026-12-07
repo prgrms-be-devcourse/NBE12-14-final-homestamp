@@ -1,5 +1,7 @@
 import { Logo } from "@/components/common/blocks"
 import { RIGHTS_CONTACT, RIGHTS_PATH } from "@/lib/rights-path"
+import { PrivacyNoticePoints } from "@/features/member/terms-blocks"
+import { TrialNotice } from "@/features/member/trial-notice"
 
 // 개인정보·권리 요청 안내(OPS-6). 관리자 화면·요청 DB 없이 정적 안내 하나예요.
 // 공개 주소 /rights 한 곳에 두고, 로그인·가입 화면, 설정 약관 묶음, 링크 보기 화면 아래 링크가 모두 여기로 와요.
@@ -115,6 +117,17 @@ export function RightsPage() {
             내 정보와 기록에 대해 할 수 있는 일이에요.
           </p>
         </div>
+        {/* 교육용 체험 안내(v0.6). 가입 전 화면의 링크로 온 사람이 휴대폰 번호를 넣기 전에 처리 안내까지 볼 수 있게 아래에 둬요 */}
+        <TrialNotice />
+        <section
+          aria-labelledby="rights-privacy"
+          className="space-y-2 text-sm [&_ul]:m-0 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5"
+        >
+          <h3 id="rights-privacy" className="m-0 font-semibold text-ink">
+            개인정보 처리 안내
+          </h3>
+          <PrivacyNoticePoints />
+        </section>
         <RightsGuideBody />
         <p className="m-0 pt-2 text-sm">
           <a href="/" className="text-sub underline underline-offset-4">
