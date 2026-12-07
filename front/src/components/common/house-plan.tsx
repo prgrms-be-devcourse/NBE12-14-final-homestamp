@@ -60,7 +60,7 @@ export function HousePlan({
       .join(", ") || "기록된 수리 없음"
   }`
   return (
-    <figure className="m-0 rounded-[14px] bg-plan p-3.5">
+    <figure className="rounded-[14px] bg-plan p-3.5">
       <svg
         viewBox="0 0 330 210"
         className="block h-auto w-full max-w-[460px]"
