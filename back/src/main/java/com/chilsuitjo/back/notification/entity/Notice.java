@@ -242,11 +242,21 @@ public class Notice {
 
   /** 최종 실패(업체가 거절, 업체에 닿지 못한 채 3일). 보낸 측이 한 번 다시 보낼 수 있다(05 {@code notice}, 03 1-1). */
   public void markFailed(Instant at) {
+    markFailed(at, null);
+  }
+
+  /**
+   * {@link #markFailed(Instant)}와 같고, 받는 사람 탓이 아닌 원인이면 함께 남긴다(#588). 업체에 한 번도 접수되지 않은 채 다시 시도를 포기한
+   * 통지는 {@link NoticeFailureCause#OPERATIONAL_SUSPECTED}다: 문자가 가지 않음(03 1-1 ⑤)의 근거가 아니고 다시 보내기 횟수는
+   * 그대로다.
+   */
+  public void markFailed(Instant at, NoticeFailureCause cause) {
     if (status != NoticeStatus.REQUESTED) {
       return;
     }
     this.status = NoticeStatus.FAILED;
     this.failedAt = at;
+    this.failureCause = cause;
   }
 
   /**

@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.notification.dto;
 
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
+import com.chilsuitjo.back.notification.rule.NoticeFailureCause;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
 import java.time.Instant;
@@ -23,6 +24,8 @@ import java.util.UUID;
  * @param deliveredAt 전달된 시각
  * @param viewedAt 링크·알림을 연 시각
  * @param failedAt 최종 실패 시각
+ * @param failureCause 최종 실패의 원인 가운데 받는 사람 탓이 아닌 것({@code notice.failure_cause}, #588). 받는 사람 탓이거나
+ *     원인을 모르는 실패(전달 결과 확인 기한 만료 포함)와 실패가 아닌 통지는 null
  * @param cancelledAt 보내기 전 취소 시각(Q9). 그 칸 전에 취소된 통지는 null
  * @param deferred 발송 요청됨인데 밤·한도로 미뤘다("아침에 보낼게요")
  */
@@ -36,6 +39,7 @@ public record NoticeStep(
     Instant deliveredAt,
     Instant viewedAt,
     Instant failedAt,
+    NoticeFailureCause failureCause,
     Instant cancelledAt,
     boolean deferred) {
 

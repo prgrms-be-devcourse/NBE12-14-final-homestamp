@@ -71,7 +71,7 @@ const lines = () => screen.queryAllByRole("button", { name: /알림 이력/ })
 describe("점검 화면의 통지 상태 한 줄", () => {
   test("입주 점검은 그 점검의 확인 요청 한 줄과 [다시 보내기]만 보여요", async () => {
     setup(session(MOVE_IN))
-    await screen.findByRole("button", { name: /문자가 가지 않았어요/ })
+    await screen.findByRole("button", { name: /문자 전달을 확인하지 못했어요/ })
     expect(lines()).toHaveLength(1)
     expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy()
   })

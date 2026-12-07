@@ -1,6 +1,8 @@
 # Grafana 알림 규칙(04 11장 "장애 알림"). render-alerting.sh가 __APP_PAUSED__를 채워 provisioning/alerting/에 둔다
 # 기준값이 정해진 규칙만 둔다: ⓪ 앱 전체 꺼짐(2분, 04 11장) ⑤ 문자 전체 하루 한도 닿음(늘어나면, 06 NOTI-9c)
 # ①아웃박스 적체 ②사진 거절 급증 ③5xx 비율 ④디스크는 "기준값은 부하 테스트 뒤 정한다"(04 11장)라 아직 넣지 않는다
+# ⑥~⑨ 문자 결과 조회 감시(#370 Q10, v0.5): 3일 전달 확인 기한 전에 운영자가 알아채게 한다. 앱 동작은 바꾸지 않는다
+# 업체가 정상으로 답하면서 결과를 주지 않는 경우(B-4 같은 누락)는 이 지표로 보이지 않아 앱 WARN·SQL 점검으로 본다(런북)
 # 메시지에는 지표 이름·숫자·서버 이름만(이 지표들에는 번호·ID 꼬리표가 없다)
 apiVersion: 1
 groups:
@@ -49,6 +51,100 @@ groups:
             datasourceUid: prometheus
             relativeTimeRange: { from: 600, to: 0 }
             model: { refId: A, expr: 'sum(increase(homestamp_sms_daily_total_reached_total{job="homestamp-app",env="prod"}[5m]))', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+      - uid: hs-delivery-poll-overdue
+        title: "⑥ 문자 결과 조회 밀림(prod)"
+        condition: C
+        for: 10m
+        isPaused: __APP_PAUSED__
+        # 앱이 떠 있으면 늘 값이 있다(0). 앱이 모두 꺼진 것은 ⓪이 알리므로 없음은 정상. DB를 못 읽으면 NaN이라 조건이 거짓이다
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, service: homestamp }
+        annotations:
+          summary: "다음 조회 시각이 10분 넘게 지난 보낸 문자 수(최대 슬롯) {{ $values.A }}"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 1200, to: 0 }
+            model: { refId: A, expr: 'max(homestamp_delivery_poll_overdue{job="homestamp-app",env="prod"})', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+      - uid: hs-delivery-poll-failed
+        title: "⑦ 문자 결과 조회 실패(prod)"
+        condition: C
+        for: 0s
+        isPaused: __APP_PAUSED__
+        # 실패가 없으면 늘 0이 있다. 시계열이 없으면(앱 꺼짐) ⓪이 알린다
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, service: homestamp }
+        annotations:
+          summary: "최근 15분 결과 조회 실패 횟수(begin·query·record 합) {{ $values.A }}"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 1200, to: 0 }
+            model: { refId: A, expr: 'sum(increase(homestamp_delivery_poll_failed_total{job="homestamp-app",env="prod"}[15m]))', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+      - uid: hs-sms-operational-failed
+        title: "⑧ 문자 운영 원인 실패(prod)"
+        condition: C
+        for: 0s
+        isPaused: __APP_PAUSED__
+        # 처음 실패할 때 생기는 카운터(cause=operational·suspected)라 없으면 정상. 처음 생긴 값은 increase()가 표본 하나라 못 보므로
+        # 15분 안에 새로 생긴 시계열도 본다. 같은 슬롯을 15분 안에 다시 띄운 뒤 첫 실패는 놓칠 수 있다(런북 수동 점검)
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, service: homestamp }
+        annotations:
+          summary: "최근 15분 받는 사람 탓이 아닌 문자 실패(발신번호·계정·업체) {{ $values.A }}"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 1200, to: 0 }
+            model: { refId: A, expr: 'sum(increase(homestamp_sms_delivery_operational_failed_total{job="homestamp-app",env="prod"}[15m])) > 0 or sum(homestamp_sms_delivery_operational_failed_total{job="homestamp-app",env="prod"} unless homestamp_sms_delivery_operational_failed_total{job="homestamp-app",env="prod"} offset 15m) > 0', instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+      - uid: hs-sms-lookup-abnormal
+        title: "⑨ 문자 묶음 조회 이상(prod)"
+        condition: C
+        for: 0s
+        isPaused: __APP_PAUSED__
+        # 묶음 ID 찾기(#686)가 꺼져 있거나 한 번도 돌지 않으면 시계열이 없어 정상. result=none·multiple·incomplete
+        # 처음 생긴 시계열은 ⑧과 같은 방법으로 본다
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, service: homestamp }
+        annotations:
+          summary: "최근 15분 묶음 ID 찾기에서 못 찾음·여러 통·다 보지 못함 {{ $values.A }}"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 1200, to: 0 }
+            model: { refId: A, expr: 'sum(increase(homestamp_sms_lookup_total{job="homestamp-app",env="prod",result!="found"}[15m])) > 0 or sum(homestamp_sms_lookup_total{job="homestamp-app",env="prod",result!="found"} unless homestamp_sms_lookup_total{job="homestamp-app",env="prod",result!="found"} offset 15m) > 0', instant: true }
           - refId: C
             datasourceUid: __expr__
             model:

@@ -102,17 +102,27 @@ public final class MockSolapi implements AutoCloseable {
     server.start();
   }
 
-  /** 정해 둔 답이 없는 결과 조회에는 물은 메시지 ID 가운데 {@link #listed}로 정한 것만 담아 답한다(다른 문자는 찾지 못함). */
+  /**
+   * 정해 둔 답이 없는 결과 조회에는 물은 메시지 ID 가운데 {@link #listed}로 정한 것만 담아 답한다(다른 문자는 찾지 못함). 메시지 ID는 실제 업체가 받는
+   * 모양({@code messageIds=A&messageIds=B}, 공식 Node SDK)으로만 읽는다: JSON 글자({@code messageIds=["A"]})로
+   * 물으면 찾지 못한다(2026-12-07 운영 시험에서 이 모양의 조회가 수신 완료 문자를 돌려주지 않음).
+   */
   public void listed(String messageId, String statusCode, String batchLeadId) {
     listed.put(messageId, new String[] {statusCode, batchLeadId});
   }
 
   private Reply listReply(String rawQuery) {
-    String query = rawQuery == null ? "" : URLDecoder.decode(rawQuery, StandardCharsets.UTF_8);
+    java.util.Set<String> asked = new java.util.HashSet<>();
+    for (String pair : (rawQuery == null ? "" : rawQuery).split("&")) {
+      int eq = pair.indexOf('=');
+      if (eq > 0 && pair.substring(0, eq).equals("messageIds")) {
+        asked.add(URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));
+      }
+    }
     StringBuilder body = new StringBuilder("{\"limit\":500,\"messageList\":{");
     boolean first = true;
     for (Map.Entry<String, String[]> entry : listed.entrySet()) {
-      if (!query.contains("\"" + entry.getKey() + "\"")) {
+      if (!asked.contains(entry.getKey())) {
         continue;
       }
       if (!first) {

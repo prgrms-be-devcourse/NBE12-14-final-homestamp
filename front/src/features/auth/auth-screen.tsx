@@ -22,6 +22,7 @@ import {
 import { Logo } from "@/components/common/blocks"
 import { ApiError, errorMessage } from "@/api/errors"
 import {
+  PASSWORD_HINT,
   PASSWORD_RULE,
   SIGNED_UP_LOGIN_FAILED_MESSAGE,
   SignedUpLoginError,
@@ -172,7 +173,7 @@ export function AuthScreen({
         </CardContent>
       </Card>
       {/* 로그인 전·탈퇴한 사람도 개인정보·권리 요청 안내를 볼 수 있어요(OPS-6). 로그인·가입을 막지 않는 아래 보조 링크 */}
-      <div className="mt-4 text-center">
+      <div className="col-span-full mt-4 text-center">
         <RightsGuideLink />
       </div>
     </div>
@@ -389,7 +390,7 @@ function SignupForm({
                 setAccount({ ...account, password: e.target.value })
               }
             />
-            <small className="muted">{PASSWORD_RULE}</small>
+            <small className="muted">{PASSWORD_HINT}</small>
           </div>
           <div className="field">
             <label htmlFor="su-pw2">비밀번호 확인</label>
@@ -770,7 +771,7 @@ function ResetPasswordForm({
                 setPassword({ ...password, next: e.target.value })
               }
             />
-            <small className="muted">{PASSWORD_RULE}</small>
+            <small className="muted">{PASSWORD_HINT}</small>
           </div>
           <div className="field">
             <label htmlFor="rs-pw2">새 비밀번호 확인</label>

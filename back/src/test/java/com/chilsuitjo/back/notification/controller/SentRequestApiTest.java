@@ -148,6 +148,41 @@ class SentRequestApiTest {
   }
 
   @Test
+  void 최종_실패한_통지의_이력에는_받는_사람_탓이_아닌_원인만_있고_원인을_모르면_null이다() throws Exception {
+    UUID request = request("TENANT");
+    // 처음 통지: 원인 없음(받는 사람 쪽 실패이거나 전달 결과를 기한까지 모름), 다음: 우리 쪽 의심, 마지막: 우리 쪽 확인
+    failedNotice(request, 0, null);
+    failedNotice(request, 1, "OPERATIONAL_SUSPECTED");
+    failedNotice(request, 2, "OPERATIONAL");
+
+    list(tenant)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].line").value("FAILED"))
+        .andExpect(jsonPath("$[0].history", hasSize(3)))
+        .andExpect(jsonPath("$[0].history[0].status").value("FAILED"))
+        .andExpect(jsonPath("$[0].history[0].failureCause").value(nullValue()))
+        .andExpect(jsonPath("$[0].history[1].failureCause").value("OPERATIONAL_SUSPECTED"))
+        .andExpect(jsonPath("$[0].history[2].failureCause").value("OPERATIONAL"));
+  }
+
+  @Test
+  void 실패가_아닌_통지의_원인_칸은_null로_나가고_기존_칸은_그대로다() throws Exception {
+    UUID request = request("TENANT");
+    notice(request, "REQUEST", "DELIVERED");
+
+    list(tenant)
+        .andExpect(jsonPath("$[0].history[0].status").value("DELIVERED"))
+        .andExpect(jsonPath("$[0].history[0].failureCause").value(nullValue()))
+        .andExpect(jsonPath("$[0].history[0].failedAt").value(nullValue()))
+        .andExpect(jsonPath("$[0].history[0].deliveredAt").value(T.toString()))
+        .andExpect(result -> {
+          String body = result.getResponse().getContentAsString();
+          // 원인 칸이 이력 한 칸의 키로 함께 나간다(화면은 없으면 null로 읽는다)
+          assertThat(body).contains("\"failureCause\":null");
+        });
+  }
+
+  @Test
   void 받는_쪽에는_보이지_않고_당사자가_아니면_NOT_FOUND다() throws Exception {
     notice(request("TENANT"), "REQUEST", "SENT");
 
@@ -202,6 +237,21 @@ class SentRequestApiTest {
         sent ? Timestamp.from(T) : null,
         status.equals("DELIVERED") || status.equals("VIEWED") ? Timestamp.from(T) : null,
         Timestamp.from(T));
+  }
+
+  private void failedNotice(UUID request, int order, String cause) {
+    jdbc.update(
+        "INSERT INTO state.notice (id, room_record_id, response_request_id, recipient_party_id,"
+            + " kind, channel, status, sent_at, failed_at, failure_cause, created_at, version)"
+            + " VALUES (?, ?, ?, ?, 'REQUEST', 'SMS', 'FAILED', ?, ?, ?, ?, 0)",
+        UUID.randomUUID(),
+        room,
+        request,
+        landlordParty,
+        Timestamp.from(T.plusSeconds(order * 60L)),
+        Timestamp.from(T.plusSeconds(order * 60L + 30)),
+        cause,
+        Timestamp.from(T.plusSeconds(order * 60L)));
   }
 
   private UUID member() {

@@ -126,7 +126,7 @@ class ProdStartupIntegrationTest {
     parameters.add(new SsmConfigParameter(prefix + "sms.daily.total", "100000", "String"));
     SsmTestParameterSource.setParameters(parameters);
 
-    // yml prod의 문자 설정(solapi·공식 주소·team-only)을 그대로 둔다: 문자 끈 판으로 덮지 않는다
+    // yml prod의 문자 설정(solapi·공식 주소·all)을 그대로 둔다: 문자 끈 판으로 덮지 않는다
     SpringApplication application = new SpringApplication(BackApplication.class);
     application.setAdditionalProfiles("prod");
     application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
@@ -137,7 +137,7 @@ class ProdStartupIntegrationTest {
             "--app.delivery.poller.enabled=true")) {
       assertThat(context.getEnvironment().getProperty("app.sms.mode")).isEqualTo("solapi");
       assertThat(context.getEnvironment().getProperty("app.sms.solapi.recipients"))
-          .isEqualTo("team-only");
+          .isEqualTo("all");
       assertThat(context.getBean(SolapiSettings.class).baseUrl())
           .hasToString("http://172.17.0.1:18998");
       assertThat(context.getEnvironment().getProperty("sms.daily.total")).isEqualTo("100000");

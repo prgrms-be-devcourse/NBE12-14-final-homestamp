@@ -28,7 +28,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /**
  * 운영 기동 경로 그대로(가짜 SSM → {@code SsmAppParameterMapper} → {@code SmsModeGuard} → 빈) yml prod 값({@code
- * app.sms.mode=solapi}, 범위 {@code team-only}, 결과 조회 켜짐: v0.2 팀 내부 판)과 SSM의 솔라피 SecureString 3개·허용
+ * app.sms.mode=solapi}, 범위 {@code all}, 결과 조회·묶음 찾기 켜짐: v0.5 체험 공개 판)과 SSM의 솔라피 SecureString 3개·허용
  * 목록으로 실제 솔라피 구현이 만들어지는지 본다. 모드·범위는 덮지 않고 yml 값을 그대로 쓴다(결과 조회는 아래 속성 설명). 주소는 yml prod 값(공식 주소)이다.
  * 보내기·조회는 부르지 않는다: 아웃박스 작업자를 끄고 전달 결과 조회기는 첫 실행을 한 시간 뒤로 두며, 문자를 만드는 요청을 보내지 않는다. 실제 비밀값은 쓰지 않는다.
  */
@@ -59,7 +59,7 @@ class ProdSolapiContextTest {
             prefix + "app.sms.solapi.api-secret", "test-secret", "SecureString"));
     parameters.add(
         new SsmConfigParameter(prefix + "app.sms.solapi.sender", "0212345678", "SecureString"));
-    // prod yml의 운영 문자 범위는 team-only라 허용 목록(번호 HMAC)이 있어야 시작한다(#588)
+    // prod yml의 운영 문자 범위는 all이다. 운영 SSM에는 team-only 판으로 되돌릴 때 쓸 허용 목록이 남아 있어, 있어도 시작하는지 본다(#588)
     parameters.add(
         new SsmConfigParameter(
             prefix + "app.sms.solapi.allowlist",
@@ -76,18 +76,19 @@ class ProdSolapiContextTest {
   @Autowired private ApplicationContext context;
 
   /**
-   * v0.2 팀 내부 판의 yml prod 값: 솔라피 + 범위 team-only + 결과 조회 켜짐, 아웃박스는 기본(켜짐) 그대로, 묶음 ID 찾기(#686)는 기본
-   * 꺼짐. 시험 속성(아웃박스 끔·결과 조회 켬)과 시험 클래스패스의 {@code config/application.yml}을 빼고, 운영 jar에 들어가는 {@code
+   * v0.5 체험 공개 판의 yml prod 값: 솔라피 + 범위 all + 결과 조회 켜짐, 아웃박스는 기본(켜짐) 그대로, 묶음 ID 찾기(#686)는 켜짐(#684 공개
+   * 조건). 시험 속성(아웃박스 끔·결과 조회 켬)과 시험 클래스패스의 {@code config/application.yml}을 빼고, 운영 jar에 들어가는 {@code
    * application.yml}에서 읽은 값을 본다.
    */
   @Test
-  void yml_prod는_팀_내부_솔라피이고_결과_조회와_아웃박스는_켜고_묶음_찾기는_끈다() {
+  void yml_prod는_전체_공개_솔라피이고_결과_조회와_아웃박스와_묶음_찾기를_켠다() {
     ConfigurableEnvironment environment = (ConfigurableEnvironment) context.getEnvironment();
     assertThat(fromYml(environment, "app.sms.mode")).isEqualTo("solapi");
-    assertThat(fromYml(environment, "app.sms.solapi.recipients")).isEqualTo("team-only");
+    assertThat(fromYml(environment, "app.sms.solapi.recipients")).isEqualTo("all");
     assertThat(fromYml(environment, "app.delivery.poller.enabled")).isEqualTo("true");
     assertThat(fromYml(environment, "app.outbox.worker.enabled")).isEqualTo("true");
-    assertThat(environment.getProperty("app.sms.solapi.batch-lookup.enabled")).isNull();
+    assertThat(fromYml(environment, "app.sms.solapi.batch-lookup.enabled")).isEqualTo("true");
+    assertThat(fromYml(environment, "app.sms.solapi.batch-lookup.lookback")).isNull();
   }
 
   /**

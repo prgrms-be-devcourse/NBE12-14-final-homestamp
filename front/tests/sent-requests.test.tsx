@@ -12,6 +12,7 @@ import { createHttpClient } from "../src/api/http-client"
 import { isConnected } from "../src/api/connected"
 import type { SentRequestBody, SentRequestStep } from "../src/api/sent-requests"
 import {
+  failedGuide,
   historyRows,
   lineText,
   remainingText,
@@ -94,7 +95,7 @@ describe("줄의 말과 고르기", () => {
       "보냈어요 · 받았는지 확인 중",
     )
     expect(lineText({ line: "FAILED", renotified: false })).toBe(
-      "문자가 가지 않았어요",
+      "문자 전달을 확인하지 못했어요",
     )
     expect(lineText({ line: "IN_APP", renotified: false })).toBe(
       "서비스 안 알림으로 알렸어요",
@@ -290,9 +291,132 @@ describe("보내는 중 줄 다시 읽기", () => {
     expect(listed).toBe(2)
     expect(screen.queryByRole("button", { name: "상태 새로 보기" })).toBeNull()
   })
-  test("받았어요·문자가 가지 않았어요 줄에는 버튼이 없다", async () => {
+  test("받았어요·문자 전달을 확인하지 못했어요 줄에는 버튼이 없다", async () => {
     renderLine(async () => json([failed]))
-    await screen.findByRole("button", { name: /문자가 가지 않았어요/ })
+    await screen.findByRole("button", { name: /문자 전달을 확인하지 못했어요/ })
     expect(screen.queryByRole("button", { name: "상태 새로 보기" })).toBeNull()
+  })
+})
+
+// v0.5 문자 실패 원인 안내(06 4-9 history[].failureCause, decisions 2026-12-07). 버튼 조건은 서버 resend 그대로예요
+describe("문자 실패 원인 안내", () => {
+  const failedStep = (failureCause: SentRequestStep["failureCause"]) =>
+    step({
+      status: "FAILED",
+      deliveredAt: null,
+      failedAt: "2026-12-01T02:00:00Z",
+      failureCause,
+    })
+  const UNKNOWN =
+    "상대에게 전달됐는지 확인하지 못했어요. 받지 않았다는 뜻은 아니에요."
+  const DUPLICATE =
+    "앞 문자가 늦게 도착했다면 상대가 같은 문자를 두 번 받을 수 있어요."
+  const NO_RESEND = "지금은 다시 보낼 수 없어요."
+  const STAYS =
+    "이 실패만으로는 혼자 진행이 열리지 않고, 요청은 그대로 기다려요."
+  const IN_APP =
+    "상대가 서비스 안 알림을 열면 '열어 봤어요'로 바뀌고 그때부터 답을 기다려요."
+
+  test("원인이 없으면(결과 모름 포함) 전달을 확인하지 못했다고만 하고, 다시 보낼 수 있으면 두 번 받을 수 있다고 알려요", () => {
+    expect(
+      failedGuide(
+        sent({ line: "FAILED", resend: "n1", history: [failedStep(null)] }),
+      ),
+    ).toEqual([UNKNOWN, DUPLICATE])
+    // 이전 서버 응답(칸 없음)도 원인 없음으로 읽어요
+    const { failureCause: _omit, ...old } = failedStep(null)
+    void _omit
+    expect(
+      failedGuide(sent({ line: "FAILED", resend: null, history: [old] })),
+    ).toEqual([UNKNOWN, NO_RESEND])
+  })
+
+  test("우리 쪽 원인은 상대 탓이 아니라고 하고, 확인되지 않았으면 '보여요'로 말해요. 중복 안내는 없어요", () => {
+    expect(
+      failedGuide(
+        sent({
+          line: "FAILED",
+          resend: "n1",
+          history: [failedStep("OPERATIONAL")],
+        }),
+      ),
+    ).toEqual([
+      "문자 서비스 쪽 문제로 보내지 못했어요. 상대 쪽 문제가 아니에요.",
+      STAYS,
+    ])
+    expect(
+      failedGuide(
+        sent({
+          line: "FAILED",
+          resend: null,
+          history: [failedStep("OPERATIONAL_SUSPECTED")],
+        }),
+      ),
+    ).toEqual([
+      "문자 서비스 쪽 문제로 보내지 못한 것으로 보여요. 원인은 확인되지 않았어요.",
+      NO_RESEND,
+      STAYS,
+    ])
+  })
+
+  test("원인은 마지막 문자 통지 기준이고, 서비스 안 알림을 받는 상대면 알림을 열 때 이어진다고 알려요", () => {
+    const history = [
+      failedStep("OPERATIONAL"),
+      step({
+        channel: "IN_APP",
+        status: "REQUESTED",
+        sentAt: null,
+        deliveredAt: null,
+      }),
+      { ...failedStep(null), requestedAt: "2026-12-02T01:00:00Z" },
+      // 보내기 전 취소한 통지는 줄도 원인도 정하지 않아요
+      step({
+        status: "CANCELLED",
+        sentAt: null,
+        deliveredAt: null,
+        cancelledAt: "2026-12-03T01:00:00Z",
+      }),
+    ]
+    expect(
+      failedGuide(
+        sent({ line: "FAILED", status: "UNCONFIRMED", resend: null, history }),
+      ),
+    ).toEqual([UNKNOWN, NO_RESEND, IN_APP])
+  })
+
+  test("실패가 아닌 줄에는 안내가 없어요", () => {
+    expect(failedGuide(sent())).toEqual([])
+    expect(failedGuide(sent({ line: "SENT" }))).toEqual([])
+  })
+
+  test("알림 이력의 실패 시각은 원인에 따라 '보내지 못함'·'전달 확인 못 함'으로 적어요", () => {
+    const rows = historyRows([
+      failedStep("OPERATIONAL_SUSPECTED"),
+      failedStep(null),
+    ])
+    expect(rows.map((r) => r.times.map((t) => t.label))).toEqual([
+      ["보낼 준비", "보냄", "보내지 못함"],
+      ["보낼 준비", "보냄", "전달 확인 못 함"],
+    ])
+  })
+
+  test("화면: 줄 아래에 안내가 보이고 [다시 보내기] 조건은 서버 resend 그대로예요", async () => {
+    renderLine(async () =>
+      json([
+        sent({
+          line: "FAILED",
+          resend: null,
+          history: [failedStep("OPERATIONAL")],
+        }),
+      ]),
+    )
+    await screen.findByRole("button", { name: /문자 전달을 확인하지 못했어요/ })
+    expect(
+      screen.getByText(
+        "문자 서비스 쪽 문제로 보내지 못했어요. 상대 쪽 문제가 아니에요.",
+      ),
+    ).toBeTruthy()
+    expect(screen.getByText(NO_RESEND)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "다시 보내기" })).toBeNull()
   })
 })

@@ -9,6 +9,7 @@ import { Notice } from "@/components/common/notice"
 import {
   NAME_MAX,
   NAME_RULE,
+  PASSWORD_HINT,
   PASSWORD_RULE,
   validPassword,
   type Account,
@@ -312,7 +313,7 @@ export function AccountPanel({
                   value={pw.next}
                   onChange={(e) => setPw({ ...pw, next: e.target.value })}
                 />
-                <small className="muted">{PASSWORD_RULE}</small>
+                <small className="muted">{PASSWORD_HINT}</small>
               </div>
               <div className="field">
                 <label htmlFor="account-pw-next2">새 비밀번호 확인</label>

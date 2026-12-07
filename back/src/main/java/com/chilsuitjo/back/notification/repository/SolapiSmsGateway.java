@@ -226,6 +226,12 @@ public class SolapiSmsGateway implements SmsGateway {
       pauseLookups(e.retryAfter());
       throw e;
     }
+    long missing = ids.stream().filter(id -> !found.containsKey(id)).count();
+    if (missing > 0) {
+      // 물은 문자가 업체 목록에 없다: 접수 직후 반영 전이면 다음 주기에 나오지만, 계속되면 조회 모양·계정을 본다(2026-12-07 조회 형식 결함은
+      // 이 구분이 없어 오류 없이 결과 없음으로만 보였다). 개수만 남긴다(ID·번호 없음)
+      log.warn("솔라피 결과 조회에서 물은 문자 일부가 목록에 없어 결과 없음으로 둠: asked={}, missing={}", ids.size(), missing);
+    }
     Map<UUID, DeliveryOutcome> results = new LinkedHashMap<>();
     Map<String, Integer> unknownCodes = new TreeMap<>();
     for (DeliveryQuery query : queries) {
