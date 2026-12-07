@@ -84,21 +84,58 @@ flowchart LR
 
 ## 팀
 
-| 이름 | GitHub | 맡은 부분 |
-|---|---|---|
-| 황희리 (팀장) | [@cheeerry0](https://github.com/cheeerry0) | 회원·인증, 집 등록과 초대, 입주·퇴거 점검 |
-| 유시헌 | [@yoo-sihun](https://github.com/yoo-sihun) | 행동 기록과 해시 체인, 수리 기록, 기록 고치기·내려받기, AI 협업 환경 |
-| 이세진 | [@jinni1](https://github.com/jinni1) | 수리비 제안·지불, 정산, 사진 |
-| 백혜승 | [@dewyflowers](https://github.com/dewyflowers) | 문자 알림과 확인 기다림, 공유 링크, CI/CD·배포 |
+<table>
+  <tr>
+    <th width="120">이름</th>
+    <th>GitHub</th>
+    <th>맡은 부분</th>
+  </tr>
+  <tr>
+    <td width="120">황희리 (팀장)</td>
+    <td><a href="https://github.com/cheeerry0">@cheeerry0</a></td>
+    <td>회원·인증, 집 등록과 초대, 입주·퇴거 점검</td>
+  </tr>
+  <tr>
+    <td width="120">유시헌</td>
+    <td><a href="https://github.com/yoo-sihun">@yoo-sihun</a></td>
+    <td>행동 기록과 해시 체인, 수리 기록, 기록 고치기·내려받기, AI 협업 환경</td>
+  </tr>
+  <tr>
+    <td width="120">이세진</td>
+    <td><a href="https://github.com/jinni1">@jinni1</a></td>
+    <td>수리비 제안·지불, 정산, 사진</td>
+  </tr>
+  <tr>
+    <td width="120">백혜승</td>
+    <td><a href="https://github.com/dewyflowers">@dewyflowers</a></td>
+    <td>문자 알림과 확인 기다림, 공유 링크, CI/CD·배포</td>
+  </tr>
+</table>
 
 ## 품질
 
-| 항목 | 내용 |
-|---|---|
-| API 명세 | [요구사항 명세](docs/rules/06-요구사항-명세.md) 4장에 전체 목록, 로컬 실행 뒤 Swagger UI, [Postman 컬렉션](docs/postman/)으로 호출 예시 |
-| CI/CD | PR마다 테스트·DB 마이그레이션·보안 검사, 줄 커버리지 80%·분기 70% 미만이면 머지를 막음. 승인 뒤 블루/그린 배포 ([워크플로](.github/workflows/)) |
-| 모니터링 | Prometheus·Grafana로 서버 지표 수집 ([운영 EC2 구성](infra/monitoring/aws/) · [로컬 구성](infra/monitoring/local/)) |
-| 부하시험 | [k6 시나리오](infra/load/)로 로컬과 AWS에서 따로 측정 (아래 [부하 시험 결과](#부하-시험-결과)) |
+<table>
+  <tr>
+    <th width="110">항목</th>
+    <th>내용</th>
+  </tr>
+  <tr>
+    <td width="110">API 명세</td>
+    <td><a href="docs/rules/06-요구사항-명세.md">요구사항 명세</a> 4장에 전체 목록, 로컬 실행 뒤 Swagger UI, <a href="docs/postman/">Postman 컬렉션</a>으로 호출 예시</td>
+  </tr>
+  <tr>
+    <td width="110">CI/CD</td>
+    <td>PR마다 테스트·DB 마이그레이션·보안 검사, 줄 커버리지 80%·분기 70% 미만이면 머지를 막음. 승인 뒤 블루/그린 배포 (<a href=".github/workflows/">워크플로</a>)</td>
+  </tr>
+  <tr>
+    <td width="110">모니터링</td>
+    <td>Prometheus·Grafana로 서버 지표 수집 (<a href="infra/monitoring/aws/">운영 EC2 구성</a> · <a href="infra/monitoring/local/">로컬 구성</a>)</td>
+  </tr>
+  <tr>
+    <td width="110">부하 시험</td>
+    <td><a href="infra/load/">k6 시나리오</a>로 로컬과 AWS에서 따로 측정 (아래 <a href="#부하-시험-결과">부하 시험 결과</a>)</td>
+  </tr>
+</table>
 
 ### 부하 시험 결과
 
