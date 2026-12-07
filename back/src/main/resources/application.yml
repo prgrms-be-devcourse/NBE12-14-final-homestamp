@@ -329,9 +329,11 @@ app:
   sms:
     solapi:
       base-url: https://api.solapi.com
-      # 운영 문자 범위(#588): team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 운영 승인 뒤에만.
-      # SSM은 가짜 업체 시험 표시와 함께일 때만 all로 덮는다(시험 번호를 허용 목록에 넣지 않으려고)
-      recipients: team-only
+      # 운영 문자 범위(#588): team-only는 SSM app.sms.solapi.allowlist(번호 HMAC)의 번호만 보낸다. all은 모두에게 보낸다.
+      # v0.5는 체험 공개라 all이다(#684 공개 조건: 실제 문자로 --sms-lookup-check 종료 0 뒤 묶음 찾기를 함께 켬, decisions 2026-12-07).
+      # 허용 목록은 SSM에 그대로 둔다(team-only 판으로 되돌릴 때 쓰고, all에서도 형식은 검사함).
+      # SSM은 가짜 업체 시험 표시와 함께일 때만 덮는다
+      recipients: all
 
 ---
 spring:
@@ -380,7 +382,7 @@ app:
 
 ---
 # 운영 문자 방식(decisions 2026-11-25 운영 문자 모드). v0.2 팀 내부 사용 판은 solapi + 범위 team-only: 허용 목록(SSM, 번호 HMAC)의 팀원 번호로만
-# 인증 문자·업무 문자를 보낸다(런북 배포-블루그린 11장 "켜는 순서"). 첫 disabled 배포 뒤 이 구역만 바꾼 커밋의 새 이미지로 켠다. 다시 끄려면 mode를
+# 인증 문자·업무 문자를 보냈고, v0.5부터 범위 all(위 import 문서)이다(런북 배포-블루그린 11장 "켜는 순서"). 첫 disabled 배포 뒤 이 구역만 바꾼 커밋의 새 이미지로 켠다. 다시 끄려면 mode를
 # disabled로 되돌린 새 이미지지만, 긴급 중단은 그것이 아니라 전체 보류(--sms-hold-start)다. fake는 prod에서 기동하지 않는다(SmsModeGuard)
 spring:
   config:
@@ -424,7 +426,10 @@ app:
     # /homestamp/prod/app/app.sms.solapi.{api-key,api-secret,sender}(SecureString)에서만 읽는다
     solapi:
       # 운영 문자 범위(recipients)는 위 import 문서에 있다
-      # 메시지 ID 없이 보낸 문자를 묶음 ID로 찾기(#686)는 기본 꺼짐 그대로 둔다(켜기 전 --sms-lookup-check, #725)
+      # 메시지 ID 없이 보낸 문자(결과 모름·멈춘 줄 복구)를 묶음 ID로 찾기(#686). v0.5에서 켠다(#684 공개 조건, 실제 문자로
+      # --sms-lookup-check 종료 0 확인 뒤, decisions 2026-12-07). 찾는 범위(lookback 1일)는 기본값 그대로다
+      batch-lookup:
+        enabled: true
   # prod 솔라피는 아웃박스 작업자와 상관없이 전달 결과 조회가 켜져야 시작한다(SmsModeGuard, #653). 아웃박스는 기본(켜짐) 그대로다
   delivery:
     poller:
