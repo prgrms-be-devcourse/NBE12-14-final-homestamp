@@ -84,12 +84,33 @@ flowchart LR
 
 ## 팀
 
-| 이름 | GitHub | 맡은 부분 |
-|---|---|---|
-| 황희리 (팀장) | [@cheeerry0](https://github.com/cheeerry0) | 회원·인증, 집 등록과 초대, 입주·퇴거 점검 |
-| 유시헌 | [@yoo-sihun](https://github.com/yoo-sihun) | 행동 기록과 해시 체인, 수리 기록, 기록 고치기·내려받기, AI 협업 환경 |
-| 이세진 | [@jinni1](https://github.com/jinni1) | 수리비 제안·지불, 정산, 사진 |
-| 백혜승 | [@dewyflowers](https://github.com/dewyflowers) | 문자 알림과 확인 기다림, 공유 링크, CI/CD·배포 |
+<table>
+  <tr>
+    <th width="120">이름</th>
+    <th>GitHub</th>
+    <th>맡은 부분</th>
+  </tr>
+  <tr>
+    <td width="120">황희리 (팀장)</td>
+    <td><a href="https://github.com/cheeerry0">@cheeerry0</a></td>
+    <td>회원·인증, 집 등록과 초대, 입주·퇴거 점검</td>
+  </tr>
+  <tr>
+    <td width="120">유시헌</td>
+    <td><a href="https://github.com/yoo-sihun">@yoo-sihun</a></td>
+    <td>행동 기록과 해시 체인, 수리 기록, 기록 고치기·내려받기, AI 협업 환경</td>
+  </tr>
+  <tr>
+    <td width="120">이세진</td>
+    <td><a href="https://github.com/jinni1">@jinni1</a></td>
+    <td>수리비 제안·지불, 정산, 사진</td>
+  </tr>
+  <tr>
+    <td width="120">백혜승</td>
+    <td><a href="https://github.com/dewyflowers">@dewyflowers</a></td>
+    <td>문자 알림과 확인 기다림, 공유 링크, CI/CD·배포</td>
+  </tr>
+</table>
 
 ## 품질
 
