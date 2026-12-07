@@ -5,6 +5,7 @@ import { useApiQuery } from "@/api/hooks"
 import { ApiError, errorMessage } from "@/api/errors"
 import { SentRequestsContext } from "./sent-requests-context"
 import {
+  failedGuide,
   historyRows,
   lineText,
   remainingText,
@@ -78,6 +79,7 @@ export function SentLine({
   const canResend =
     s.resend !== null && !pending && s.resend !== blocked && !busy
   const rows = historyRows(s.history)
+  const guide = pending ? [] : failedGuide(s)
   const resend = async (noticeId: string) => {
     if (keyRef.current?.noticeId !== noticeId)
       keyRef.current = { noticeId, key: crypto.randomUUID() }
@@ -143,6 +145,13 @@ export function SentLine({
           </button>
         )}
       </div>
+      {guide.length > 0 && (
+        <div className="flex flex-col gap-0.5 text-sub">
+          {guide.map((g) => (
+            <p key={g}>{g}</p>
+          ))}
+        </div>
+      )}
       {message && (
         <p role="status" className="text-sub">
           {message}
