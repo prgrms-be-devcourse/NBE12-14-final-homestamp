@@ -69,13 +69,8 @@ export function SupplementRequest({
         {label}
       </Button>
       {/* 아무것도 바뀌지 않아요. 보류·이견은 표시로 남고 다른 일은 계속할 수 있어요. */}
-      <Button
-        variant="link"
-        size="sm"
-        className="px-0"
-        onClick={() => setLeft(true)}
-      >
-        (이대로 둘게요)
+      <Button variant="outline" size="sm" onClick={() => setLeft(true)}>
+        이대로 둘게요
       </Button>
       <ActionDialog
         open={open}

@@ -133,13 +133,7 @@ function leaveFor(
 
 function StopLink({ onClick }: { onClick: () => void }) {
   return (
-    <Button
-      type="button"
-      variant="link"
-      size="sm"
-      className="muted"
-      onClick={onClick}
-    >
+    <Button type="button" variant="outline" size="sm" onClick={onClick}>
       문자 그만 받기
     </Button>
   )
