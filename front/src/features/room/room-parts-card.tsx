@@ -110,7 +110,7 @@ export function RoomPartsCard({
         <Button
           type="button"
           size="sm"
-          variant="ghost"
+          variant="outline"
           disabled={Boolean(busy)}
           aria-label={`${label(p)} 숨기기`}
           onClick={() =>

@@ -216,7 +216,7 @@ export function RegionPicker({ inputId }: { inputId: string }) {
                 <li key={r.code}>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     className="w-full justify-start"
                     onClick={() => setPicked(r)}
                   >

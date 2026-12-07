@@ -71,9 +71,8 @@ export function StopSms({ token }: { token: string }) {
         </p>
       )}
       <Button
-        variant="link"
+        variant="outline"
         size="sm"
-        className="muted"
         onClick={() => setState({ step: "confirm" })}
       >
         문자 그만 받기
