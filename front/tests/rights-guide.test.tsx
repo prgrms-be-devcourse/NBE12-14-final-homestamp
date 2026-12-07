@@ -7,6 +7,7 @@ import {
   RightsPage,
 } from "../src/features/member/rights-guide"
 import { isRightsPath } from "../src/lib/rights-path"
+import { PRIVACY_NOTICE_POINTS } from "../src/features/member/terms-text"
 
 // OPS-6: 정적 안내 하나. 접수 창구 주소가 정해지기 전에는 문의할 수 있는 것처럼 보이지 않아요
 describe("개인정보·권리 요청 안내", () => {
@@ -29,8 +30,7 @@ describe("개인정보·권리 요청 안내", () => {
   })
 
   test("창구 주소가 없으면 주소·링크·기한 약속 없이 '정하고 있어요'만 보인다", () => {
-    expect(RIGHTS_CONTACT).toBeNull()
-    const { container } = render(<RightsGuideBody />)
+    const { container } = render(<RightsGuideBody contact={null} />)
     expect(screen.getByTestId("rights-contact-pending").textContent).toContain(
       "접수 창구를 정하고 있어요",
     )
@@ -78,14 +78,32 @@ describe("개인정보·권리 요청 안내", () => {
     expect(isRightsPath("/l")).toBe(false)
   })
 
-  test("공개 화면은 서버를 부르지 않고 같은 안내를 보인다", () => {
+  test("교육용 체험 기간에는 운영 주인 메일을 창구로 쓴다(v0.6, decisions 2026-12-07)", () => {
+    expect(RIGHTS_CONTACT).toMatch(/^[^@\s]+@[^@\s]+\.[^@\s]+$/)
+  })
+
+  test("공개 화면은 서버를 부르지 않고 체험 안내·처리 안내·창구를 보인다", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
-    render(<RightsPage />)
+    const { container } = render(<RightsPage />)
     expect(
       screen.getByRole("heading", { name: "개인정보·권리 요청" }),
     ).toBeTruthy()
+    expect(screen.getByTestId("trial-notice").textContent).toContain(
+      "2026년 12월 21일까지",
+    )
+    // 휴대폰 번호를 넣기 전에 볼 수 있도록 가입 확인 항목과 같은 처리 안내(정식 1년 줄 + 체험 줄)를 보여요
+    expect(
+      screen.getByRole("heading", { name: "개인정보 처리 안내" }),
+    ).toBeTruthy()
+    for (const x of PRIVACY_NOTICE_POINTS)
+      expect(screen.getByText(x)).toBeTruthy()
     expect(screen.getByText("스스로 할 수 있어요")).toBeTruthy()
-    expect(screen.getByTestId("rights-contact-pending")).toBeTruthy()
+    expect(screen.queryByTestId("rights-contact-pending")).toBeNull()
+    expect(container.textContent).toContain(`접수: ${RIGHTS_CONTACT}`)
+    // 10일은 삭제·처리정지 요구의 결과 통지 한 곳에만(체험 안내·처리 안내에는 기한 약속 없음)
+    expect(container.textContent?.match(/10일/g)).toHaveLength(1)
+    // 날짜·백업을 약속하지 않아요
+    expect(container.textContent).not.toMatch(/백업|완전히 삭제|21일에 삭제/)
     expect(fetchSpy).not.toHaveBeenCalled()
     fetchSpy.mockRestore()
   })

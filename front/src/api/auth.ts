@@ -251,11 +251,12 @@ export const VERIFY_ATTEMPTS_MAX = 5
 // 06 0-1 password.check.daily.member: 비밀번호 바꾸기·탈퇴의 지금 비밀번호 확인을 합쳐 하루에 이만큼(맞았든 틀렸든 셈, #269)
 export const PASSWORD_CHECK_DAILY_MEMBER = 10
 // 가입 확인 항목의 문구 판(06 4-1 ageTextVersion·termsTextVersion·privacyNoticeTextVersion).
-// 서버에 지금 판을 정한 곳이 아직 없어 v1로 보내고, 정식 관리는 CONS-4에서 해요(#208).
+// 서버 terms.version.*과 정확히 같은 문자열이어야 해요. 다르면 가입이 VERSION_CONFLICT로 거절돼요(#208, CONS-4).
+// 개인정보 처리 안내는 교육용 체험 환경 줄을 더해 2026-12-07 판이에요(v0.6, decisions 2026-12-07). 서버와 같은 릴리스에서 바꿔요
 export const ACK_TEXT_VERSIONS = {
   age14: "v1",
   terms: "v1",
-  privacyNotice: "v1",
+  privacyNotice: "2026-12-07",
 } as const
 // 가입은 끝났는데 이어서 한 로그인이 실패했을 때(연결 오류·429 등). 인증 표는 이미 쓰여서 다시 가입하면
 // CODE_EXPIRED·EMAIL_TAKEN에 막히므로, 화면은 이 오류를 받으면 가입을 되풀이하지 않고 로그인으로 보내요.

@@ -52,6 +52,7 @@ import { RepairsPage } from "@/pages/repairs-page"
 import type { SharedKind } from "@/pages/share-page"
 import { isLinkViewPath } from "@/api/link-view"
 import { RightsPage } from "@/features/member/rights-guide"
+import { TRIAL_SETTLED_NOTE } from "@/lib/trial-notice"
 import { isRightsPath } from "@/lib/rights-path"
 import type { MemberLinkIntent } from "@/features/link/member-sms-link-page"
 
@@ -1863,7 +1864,7 @@ function HomeStampApp({
                   {inRoom && room.status === "정산 완료" && (
                     <Notice className="mb-5" icon={<ShieldCheck aria-hidden />}>
                       정산 완료 · 읽기 전용으로 보관 중이에요. 정산 완료 뒤
-                      1년이 지나면 삭제돼요.
+                      1년이 지나면 삭제돼요. {TRIAL_SETTLED_NOTE}
                     </Notice>
                   )}
                   {inRoom && isPreJoin(room) && (
