@@ -89,8 +89,33 @@ class ProdMetricsPortTest {
     String body = get(managementPort, "/actuator/prometheus").body();
     assertThat(body)
         .doesNotContain("01a23800-0000-7000-8000-000000000000")
-        .doesNotContainPattern("01[016789][0-9]{7,8}\\b(?![.0-9])")
         .doesNotContain("Bearer ");
+    // 번호 모양은 지표 이름·라벨·설명에서 본다. 값은 시간 소수(0.0106123456 등)가 우연히 같은 모양이 되어 흔들렸다(CI 2026-12-07, #981)
+    assertThat(withoutSampleValues(body)).doesNotContainPattern(PHONE);
+  }
+
+  @Test
+  void 번호_검사는_지표_값의_숫자가_아니라_이름과_라벨을_본다() {
+    String sample =
+        "# HELP x_seconds 걸린 시간\n"
+            + "x_seconds_sum{uri=\"/api/rooms/{id}\"} 0.0106123456\n"
+            + "leak{phone=\"01012345678\"} 1.0 1765000000000\n";
+    // 전에는 값의 숫자가 걸렸다
+    assertThat("x_seconds_sum 0.0106123456").containsPattern(PHONE);
+    assertThat(withoutSampleValues(sample))
+        .doesNotContain("0.0106123456")
+        .doesNotContain("1765000000000")
+        .contains("# HELP x_seconds 걸린 시간")
+        .containsPattern(PHONE); // 라벨에 든 번호는 그대로 잡는다
+  }
+
+  private static final String PHONE = "01[016789][0-9]{7,8}\\b(?![.0-9])";
+
+  /** 지표 줄에서 값(과 있으면 시각)만 뺀다. 이름·라벨과 설명 줄(#)은 그대로 둔다. */
+  private static String withoutSampleValues(String body) {
+    return body.lines()
+        .map(line -> line.startsWith("#") ? line : line.replaceFirst(" [^ ]+( -?[0-9]+)?$", ""))
+        .collect(java.util.stream.Collectors.joining("\n"));
   }
 
   @Test
