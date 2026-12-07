@@ -1,22 +1,24 @@
-# homestamp
+<h1 align="center">HomeStamp</h1>
 
-원룸·다가구 세입자와 집주인이 입주 점검부터 수리, 수리비, 퇴거 정산까지 한 기록에 남기는 웹 서비스다.
-누가 언제 알렸고 상대가 언제 확인했는지가 고칠 수 없는 기록으로 남아, 퇴거 때 정산의 근거가 된다.
+<p align="center">
+  원룸·다가구 세입자와 집주인이 입주 점검부터 수리, 수리비, 퇴거 정산까지 한 기록에 남기는 웹 서비스다.<br>
+  누가 언제 알렸고 상대가 언제 확인했는지가 고칠 수 없는 기록으로 남아, 퇴거 때 정산의 근거가 된다.
+</p>
 
-<p>
+<p align="center">
   <img src="docs/images/readme/01-home.png" width="200" alt="홈: 내 호실과 진행 중인 수리">
   <img src="docs/images/readme/02-room.png" width="200" alt="호실 상태: 수리 현황과 손볼 곳">
   <img src="docs/images/readme/03-repair.png" width="200" alt="수리 건: 하자 확인·수리 끝·수리비 합의">
   <img src="docs/images/readme/04-timeline.png" width="200" alt="활동 이력: 누가 언제 무엇을 했는지">
 </p>
 
-| | |
+| 항목 | 내용 |
 |---|---|
 | 서비스 | https://homestamp.cloud |
-| 기간·인원 | 2026.11 ~ 2026.12, 4명 |
-| 발표 자료 | 12/7 제출 전 추가 |
-| 시연 영상 (YouTube) | 12/7 제출 전 추가 |
-| API 호출 시연 영상 | 12/7 제출 전 추가 |
+| 기간·인원 | 2026.11.11 ~ 2026.12.07, 4명 |
+| 발표 자료 | [프로젝트 결과보고서](https://canva.link/x20rniz96s6x6cs) |
+| 시연 영상 (YouTube) | [UI 시연 영상](https://www.youtube.com/watch?v=39UKdzT6Gzs) |
+| API 호출 시연 영상 | [API 호출 시연 영상](https://www.youtube.com/watch?v=_JjRnqAwhT0) |
 
 ---
 
@@ -58,12 +60,12 @@ flowchart LR
 
 | 영역 | 사용 |
 |---|---|
-| 백엔드 | Java 25 · Spring Boot 4.1 · Spring Data JPA · Flyway · PostgreSQL |
-| 프론트엔드 | React 19 · Vite · TypeScript · Tailwind CSS 4 · shadcn/ui(Base UI) |
-| 인프라 | AWS(EC2 · RDS · S3 · Parameter Store) · nginx 블루/그린 배포 · Terraform |
-| CI/CD | GitHub Actions(OIDC) · GitHub Container Registry |
-| 문자 | 솔라피 |
-| 관측·부하 시험 | Spring Actuator · Prometheus · Grafana · k6 |
+| 백엔드 | ![Java](https://img.shields.io/badge/Java_25-ED8B00?logo=openjdk&logoColor=white) ![Spring Boot](https://img.shields.io/badge/Spring_Boot_4.1-6DB33F?logo=springboot&logoColor=white) ![Spring Data JPA](https://img.shields.io/badge/Spring_Data_JPA-6DB33F?logo=spring&logoColor=white) ![Flyway](https://img.shields.io/badge/Flyway-CC0200?logo=flyway&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) |
+| 프론트엔드 | ![React](https://img.shields.io/badge/React_19-20232A?logo=react&logoColor=61DAFB) ![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_4-06B6D4?logo=tailwindcss&logoColor=white) ![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui_%28Base_UI%29-000000?logo=shadcnui&logoColor=white) |
+| 인프라 | ![AWS](https://img.shields.io/badge/AWS_EC2·RDS·S3·Parameter_Store-232F3E?logo=amazonwebservices&logoColor=white) ![nginx](https://img.shields.io/badge/nginx_블루%2F그린-009639?logo=nginx&logoColor=white) ![Terraform](https://img.shields.io/badge/Terraform-844FBA?logo=terraform&logoColor=white) |
+| CI/CD | ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions_%28OIDC%29-2088FF?logo=githubactions&logoColor=white) ![GHCR](https://img.shields.io/badge/GitHub_Container_Registry-181717?logo=github&logoColor=white) |
+| 문자 | ![SOLAPI](https://img.shields.io/badge/솔라피-4B5563) |
+| 관측·부하 시험 | ![Spring Actuator](https://img.shields.io/badge/Spring_Actuator-6DB33F?logo=spring&logoColor=white) ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus&logoColor=white) ![Grafana](https://img.shields.io/badge/Grafana-F46800?logo=grafana&logoColor=white) ![k6](https://img.shields.io/badge/k6-7D64FF?logo=k6&logoColor=white) |
 
 ## 아키텍처
 
@@ -84,7 +86,7 @@ flowchart LR
 
 | 이름 | GitHub | 맡은 부분 |
 |---|---|---|
-| 황희리 | [@cheeerry0](https://github.com/cheeerry0) | 회원·인증, 집 등록과 초대, 입주·퇴거 점검 |
+| 황희리 (팀장) | [@cheeerry0](https://github.com/cheeerry0) | 회원·인증, 집 등록과 초대, 입주·퇴거 점검 |
 | 유시헌 | [@yoo-sihun](https://github.com/yoo-sihun) | 행동 기록과 해시 체인, 수리 기록, 기록 고치기·내려받기, AI 협업 환경 |
 | 이세진 | [@jinni1](https://github.com/jinni1) | 수리비 제안·지불, 정산, 사진 |
 | 백혜승 | [@dewyflowers](https://github.com/dewyflowers) | 문자 알림과 확인 기다림, 공유 링크, CI/CD·배포 |
@@ -96,7 +98,28 @@ flowchart LR
 | API 명세 | [요구사항 명세](docs/rules/06-요구사항-명세.md) 4장에 전체 목록, 로컬 실행 뒤 Swagger UI, [Postman 컬렉션](docs/postman/)으로 호출 예시 |
 | CI/CD | PR마다 테스트·DB 마이그레이션·보안 검사, 줄 커버리지 80%·분기 70% 미만이면 머지를 막음. 승인 뒤 블루/그린 배포 ([워크플로](.github/workflows/)) |
 | 모니터링 | Prometheus·Grafana로 서버 지표 수집 ([운영 EC2 구성](infra/monitoring/aws/) · [로컬 구성](infra/monitoring/local/)) |
-| 부하 시험 | [k6 시나리오](infra/load/) (결과 수치는 정리 뒤 추가) |
+| 부하 시험 | [k6 시나리오](infra/load/)로 로컬과 AWS에서 따로 측정 (아래 [부하 시험 결과](#부하-시험-결과)) |
+
+### 부하 시험 결과
+
+기준은 [06 요구사항 명세](docs/rules/06-요구사항-명세.md) 6장: 읽기 p95 ≤ 300ms(NFR-PERF-1), 쓰기 p95 ≤ 1s(NFR-PERF-2).
+
+**대표 수치**
+
+| 환경 | 시나리오 | 결과 |
+|---|---|---|
+| 로컬 | 동시에 쓰이는 호실 400개(800명, 약 250 요청/초) | 읽기 p95 203ms · 쓰기 p95 481ms · 실패 0% |
+| AWS | 사진 1장 하자 등록 + 읽기 초당 20회 | 등록 p95 374ms · 읽기 p95 108ms · 실패 0 |
+| AWS | 사진 5장 하자 등록 | 등록 p95 652ms · 서버 등록 요청 실패 0 |
+
+- 로컬은 500호실에서 기준을 넘었고, 먼저 막히는 곳은 DB 연결 풀(10개)이었다
+- 동시성: 6가지 경우(상태 바꾸기 겨룸·양쪽 진행 기록·같은 키 두 번)를 동시에 보낸 4,588번이 모두 기대대로 끝났다(기대와 다른 결과 0, 5xx 0, 실패 0%). 짝 호실 600개에서 `room_seq` 빈틈·시각 역순·같은 키 중복도 0이었다
+
+**측정 조건과 한계**
+- 로컬: Windows 데스크톱 한 대에 앱·PostgreSQL·k6를 함께 띄웠다(2026-12-02). 운영 서버(t3.small)·RDS 왕복은 들어가지 않는다
+- AWS: 2026-12-06, 운영 환경 EC2·RDS·S3, v0.3 `81f5e05e`, 문자는 가짜 업체로, 회차 60초·초당 1회. 처리 한계를 잰 시험이 아니라 동시 사용자 한계는 로컬 값만 있다
+- AWS 사진 5장 회차에서 측정 노트북이 S3로 바로 올리는 요청 2건이 끊겨, 등록 흐름 60번 중 1번(1.67%)이 등록 요청 전에 멈췄다. 원인을 확인하지 못해 "통과"가 아닌 관찰로 남겼다
+- 근거: 로컬은 [`infra/load/README.md`](infra/load/README.md) "action·repair 부하 검증 2026-12-02", AWS는 [v0.4 릴리스 PR #968](https://github.com/prgrms-be-devcourse/NBE12-14-final-homestamp/pull/968) "성능"
 
 ## 로컬에서 실행하기
 
