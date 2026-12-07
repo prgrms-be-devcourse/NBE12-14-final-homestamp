@@ -198,14 +198,18 @@ class ProdDisabledContextTest {
         VALUES (?, '김하늘', '01055550001', CURRENT_TIMESTAMP, 'ACTIVE', CURRENT_TIMESTAMP, 0)
         """,
         me);
-    // prod는 약관 다시 확인 게이트가 켜져 있어 지금 판(v1)으로 확인한 회원이어야 초대할 수 있다
-    for (String kind : new String[] {"AGE_14_CONFIRMED", "TERMS_AGREED", "PRIVACY_NOTICE_ACK"}) {
+    // prod는 약관 다시 확인 게이트가 켜져 있어 지금 판(처리 안내 2026-12-07, 나머지 v1)으로 확인한 회원이어야 초대할 수 있다
+    for (String[] ack :
+        new String[][] {
+          {"AGE_14_CONFIRMED", "v1"}, {"TERMS_AGREED", "v1"}, {"PRIVACY_NOTICE_ACK", "2026-12-07"}
+        }) {
       jdbc.update(
           "INSERT INTO record.member_acknowledgement (id, member_id, kind, text_version, agreed_at, created_at)"
-              + " VALUES (?, ?, ?, 'v1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+              + " VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
           UUID.randomUUID(),
           me,
-          kind);
+          ack[0],
+          ack[1]);
     }
     UUID room = UUID.randomUUID();
     jdbc.update(

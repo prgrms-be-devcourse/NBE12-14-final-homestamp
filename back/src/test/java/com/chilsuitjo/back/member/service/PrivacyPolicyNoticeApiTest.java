@@ -222,7 +222,7 @@ class PrivacyPolicyNoticeApiTest {
         ("{\"email\":\"%s\",\"password\":\"%s\",\"displayName\":\"정서윤\",\"verificationTicket\":\"%s\","
                 + "\"ageConfirmed\":true,\"ageTextVersion\":\"v1\",\"termsAgreed\":true,"
                 + "\"termsTextVersion\":\"v1\",\"privacyNoticeAcknowledged\":true,"
-                + "\"privacyNoticeTextVersion\":\"v1\"}")
+                + "\"privacyNoticeTextVersion\":\"2026-12-07\"}")
             .formatted(email, PASSWORD, ticket);
     String response =
         mvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON).content(body))

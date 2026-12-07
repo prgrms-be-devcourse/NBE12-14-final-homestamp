@@ -161,7 +161,7 @@ class SignupControllerTest {
         .containsOnly(
             Map.entry("AGE_14_CONFIRMED", "v1"),
             Map.entry("TERMS_AGREED", "v1"),
-            Map.entry("PRIVACY_NOTICE_ACK", "v1"));
+            Map.entry("PRIVACY_NOTICE_ACK", "2026-12-07"));
     assertThat(response).doesNotContain(phone).doesNotContain("abc12345").doesNotContain(hash);
   }
 
@@ -754,12 +754,13 @@ class SignupControllerTest {
     body.put("termsAgreed", true);
     body.put("termsTextVersion", "v1");
     body.put("privacyNoticeAcknowledged", true);
-    body.put("privacyNoticeTextVersion", "v1");
+    body.put("privacyNoticeTextVersion", "2026-12-07");
     return body;
   }
 
   private static SignupRequest request(String email, String ticket) {
-    return new SignupRequest(email, "abc12345", "정서윤", ticket, true, "v1", true, "v1", true, "v1");
+    return new SignupRequest(
+        email, "abc12345", "정서윤", ticket, true, "v1", true, "v1", true, "2026-12-07");
   }
 
   private ResultActions signUp(Map<String, Object> body) throws Exception {
