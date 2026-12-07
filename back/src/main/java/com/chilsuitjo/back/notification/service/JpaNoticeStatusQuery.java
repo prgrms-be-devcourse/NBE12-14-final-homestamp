@@ -99,6 +99,7 @@ public class JpaNoticeStatusQuery implements NoticeStatusQuery {
         n.getDeliveredAt(),
         n.getViewedAt(),
         n.getFailedAt(),
+        n.getFailureCause(),
         n.getCancelledAt(),
         n.isDeferred(now));
   }

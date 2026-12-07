@@ -9,6 +9,7 @@ import com.chilsuitjo.back.notification.repository.NoticeRepository;
 import com.chilsuitjo.back.notification.repository.OutboxRepository;
 import com.chilsuitjo.back.notification.repository.SmsGateway;
 import com.chilsuitjo.back.notification.rule.DeliveryPollSchedule;
+import com.chilsuitjo.back.notification.rule.NoticeFailureCause;
 import com.chilsuitjo.back.notification.rule.NoticeText;
 import com.chilsuitjo.back.notification.rule.OutboxStatus;
 import com.chilsuitjo.back.notification.rule.SmsMode;
@@ -993,9 +994,11 @@ public class OutboxWorker {
           }
           row.markFailed();
           // disabled는 업체를 부른 적이 없어 업체 실패가 아니다: 통지를 최종 실패로 두지 않는다(skipWhileDisabled와 같음). 최종 실패는
-          // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다
+          // 다시 보내기·문자가 가지 않음(03 1-1 ⑤)의 근거라, 앞 단계 장애로 포기한 줄이 혼자 진행을 열지 않게 한다.
+          // 포기는 업체가 한 번도 접수하지 않은 채(연결 실패·계정·잔액·발신번호·호출 한도·보내기 전 단계 장애) 기한이 지난 것이라 받는 사람 탓이
+          // 아니다: 확인되지 않은 운영 원인으로 남겨 ⑤의 근거에서 빼고, 다시 보내기 횟수는 그대로 둔다(#588 원칙, decisions 2026-12-07)
           if (notice != null && !sendingDisabled) {
-            notice.markFailed(now);
+            notice.markFailed(now, NoticeFailureCause.OPERATIONAL_SUSPECTED);
           }
           return "gave_up";
         }

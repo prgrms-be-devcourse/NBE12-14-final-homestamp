@@ -107,7 +107,8 @@ def handler(fake, log):
             if u.path == "/__fake/stats":
                 return self._reply(fake.stats())
             q = urllib.parse.parse_qs(u.query)
-            ids = json.loads(q.get("messageIds", ["[]"])[0])
+            # 앱은 메시지 ID마다 이름을 되풀이한다(messageIds=A&messageIds=B, 실제 업체·공식 Node SDK 모양, 2026-12-07)
+            ids = q.get("messageIds", [])
             with fake.lock:
                 fake.lookups += 1
                 fake.lookup_ids += len(ids)

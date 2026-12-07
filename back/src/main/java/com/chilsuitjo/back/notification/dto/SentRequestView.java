@@ -1,6 +1,7 @@
 package com.chilsuitjo.back.notification.dto;
 
 import com.chilsuitjo.back.notification.rule.NoticeChannel;
+import com.chilsuitjo.back.notification.rule.NoticeFailureCause;
 import com.chilsuitjo.back.notification.rule.NoticeKind;
 import com.chilsuitjo.back.notification.rule.NoticeLine;
 import com.chilsuitjo.back.notification.rule.NoticeStatus;
@@ -26,7 +27,14 @@ public record SentRequestView(
     UUID resend,
     List<Step> history) {
 
-  /** 알림 이력 한 칸. 시각은 저장한 값 그대로이고 없으면 null이다. */
+  /**
+   * 알림 이력 한 칸. 시각은 저장한 값 그대로이고 없으면 null이다.
+   *
+   * <p>{@code failureCause}는 최종 실패({@code FAILED})의 원인 가운데 받는 사람 탓이 아닌 것만 있다(#588): {@code
+   * OPERATIONAL}은 우리 쪽 원인으로 확인된 실패, {@code OPERATIONAL_SUSPECTED}는 우리 쪽 원인으로 읽히지만 확인되지 않은 실패(업체에
+   * 넘기지 못한 채 다시 시도를 포기한 것 포함)다. 둘 다 상대가 받지 못했다는 근거가 아니다. null은 원인 없음(받는 사람 쪽 실패, 또는 전달 결과를 확인 기한까지
+   * 모름)이거나 실패가 아닌 통지다. 원인 없음도 "받지 않았다"는 확정이 아니다(06 NOTI-6a)
+   */
   public record Step(
       NoticeKind kind,
       NoticeChannel channel,
@@ -36,6 +44,7 @@ public record SentRequestView(
       Instant deliveredAt,
       Instant viewedAt,
       Instant failedAt,
+      NoticeFailureCause failureCause,
       Instant cancelledAt) {}
 
   /**
@@ -64,6 +73,7 @@ public record SentRequestView(
                     s.deliveredAt(),
                     s.viewedAt(),
                     s.failedAt(),
+                    s.failureCause(),
                     s.cancelledAt()))
             .toList());
   }

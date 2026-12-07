@@ -23,9 +23,10 @@ main {
   padding: 20px 0;
   gap: 14px;
 }
+/* 제목과 오른쪽 버튼을 같은 가운데 선에 둬요(위 맞춤이면 제목이 버튼보다 7px쯤 위에 떠 보였어요) */
 .panel-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 20px;
@@ -203,12 +204,14 @@ main {
 }
 
 /* 로그인 · 가입(S-01·S-02) */
+/* 위에서부터 쌓아요(가운데 맞춤이면 오른쪽 폼 높이가 바뀔 때마다 왼쪽 소개가 위아래로 움직여요) */
 .auth-shell {
   min-height: 100vh;
   display: grid;
   grid-template-columns: 1fr;
   gap: 24px;
-  align-items: center;
+  align-items: start;
+  align-content: start;
   justify-items: center;
   padding: 32px 20px;
   background: var(--svc-bg);
@@ -254,15 +257,40 @@ main {
   max-width: 440px;
   border: 1px solid var(--svc-line);
   border-radius: 16px;
-  box-shadow: none;
+  /* 바탕(#f3f4f6)에서 카드가 묻히지 않게 아주 옅은 그림자만 둬요 */
+  box-shadow:
+    0 1px 2px rgb(16 24 40 / 0.04),
+    0 12px 32px -16px rgb(16 24 40 / 0.12);
   background: #fff;
+}
+/* 설명을 두 줄 높이로 맞춰 로그인(한 줄)·회원가입(두 줄)을 오갈 때 탭이 위아래로 움직이지 않게 해요 */
+.auth-card [data-slot="card-description"] {
+  min-height: 2lh;
+}
+/* 로그인·회원가입·가입 단계를 바꿀 때 새 내용만 살짝 떠오르며 나타나요. 동작 줄이기 설정이면 켜지 않아요:
+   이 파일은 레이어 밖이라 index.css @layer base의 동작 줄이기 규칙이 이 애니메이션을 끄지 못해요(#978 리뷰) */
+@keyframes auth-enter {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .auth-card [data-slot="card-content"] > :not([data-slot="tabs"]),
+  .auth-card [data-slot="card-content"] > div > :is(form, .space-y-4) {
+    animation: auth-enter 180ms ease-out;
+  }
+}
+/* 로그인·회원가입 탭: 목록 높이를 탭에 맞춰(모바일은 탭이 44px) 선택된 탭과 아닌 탭이 같은 자리에 오게 해요 */
+.auth-card [data-slot="tabs-list"] {
+  height: auto;
 }
 .auth-steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   list-style: none;
-  margin: 0;
+  /* margin은 두지 않아요: 감싼 space-y-4가 주는 아래 간격(16px)을 지워 "휴대폰 번호" 칸과 붙어 보였어요 */
   padding: 0;
 }
 .auth-steps li {
@@ -320,6 +348,11 @@ main {
     grid-template-columns: minmax(0, 440px) minmax(0, 440px);
     justify-content: center;
     gap: 64px;
+    padding-top: clamp(32px, 10vh, 112px);
+  }
+  /* 왼쪽 소개는 카드 머리글 높이에 맞춰 두고, 폼이 길어져도 그 자리에 둬요 */
+  .auth-brand {
+    padding-top: 24px;
   }
   .auth-brand ul {
     display: flex;
@@ -705,7 +738,8 @@ main {
   padding: 8px 16px;
   border-radius: 10px;
   font-size: 14px;
-  line-height: 1.35;
+  /* 20px(글자 14px + 6px): 위아래 남는 칸이 정수여야 브라우저가 글자 위치를 내림하지 않아 40px 버튼 가운데에 정확히 와요 */
+  line-height: 20px;
   text-align: center;
   white-space: normal;
   text-wrap: balance;
@@ -1186,4 +1220,82 @@ main {
   .sidebar {
     display: none;
   }
+}
+
+/* 첫 화면 단계 카드: 제목 첫 줄을 번호 동그라미 가운데에 맞춰요(글꼴 보정 뒤 다시 잰 값, 차이 0px) */
+.welcome-steps li > span {
+  margin-top: -2px;
+}
+.welcome-steps li > div {
+  padding-top: 0.5px;
+}
+
+/* 좁은 옆 메뉴(1000px 이하, 폭 210px): 이름표(HomeStamp)가 "HomeS / tamp"로 끊기지 않게
+   한 줄로 두고 알림 버튼 옆에 들어가는 크기로 맞춰요. 설명 글은 지금처럼 줄을 바꿔요 */
+@media (max-width: 1000px) {
+  .sidebar .brand {
+    gap: 8px;
+    font-size: 16px;
+  }
+  .sidebar .brand > div {
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .sidebar .brand small {
+    font-size: 12px;
+  }
+  .sidebar .logo-mark {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* 옆 메뉴 아래 내 계정: 이름·이메일이 길면 중간에서 끊지 않고 한 줄에서 말줄임(…)으로 줄여요(전체는 내 계정 창에서 보여요) */
+.profile > span:nth-child(2) {
+  min-width: 0;
+}
+.profile strong,
+.profile small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 동의·확인 체크박스: 첫 줄 글자 가운데에 맞춰요(줄 높이가 바뀌어도 맞도록 1lh 기준) */
+.consent [data-slot="checkbox"] {
+  margin-top: calc((1lh - 16px) / 2);
+}
+
+/* 상대 연결: 두 사람 카드가 가운데에 있어 아래 초대 버튼도 가운데에 둬요 */
+[data-slot="card-content"]:has(> .connection-flow) .actions {
+  justify-content: center;
+}
+
+/* 알림 토스트: 여러 줄이 될 수 있어 위 맞춤은 두고, 아이콘·닫기 버튼을 첫 줄 가운데에 맞춰요.
+   줄 높이를 정수(24px)로 둬야 브라우저가 글자 위치를 내림하지 않아 가운데에 와요(23.8px이면 0.9px 떠요) */
+.toast {
+  line-height: 24px;
+}
+.toast > svg {
+  margin-top: calc((1lh - 19px) / 2);
+}
+.toast > [data-slot="button"] {
+  margin-top: calc((1lh - 24px) / 2);
+}
+
+/* 숫자 동그라미(단계 번호): 줄 높이를 글자 크기로 맞춰 동그라미 가운데에 정확히 놓여요(반올림으로 0.8px 뜨던 것) */
+.svc-stepper-dot,
+.auth-steps li span,
+.welcome-steps li > span {
+  line-height: 1;
+}
+
+/* 부위 직접 입력(입력 칸 + 더하기 버튼)은 두 칸 격자의 반쪽에선 좁아서 한 줄을 다 써요 */
+.form-grid > .field:has(#custom-part) {
+  grid-column: 1 / -1;
+}
+
+/* 가입 단계 칸(38px): 줄 높이를 정수로 둬 글자가 칸 가운데에 정확히 와요(13px × 1.7 = 22.1px이면 0.8px 떠요) */
+.auth-steps li {
+  line-height: 22px;
 }

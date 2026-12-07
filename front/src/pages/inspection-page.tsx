@@ -419,17 +419,17 @@ export function InspectionPage({
                 )}
               </div>
               {out && autocloseDue && (
-                <p className="m-0 text-[13px] leading-[1.6] text-sub">
+                <p className="text-[13px] leading-[1.6] text-sub">
                   {autocloseText(autocloseDue)}
                 </p>
               )}
               {!out && session?.lateOn && (
-                <p className="m-0 text-[13px] leading-[1.6] text-sub">
+                <p className="text-[13px] leading-[1.6] text-sub">
                   입주 후에 등록된 기록이에요. 입주 당시 상태와 다를 수 있어요.
                 </p>
               )}
               <ol
-                className="m-0 flex list-none gap-1.5 p-0"
+                className="flex list-none gap-1.5 p-0"
                 aria-label={
                   out ? "퇴거 · 정산 진행 단계" : "입주 점검 진행 단계"
                 }
