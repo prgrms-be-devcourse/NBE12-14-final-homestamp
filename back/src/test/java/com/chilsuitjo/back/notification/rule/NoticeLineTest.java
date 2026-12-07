@@ -123,12 +123,24 @@ class NoticeLineTest {
         null,
         null,
         null,
+        null,
         false);
   }
 
   private static NoticeStep step(NoticeKind kind, NoticeStatus status) {
     return new NoticeStep(
-        UUID.randomUUID(), kind, NoticeChannel.SMS, status, T, null, null, null, null, null, false);
+        UUID.randomUUID(),
+        kind,
+        NoticeChannel.SMS,
+        status,
+        T,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false);
   }
 
   private static NoticeStep deferredSms() {
@@ -138,6 +150,7 @@ class NoticeLineTest {
         NoticeChannel.SMS,
         NoticeStatus.REQUESTED,
         T,
+        null,
         null,
         null,
         null,
